@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
+</p>
+
 # sabyOS 1.0.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a fully dark
@@ -12,6 +16,10 @@ normal Linux programs. Nothing runs in a web page.
 ---
 
 ## What it looks like
+
+![sabyOS 1.0.0 live desktop](screenshots/desktop.webp)
+
+![sabyOS dark green wallpaper](artwork/wallpaper.svg)
 
 - Windows 11 style desktop: one centered bottom taskbar with the Start button,
   pinned apps, running apps, and a system tray and clock on the right
@@ -117,8 +125,8 @@ the game's Launch Options in Steam:
   Debian package updates. It is not a rolling release like Arch
 - Printing, Bluetooth audio and some laptop fingerprint readers are basic
   Debian defaults and are not tested
-- The live ISO is not stored in this git repository (it is about 750 MB).
-  Build it from the source with the steps in [BUILD.md](BUILD.md)
+- The live ISO is not stored in this git repository (it is about 950 MB,
+  under 1 GB). Build it from the source with the steps in [BUILD.md](BUILD.md)
 
 ## Tested and not tested
 
@@ -148,18 +156,24 @@ Not tested end-to-end yet:
 
 ## Project layout
 
-- `artwork/` - SVG sources and generated PNGs for logo, wallpaper, icons
+- `artwork/` - SVG sources for the logo, wallpaper and icons, and `generated/logo-64.png`
 - `overlay/` - files copied into the Debian root filesystem (`/etc`, `/usr`,
   `/home/user` skeleton)
-- `iso/` - GRUB and ISOLINUX configs, themes and UEFI boot image
+- `iso/` - GRUB and ISOLINUX configs and themes (boot binaries are not in git)
 - `firefox/` - Firefox Developer Edition default preferences
-- `tools/` - in-rootfs theme setup and Papirus folder helper
+- `tools/` - in-rootfs green theme setup script
 - `updates/` - remote update feed read by sabyOS Update
 - `scripts/` - update manifest builder and override helper
 - `overrides/` - sample override folder for quick changes from GitHub web
 - `build-iso.sh` - packs the rootfs to squashfs and builds the hybrid ISO
-- `screenshots/` - screenshots from the test virtual machine
+- `screenshots/` - the live desktop screenshot used in this README
 - `BUILD.md` - full build instructions
+
+The repository holds the source, configuration, scripts and SVG artwork.
+Large generated files are not stored in git: the rendered PNG artwork and
+icons, the syslinux/GRUB boot binaries and the ISO itself. The green Plasma
+theme is rebuilt with `tools/theme-setup.sh` from the installed KDE theme,
+and [BUILD.md](BUILD.md) describes the full ISO build.
 
 ## Repository
 
