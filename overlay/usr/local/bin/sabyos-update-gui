@@ -1,0 +1,40 @@
+#!/bin/bash
+# sabyOS Update: simple graphical front-end for sabyos-update.
+set -u
+
+CHECK="$(/usr/local/bin/sabyos-update --check 2>&1)"
+if [ $? -ne 0 ]; then
+    kdialog --title "sabyOS Update" --error "$CHECK"
+    exit 0
+fi
+
+if echo "$CHECK" | grep -q 'is up to date'; then
+    CHOICE=$(kdialog --title "sabyOS Update" --menu \
+        "$CHECK\n\nWhat do you want to do?" \
+        full "Install system package updates (Debian apt)" \
+        close "Close")
+else
+    CHOICE=$(kdialog --title "sabyOS Update" --menu \
+        "$CHECK\n\nWhat do you want to do?" \
+        apply "Install the sabyOS update now" \
+        full "Install system package updates (Debian apt)" \
+        close "Close")
+fi
+
+case "${CHOICE:-}" in
+    apply)
+        OUT="$(pkexec /usr/local/bin/sabyos-update --apply 2>&1)"
+        if [ $? -eq 0 ]; then
+            kdialog --title "sabyOS Update" --msgbox "$OUT"
+        else
+            kdialog --title "sabyOS Update" --error "$OUT"
+        fi
+        ;;
+    full)
+        konsole -e bash -c "pkexec env DEBIAN_FRONTEND=noninteractive apt-get update && pkexec env DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; echo; read -n 1 -p 'Press Enter to close...'"
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+exit 0

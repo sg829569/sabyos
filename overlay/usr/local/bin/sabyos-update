@@ -1,0 +1,271 @@
+#!/usr/bin/python3
+# sabyOS Update: check for and install remote updates from GitHub.
+#
+#   sabyos-update --check        show if a newer sabyOS version is out
+#   sabyos-update --apply        download, verify and install the update
+#   sabyos-update --full         also run Debian package updates (apt)
+#
+# The update manifest lives in the public GitHub repository at
+#   https://raw.githubusercontent.com/sg829569/sabyos/main/updates/stable/manifest.json
+# It lists the new version, release notes and the changed files with a
+# SHA-256 checksum for each file. Files are installed over / and small
+# changes do not need a new USB flash.
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+DEFAULT_URL = (
+    "https://raw.githubusercontent.com/sg829569/sabyos/main/"
+    "updates/stable/manifest.json"
+)
+USER_AGENT = "sabyOS-Update/1.0"
+
+
+def root_dir():
+    return os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def conf_path():
+    return root_dir() + "/etc/sabyos/update.conf"
+
+
+def read_conf():
+    conf = {}
+    path = conf_path()
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                conf[key.strip()] = value.strip().strip("\"'")
+    return conf
+
+
+def manifest_url():
+    conf = read_conf()
+    return (
+        os.environ.get("SABYOS_UPDATE_URL")
+        or conf.get("SABYOS_UPDATE_URL")
+        or DEFAULT_URL
+    )
+
+
+def current_version():
+    path = root_dir() + "/etc/sabyos-release"
+    version = "0"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("SABYOS_VERSION="):
+                    version = line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return version
+
+
+def vkey(version):
+    parts = []
+    for item in version.replace("-", ".").split("."):
+        digits = "".join(ch for ch in item if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def newer(remote, local):
+    return vkey(remote) > vkey(local)
+
+
+def fetch(url, dest=None):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=25) as response:
+        if dest is None:
+            return response.read().decode("utf-8")
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                fh.write(chunk)
+    return None
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 256), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_manifest(url):
+    try:
+        data = json.loads(fetch(url))
+    except Exception as exc:
+        raise RuntimeError(f"Cannot reach the update server: {exc}")
+    if "version" not in data:
+        raise RuntimeError("The update manifest is not valid.")
+    return data
+
+
+def do_check(quiet):
+    url = manifest_url()
+    try:
+        manifest = load_manifest(url)
+    except RuntimeError as exc:
+        if not quiet:
+            print(str(exc), file=sys.stderr)
+        return 2
+    local = current_version()
+    remote = str(manifest["version"])
+    if not newer(remote, local):
+        if not quiet:
+            print(f"sabyOS {local} is up to date.")
+        return 0
+    notes = (manifest.get("notes") or "").strip()
+    released = manifest.get("released") or ""
+    if quiet:
+        print(f"sabyOS {remote} is available (installed: {local}).")
+        return 0
+    print(f"Update {remote} is available (you have {local}).")
+    if released:
+        print(f"Release date: {released}")
+    if notes:
+        print("")
+        print("What is new:")
+        for line in notes.splitlines():
+            print(f"  {line}")
+    print("")
+    print("Install it with: sabyos-update --apply")
+    print("Or open the sabyOS Update app from the Start menu.")
+    return 0
+
+
+def run_quiet(cmd):
+    try:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=False)
+    except OSError:
+        pass
+
+
+def do_apply():
+    root = root_dir()
+    if os.geteuid() != 0 and not root:
+        print("sabyOS Update needs administrator rights.", file=sys.stderr)
+        print("Run it again with: pkexec sabyos-update --apply", file=sys.stderr)
+        return 1
+    url = manifest_url()
+    try:
+        manifest = load_manifest(url)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    local = current_version()
+    remote = str(manifest["version"])
+    if not newer(remote, local):
+        print(f"sabyOS {local} is already up to date.")
+        return 0
+    base = url.rsplit("/", 1)[0] + "/"
+    files = manifest.get("files") or []
+    if not files:
+        print("This update has no files to install.", file=sys.stderr)
+        return 1
+    print(f"Installing sabyOS {remote} over {local}...")
+    for entry in files:
+        rel = str(entry.get("path", "")).lstrip("/")
+        if not rel or ".." in rel.split("/"):
+            print(f"Skipping bad path: {entry.get('path')}", file=sys.stderr)
+            return 1
+        file_url = entry.get("url") or ""
+        if not file_url.startswith("http"):
+            file_url = base + file_url.lstrip("/")
+        dest = os.path.join(root + "/", rel)
+        expect = str(entry.get("sha256", "")).lower()
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".sabyos-update-", dir=os.path.dirname(dest))
+        os.close(fd)
+        try:
+            fetch(file_url, tmp)
+            if expect and sha256_file(tmp) != expect:
+                raise RuntimeError(f"Checksum mismatch for {rel}")
+            if "mode" in entry:
+                os.chmod(tmp, int(str(entry["mode"]), 8))
+            elif os.path.exists(dest):
+                os.chmod(tmp, stat.S_IMODE(os.stat(dest).st_mode))
+            else:
+                os.chmod(tmp, 0o644)
+            os.replace(tmp, dest)
+        except Exception as exc:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            print(f"Update failed on {rel}: {exc}", file=sys.stderr)
+            return 1
+        print(f"  updated {rel}")
+    # Remember the new version.
+    release = root + "/etc/sabyos-release"
+    lines = []
+    if os.path.isfile(release):
+        with open(release, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    found = False
+    for i, line in enumerate(lines):
+        if line.startswith("SABYOS_VERSION="):
+            lines[i] = f'SABYOS_VERSION="{remote}"'
+            found = True
+    if not found:
+        lines.insert(0, f'SABYOS_VERSION="{remote}"')
+    if manifest.get("codename"):
+        code = manifest["codename"]
+        for i, line in enumerate(lines):
+            if line.startswith("SABYOS_CODENAME="):
+                lines[i] = f'SABYOS_CODENAME="{code}"'
+    with open(release, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print(f"sabyOS {remote} installed. Reboot to be sure every change is active.")
+    return 0
+
+
+def do_full():
+    if os.geteuid() != 0:
+        print("System package updates need administrator rights.", file=sys.stderr)
+        print("Run it again with: pkexec sabyos-update --full", file=sys.stderr)
+        return 1
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    for cmd in (["apt-get", "update"], ["apt-get", "-y", "upgrade"]):
+        code = subprocess.call(cmd, env=env)
+        if code != 0:
+            print("System package update failed.", file=sys.stderr)
+            return code
+    print("System package updates are installed.")
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    quiet = "--quiet" in args
+    try:
+        if "--check" in args:
+            return do_check(quiet)
+        if "--apply" in args:
+            return do_apply()
+        if "--full" in args:
+            return do_full()
+        print("sabyOS Update")
+        print("  sabyos-update --check   check for a new sabyOS version")
+        print("  sabyos-update --apply   install the new sabyOS version")
+        print("  sabyos-update --full    install Debian system package updates")
+        return 0
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

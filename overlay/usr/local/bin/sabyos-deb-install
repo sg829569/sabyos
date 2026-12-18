@@ -1,0 +1,27 @@
+#!/bin/bash
+# sabyOS .deb installer.
+# Opens a Debian package with apt, which also installs its dependencies.
+set -u
+
+FILE="${1:-}"
+if [ -z "$FILE" ]; then
+    FILE="$(kdialog --title "Install Debian Package" --getopenfilename "$HOME" "*.deb|Debian packages (*.deb)")" || exit 0
+fi
+if [ ! -f "$FILE" ]; then
+    kdialog --title "Install Debian Package" --error "The file was not found:\n$FILE"
+    exit 1
+fi
+FILE="$(readlink -f "$FILE")"
+
+if ! kdialog --title "Install Debian Package" --yesno \
+    "Install this package now?\n\n$(basename "$FILE")\n\napt will ask for your password and install any needed dependencies."; then
+    exit 0
+fi
+
+OUT="$(pkexec env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
+if [ $? -eq 0 ]; then
+    kdialog --title "Install Debian Package" --msgbox "Installed:\n$(basename "$FILE")"
+else
+    kdialog --title "Install Debian Package" --error "Install failed:\n\n$OUT"
+fi
+exit 0
