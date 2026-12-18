@@ -1,0 +1,46 @@
+# sabyOS 1.0.0 GRUB theme
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#050A08"
+terminal-font: "Unifont Regular 16"
+title-color: "#e8f6ee"
+message-color: "#e8f6ee"
+message-bg-color: "#0a1510"
+bottom-bar: false
+
++ label {
+    top = 86%
+    left = 8%
+    width = 84%
+    align = "left"
+    text = "sabyOS 1.0.0  ·  Green Bloom  ·  Debian 12 base"
+    color = "#7cf2ae"
+    font = "Unifont Regular 16"
+}
+
++ label {
+    top = 91%
+    left = 8%
+    width = 84%
+    align = "left"
+    text = "Use ↑ ↓ to select  ·  Enter to boot  ·  UEFI and BIOS supported"
+    color = "#6f9b85"
+    font = "Unifont Regular 16"
+}
+
++ boot_menu {
+    left = 8%
+    top = 25%
+    width = 48%
+    height = 56%
+    item_font = "Unifont Regular 16"
+    selected_item_font = "Unifont Regular 16"
+    item_color = "#b8d6c5"
+    selected_item_color = "#f0fcf5"
+    item_height = 46
+    item_padding = 12
+    item_spacing = 8
+    icon_width = 0
+    icon_height = 0
+    scrollbar = false
+}
