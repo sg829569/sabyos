@@ -1,0 +1,31 @@
+name: Validate overrides
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Validate override paths
+        run: |
+          bad=0
+          while IFS= read -r -d '' f; do
+            rel="${f#overrides/}"
+            case "$rel" in
+              /*|*..*) echo "Bad override path: $rel"; bad=1 ;;
+            esac
+          done < <(find overrides -mindepth 1 -print0)
+          if [ "$bad" -ne 0 ]; then exit 1; fi
+          echo "Override paths are valid."
+      - name: Pack override bundle
+        run: tar -C overrides --exclude=README.md --exclude='.*' -czf sabyos-overrides.tar.gz .
+      - name: Upload override bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: sabyos-overrides
+          path: sabyos-overrides.tar.gz
