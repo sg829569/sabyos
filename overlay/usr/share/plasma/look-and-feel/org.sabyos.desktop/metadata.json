@@ -1,0 +1,19 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "sabyOS"
+      }
+    ],
+    "Description": "sabyOS 1.0.0 — a dark green, Windows 11 inspired desktop.",
+    "Id": "org.sabyos.desktop",
+    "License": "GPL-2.0-or-later",
+    "Name": "sabyOS",
+    "ServiceTypes": [
+      "Plasma/LookAndFeel"
+    ],
+    "Version": "1.0.0",
+    "Website": "https://sabyos.example/"
+  },
+  "X-Plasma-MainScript": "defaults"
+}

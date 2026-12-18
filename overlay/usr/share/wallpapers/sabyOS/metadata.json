@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "sabyOS"
+      }
+    ],
+    "Description": "sabyOS 1.0.0 Green Bloom wallpaper",
+    "Id": "sabyOS",
+    "License": "CC-BY-SA-4.0",
+    "Name": "sabyOS Green Bloom"
+  }
+}

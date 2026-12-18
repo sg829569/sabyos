@@ -1,0 +1,36 @@
+---
+componentName:   sabyos
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 980px,640px
+windowPlacement: center
+
+strings:
+    productName:         sabyOS
+    shortProductName:    sabyOS
+    version:             1.0.0
+    shortVersion:        1.0.0
+    versionedName:       sabyOS 1.0.0 (Green Bloom)
+    shortVersionedName:  sabyOS 1.0.0
+    bootloaderEntryName: sabyOS
+    productUrl:          https://github.com/sg829569/sabyos
+    supportUrl:          https://github.com/sg829569/sabyos/issues
+    knownIssuesUrl:      https://github.com/sg829569/sabyos/issues
+    releaseNotesUrl:     https://github.com/sg829569/sabyos#readme
+    donateUrl:           https://github.com/sg829569/sabyos
+
+images:
+    productLogo:         "sabyos-logo.png"
+    productIcon:         "sabyos-logo.png"
+    productWelcome:      "welcome.png"
+
+slideshow:               "show.qml"
+
+style:
+   sidebarBackground:    "#06100B"
+   sidebarText:          "#E8F6EE"
+   sidebarTextSelect:    "#7CF2AE"
+   sidebarStyle:         "sabyos"
+
+slideshowAPI: 2

@@ -1,0 +1,297 @@
+/*
+ * sabyOS 1.0.0 SDDM login theme
+ */
+import QtQuick 2.15
+import QtQuick.Window 2.15
+import QtQuick.Layouts 1.15
+
+Rectangle {
+    id: root
+    width: 1920
+    height: 1080
+    color: "#050A08"
+
+    property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : "user"
+    property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
+    property string errorText: ""
+
+    function tryLogin() {
+        errorText = "";
+        if (typeof sddm !== "undefined") {
+            sddm.login(currentUser, passwordField.text, sessionIndex);
+        }
+    }
+
+    function loginFailed() {
+        errorText = "Wrong password. Try again.";
+        passwordField.text = "";
+        passwordField.forceActiveFocus();
+    }
+
+    Image {
+        id: wallpaper
+        anchors.fill: parent
+        source: "background.png"
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: false
+    }
+
+    // Dark green veil keeps the login card readable.
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#99050A08" }
+            GradientStop { position: 0.45; color: "#66050A08" }
+            GradientStop { position: 1.0; color: "#CC030705" }
+        }
+    }
+
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: Math.min(parent.width * 0.9, 430)
+        spacing: 10
+
+        Image {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 128
+            Layout.preferredHeight: 128
+            source: "logo.png"
+            sourceSize.width: 256
+            sourceSize.height: 256
+            smooth: true
+        }
+
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 8
+            text: "sabyOS"
+            color: "#F0FCF5"
+            font.family: "Ubuntu"
+            font.pixelSize: 46
+            font.weight: Font.Bold
+            font.letterSpacing: 2
+        }
+
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.bottomMargin: 26
+            text: "VERSION 1.0.0  ·  GREEN BLOOM"
+            color: "#7FC9A2"
+            font.family: "Ubuntu"
+            font.pixelSize: 12
+            font.letterSpacing: 3
+        }
+
+        // User + password glass card
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 58
+            radius: 0
+            color: "#E60D1A14"
+            border.width: 1
+            border.color: root.errorText !== "" ? "#FF6B7A" : (passwordField.activeFocus ? "#2BE879" : "#2A4D3B")
+
+            Behavior on border.color { ColorAnimation { duration: 150 } }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 18
+                anchors.rightMargin: 10
+                spacing: 12
+
+                Rectangle {
+                    Layout.preferredWidth: 30
+                    Layout.preferredHeight: 30
+                    radius: 0
+                    color: "#1B3D2D"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "S"
+                        color: "#7CF2AE"
+                        font.family: "Ubuntu"
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                    }
+                }
+
+                Text {
+                    text: root.currentUser
+                    color: "#B8D6C5"
+                    font.family: "Ubuntu"
+                    font.pixelSize: 15
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+
+                    TextInput {
+                        id: passwordField
+                        anchors.fill: parent
+                        verticalAlignment: TextInput.AlignVCenter
+                        echoMode: TextInput.Password
+                        passwordCharacter: "●"
+                        color: "#F0FCF5"
+                        selectionColor: "#2BE879"
+                        selectedTextColor: "#04110B"
+                        font.family: "Ubuntu"
+                        font.pixelSize: 15
+                        clip: true
+                        focus: true
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Password"
+                            color: "#6F9884"
+                            font.family: "Ubuntu"
+                            font.pixelSize: 15
+                            visible: passwordField.text.length === 0
+                        }
+
+                        Keys.onReturnPressed: root.tryLogin()
+                        Keys.onEnterPressed: root.tryLogin()
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 38
+                    radius: 0
+                    color: loginMouse.containsMouse ? "#37E983" : "#2BE879"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "→"
+                        color: "#04110B"
+                        font.family: "Ubuntu"
+                        font.pixelSize: 21
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        id: loginMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tryLogin()
+                    }
+                }
+            }
+        }
+
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 6
+            text: root.errorText !== "" ? root.errorText : "Press Enter to sign in"
+            color: root.errorText !== "" ? "#FF8A97" : "#79A48E"
+            font.family: "Ubuntu"
+            font.pixelSize: 13
+        }
+
+        Rectangle {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 22
+            Layout.preferredWidth: 300
+            Layout.preferredHeight: 38
+            radius: 0
+            color: "#B30B1711"
+            border.width: 1
+            border.color: "#213E30"
+
+            Text {
+                anchors.centerIn: parent
+                text: "KDE Plasma (X11)"
+                color: "#B9D9C8"
+                font.family: "Ubuntu"
+                font.pixelSize: 13
+            }
+        }
+
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 10
+            spacing: 14
+
+            Rectangle {
+                Layout.preferredWidth: 132
+                Layout.preferredHeight: 40
+                radius: 0
+                color: rebootMouse.containsMouse ? "#17382A" : "#0F2119"
+                border.width: 1
+                border.color: "#254836"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Restart"
+                    color: "#D8EFE2"
+                    font.family: "Ubuntu"
+                    font.pixelSize: 13
+                }
+                MouseArea {
+                    id: rebootMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof sddm !== "undefined") sddm.reboot();
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 132
+                Layout.preferredHeight: 40
+                radius: 0
+                color: powerMouse.containsMouse ? "#17382A" : "#0F2119"
+                border.width: 1
+                border.color: "#254836"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "Shut down"
+                    color: "#D8EFE2"
+                    font.family: "Ubuntu"
+                    font.pixelSize: 13
+                }
+                MouseArea {
+                    id: powerMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof sddm !== "undefined") sddm.powerOff();
+                    }
+                }
+            }
+        }
+    }
+
+    Text {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 34
+        text: "sabyOS 1.0.0"
+        color: "#A6CDB8"
+        font.family: "Ubuntu"
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
+    }
+
+    Text {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 34
+        text: "Debian 12 base  ·  Dark Green Edition"
+        color: "#6F9B85"
+        font.family: "Ubuntu"
+        font.pixelSize: 13
+    }
+
+    Connections {
+        target: typeof sddm !== "undefined" ? sddm : null
+        function onLoginFailed() { root.loginFailed(); }
+        function onLoginSucceeded() { root.errorText = ""; }
+    }
+
+    Component.onCompleted: passwordField.forceActiveFocus()
+}
