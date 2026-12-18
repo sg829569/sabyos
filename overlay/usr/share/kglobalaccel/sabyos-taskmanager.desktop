@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Task Manager
+GenericName=Process Manager
+Comment=See running programs and memory use, and close stuck apps
+Exec=qps
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=task;manager;process;memory;ram;cpu;monitor;kill;
+StartupNotify=true
+X-KDE-Shortcuts=Ctrl+Shift+Esc

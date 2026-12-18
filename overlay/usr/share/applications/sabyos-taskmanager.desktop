@@ -10,3 +10,4 @@ Terminal=false
 Categories=System;Monitor;
 Keywords=task;manager;process;memory;ram;cpu;monitor;kill;
 StartupNotify=true
+X-KDE-Shortcuts=Ctrl+Shift+Esc

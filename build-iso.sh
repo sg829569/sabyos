@@ -27,7 +27,7 @@ xorriso -as mkisofs \
     -publisher "sabyOS" \
     -preparer "sabyOS 1.0.0 ISO builder" \
     -A "sabyOS 1.0.0 Green Bloom amd64" \
-    -isohybrid-mbr /usr/lib/ISOLINUX/isohdpfx.bin \
+    -isohybrid-mbr "$STAGE/isolinux/isohdpfx.bin" \
     -c isolinux/boot.cat \
     -b isolinux/isolinux.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
     -eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \

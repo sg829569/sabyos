@@ -1,5 +1,5 @@
-[services][sabyos-taskmanager.desktop]
+[sabyos-taskmanager.desktop]
 _launch=Ctrl+Shift+Esc,none,Task Manager
 
-[services][sabyos-update.desktop]
+[sabyos-update.desktop]
 _launch=none,none,sabyOS Update
