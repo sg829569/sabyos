@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="914" height="600" viewBox="0 0 914 600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F2A1E"/>
+      <stop offset="0.5" stop-color="#07130E"/>
+      <stop offset="1" stop-color="#030805"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.72" cy="0.32" r="0.62">
+      <stop offset="0" stop-color="#2BE879" stop-opacity="0.5"/>
+      <stop offset="0.55" stop-color="#0E7B46" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="910" height="596" rx="34" fill="url(#bg)" stroke="#27523D" stroke-width="4"/>
+  <rect x="2" y="2" width="910" height="596" rx="34" fill="url(#glow)"/>
+  <g opacity="0.85">
+    <path d="M560 110 C700 80 840 160 866 300 C890 430 800 520 670 520 C560 520 480 440 500 330 C520 220 510 125 560 110 Z" fill="#1FC873" opacity="0.25"/>
+    <path d="M600 180 C700 160 790 220 800 320 C810 410 740 460 660 450 C580 440 540 380 560 300 C575 240 565 190 600 180 Z" fill="#6DFFA9" opacity="0.22"/>
+  </g>
+  <image x="58" y="78" width="220" height="220" href="sabyos-logo.svg"/>
+  <text x="58" y="392" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="92" font-weight="700" fill="#F0FCF5" letter-spacing="1">sabyOS</text>
+  <text x="62" y="448" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="26" font-weight="500" fill="#7CF2AE" letter-spacing="4">VERSION 1.0.0  ·  GREEN BLOOM</text>
+  <text x="62" y="506" font-family="Noto Sans, DejaVu Sans, sans-serif" font-size="23" fill="#8FB8A3" letter-spacing="1.5">Dark green desktop · Built on Debian 12</text>
+</svg>
