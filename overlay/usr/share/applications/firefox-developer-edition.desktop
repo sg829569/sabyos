@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Name=Firefox Developer Edition
+GenericName=Web Browser
+Comment=Browse the web and build web apps
+Exec=/opt/firefox-developer-edition/firefox %u
+Icon=firefox-developer-edition
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;Development;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;application/x-web-app-manifest+json;
+Keywords=Internet;WWW;Browser;Web;Explorer;Developer;
+StartupNotify=true
+StartupWMClass=firefox-developer-edition

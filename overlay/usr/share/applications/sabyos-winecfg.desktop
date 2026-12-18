@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wine Configuration
+GenericName=Windows App Settings
+Comment=Change Windows version, libraries and drives for Wine
+Exec=winecfg
+Icon=bottles_wine-winecfg
+Terminal=false
+Categories=Settings;System;
+Keywords=wine;windows;config;

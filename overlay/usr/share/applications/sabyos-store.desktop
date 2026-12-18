@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Store
+GenericName=App Store
+Comment=Install apps and games without the command line
+Exec=/usr/local/bin/sabyos-store
+Icon=sabyos-store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;apps;install;software;flathub;flatpak;
+StartupNotify=true

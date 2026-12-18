@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install sabyOS
+GenericName=System Installer
+Comment=Install sabyOS 1.0.0 on this computer
+TryExec=/usr/bin/install-debian
+Exec=/usr/bin/install-debian
+Icon=sabyos-installer
+Terminal=false
+Categories=Qt;System;
+StartupNotify=true
+StartupWMClass=calamares
+Keywords=install;installer;calamares;sabyos;system;

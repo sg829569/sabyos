@@ -1,0 +1,57 @@
+#!/bin/bash
+# sabyOS Low RAM mode.
+# Runs at boot before the login screen. It turns off effects and indexing on
+# small machines (less than 4 GB RAM) or when the kernel command line has
+# sabyos.lowram=1. This keeps old laptops responsive.
+set -u
+
+[ -e /etc/sabyos/lowram-disabled ] && exit 0
+
+mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+low=0
+if [ "${mem_kb:-0}" -lt 4194304 ]; then low=1; fi
+if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
+[ "$low" = "1" ] || exit 0
+
+echo "[sabyos] Low RAM mode is on. Turning off desktop effects and file indexing."
+
+for home in /etc/skel /home/*; do
+    [ -d "$home" ] || continue
+    cfg="$home/.config"
+    mkdir -p "$cfg"
+    python3 - "$cfg/kwinrc" <<'PY'
+import configparser, os, sys
+path = sys.argv[1]
+cp = configparser.ConfigParser(interpolation=None)
+cp.optionxform = str
+if os.path.exists(path):
+    cp.read(path, encoding="utf-8")
+values = {
+    "Compositing": {"Enabled": "false", "AnimationSpeed": "0", "AllowTearing": "true"},
+    "Plugins": {
+        "blurEnabled": "false", "contrastEnabled": "false", "fadeEnabled": "false",
+        "slidingpopupsEnabled": "false", "kwin4_effect_scaleEnabled": "false",
+    },
+}
+for group, keys in values.items():
+    if not cp.has_section(group):
+        cp.add_section(group)
+    for key, value in keys.items():
+        cp.set(group, key, value)
+with open(path, "w", encoding="utf-8") as fh:
+    cp.write(fh, space_around_delimiters=False)
+PY
+    cat > "$cfg/baloofilerc" <<'EOF'
+[Basic Settings]
+Indexing-Enabled=false
+
+[General]
+only basic indexing=true
+EOF
+done
+
+sysctl -q -w vm.swappiness=10 2>/dev/null || true
+sysctl -q -w vm.vfs_cache_pressure=50 2>/dev/null || true
+
+touch /run/sabyos-lowram
+exit 0

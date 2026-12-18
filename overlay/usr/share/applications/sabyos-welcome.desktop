@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=About sabyOS
+GenericName=System Information
+Comment=View sabyOS version and system information
+Exec=/usr/bin/sabyos-welcome
+Icon=sabyos-welcome
+Terminal=false
+Categories=System;Settings;
+Keywords=about;info;welcome;sabyos;
