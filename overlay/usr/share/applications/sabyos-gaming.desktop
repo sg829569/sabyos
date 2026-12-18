@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Steam and Proton Setup
+GenericName=Gaming Setup
+Comment=Install Steam to play native and Windows games with Proton
+Exec=/usr/local/bin/sabyos-gaming-setup
+Icon=applications-games
+Terminal=false
+Categories=Game;System;
+Keywords=steam;gaming;games;proton;portal;lockdown;wine;
+StartupNotify=true

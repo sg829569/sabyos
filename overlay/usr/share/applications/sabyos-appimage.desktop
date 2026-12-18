@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Run AppImage
+GenericName=AppImage Launcher
+Comment=Run an AppImage program or add it to the applications menu
+Exec=/usr/local/bin/sabyos-appimage %f
+Icon=application-x-executable
+Terminal=false
+Categories=System;Utility;
+MimeType=application/x-appimage;application/vnd.appimage;
+Keywords=appimage;run;app;
+NoDisplay=false
+StartupNotify=true

@@ -1,0 +1,8 @@
+# sabyOS GRUB defaults (used by the installer and update-grub)
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=10
+GRUB_DISTRIBUTOR="sabyOS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=false
+GRUB_DISABLE_RECOVERY=true

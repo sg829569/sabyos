@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install .deb Package
+GenericName=Package Installer
+Comment=Install a Debian .deb package with apt
+Exec=/usr/local/bin/sabyos-deb-install %f
+Icon=package-x-generic
+Terminal=false
+Categories=System;Utility;
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+Keywords=deb;debian;package;install;apt;
+NoDisplay=false
+StartupNotify=true

@@ -1,0 +1,24 @@
+#!/bin/bash
+# sabyOS Windows app launcher.
+# Opens a Windows .exe or .msi program with Wine.
+set -u
+
+FILE="${1:-}"
+if [ -z "$FILE" ]; then
+    FILE="$(kdialog --title "Run Windows App" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
+fi
+
+if [ ! -f "$FILE" ]; then
+    kdialog --error "The file was not found:\n$FILE" >/dev/null 2>&1
+    exit 1
+fi
+
+export WINEDLLOVERRIDES="mscoree,mshtml="
+export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+
+case "${FILE,,}" in
+    *.msi) exec wine msiexec /i "$FILE" ;;
+    *.bat|*.cmd) exec wine cmd /c "$FILE" ;;
+    *)     exec wine "$FILE" ;;
+esac

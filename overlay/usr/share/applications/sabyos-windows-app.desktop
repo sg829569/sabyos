@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Run Windows App
+GenericName=Windows App Support
+Comment=Open a Windows .exe or .msi program with Wine
+Exec=/usr/local/bin/sabyos-windows-app %f
+Icon=bottles_wine
+Terminal=false
+Categories=System;Utility;
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msdos-program;application/x-msi;application/x-ms-shortcut;application/x-bat;
+Keywords=windows;exe;msi;wine;program;
+NoDisplay=false
+StartupNotify=true

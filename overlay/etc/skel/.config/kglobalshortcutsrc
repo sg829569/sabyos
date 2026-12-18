@@ -1,0 +1,2 @@
+[services][sabyos-taskmanager.desktop]
+_launch=Ctrl+Shift+Esc,none,Task Manager
