@@ -1,0 +1,5 @@
+SABYOS_VERSION=1.0.0
+SABYOS_CODENAME="Green Bloom"
+SABYOS_BASE="Debian 12 (bookworm)"
+SABYOS_DESKTOP="KDE Plasma 5.27"
+SABYOS_EDITION="Dark Green"

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sabyOS 1.0.0 — Welcome</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; font-family: "Ubuntu", "DejaVu Sans", sans-serif;
+    color: #e8f6ee;
+    background:
+      radial-gradient(900px 600px at 78% 28%, rgba(43,232,121,.36), transparent 62%),
+      radial-gradient(700px 500px at 10% 90%, rgba(18,120,74,.25), transparent 65%),
+      linear-gradient(135deg, #07130e, #050c09 55%, #020504);
+    display: flex; align-items: center; justify-content: center; padding: 40px;
+  }
+  .card {
+    width: min(900px, 100%); background: rgba(9,20,15,.82);
+    border: 1px solid #27513c; border-radius: 0; padding: 42px 46px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.55);
+  }
+  .brand { display: flex; align-items: center; gap: 22px; margin-bottom: 26px; }
+  .mark {
+    width: 84px; height: 84px; border-radius: 0; background: #0b1c15;
+    border: 2px solid #2be879; display: grid; place-items: center;
+    color: #4df393; font-size: 52px; font-weight: 800; line-height: 1;
+  }
+  h1 { margin: 0; font-size: 38px; letter-spacing: .5px; }
+  .sub { margin: 4px 0 0; color: #7cf2ae; letter-spacing: 3px; font-size: 12px; text-transform: uppercase; }
+  p { color: #b5d6c4; line-height: 1.65; font-size: 15px; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 26px 0 10px; }
+  .tile {
+    display: block; text-decoration: none; color: #e8f6ee; background: #0e1e17;
+    border: 1px solid #224533; border-radius: 0; padding: 18px;
+    transition: border-color .15s, background .15s, transform .15s;
+  }
+  .tile:hover { border-color: #2be879; background: #143024; transform: translateY(-2px); }
+  .tile b { display: block; font-size: 15px; margin-bottom: 5px; }
+  .tile span { font-size: 12.5px; color: #93b4a2; line-height: 1.45; }
+  .foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid #1e3a2c; color: #6f9b85; font-size: 12.5px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #2be879; margin-right: 8px; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <div class="mark">S</div>
+      <div>
+        <h1>sabyOS</h1>
+        <p class="sub">Version 1.0.0 · Green Bloom</p>
+      </div>
+    </div>
+    <p>Welcome to <strong>sabyOS 1.0.0</strong>, a Debian 12 based desktop with a
+       Windows 11 inspired layout and a fully dark green theme. Use the
+       <strong>Start</strong> button at the bottom to open apps, or press
+       <strong>Alt + Space</strong> to search.</p>
+    <div class="grid">
+      <a class="tile" href="file:///usr/share/applications/sabyos-installer.desktop">
+        <b>Install sabyOS</b><span>Put the system on this computer's disk.</span>
+      </a>
+      <a class="tile" href="https://www.debian.org/doc/">
+        <b>Documentation</b><span>Debian 12 user guide and manuals.</span>
+      </a>
+      <a class="tile" href="file:///usr/share/plasma/">
+        <b>Make it yours</b><span>Open System Settings to change colors and panel.</span>
+      </a>
+    </div>
+    <div class="foot"><span class="dot"></span>sabyOS 1.0.0 · KDE Plasma 5.27 · Built on Debian 12 (bookworm)</div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# sabyOS: use compressed RAM as swap for low RAM machines.
+ALGO=zstd
+PERCENT=50
+PRIORITY=100

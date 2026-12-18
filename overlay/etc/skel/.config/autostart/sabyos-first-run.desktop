@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS first-run setup
+Comment=Apply the sabyOS look and feel on the first login
+Exec=/usr/local/bin/sabyos-first-run
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;

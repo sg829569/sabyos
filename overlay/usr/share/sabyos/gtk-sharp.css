@@ -1,0 +1,11 @@
+/* sabyOS: sharp edges for GTK apps. */
+* {
+    border-radius: 0 !important;
+    -gtk-outline-radius: 0 !important;
+}
+window, window.background, dialog, popover, popover.background,
+menu, menuitem, button, entry, spinbutton, combobox, notebook,
+headerbar, toolbar, frame, card, list, treeview, scrolledwindow,
+check, radio, switch, slider, progressbar {
+    border-radius: 0 !important;
+}
