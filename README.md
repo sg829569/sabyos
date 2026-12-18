@@ -1,34 +1,169 @@
-# sabyOS private overrides
+# sabyOS 1.0.0 "Green Bloom"
 
-This private repository is the control page for sabyOS 1.0.0 "Green Bloom".
-You can add or edit files in `overrides/` from the GitHub web editor, and a GitHub Action validates and packs them.
+A full Linux operating system with a Windows 11 style desktop, a fully dark
+green theme, and a small download that fits on a 1 GB USB drive. It starts as
+a live desktop straight from the USB stick and can also install itself to the
+hard drive. It is built on Debian 12 (bookworm) with KDE Plasma 5.27.
 
-## How overrides work
+**No web app and no browser wrapper.** sabyOS is a native Linux system. Every
+part of the desktop, the apps, the Store, the installer and the updater are
+normal Linux programs. Nothing runs in a web page.
 
-Put a file in `overrides/` with the same path it has on the sabyOS system.
+---
 
-Examples:
+## What it looks like
 
-- `overrides/etc/skel/.config/kdeglobals` replaces `/etc/skel/.config/kdeglobals`
-- `overrides/usr/share/sabyos/welcome.html` replaces the welcome page
-- `overrides/home/user/Desktop/hello.txt` adds a file to the live user's desktop
+- Windows 11 style desktop: one centered bottom taskbar with the Start button,
+  pinned apps, running apps, and a system tray and clock on the right
+- Dark green theme everywhere: green wallpaper, green folders, green Plasma
+  style, green login screen, boot splash, installer and boot menu
+- Sharp corners on windows, menus, buttons and dialogs (no rounded edges)
+- Ubuntu font for the whole system (Ubuntu Mono for fixed-width text)
 
-Do not use a leading slash or `..` in override paths. `README.md` and dotfiles are ignored by the apply script.
+## What it can do
 
-## Apply overrides to a rootfs or ISO build
+### Everyday desktop
+- Web browsing with **Firefox Developer Edition** (the default browser)
+- Files with **Dolphin**, terminal with **Konsole**, settings with **System
+  Settings**
+- **sabyOS Store**: open it to install thousands of apps and games from
+  Flathub with one click (no terminal needed)
+- **Task Manager**: click the Task Manager icon on the taskbar, or press
+  **Ctrl + Shift + Esc**, to see running programs and memory use and close
+  stuck apps
+- **Low RAM mode**: turns on by itself when the PC has less than 4 GB of RAM
+  (there is also a "Low RAM mode" entry in the boot menu). It turns off
+  transparency, blur, animations and file indexing, and adds compressed swap
+  (zram) and an out-of-memory helper so old laptops stay usable
 
-```bash
-./scripts/apply-overrides.sh /path/to/rootfs
-```
+### Windows apps and files
+- Open **`.exe`**, **`.msi`**, **`.bat`** and **`.cmd`** files from the file
+  manager or the "Run Windows App" icon. They run with **Wine 64-bit**
+  (Wine 8.0), with "Wine Configuration" and "Winetricks" included
+- This works for **64-bit Windows programs**. 32-bit Windows programs need
+  wine32, which is not included because it would not fit on a 1 GB USB drive
+- Open **`.deb`** packages with the "Install .deb Package" app. It uses apt
+  and asks for your password, then installs the package and its dependencies
+- Open **`.AppImage`** files. sabyOS makes them executable and runs them, or
+  adds them to the applications menu
+- There is no web app in this system. All of these are native Linux tools
 
-This copies everything from `overrides/` into the rootfs. Rebuild the ISO after that with `sabyOS/build-iso.sh`.
+### Games
+- **Steam and Proton Setup** (in the Start menu) installs Steam from Flathub.
+  In Steam, turn on *Settings > Compatibility > Enable Steam Play for all
+  titles* to run Windows games with Proton
+- **Portal** and **Portal 2** have native Linux versions in Steam. They run
+  without Proton. A Vulkan driver (Mesa) and 3D drivers for Intel, AMD and
+  NVIDIA cards (open-source) are included
+- **LOCKDOWN Protocol** is a Windows game, so it runs through Steam Play
+  (Proton). UE4SS Lua mods work under Proton: put the UE4SS files in the
+  game's `Win64` folder where `LOCKDOWNProtocol.exe` lives and add this to
+the game's Launch Options in Steam:
 
-## Other files
+      WINEDLLOVERRIDES="dwmapi=n,b" %command%
 
-- `.github/workflows/validate-overrides.yml` checks paths, then uploads `sabyos-overrides.tar.gz` as a workflow artifact
-- `scripts/apply-overrides.sh` copies overrides into a rootfs
+  (use the name of the proxy DLL in your UE4SS folder, for example
+  `dwmapi`, `xinput1_3` or `version`)
+- Other games from the Steam profile
+  <https://steamcommunity.com/id/Jr-steam_404/games/?tab=all> run the same
+  way: Linux games natively, Windows games through Proton. Games that need
+  anti-cheat (Easy Anti-Cheat, BattlEye) do not run on Linux
+- The Store and Steam need internet access. Steam downloads about 1 GB the
+  first time
 
-## Notes
+### Windows drive and dual-boot
+- **Live desktop**: at boot sabyOS looks for NTFS drives that contain a
+  Windows install. It mounts them **read-only** under
+  `/media/sabyos/Windows` and puts a **Windows C: Drive** icon on the desktop.
+  Open it with Dolphin to copy your files out of Windows before installing.
+  sabyOS never writes to the Windows drive in live mode
+- **Install next to Windows**: the installer has "Install alongside" and
+  "Manual partitioning". Windows stays on the disk and GRUB shows a menu with
+  both **sabyOS** and **Windows** at boot. `os-prober`, `ntfs-3g`, GRUB and
+  EFI tools are included for this
+- Keep Windows installed first. Shrink the Windows partition from Windows
+  Disk Management to leave free space, then boot sabyOS and use "Install
+  alongside"
+- For Windows laptops, turn off **Secure Boot** in the firmware settings
+  before booting the USB (the boot loader is not signed)
 
-- Keep the repository private. Do not add passwords, tokens or private keys.
-- Large binary files can be added through the GitHub web uploader.
+### Updates without reflashing the USB
+- **sabyOS Update** in the Start menu checks the public GitHub repository for
+  a newer version or hotfix, shows the release notes, and installs it with
+  one click. You do not need to flash the USB again
+- A background timer checks for updates every day
+- In a terminal: `sabyos-update --check`, `sabyos-update --apply`, or
+  `sabyos-update --full` (also installs Debian package updates)
+- The sabyOS Store / Discover can also install Debian system updates
+- How updates are published is in [updates/README.md](updates/README.md)
+
+### Installer
+- **Install sabyOS** (desktop icon, Start menu or the installer icon on the
+  taskbar) starts the Calamares installer with sabyOS branding. It supports
+  BIOS and UEFI boot, whole disk or alongside Windows, and asks for your user
+  name and password
+
+## What it cannot do (yet)
+
+- 32-bit Windows programs and 32-bit Linux Steam games are not included
+  (wine32 and 32-bit Steam libraries are left out to stay under 1 GB)
+- Games with kernel anti-cheat (Easy Anti-Cheat, BattlEye) do not run
+- The closed-source NVIDIA driver is not included. NVIDIA cards use the
+  open-source `nouveau` driver, which works for the desktop but is slow for
+  many 3D games
+- Secure Boot must be turned off
+- The Store, Steam and updates need an internet connection
+- sabyOS Update installs the overlay files listed in the update feed and
+  Debian package updates. It is not a rolling release like Arch
+- Printing, Bluetooth audio and some laptop fingerprint readers are basic
+  Debian defaults and are not tested
+- The live ISO is not stored in this git repository (it is about 750 MB).
+  Build it from the source with the steps in [BUILD.md](BUILD.md)
+
+## Tested and not tested
+
+Tested in a virtual machine (QEMU/KVM):
+
+- Live boot on BIOS (2 GB RAM) and UEFI (4.5 GB RAM)
+- Low RAM mode turns on at 2 GB RAM and stays off at 4.5 GB RAM
+- Desktop layout, Start menu, dark green theme, Ubuntu font, sharp corners
+- Firefox Developer Edition, sabyOS Store (Flathub catalog)
+- Wine 8.0 opens 64-bit Windows Notepad
+- Calamares installer opens with sabyOS branding
+- Task Manager opens from the taskbar and with Ctrl + Shift + Esc
+- A Windows NTFS disk is mounted read-only and appears as "Windows C: Drive"
+- sabyOS Update reports "up to date"
+- File types are mapped for `.exe`, `.msi`, `.bat`, `.cmd`, `.deb` and
+  `.AppImage`
+
+Not tested end-to-end yet:
+
+- Completing a full disk install and booting sabyOS and Windows from the GRUB
+  menu (the installer, GRUB, `os-prober` and `ntfs-3g` are included and
+  configured, but the full install was not finished in the test machine)
+- Downloading and installing a real `.deb` or `.AppImage` from the file manager
+- Installing and running a game in Steam / Proton, including UE4SS mods
+- Writing the ISO to a physical 1 GB USB drive
+- Real Wi-Fi, printer, Bluetooth and laptop GPU hardware
+
+## Project layout
+
+- `artwork/` - SVG sources and generated PNGs for logo, wallpaper, icons
+- `overlay/` - files copied into the Debian root filesystem (`/etc`, `/usr`,
+  `/home/user` skeleton)
+- `iso/` - GRUB and ISOLINUX configs, themes and UEFI boot image
+- `firefox/` - Firefox Developer Edition default preferences
+- `tools/` - in-rootfs theme setup and Papirus folder helper
+- `updates/` - remote update feed read by sabyOS Update
+- `scripts/` - update manifest builder and override helper
+- `overrides/` - sample override folder for quick changes from GitHub web
+- `build-iso.sh` - packs the rootfs to squashfs and builds the hybrid ISO
+- `screenshots/` - screenshots from the test virtual machine
+- `BUILD.md` - full build instructions
+
+## Repository
+
+<https://github.com/sg829569/sabyos>
+
+The repository is public so sabyOS Update can read the update feed. Use
+GitHub Issues to report bugs or ask for features.
