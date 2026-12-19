@@ -17,6 +17,13 @@ if [ -x /usr/local/bin/sabyos-installed-fix ] && [ -e /etc/sabyos/installed ]; t
     /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
 fi
 
+# Installed systems: repair the game libraries once after an update. The
+# service starts in the background when the network is ready.
+if [ -e /etc/sabyos/installed ] && [ -x /usr/local/bin/sabyos-gaming-optimize ] && \
+   [ ! -e /var/lib/sabyos/gaming-ready ]; then
+    systemctl start --no-block sabyos-gaming-fix.service >/dev/null 2>&1 || true
+fi
+
 [ -e /etc/sabyos/lowram-disabled ] && exit 0
 
 mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)

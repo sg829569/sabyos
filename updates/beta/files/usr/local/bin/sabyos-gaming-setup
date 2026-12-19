@@ -2,7 +2,7 @@
 # sabyOS Gaming Setup: friendly launcher that opens the Steam installer.
 set -u
 if ! kdialog --title "Steam and Proton Setup" --yesno \
-    "This installs Steam from Valve's official Steam website (Steam repository), not Flatpak.\n\nUse it to play Portal, Portal 2, LOCKDOWN Protocol and other Steam games. Windows-only games run with Proton (Steam Play).\n\nIt needs internet access and about 1.5 GB of disk space.\n\nContinue?"; then
+    "This installs or repairs Steam from Valve's official Steam website (Steam repository), not Flatpak.\n\nIt also installs the 32-bit OpenGL, Vulkan, sound and game libraries, GameMode and MangoHud, and turns on sabyOS game tuning.\n\nUse it to play Portal, Portal: First Slice, Portal 2, LOCKDOWN Protocol and other Steam games. Windows-only games run with Proton (Steam Play).\n\nIt needs internet access and about 1 GB of download space.\n\nContinue?"; then
     exit 0
 fi
 exec konsole -e /usr/share/sabyos/gaming-setup.sh

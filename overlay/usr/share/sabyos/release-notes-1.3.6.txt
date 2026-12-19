@@ -1,0 +1,35 @@
+sabyOS 1.3.6 "Green Bloom" release notes
+=========================================
+
+Gaming fixes and tuning
+-----------------------
+- Portal and old Steam games: the Steam installer now installs the missing
+  32-bit OpenGL driver (libglx-mesa0:i386), 32-bit EGL/GBM, Vulkan, SDL2,
+  OpenAL, PulseAudio/ALSA sound libraries, the Source engine memory library
+  (libtcmalloc-minimal4:i386) and the 32-bit X11 libraries. This fixes old
+  32-bit Linux games that did not start with Steam, including Portal: First
+  Slice.
+- GameMode and MangoHud are now in the base system. GameMode can switch the
+  CPU governor to performance, raise the game process priority, raise the AMD
+  GPU power level and stop the screensaver while a game runs.
+- New game tuning at boot: higher vm.max_map_count for Source and Proton
+  games, user namespaces enabled for the Steam Linux Runtime container, and
+  KWin screen tearing allowed for lower input delay in full-screen games.
+- Existing systems repair themselves once after the update and reboot. You
+  can also run "Steam and Proton Setup" (or sabyos-gaming-optimize in a
+  terminal) at any time to repair the game libraries and apply the tuning.
+
+Steam launch options
+--------------------
+- For every Steam game, right-click it, open Properties and add this launch
+  option to use GameMode:
+      gamemoderun %command%
+- For Portal: First Slice, if the game closes at launch, use:
+      LD_PRELOAD=/usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 gamemoderun %command%
+- For Windows-only games, turn on Steam > Settings > Compatibility > Enable
+  Steam Play for all titles.
+
+Includes sabyOS 1.3.5: Steam support packages without the PackageKit error and
+the Task Manager process click crash fix. Includes 1.3.4 installer check boxes,
+1.3.3 no large swap partition, and 1.3.2 Steam from Valve's official website
+with in-app sudo password prompts.

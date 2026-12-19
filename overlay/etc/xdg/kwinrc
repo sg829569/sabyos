@@ -1,3 +1,7 @@
+[Compositing]
+AllowTearing=true
+WindowsBlockCompositing=true
+
 [org.kde.kdecoration2]
 BorderSize=Normal
 ButtonsOnLeft=

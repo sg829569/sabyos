@@ -221,12 +221,63 @@ def fix_gtk(path):
     return _write_preserve(path, new, owner, mode)
 
 
+def fix_kwin(path):
+    """Allow screen tearing for full-screen games (lower input delay)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    out = []
+    in_comp = False
+    seen_comp = False
+    inserted = False
+    changed = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if in_comp and not inserted:
+                out.append("AllowTearing=true")
+                inserted = True
+                changed = True
+            in_comp = (s == "[Compositing]")
+            if in_comp:
+                seen_comp = True
+            out.append(line)
+            continue
+        if in_comp and "=" in s and not s.startswith("#"):
+            key, value = s.split("=", 1)
+            if key.strip() == "AllowTearing":
+                if value.strip().lower() != "true":
+                    out.append("AllowTearing=true")
+                    changed = True
+                else:
+                    out.append(line)
+                inserted = True
+                continue
+        out.append(line)
+    if in_comp and not inserted:
+        out.append("AllowTearing=true")
+        changed = True
+    elif not seen_comp:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[Compositing]")
+        out.append("AllowTearing=true")
+        changed = True
+    if not changed:
+        return False
+    owner, mode = _owner_mode(path)
+    return _write_preserve(path, "\n".join(out) + "\n", owner, mode)
+
+
 def fix_user_home(home):
     if not os.path.isdir(home):
         return
     cfg = os.path.join(home, ".config")
     fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"))
     fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
+    fix_kwin(os.path.join(cfg, "kwinrc"))
     fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
     fix_gtk(os.path.join(cfg, "gtk-4.0", "settings.ini"))
     fix_gtk(os.path.join(cfg, "gtk-2.0", "gtkrc"))
@@ -292,10 +343,17 @@ def main():
             cur = subprocess.run(["id", "-nG", entry.pw_name],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  text=True, timeout=10).stdout.split()
-            groups = [g for g in ("sudo", "adm", "users", "audio", "video",
-                                  "plugdev", "netdev", "lpadmin", "scanner",
-                                  "bluetooth", "cdrom", "floppy", "dip")
-                      if g not in cur]
+            wanted = ["sudo", "adm", "users", "audio", "video",
+                      "plugdev", "netdev", "lpadmin", "scanner",
+                      "bluetooth", "cdrom", "floppy", "dip"]
+            try:
+                with open("/etc/group", encoding="utf-8", errors="replace") as fh:
+                    existing_groups = {line.split(":", 1)[0] for line in fh if ":" in line}
+            except OSError:
+                existing_groups = set(wanted)
+            if "gamemode" in existing_groups:
+                wanted.append("gamemode")
+            groups = [g for g in wanted if g in existing_groups and g not in cur]
             if groups:
                 subprocess.run(["usermod", "-aG", ",".join(groups), entry.pw_name],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

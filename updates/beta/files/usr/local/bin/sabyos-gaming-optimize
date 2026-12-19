@@ -1,0 +1,137 @@
+#!/bin/bash
+# sabyOS Gaming Optimize: installs the 32-bit game libraries, GameMode,
+# MangoHud and applies the sabyOS game tuning. Safe to run more than once.
+# Run as a normal user: it asks for admin rights with sabyos-admin-run.
+#
+# Usage: sabyos-gaming-optimize
+#        sabyos-gaming-optimize --auto
+# --auto is used by sabyos-gaming-fix.service at boot. It runs only when Steam
+# or the installer's gaming option is present, and exits 0 when offline.
+set -u
+
+AUTO=0
+if [ "${1:-}" = "--auto" ]; then
+    AUTO=1
+fi
+LOG=/var/log/sabyos-gaming-optimize.log
+
+if [ "$(id -u)" != "0" ]; then
+    if [ "$AUTO" = "1" ]; then
+        exit 0
+    fi
+    if [ -x /usr/local/bin/sabyos-admin-run ]; then
+        exec /usr/local/bin/sabyos-admin-run /usr/local/bin/sabyos-gaming-optimize "$@"
+    fi
+    echo "This needs administrator rights. Run it with: sudo sabyos-gaming-optimize" >&2
+    exit 1
+fi
+
+if [ "$AUTO" = "1" ]; then
+    exec >>"$LOG" 2>&1
+    echo "=== sabyOS gaming optimize $(date '+%Y-%m-%d %H:%M:%S') ==="
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+APT_OPTS="-o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+
+finish_ok() {
+    mkdir -p /var/lib/sabyos
+    date '+%Y-%m-%d %H:%M:%S' > /var/lib/sabyos/gaming-ready
+    # GameMode can raise the game process priority for members of its group.
+    if getent group gamemode >/dev/null 2>&1; then
+        for u in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $1}' /etc/passwd 2>/dev/null); do
+            usermod -aG gamemode "$u" >/dev/null 2>&1 || true
+        done
+    fi
+    # Refresh user settings (KWin screen tearing, fonts, groups) on installed systems.
+    if [ -x /usr/local/bin/sabyos-installed-fix ] && [ -e /etc/sabyos/installed ]; then
+        /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
+    fi
+    if [ -f /etc/sysctl.d/99-sabyos-gaming.conf ]; then
+        sysctl -q -p /etc/sysctl.d/99-sabyos-gaming.conf >/dev/null 2>&1 || true
+    fi
+    if [ -x /usr/local/bin/sabyos-check-deps ]; then
+        /usr/local/bin/sabyos-check-deps >/dev/null 2>&1 || true
+    fi
+}
+
+if [ "$AUTO" = "1" ]; then
+    [ -e /var/lib/sabyos/gaming-ready ] && exit 0
+    need=0
+    if command -v steam >/dev/null 2>&1 || [ -x /usr/bin/steam ] || \
+       [ -x /usr/games/steam ] || [ -x /usr/local/bin/steam ]; then
+        need=1
+    fi
+    if dpkg-query -W -f='${Status}\n' steam-launcher steam-installer steam 2>/dev/null | \
+       grep -q 'install ok installed'; then
+        need=1
+    fi
+    if grep -qs 'gaming' /etc/sabyos/installed-components 2>/dev/null; then
+        need=1
+    fi
+    if [ "$need" != "1" ]; then
+        echo "No Steam or gaming component installed. Nothing to do."
+        exit 0
+    fi
+    # Exit quietly when offline. The service tries again at the next boot.
+    if ! timeout 8 bash -c 'exec 3<>/dev/tcp/deb.debian.org/80' 2>/dev/null; then
+        echo "No network connection. The game library fix will try again at the next boot."
+        exit 0
+    fi
+fi
+
+echo "sabyOS Gaming Optimize"
+echo "======================"
+echo
+echo "Enabling 32-bit packages for games..."
+dpkg --add-architecture i386 >/dev/null 2>&1 || true
+
+echo "Updating package lists..."
+if ! apt-get update $APT_OPTS -o Acquire::Retries=1 >/dev/null 2>&1; then
+    echo "Could not update package lists. Check the Internet connection and try again."
+    [ "$AUTO" = "1" ] && exit 0
+    exit 1
+fi
+
+GAMING_TOOLS="gamemode mangohud libgamemode0:i386 libgamemodeauto0:i386 mangohud:i386 vulkan-tools mesa-utils"
+# Graphics, sound, input and memory libraries that Steam games (including
+# old 32-bit Source games such as Portal: First Slice) need on the host.
+GAMING_LIBS="libc6:amd64 libc6:i386 libegl1:amd64 libegl1:i386 libegl-mesa0:i386 libgbm1:amd64 libgbm1:i386 libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 libgl1:amd64 libgl1:i386 libglx0:i386 libglvnd0:i386 libglx-mesa0:i386 libgles2:i386 libvulkan1:amd64 libvulkan1:i386 mesa-vulkan-drivers:amd64 mesa-vulkan-drivers:i386 libasound2:i386 libasound2-plugins:i386 libpulse0:i386 libsdl2-2.0-0:i386 libopenal1:i386 libtcmalloc-minimal4:i386 libudev1:i386 libdbus-1-3:i386 libx11-6:i386 libxext6:i386 libxrandr2:i386 libxcursor1:i386 libxi6:i386 libxinerama1:i386 libxss1:i386 libxxf86vm1:i386 libxfixes3:i386 libxrender1:i386 libxcomposite1:i386 libxdamage1:i386 libxtst6:i386 xdg-desktop-portal xdg-desktop-portal-kde bubblewrap"
+# Proprietary NVIDIA driver installed? Steam games also need its 32-bit libraries.
+if command -v nvidia-smi >/dev/null 2>&1; then
+    GAMING_LIBS="$GAMING_LIBS nvidia-driver-libs:i386"
+fi
+
+echo "Installing 32-bit graphics, sound and game tools..."
+echo "This download is about 120 MB. Installed files use about 450 MB."
+if ! apt-get install -y --no-install-recommends $APT_OPTS $GAMING_TOOLS $GAMING_LIBS; then
+    echo "Some game packages could not be installed. Run this again when you are online."
+    [ "$AUTO" = "1" ] && exit 0
+    exit 1
+fi
+
+missing=""
+for f in /usr/lib/i386-linux-gnu/libGLX_mesa.so.0 \
+         /usr/lib/i386-linux-gnu/libEGL_mesa.so.0 \
+         /usr/lib/i386-linux-gnu/dri/swrast_dri.so \
+         /usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 \
+         /usr/games/gamemoderun /usr/bin/mangohud; do
+    [ -e "$f" ] || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+    echo "Warning: some game files are missing:$missing"
+    [ "$AUTO" = "1" ] && exit 0
+    exit 1
+fi
+
+finish_ok
+echo
+echo "sabyOS is ready for games."
+echo "Steam, 32-bit OpenGL, Vulkan, sound and GameMode are installed."
+echo
+echo "Steam launch options (right-click a game > Properties):"
+echo "  gamemoderun %command%"
+echo "For Portal: First Slice, if it closes at launch, use:"
+echo "  LD_PRELOAD=/usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 gamemoderun %command%"
+exit 0

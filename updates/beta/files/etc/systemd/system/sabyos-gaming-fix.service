@@ -1,0 +1,16 @@
+[Unit]
+Description=sabyOS game libraries and tuning
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/usr/local/bin/sabyos-gaming-optimize
+ConditionPathExists=!/var/lib/sabyos/gaming-ready
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-gaming-optimize --auto
+TimeoutStartSec=1200
+Nice=15
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

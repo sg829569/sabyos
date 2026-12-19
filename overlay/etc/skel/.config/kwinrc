@@ -2,6 +2,7 @@
 update_info=kwin.upd:replace
 
 [Compositing]
+AllowTearing=true
 AnimationSpeed=2
 Backend=OpenGL
 Enabled=true
