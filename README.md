@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.4 "Green Bloom"
+# sabyOS 1.3.5 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,23 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.4 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.5 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.5
+
+- **Steam starts without a missing package prompt.** The Steam installer now
+  installs every package that Steam asks for, including
+  `xdg-desktop-portal-kde`, `xdg-desktop-portal`, `bubblewrap` and the 64-bit
+  and 32-bit graphics libraries. This also removes the `packagekit.service is
+  masked` error. If Steam is already installed, run the Steam and Proton Setup
+  app one time to install the missing packages.
+- **Task Manager click crash fixed.** Clicking a process no longer closes
+  Task Manager. The selected process is shown in the list and "End task" can
+  end it.
 
 ## New in 1.3.4
 
