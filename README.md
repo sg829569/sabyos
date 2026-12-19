@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.6 "Green Bloom"
+# sabyOS 1.3.7 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,22 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.6 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.7 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.7
+
+- **Delete old versions and free storage.** The sabyOS Update app now has a
+  **Delete old versions** button. It shows how much space the saved old
+  versions use. After you confirm, it deletes all saved rollback snapshots
+  and frees that space. Your installed sabyOS, apps and personal files are
+  not removed. You cannot roll back after this.
+- **Terminal command.** Run `sudo sabyos-update --delete-backups` to delete
+  saved old versions. Run `sabyos-update --history` to see the saved versions
+  and their size.
 
 ## New in 1.3.6
 
@@ -390,12 +401,16 @@ normal Linux programs. Nothing runs in a web page.
   Roll back the last update in the Update app, or use
   `sudo sabyos-update --rollback`. To go back to a specific version, use
   `sudo sabyos-update --rollback 1.1.0`. `sabyos-update --history` shows the
-  saved snapshots. If an update fails halfway, the old files are put back at
-  once and the version number does not change
+  saved snapshots and their size. Use **Delete old versions** in the Update
+  app or `sudo sabyos-update --delete-backups` to remove all saved old
+  versions and free disk space. You cannot roll back after this. If an update
+  fails halfway, the old files are put back at once and the version number
+  does not change
 - A background timer checks for updates every day on machines with enough
   RAM. In a terminal: `sabyos-update --check`, `sudo sabyos-update --apply`,
-  `sabyos-update --history`, `sabyos-update --rollback [VERSION]`, or
-  `sabyos-update --full` (also installs Debian package updates)
+  `sabyos-update --history`, `sabyos-update --rollback [VERSION]`,
+  `sudo sabyos-update --delete-backups`, or `sabyos-update --full` (also
+  installs Debian package updates)
 - How to publish a beta hotfix and then promote it to stable is in
   [updates/README.md](updates/README.md)
 
