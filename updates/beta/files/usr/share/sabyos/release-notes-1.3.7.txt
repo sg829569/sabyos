@@ -1,0 +1,16 @@
+sabyOS 1.3.7 "Green Bloom" release notes
+=========================================
+
+Free disk space on updates
+--------------------------
+- The sabyOS Update app now has a "Delete old versions" button. It shows
+  how much space the saved old versions use. After you confirm, it deletes
+  all saved rollback snapshots and frees that space. Your installed system,
+  apps and personal files are not touched.
+- You cannot roll back after you delete old versions.
+- You can also run "sudo sabyos-update --delete-backups" in a terminal.
+  "sabyos-update --history" shows how much space old versions use.
+
+Includes sabyOS 1.3.6: Portal: First Slice and old 32-bit Steam game fixes,
+GameMode and MangoHud game tuning, KWin screen tearing, vm.max_map_count,
+user namespaces and the one-time gaming self-repair service.

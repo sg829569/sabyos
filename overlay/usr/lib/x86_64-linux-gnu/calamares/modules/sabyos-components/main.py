@@ -256,7 +256,7 @@ def run():
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.3.6 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.3.7 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )

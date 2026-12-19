@@ -19,6 +19,17 @@ from PyQt5.QtCore import Qt
 UPDATE = "/usr/local/bin/sabyos-update"
 
 
+def _format_bytes(num):
+    num = max(0, int(num))
+    if num >= 1024 ** 3:
+        return "%.1f GB" % (num / float(1024 ** 3))
+    if num >= 1024 ** 2:
+        return "%.1f MB" % (num / float(1024 ** 2))
+    if num >= 1024:
+        return "%.1f KB" % (num / float(1024))
+    return "%d B" % num
+
+
 def _pkexec_path():
     """Find pkexec by full path, so a small PATH in the desktop cannot hide it."""
     for path in ("/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"):
@@ -136,14 +147,15 @@ class UpdateWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("sabyOS Update")
-        self.resize(820, 690)
-        self.setMinimumSize(700, 580)
+        self.resize(820, 730)
+        self.setMinimumSize(700, 620)
         icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
         if not icon.isNull():
             self.setWindowIcon(icon)
         self.setStyleSheet(STYLE)
         self.info = {}
         self.history = []
+        self.backup_bytes = 0
         self.busy = False
         self.pending_callback = None
 
@@ -262,10 +274,22 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.rollback_btn.setObjectName("danger")
         self.rollback_btn.clicked.connect(self.rollback)
         rrow.addWidget(self.rollback_btn)
+        self.delete_btn = QtWidgets.QPushButton("Delete old versions")
+        self.delete_btn.setObjectName("danger")
+        self.delete_btn.setToolTip(
+            "Delete saved old system files to free disk space. "
+            "Rollback will not be possible after this."
+        )
+        self.delete_btn.clicked.connect(self.delete_old_versions)
+        rrow.addWidget(self.delete_btn)
         rl.addLayout(rrow)
+        self.old_versions_label = QtWidgets.QLabel("Saved old versions: none")
+        self.old_versions_label.setObjectName("muted")
+        rl.addWidget(self.old_versions_label)
         self.rollback_note = QtWidgets.QLabel(
             "Rollback restores the version saved before your last sabyOS update. "
-            "Your personal files and installed apps are not removed."
+            "Your personal files and installed apps are not removed. "
+            "Saved old versions use disk space; Delete old versions frees it."
         )
         self.rollback_note.setObjectName("muted")
         self.rollback_note.setWordWrap(True)
@@ -367,7 +391,8 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.check_btn.setEnabled(enabled)
         self.install_btn.setEnabled(enabled and available)
         self.install_btn.setText("Install update" if available else "Up to date")
-        self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.count()))
+        self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.currentData()))
+        self.delete_btn.setEnabled(enabled and bool(self.history))
         self.save_channel_btn.setEnabled(enabled)
         self.full_btn.setEnabled(enabled)
         self.channel_combo.setEnabled(enabled)
@@ -396,8 +421,9 @@ class UpdateWindow(QtWidgets.QMainWindow):
 
     def _got_history(self, data, _err):
         if not isinstance(data, dict):
-            data = {"history": [], "rollback_to": []}
+            data = {"history": [], "rollback_to": [], "backup_bytes": 0}
         self.history = data.get("history") or []
+        self.backup_bytes = int(data.get("backup_bytes") or 0)
         self.rollback_combo.clear()
         seen = []
         for record in reversed(self.history):
@@ -410,6 +436,17 @@ class UpdateWindow(QtWidgets.QMainWindow):
         if not seen:
             self.rollback_combo.addItem("No rollback snapshot saved yet", "")
             self.rollback_btn.setEnabled(False)
+        if self.history:
+            if self.backup_bytes:
+                self.old_versions_label.setText(
+                    "Saved old versions: %d  (%s)" %
+                    (len(self.history), _format_bytes(self.backup_bytes)))
+            else:
+                self.old_versions_label.setText(
+                    "Saved old versions: %d" % len(self.history))
+        else:
+            self.old_versions_label.setText("Saved old versions: none")
+            self.delete_btn.setEnabled(False)
         self.busy = False
         if self.info:
             self.set_controls(True)
@@ -522,6 +559,32 @@ class UpdateWindow(QtWidgets.QMainWindow):
     def _after_rollback(self, code):
         if code == 0:
             self.append_log("Rollback finished. Reboot to be sure every change is reversed.")
+        self.refresh_state()
+
+    def delete_old_versions(self):
+        if not self.history:
+            self.append_log("There are no saved old versions to delete.")
+            return
+        if self.backup_bytes:
+            size_text = _format_bytes(self.backup_bytes)
+        else:
+            size_text = "the saved files"
+        answer = QtWidgets.QMessageBox.question(
+            self, "Delete old versions",
+            "Delete all saved old versions of sabyOS?\n\n"
+            "This frees about %s of disk space.\n"
+            "You cannot roll back after this. Your installed sabyOS, apps and "
+            "personal files are not removed." % size_text,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.run_privileged(["--delete-backups"], "delete old versions",
+                            self._after_delete_old_versions)
+
+    def _after_delete_old_versions(self, code):
+        if code == 0:
+            self.append_log("Old versions deleted.")
         self.refresh_state()
 
     def system_packages(self):

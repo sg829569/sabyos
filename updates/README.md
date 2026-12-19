@@ -59,6 +59,7 @@ Installed systems read these files from the public GitHub repository:
       sabyos-update --history
       sudo sabyos-update --rollback
       sudo sabyos-update --rollback 1.1.0
+      sudo sabyos-update --delete-backups
 
 - Before an update changes any file, `sabyos-update` downloads and checks all
   files first. Then it saves the old files and `/etc/sabyos-release` in
@@ -70,6 +71,10 @@ Installed systems read these files from the public GitHub repository:
   at once and the version number is not changed.
 - Rollback does not remove your personal files, apps or settings. Reboot
   after an update or rollback to make every change active.
+- `--delete-backups` deletes all saved old versions and clears the rollback
+  history. This frees disk space. The installed system, apps and personal
+  files are not removed. The Update app has a **Delete old versions** button
+  for the same action and shows how much space old versions use.
 
 ## Install now, hotfix later: the update workflow
 

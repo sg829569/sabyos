@@ -5,6 +5,7 @@
 #   sabyos-update --apply                 download, verify and install it
 #   sabyos-update --rollback [VERSION]    undo the last update or go back to VERSION
 #   sabyos-update --history               show saved rollback snapshots
+#   sabyos-update --delete-backups        delete old versions to free disk space
 #   sabyos-update --channel stable|beta   select the update channel (saved)
 #   sabyos-update --set-channel NAME      same as --channel, for scripts
 #   sabyos-update --full                  also install Debian system packages
@@ -249,6 +250,34 @@ def load_history():
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
+
+
+def backups_size():
+    """Total size in bytes of the saved rollback snapshots."""
+    total = 0
+    root = backups_dir()
+    if not os.path.isdir(root) or os.path.islink(root):
+        return 0
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(base, name))
+                if stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+            except OSError:
+                pass
+    return total
+
+
+def format_bytes(num):
+    num = max(0, int(num))
+    if num >= 1024 ** 3:
+        return "%.1f GB" % (num / float(1024 ** 3))
+    if num >= 1024 ** 2:
+        return "%.1f MB" % (num / float(1024 ** 2))
+    if num >= 1024:
+        return "%.1f KB" % (num / float(1024))
+    return "%d B" % num
 
 
 def save_history(history):
@@ -719,12 +748,15 @@ def do_rollback(target=None):
 
 def do_history(as_json=False):
     history = load_history()
+    size = backups_size()
     if as_json:
         print(json.dumps({
             "installed": current_version(),
             "channel": selected_channel(),
             "history": history,
             "rollback_to": rollback_options(history),
+            "backup_count": len(history),
+            "backup_bytes": size,
         }, ensure_ascii=False))
         return 0
     print("sabyOS %s (channel: %s)" % (current_version(), selected_channel()))
@@ -736,7 +768,31 @@ def do_history(as_json=False):
         print("  %s -> %s  [%s]  %s  (id %s)" % (
             record.get("from_version"), record.get("to_version"),
             record.get("channel"), record.get("timestamp"), record.get("id")))
+    print("Saved old versions use %s." % format_bytes(size))
     print("Roll back with: sabyos-update --rollback [VERSION]")
+    print("Delete old versions with: sabyos-update --delete-backups")
+    return 0
+
+
+def do_delete_backups():
+    if not require_root("deleting old versions"):
+        return 1
+    root = backups_dir()
+    had_files = os.path.isdir(root) and not os.path.islink(root)
+    history = load_history()
+    if not had_files and not history:
+        print("No saved old versions to delete.")
+        return 0
+    freed = backups_size() if had_files else 0
+    if had_files:
+        try:
+            shutil.rmtree(root)
+        except OSError as exc:
+            print("Could not delete old versions: %s" % exc, file=sys.stderr)
+            return 1
+    save_history([])
+    print("Deleted saved old versions and freed %s." % format_bytes(freed))
+    print("You cannot roll back older updates now.")
     return 0
 
 
@@ -761,6 +817,7 @@ def usage():
   sabyos-update --apply [--channel stable|beta]
   sabyos-update --rollback [VERSION]     undo the last update or go back
   sabyos-update --history [--json]
+  sabyos-update --delete-backups         delete saved old versions to free space
   sabyos-update --channel stable|beta    save the update channel
   sabyos-update --set-channel NAME       save the channel (for scripts)
   sabyos-update --full                   install Debian package updates
@@ -808,6 +865,8 @@ def main():
             return do_rollback(target)
         if "--history" in action_args:
             return do_history(as_json)
+        if "--delete-backups" in action_args:
+            return do_delete_backups()
         if "--full" in action_args:
             return do_full()
         if channel_override:
