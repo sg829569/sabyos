@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.3.0
+        default: v1.3.1
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.0 Green Bloom live/installable Debian 12 desktop ISO and source. Removes the installer app after install to drive. Finds a Windows install on the same drive for easy file transfer: mounts the Windows C: drive at /media/sabyos/Windows read/write when safe (read-only fallback), with a Windows C: Drive desktop icon, Dolphin Places entry and GTK bookmark. Adds original Longhorn-style startup, logon, logoff, notification, warning and error sounds. Fixes the Ubuntu font in the taskbar clock, menus, tooltips, window titles and GTK apps. Version splash 1.3.0, two-click desktop by default. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.1 Green Bloom live/installable Debian 12 desktop ISO and source. Fixes the Update app Could not start: pkexec error. pkexec and its dependencies (polkitd, sudo, PyQt5, admin tools) are installed and checked by the installer. All admin actions (Update, Settings sudo toggle, Store, .deb installer, Gaming Setup) use sabyos-admin-run with password-free sudo, pkexec by full path, or terminal sudo fallback. New sabyos-check-deps command checks every app and launcher dependency. Includes 1.3.0 features: installer removed after install, same-disk Windows drive access with read/write and safe read-only fallback, Windows C: Drive desktop icon and Dolphin/GTK bookmarks, original Longhorn-style sounds, Ubuntu font fixes. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
