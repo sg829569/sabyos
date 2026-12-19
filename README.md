@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.5 "Green Bloom"
+# sabyOS 1.3.6 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,30 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.5 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.6 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.6
+
+- **Portal: First Slice and old Steam games fixed.** The Steam installer
+  now installs the missing 32-bit game libraries: 32-bit Mesa OpenGL
+  (`libglx-mesa0:i386`), EGL/GBM, Vulkan, SDL2, OpenAL, PulseAudio/ALSA,
+  X11 and `libtcmalloc-minimal4:i386`. Portal: First Slice and other old
+  32-bit Linux games can now start with Steam.
+- **GameMode and MangoHud included.** GameMode switches the CPU governor to
+  performance, raises game priority, raises the AMD GPU power level and
+  stops the screensaver while a game runs. Add `gamemoderun %command%` in
+  Steam Launch Options. For Portal: First Slice, if the game closes at
+  launch, use:
+  `LD_PRELOAD=/usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 gamemoderun %command%`.
+- **Game tuning at boot.** KWin allows screen tearing for lower input delay
+  in full-screen games. The kernel uses a larger `vm.max_map_count` for
+  Source and Proton games and enables user namespaces for the Steam Linux
+  Runtime. Existing systems run a one-time self-repair after the update and
+  reboot, or you can run **Steam and Proton Setup** at any time.
 
 ## New in 1.3.5
 
@@ -293,12 +312,18 @@ normal Linux programs. Nothing runs in a web page.
 - There is no web app in this system. All of these are native Linux tools
 
 ### Games
-- **Steam and Proton Setup** (in the Start menu) installs Steam from Flathub.
-  In Steam, turn on *Settings > Compatibility > Enable Steam Play for all
-  titles* to run Windows games with Proton
+- **Steam and Proton Setup** (in the Start menu) installs Steam from Valve's
+  official Steam repository (`repo.steampowered.com/steam`), not Flatpak,
+  and adds the 32-bit game libraries. In Steam, turn on *Settings >
+  Compatibility > Enable Steam Play for all titles* to run Windows games
+  with Proton
 - **Portal** and **Portal 2** have native Linux versions in Steam. They run
-  without Proton. A Vulkan driver (Mesa) and 3D drivers for Intel, AMD and
-  NVIDIA cards (open-source) are included
+  without Proton. The Steam installer adds the 32-bit Mesa OpenGL and Source
+  engine libraries they need. For GameMode, add `gamemoderun %command%` in
+  the game's Launch Options. If Portal: First Slice closes at launch, use
+  `LD_PRELOAD=/usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 gamemoderun %command%`.
+  A Vulkan driver (Mesa) and 3D drivers for Intel, AMD and NVIDIA cards
+  (open-source) are included
 - **LOCKDOWN Protocol** is a Windows game, so it runs through Steam Play
   (Proton). UE4SS Lua mods work under Proton: put the UE4SS files in the
   game's `Win64` folder where `LOCKDOWNProtocol.exe` lives and add this to
