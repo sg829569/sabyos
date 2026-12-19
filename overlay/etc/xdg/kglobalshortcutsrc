@@ -1,3 +1,6 @@
+[sabyos-lock.desktop]
+_launch=Meta+L,none,Lock Screen
+
 [sabyos-taskmanager.desktop]
 _launch=Ctrl+Shift+Esc,none,Task Manager
 

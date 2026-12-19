@@ -1,0 +1,3 @@
+# sabyOS live session: let the live user run admin tools without a password.
+# The installer removes this file from the installed system.
+%sudo ALL=(ALL:ALL) NOPASSWD: ALL

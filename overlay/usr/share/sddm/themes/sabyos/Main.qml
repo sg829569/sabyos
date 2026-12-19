@@ -189,6 +189,17 @@ Rectangle {
             font.pixelSize: 13
         }
 
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 2
+            visible: typeof config !== "undefined" && String(config.liveHint) === "1"
+            text: "Live session password: live"
+            color: "#7CF2AE"
+            font.family: "Ubuntu"
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+        }
+
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 22

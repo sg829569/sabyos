@@ -2,7 +2,7 @@
 update_info=kwin.upd:replace
 
 [Compositing]
-AnimationSpeed=3
+AnimationSpeed=2
 Backend=OpenGL
 Enabled=true
 GLCore=true
@@ -24,20 +24,21 @@ blurStrength=8
 noiseStrength=2
 
 [Effect-kwin4_effect_scale]
-Duration=200
+Duration=150
 
 [Plugins]
-blurEnabled=true
-contrastEnabled=true
-fadeEnabled=true
-kwin4_effect_scaleEnabled=true
-slideEnabled=true
-slidingpopupsEnabled=true
+blurEnabled=false
+contrastEnabled=false
+fadeEnabled=false
+kwin4_effect_scaleEnabled=false
+slideEnabled=false
+slidingpopupsEnabled=false
 screenshotEnabled=true
 
 [org.kde.kdecoration2]
+BorderSize=Normal
 ButtonsOnLeft=
-ButtonsOnRight=MSH
+ButtonsOnRight=IAX
 CloseOnDoubleClickOnMenu=false
 library=org.kde.breeze
 theme=Breeze

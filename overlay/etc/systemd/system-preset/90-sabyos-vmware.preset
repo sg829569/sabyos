@@ -1,2 +1,5 @@
-# Enable the VMware guest service when open-vm-tools is installed.
+# sabyOS services enabled by default.
 enable open-vm-tools.service
+enable sabyos-audio-init.service
+enable sabyos-pnp.service
+enable sabyos-pnp-online.service

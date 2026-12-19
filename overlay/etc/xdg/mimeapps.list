@@ -3,6 +3,7 @@ text/html=firefox-developer-edition.desktop
 application/xhtml+xml=firefox-developer-edition.desktop
 x-scheme-handler/http=firefox-developer-edition.desktop
 x-scheme-handler/https=firefox-developer-edition.desktop
+x-scheme-handler/sabyos=sabyos-uri.desktop
 application/x-ms-dos-executable=sabyos-windows-app.desktop
 application/x-msi=sabyos-windows-app.desktop
 application/x-ms-shortcut=sabyos-windows-app.desktop
@@ -15,6 +16,7 @@ application/x-appimage=sabyos-appimage.desktop
 application/vnd.appimage=sabyos-appimage.desktop
 
 [Added Associations]
+x-scheme-handler/sabyos=sabyos-uri.desktop;
 application/x-ms-dos-executable=sabyos-windows-app.desktop;
 application/x-msi=sabyos-windows-app.desktop;
 application/x-ms-shortcut=sabyos-windows-app.desktop;

@@ -1,0 +1,14 @@
+#!/bin/sh
+# sabyOS Lock Screen launcher (Windows key + L works too).
+set -u
+if command -v loginctl >/dev/null 2>&1 && loginctl lock-session >/dev/null 2>&1; then
+    exit 0
+fi
+if command -v dbus-send >/dev/null 2>&1; then
+    dbus-send --session --dest=org.kde.screensaver /ScreenSaver \
+        org.freedesktop.ScreenSaver.Lock >/dev/null 2>&1 && exit 0
+fi
+if command -v xdg-screensaver >/dev/null 2>&1; then
+    exec xdg-screensaver lock
+fi
+exit 0

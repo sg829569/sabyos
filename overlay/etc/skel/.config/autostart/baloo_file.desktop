@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Disable Baloo file indexer
+Comment=sabyOS keeps the desktop light and does not run the file indexer
+Exec=/bin/true
+Hidden=true
+NoDisplay=true

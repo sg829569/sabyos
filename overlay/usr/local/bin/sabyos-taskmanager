@@ -1,0 +1,741 @@
+#!/usr/bin/python3
+"""sabyOS Task Manager - a light Windows 11 style task manager.
+
+Pages: Processes, Performance, App history, Startup apps, Users, Details,
+Services. It uses psutil and PyQt5, so it stays small and quick on old PCs.
+"""
+import os
+import subprocess
+import sys
+import time
+from collections import deque
+
+import psutil
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+STYLE = """
+* { font-family: "Ubuntu", "DejaVu Sans", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: #1b1b1b; color: #f0f0f0; }
+QFrame#sidebar { background: #202020; border-right: 1px solid #2d2d2d; }
+QLabel#appTitle { font-size: 15pt; font-weight: 600; color: #f4f4f4; padding: 4px 2px; }
+QLabel#brand { color: #6f8f7e; font-size: 8pt; padding: 4px 4px; }
+QListWidget#nav { background: transparent; border: none; outline: none; }
+QListWidget#nav::item { padding: 10px 12px; margin: 2px 8px; border-radius: 6px; color: #d8d8d8; }
+QListWidget#nav::item:selected { background: #2e3d35; color: #ffffff; border-left: 3px solid #2be879; }
+QListWidget#nav::item:hover:!selected { background: #2a2a2a; }
+QListWidget#subnav { background: transparent; border: none; outline: none; }
+QListWidget#subnav::item { padding: 8px 10px; margin: 2px 6px; border-radius: 6px; color: #d0d0d0; }
+QListWidget#subnav::item:selected { background: #2e3d35; color: #ffffff; }
+QLabel#pageTitle { font-size: 19pt; font-weight: 600; color: #fafafa; }
+QLabel#bigValue { font-size: 30pt; font-weight: 600; color: #fafafa; }
+QLabel#subtle { color: #8fb8a3; }
+QLabel#statLabel { color: #c8d8ce; }
+QLineEdit, QPushButton, QComboBox {
+    background: #272727; color: #f0f0f0; border: 1px solid #3a3a3a;
+    border-radius: 6px; padding: 6px 10px;
+}
+QLineEdit:focus { border: 1px solid #2be879; }
+QPushButton:hover { background: #323232; border-color: #4a4a4a; }
+QPushButton#accent { background: #1f6f4a; border-color: #2be879; }
+QPushButton#accent:hover { background: #278a5c; }
+QPushButton:disabled { color: #777; }
+QTreeWidget, QTableWidget {
+    background: #222222; alternate-background-color: #252525; color: #ececec;
+    border: 1px solid #303030; border-radius: 6px; gridline-color: #2c2c2c;
+    selection-background-color: #2f5643; selection-color: #ffffff;
+}
+QHeaderView::section {
+    background: #2a2a2a; color: #bfd2c6; border: none;
+    border-bottom: 1px solid #363636; padding: 7px 8px; font-weight: 600;
+}
+QTableCornerButton::section { background: #2a2a2a; border: none; }
+QScrollBar:vertical { background: #1b1b1b; width: 10px; }
+QScrollBar::handle:vertical { background: #444; border-radius: 4px; min-height: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QFrame#card { background: #222222; border: 1px solid #303030; border-radius: 8px; }
+QStatusBar { background: #202020; color: #9fb8a9; }
+"""
+
+
+def themed_icon(name, fallback=QtWidgets.QStyle.SP_ComputerIcon):
+    icon = QtGui.QIcon.fromTheme(name)
+    if icon.isNull():
+        icon = QtWidgets.QApplication.style().standardIcon(fallback)
+    return icon
+
+
+def status_text(code):
+    return {
+        psutil.STATUS_RUNNING: "Running", psutil.STATUS_SLEEPING: "Sleeping",
+        psutil.STATUS_DISK_SLEEP: "Disk sleep", psutil.STATUS_ZOMBIE: "Zombie",
+        psutil.STATUS_STOPPED: "Stopped", psutil.STATUS_WAKING: "Waking",
+        psutil.STATUS_DEAD: "Dead", psutil.STATUS_IDLE: "Idle",
+        psutil.STATUS_LOCKED: "Locked", psutil.STATUS_PARKED: "Parked",
+    }.get(code, str(code).capitalize())
+
+
+def fmt_bytes(n):
+    try:
+        n = float(n)
+    except Exception:
+        return "-"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return "%.0f %s" % (n, unit) if unit in ("B", "KB") else "%.1f %s" % (n, unit)
+        n /= 1024.0
+    return "-"
+
+
+def fmt_time(seconds):
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return "%d:%02d:%02d" % (h, m, s)
+
+
+class Sparkline(QtWidgets.QWidget):
+    def __init__(self, color="#2be879", auto=False):
+        super().__init__()
+        self.setMinimumHeight(170)
+        self.values = deque([0.0] * 60, maxlen=60)
+        self.color = QtGui.QColor(color)
+        self.auto = auto
+
+    def push(self, value):
+        self.values.append(max(0.0, float(value)))
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        painter.fillRect(self.rect(), QtGui.QColor("#1e1e1e"))
+        painter.setPen(QtGui.QPen(QtGui.QColor("#303030"), 1))
+        for i in range(1, 5):
+            y = int(h * i / 5)
+            painter.drawLine(0, y, w, y)
+        top = max(100.0, max(self.values)) if self.auto else 100.0
+        n = len(self.values)
+        if n > 1:
+            pts = [QtCore.QPointF(i * w / (n - 1),
+                                  h - 4 - (min(v, top) / top) * (h - 12))
+                   for i, v in enumerate(self.values)]
+            fill = QtGui.QPainterPath()
+            fill.moveTo(0, h)
+            fill.lineTo(pts[0])
+            for pt in pts[1:]:
+                fill.lineTo(pt)
+            fill.lineTo(w, h)
+            fill.closeSubpath()
+            color = QtGui.QColor(self.color)
+            color.setAlpha(55)
+            painter.fillPath(fill, color)
+            line = QtGui.QPainterPath()
+            line.moveTo(pts[0])
+            for pt in pts[1:]:
+                line.lineTo(pt)
+            painter.setPen(QtGui.QPen(self.color, 2))
+            painter.drawPath(line)
+
+
+class ProcessesPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        head = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("Processes")
+        title.setObjectName("pageTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        self.search = QtWidgets.QLineEdit()
+        self.search.setPlaceholderText("Search name or PID")
+        self.search.setFixedWidth(240)
+        self.search.textChanged.connect(self.refresh)
+        head.addWidget(self.search)
+        self.end_btn = QtWidgets.QPushButton("End task")
+        self.end_btn.setObjectName("accent")
+        self.end_btn.clicked.connect(self.end_task)
+        head.addWidget(self.end_btn)
+        layout.addLayout(head)
+
+        self.table = QtWidgets.QTreeWidget()
+        self.table.setColumnCount(5)
+        self.table.setHeaderLabels(["Name", "PID", "Status", "CPU", "Memory"])
+        self.table.setRootIsDecorated(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.table.setUniformRowHeights(True)
+        header = self.table.header()
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        for col in (1, 2, 3, 4):
+            header.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        layout.addWidget(self.table, 1)
+
+        self.summary = QtWidgets.QLabel("Loading...")
+        self.summary.setObjectName("subtle")
+        layout.addWidget(self.summary)
+        self.selected_pid = None
+        self.refresh()
+
+    def _selection_changed(self):
+        items = self.table.selectedItems()
+        self.selected_pid = int(items[1].text(1)) if items and items[1].text(1).isdigit() else None
+        self.end_btn.setEnabled(self.selected_pid is not None)
+
+    def refresh(self):
+        if not self.isVisible():
+            return
+        query = self.search.text().strip().lower()
+        rows = []
+        for proc in psutil.process_iter(["pid", "name", "status", "memory_info", "username"]):
+            try:
+                info = proc.info
+                name = info.get("name") or "?"
+                pid = info["pid"]
+                if query and query not in name.lower() and query != str(pid):
+                    continue
+                cpu = proc.cpu_percent(interval=None)
+                try:
+                    cpu = cpu / max(1, psutil.cpu_count() or 1)
+                except Exception:
+                    pass
+                mem = getattr(info.get("memory_info"), "rss", 0) or 0
+                rows.append((name, pid, status_text(info.get("status") or ""), cpu, mem))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        rows.sort(key=lambda r: (-r[3], -r[4]))
+        rows = rows[:200]
+        scroll = self.table.verticalScrollBar().value()
+        self.table.setUpdatesEnabled(False)
+        self.table.clear()
+        for name, pid, status, cpu, mem in rows:
+            item = QtWidgets.QTreeWidgetItem([
+                name, str(pid), status, "%.1f%%" % cpu, "%.1f MB" % (mem / 1048576.0)])
+            item.setIcon(0, themed_icon("application-x-executable"))
+            item.setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
+            item.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
+            self.table.addTopLevelItem(item)
+            if self.selected_pid == pid:
+                item.setSelected(true)
+        self.table.setUpdatesEnabled(True)
+        self.table.verticalScrollBar().setValue(scroll)
+        vm = psutil.virtual_memory()
+        self.summary.setText("%d processes (showing %d)   \u2022   CPU %d%%   \u2022   Memory %.1f%% (%s of %s)" % (
+            len(psutil.pids()), len(rows), int(psutil.cpu_percent(interval=None)),
+            vm.percent, fmt_bytes(vm.used), fmt_bytes(vm.total)))
+
+    def end_task(self):
+        if self.selected_pid is None:
+            return
+        pid = self.selected_pid
+        try:
+            proc = psutil.Process(pid)
+            name = proc.name()
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except psutil.TimeoutExpired:
+                proc.kill()
+            self.summary.setText("Ended %s (PID %d)" % (name, pid))
+        except Exception as exc:
+            self.summary.setText("Could not end PID %d: %s" % (pid, exc))
+            try:
+                if os.geteuid() == 0:
+                    os.kill(pid, 15)
+            except Exception:
+                pass
+        self.selected_pid = None
+        self.refresh()
+
+
+class PerformancePage(QtWidgets.QWidget):
+    METRICS = ["CPU", "Memory", "Disk", "Network"]
+
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(14)
+        self.subnav = QtWidgets.QListWidget()
+        self.subnav.setObjectName("subnav")
+        self.subnav.setFixedWidth(140)
+        self.subnav.addItems(self.METRICS)
+        self.subnav.setCurrentRow(0)
+        self.subnav.currentRowChanged.connect(self.show_metric)
+        layout.addWidget(self.subnav)
+
+        right = QtWidgets.QVBoxLayout()
+        right.setSpacing(10)
+        self.title = QtWidgets.QLabel("CPU")
+        self.title.setObjectName("pageTitle")
+        right.addWidget(self.title)
+        self.big = QtWidgets.QLabel("0%")
+        self.big.setObjectName("bigValue")
+        right.addWidget(self.big)
+        self.subtitle = QtWidgets.QLabel("")
+        self.subtitle.setObjectName("subtle")
+        right.addWidget(self.subtitle)
+
+        self.chart_stack = QtWidgets.QStackedWidget()
+        self.charts = {}
+        for metric in self.METRICS:
+            chart = Sparkline(auto=(metric == "Network"))
+            self.charts[metric] = chart
+            self.chart_stack.addWidget(chart)
+        right.addWidget(self.chart_stack, 1)
+
+        self.stats = QtWidgets.QLabel("")
+        self.stats.setObjectName("statLabel")
+        self.stats.setWordWrap(True)
+        right.addWidget(self.stats)
+        layout.addLayout(right, 1)
+
+        self.last_net = None
+        self.last_time = time.time()
+        self.net_history = deque([0.0] * 60, maxlen=60)
+        self.cpu_percent = psutil.cpu_percent(interval=None)
+
+    def show_metric(self, index):
+        index = max(0, min(index, len(self.METRICS) - 1))
+        metric = self.METRICS[index]
+        self.title.setText(metric)
+        self.chart_stack.setCurrentWidget(self.charts[metric])
+        self.update_text(metric)
+
+    def sample(self):
+        now = time.time()
+        dt = max(0.2, now - self.last_time)
+        self.last_time = now
+        cpu = psutil.cpu_percent(interval=None)
+        self.cpu_percent = cpu
+        self.charts["CPU"].push(cpu)
+        vm = psutil.virtual_memory()
+        self.charts["Memory"].push(vm.percent)
+        try:
+            du = psutil.disk_usage("/")
+            self.charts["Disk"].push(du.percent)
+        except Exception:
+            du = None
+        try:
+            io = psutil.net_io_counters()
+            if self.last_net is not None:
+                sent = (io.bytes_sent - self.last_net.bytes_sent) / dt
+                recv = (io.bytes_recv - self.last_net.bytes_recv) / dt
+                total = max(0.0, (sent + recv) / 1024.0)  # KB/s
+            else:
+                sent = recv = total = 0.0
+            self.last_net = io
+        except Exception:
+            io = None
+            sent = recv = total = 0.0
+        self.net_history.append(total)
+        self.charts["Network"].push(total)
+        metric = self.METRICS[self.subnav.currentRow()]
+        self.update_text(metric, cpu=cpu, vm=vm, du=du, io=io, sent=sent, recv=recv)
+
+    def update_text(self, metric, cpu=None, vm=None, du=None, io=None, sent=0.0, recv=0.0):
+        if cpu is None:
+            cpu = self.cpu_percent
+        if vm is None:
+            vm = psutil.virtual_memory()
+        if du is None:
+            try:
+                du = psutil.disk_usage("/")
+            except Exception:
+                du = None
+        if io is None:
+            try:
+                io = psutil.net_io_counters()
+            except Exception:
+                io = None
+        if metric == "CPU":
+            try:
+                freq = psutil.cpu_freq()
+                freq_text = "%.2f GHz" % (freq.current / 1000.0) if freq else "-"
+            except Exception:
+                freq_text = "-"
+            self.big.setText("%d%%" % cpu)
+            self.subtitle.setText("%d logical processors  \u2022  %s" % (
+                psutil.cpu_count() or 1, freq_text))
+            cores = "   ".join("%d: %d%%" % (i + 1, int(v))
+                               for i, v in enumerate(psutil.cpu_percent(percpu=True, interval=None)))
+            self.stats.setText("Utilization: %d%%    Processes: %d    Threads: %d\nPer core: %s" % (
+                cpu, len(psutil.pids()),
+                sum(1 for _ in psutil.process_iter()) and self._thread_count(),
+                cores or "-"))
+        elif metric == "Memory":
+            self.big.setText("%d%%" % vm.percent)
+            self.subtitle.setText("%s in use  \u2022  %s available" % (
+                fmt_bytes(vm.used), fmt_bytes(vm.available)))
+            swap = psutil.swap_memory()
+            self.stats.setText("Total: %s    In use: %s    Available: %s    Cached: %s\nSwap: %s of %s (%d%%)" % (
+                fmt_bytes(vm.total), fmt_bytes(vm.used), fmt_bytes(vm.available),
+                fmt_bytes(getattr(vm, "cached", 0) + getattr(vm, "buffers", 0)),
+                fmt_bytes(swap.used), fmt_bytes(swap.total), swap.percent))
+        elif metric == "Disk":
+            pct = int(du.percent) if du else 0
+            self.big.setText("%d%%" % pct)
+            self.subtitle.setText("Disk 0 (/)  \u2022  %s free of %s" % (
+                fmt_bytes(du.free) if du else "-", fmt_bytes(du.total) if du else "-"))
+            self.stats.setText("File system: %s\nCapacity: %s    Free: %s    Used: %s" % (
+                getattr(du, "device", "/") if du else "/",
+                fmt_bytes(du.total) if du else "-", fmt_bytes(du.free) if du else "-",
+                fmt_bytes(du.used) if du else "-"))
+        else:
+            self.big.setText("%.0f KB/s" % (sent + recv))
+            self.subtitle.setText("Send: %.1f KB/s  \u2022  Receive: %.1f KB/s" % (sent, recv))
+            if io:
+                self.stats.setText("Sent: %s    Received: %s\nAdapter traffic since boot." % (
+                    fmt_bytes(io.bytes_sent), fmt_bytes(io.bytes_recv)))
+            else:
+                self.stats.setText("No network adapter found.")
+
+    def _thread_count(self):
+        try:
+            return sum(p.num_threads() for p in psutil.process_iter() if True)
+        except Exception:
+            return 0
+
+
+class AppHistoryPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        title = QtWidgets.QLabel("App history")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        note = QtWidgets.QLabel("CPU time used by running apps since they started (this boot).")
+        note.setObjectName("subtle")
+        layout.addWidget(note)
+        self.table = QtWidgets.QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Name", "CPU time", "Memory"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        layout.addWidget(self.table, 1)
+
+    def refresh(self):
+        if not self.isVisible():
+            return
+        apps = {}
+        for proc in psutil.process_iter(["name", "memory_info"]):
+            try:
+                name = proc.info.get("name") or "?"
+                times = proc.cpu_times()
+                entry = apps.setdefault(name, [0.0, 0])
+                entry[0] += times.user + times.system
+                entry[1] += getattr(proc.info.get("memory_info"), "rss", 0) or 0
+            except Exception:
+                continue
+        rows = sorted(apps.items(), key=lambda kv: -kv[1][0])[:80]
+        self.table.setUpdatesEnabled(False)
+        self.table.setRowCount(len(rows))
+        for r, (name, (cpu, mem)) in enumerate(rows):
+            self.table.setItem(r, 0, QtWidgets.QTableWidgetItem(name))
+            self.table.setItem(r, 1, QtWidgets.QTableWidgetItem(fmt_time(cpu)))
+            self.table.setItem(r, 2, QtWidgets.QTableWidgetItem("%.1f MB" % (mem / 1048576.0)))
+        self.table.setUpdatesEnabled(True)
+
+
+class StartupPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        head = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("Startup apps")
+        title.setObjectName("pageTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        open_btn = QtWidgets.QPushButton("Open startup folder")
+        open_btn.clicked.connect(self.open_folder)
+        head.addWidget(open_btn)
+        layout.addLayout(head)
+        self.table = QtWidgets.QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Name", "Status", "File"])
+        self.table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        layout.addWidget(self.table, 1)
+        note = QtWidgets.QLabel("Move a .desktop file out of the folder to stop it from starting at login.")
+        note.setObjectName("subtle")
+        layout.addWidget(note)
+        self.refresh()
+
+    def open_folder(self):
+        folder = os.path.expanduser("~/.config/autostart")
+        os.makedirs(folder, exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(folder))
+
+    def refresh(self):
+        folders = [os.path.expanduser("~/.config/autostart"), "/etc/xdg/autostart"]
+        seen = {}
+        for folder in folders:
+            if not os.path.isdir(folder):
+                continue
+            for name in sorted(os.listdir(folder)):
+                if not name.endswith(".desktop"):
+                    continue
+                path = os.path.join(folder, name)
+                title = name[:-8]
+                hidden = False
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        for line in fh:
+                            line = line.strip()
+                            if line.startswith("Name=") and title == name[:-8]:
+                                title = line.split("=", 1)[1].strip()
+                            if line in ("Hidden=true", "X-GNOME-Autostart-enabled=false"):
+                                hidden = True
+                except OSError:
+                    continue
+                seen[name] = (title, "Off" if hidden else "On", path)
+        rows = list(seen.values())
+        self.table.setRowCount(len(rows))
+        for r, (title, status, path) in enumerate(rows):
+            self.table.setItem(r, 0, QtWidgets.QTableWidgetItem(title))
+            self.table.setItem(r, 1, QtWidgets.QTableWidgetItem(status))
+            self.table.setItem(r, 2, QtWidgets.QTableWidgetItem(path))
+
+
+class UsersPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        title = QtWidgets.QLabel("Users")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        self.table = QtWidgets.QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["User", "Terminal", "Login time"])
+        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        layout.addWidget(self.table, 1)
+
+    def refresh(self):
+        if not self.isVisible():
+            return
+        users = list(psutil.users())
+        self.table.setRowCount(len(users))
+        for r, user in enumerate(users):
+            self.table.setItem(r, 0, QtWidgets.QTableWidgetItem(user.name))
+            self.table.setItem(r, 1, QtWidgets.QTableWidgetItem(user.terminal or "Graphical session"))
+            self.table.setItem(r, 2, QtWidgets.QTableWidgetItem(
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(user.started))))
+
+
+class DetailsPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        title = QtWidgets.QLabel("Details")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        self.table = QtWidgets.QTreeWidget()
+        self.table.setColumnCount(8)
+        self.table.setHeaderLabels(["Name", "PID", "User", "Status", "CPU", "Memory", "Threads", "Path"])
+        self.table.setRootIsDecorated(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setUniformRowHeights(True)
+        header = self.table.header()
+        header.setSectionResizeMode(7, QtWidgets.QHeaderView.Stretch)
+        for col in range(7):
+            header.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
+        layout.addWidget(self.table, 1)
+        self.refresh()
+
+    def refresh(self):
+        if not self.isVisible():
+            return
+        rows = []
+        for proc in psutil.process_iter(["pid", "name", "username", "status", "memory_info"]):
+            try:
+                info = proc.info
+                cpu = proc.cpu_percent(interval=None) / max(1, psutil.cpu_count() or 1)
+                rows.append((info.get("name") or "?", info["pid"], info.get("username") or "",
+                             status_text(info.get("status") or ""), cpu,
+                             getattr(info.get("memory_info"), "rss", 0) or 0,
+                             proc.num_threads(), proc.exe() if proc.exe else ""))
+            except Exception:
+                continue
+        rows.sort(key=lambda r: -r[4])
+        self.table.setUpdatesEnabled(False)
+        self.table.clear()
+        for name, pid, user, status, cpu, mem, threads, path in rows[:250]:
+            item = QtWidgets.QTreeWidgetItem([
+                name, str(pid), user, status, "%.1f%%" % cpu,
+                "%.1f MB" % (mem / 1048576.0), str(threads), path])
+            self.table.addTopLevelItem(item)
+        self.table.setUpdatesEnabled(True)
+
+
+class ServicesPage(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        head = QtWidgets.QHBoxLayout()
+        title = QtWidgets.QLabel("Services")
+        title.setObjectName("pageTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn.clicked.connect(self.refresh)
+        head.addWidget(refresh_btn)
+        layout.addLayout(head)
+        self.table = QtWidgets.QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Service", "Load", "Active", "Sub", "Description"])
+        self.table.horizontalHeader().setSectionResizeMode(4, QtWidgets.QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        layout.addWidget(self.table, 1)
+
+    def refresh(self):
+        rows = []
+        try:
+            out = subprocess.run(
+                ["systemctl", "list-units", "--type=service", "--all", "--no-pager",
+                 "--plain", "--no-legend", "--no-color"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, text=True).stdout
+            for line in out.splitlines():
+                parts = line.replace("\u25cf", " ").split(None, 4)
+                if len(parts) >= 4:
+                    rows.append((parts[0], parts[1], parts[2], parts[3],
+                                 parts[4] if len(parts) > 4 else ""))
+        except Exception:
+            rows = []
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                self.table.setItem(r, c, QtWidgets.QTableWidgetItem(value))
+
+
+class MainWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Task Manager")
+        self.resize(1080, 700)
+        self.setMinimumSize(820, 540)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(STYLE)
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        layout = QtWidgets.QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        sidebar = QtWidgets.QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(210)
+        side = QtWidgets.QVBoxLayout(sidebar)
+        side.setContentsMargins(4, 14, 4, 10)
+        side.setSpacing(4)
+        title = QtWidgets.QLabel("Task Manager")
+        title.setObjectName("appTitle")
+        title.setAlignment(Qt.AlignCenter)
+        side.addWidget(title)
+        self.nav = QtWidgets.QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setIconSize(QtCore.QSize(20, 20))
+        pages = [
+            ("Processes", "utilities-system-monitor", QtWidgets.QStyle.SP_ComputerIcon),
+            ("Performance", "utilities-system-monitor", QtWidgets.QStyle.SP_DriveHDIcon),
+            ("App history", "document-open-recent", QtWidgets.QStyle.SP_FileDialogDetailedView),
+            ("Startup apps", "system-run", QtWidgets.QStyle.SP_MediaPlay),
+            ("Users", "system-users", QtWidgets.QStyle.SP_DirHomeIcon),
+            ("Details", "view-list-details", QtWidgets.QStyle.SP_FileDialogListView),
+            ("Services", "emblem-system", QtWidgets.QStyle.SP_BrowserReload),
+        ]
+        for name, icon_name, fallback in pages:
+            item = QtWidgets.QListWidgetItem(themed_icon(icon_name, fallback), name)
+            self.nav.addItem(item)
+        side.addWidget(self.nav, 1)
+        brand = QtWidgets.QLabel("sabyOS 1.0  \u2022  Windows 11 style")
+        brand.setObjectName("brand")
+        brand.setAlignment(Qt.AlignCenter)
+        side.addWidget(brand)
+        layout.addWidget(sidebar)
+
+        self.stack = QtWidgets.QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        self.processes = ProcessesPage()
+        self.performance = PerformancePage()
+        self.history = AppHistoryPage()
+        self.startup = StartupPage()
+        self.users = UsersPage()
+        self.details = DetailsPage()
+        self.services = ServicesPage()
+        self.pages = [self.processes, self.performance, self.history, self.startup,
+                      self.users, self.details, self.services]
+        for page in self.pages:
+            self.stack.addWidget(page)
+        self.nav.currentRowChanged.connect(self.switch_page)
+        self.nav.setCurrentRow(0)
+
+        self.status = self.statusBar()
+        self.status.showMessage("sabyOS Task Manager")
+
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1500)
+
+        self.perf_timer = QtCore.QTimer(self)
+        self.perf_timer.timeout.connect(self.performance.sample)
+        self.perf_timer.start(1000)
+        self.performance.sample()
+
+    def switch_page(self, row):
+        if row < 0:
+            return
+        self.stack.setCurrentIndex(row)
+        page = self.pages[row]
+        if hasattr(page, "refresh"):
+            page.refresh()
+        if row == 1:
+            self.performance.sample()
+
+    def tick(self):
+        page = self.stack.currentWidget()
+        if page is self.processes:
+            self.processes.refresh()
+        elif page is self.details:
+            self.details.refresh()
+        elif page is self.history:
+            self.history.refresh()
+        elif page is self.users:
+            self.users.refresh()
+        self.status.showMessage("Updated %s   \u2022   sabyOS Task Manager" % time.strftime("%H:%M:%S"))
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Task Manager")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = MainWindow()
+    window.show()
+    shot = None
+    if "--screenshot" in sys.argv:
+        args = sys.argv
+        idx = args.index("--screenshot")
+        shot = args[idx + 1] if len(args) > idx + 1 else "/tmp/taskmanager.png"
+        QtCore.QTimer.singleShot(3200, lambda: (window.grab().save(shot), app.quit()))
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

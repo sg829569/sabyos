@@ -1,0 +1,443 @@
+#!/usr/bin/python3
+"""sabyOS Plug and Play (PnP) driver helper.
+
+Detects the computer platform and hardware, loads the matching Linux kernel
+modules, and makes sure the needed Linux firmware/driver packages are present.
+
+* Live boot: packages installed now live in RAM (temporary drivers).
+* Installed system: packages installed now stay on disk (permanent drivers).
+
+The Windows driver files from a Windows install (.sys/.inf) cannot be loaded
+by Linux. This helper maps the same hardware (AMD GPU, AMD HDMI audio, AMD
+GPIO/I2C/SMBus, Lenovo laptop, Intel/Realtek/Atheros Wi-Fi, VMware, QEMU,
+VirtualBox, Hyper-V) to the Linux drivers and firmware that Debian provides.
+
+Commands:
+  sabyos-pnp boot     fast boot-time detection and module loading (no network)
+  sabyos-pnp online   install missing packages after the network is up
+  sabyos-pnp detect   show the platform, hardware and driver status
+  sabyos-pnp fix      install missing packages now (needs root)
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+SYS = os.environ.get("SABYOS_PNP_SYSFS", "/sys")
+STATE_DIR = "/run/sabyos"
+STATE_FILE = STATE_DIR + "/pnp.json"
+PERSIST_FILE = "/var/lib/sabyos/pnp.json"
+LOG_FILE = "/var/log/sabyos-pnp.log"
+PROC = "/proc"
+
+# PCI rules. "vendor" matches the PCI vendor id, "class" matches the PCI base
+# class (0x03 display, 0x02 network, 0x04 audio).
+PCI_RULES = [
+    # Graphics
+    {"vendor": "0x1002", "class": "0x03", "name": "AMD Radeon graphics",
+     "modules": ["amdgpu", "snd_hda_intel"],
+     "packages": ["firmware-amd-graphics", "xserver-xorg-video-amdgpu",
+                  "mesa-vulkan-drivers", "mesa-va-drivers"]},
+    {"vendor": "0x8086", "class": "0x03", "name": "Intel graphics",
+     "modules": ["i915"],
+     "packages": ["xserver-xorg-video-intel"]},
+    {"vendor": "0x10de", "class": "0x03", "name": "NVIDIA graphics",
+     "modules": ["nouveau"],
+     "packages": []},
+    {"vendor": "0x15ad", "class": "0x03", "name": "VMware SVGA graphics",
+     "modules": ["vmwgfx"],
+     "packages": ["xserver-xorg-video-vmware", "open-vm-tools-desktop"]},
+    {"vendor": "0x1234", "class": "0x03", "name": "QEMU graphics",
+     "modules": ["bochs_drm", "virtio_gpu", "qxl"], "packages": []},
+    {"vendor": "0x1b36", "class": "0x03", "name": "QEMU graphics",
+     "modules": ["qxl", "virtio_gpu"], "packages": []},
+    {"vendor": "0x1af4", "class": "0x03", "name": "VirtIO graphics",
+     "modules": ["virtio_gpu"], "packages": []},
+    {"vendor": "0x80ee", "class": "0x03", "name": "VirtualBox graphics",
+     "modules": ["vboxvideo"], "packages": ["virtualbox-guest-utils"]},
+    # Network
+    {"vendor": "0x8086", "class": "0x02", "name": "Intel network",
+     "modules": ["e1000e", "igb", "igc", "iwlwifi"],
+     "packages": ["firmware-iwlwifi"]},
+    {"vendor": "0x10ec", "class": "0x02", "name": "Realtek network",
+     "modules": ["r8169", "rtw88_8822be", "rtw89_8852ae", "rtw89_8852be"],
+     "packages": ["firmware-realtek"]},
+    {"vendor": "0x168c", "class": "0x02", "name": "Atheros network",
+     "modules": ["ath9k", "ath10k_pci", "ath11k_pci"],
+     "packages": ["firmware-atheros"]},
+    {"vendor": "0x14e4", "class": "0x02", "name": "Broadcom network",
+     "modules": ["brcmfmac", "bnx2", "tg3"],
+     "packages": ["firmware-brcm80211"]},
+    {"vendor": "0x14c3", "class": "0x02", "name": "MediaTek network",
+     "modules": ["mt7921e", "mt7615e", "mt76x2e"], "packages": []},
+    {"vendor": "0x1af4", "class": "0x02", "name": "VirtIO network",
+     "modules": ["virtio_net"], "packages": []},
+    {"vendor": "0x15ad", "class": "0x02", "name": "VMware network",
+     "modules": ["vmxnet3"], "packages": ["open-vm-tools"]},
+    # Audio
+    {"vendor": "0x1002", "class": "0x04", "name": "AMD HDMI audio",
+     "modules": ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"],
+     "packages": ["firmware-amd-graphics"]},
+    {"vendor": "0x1022", "class": "0x04", "name": "AMD audio",
+     "modules": ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"],
+     "packages": []},
+    {"vendor": "0x8086", "class": "0x04", "name": "Intel audio",
+     "modules": ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"],
+     "packages": ["firmware-intel-sound", "firmware-sof-signed"]},
+]
+
+ACPI_RULES = [
+    (r"AMDI0030|AMDI0031|AMD0030|GPIO0010", "AMD GPIO controller",
+     ["pinctrl-amd"]),
+    (r"AMDI0010", "AMD I2C controller", ["i2c-designware-platform", "i2c-piix4"]),
+    (r"AMD0010", "AMD SMBus controller", ["i2c-piix4", "i2c-amd756", "sp5100_tco"]),
+    (r"PNP0C0A|LNXTHERM|LEN", "Lenovo laptop controller",
+     ["ideapad_laptop", "thinkpad_acpi"]),
+]
+
+VIRT_RULES = [
+    ("VMware", r"VMware|VMware, Inc\.|15AD", "VMware virtual machine",
+     ["vmwgfx", "vmxnet3", "vmw_balloon", "vmw_pvscsi"],
+     ["open-vm-tools", "open-vm-tools-desktop", "xserver-xorg-video-vmware"]),
+    ("VirtualBox", r"VirtualBox|innotek|80EE", "VirtualBox virtual machine",
+     ["vboxguest", "vboxsf", "vboxvideo"],
+     ["virtualbox-guest-utils", "virtualbox-guest-x11"]),
+    ("QEMU/KVM", r"QEMU|KVM|Bochs|Standard PC \(Q35|1AF4|1234", "QEMU/KVM virtual machine",
+     ["virtio_gpu", "virtio_net", "virtio_blk", "virtio_scsi", "qxl", "bochs_drm"],
+     ["spice-vdagent"]),
+    ("Hyper-V", r"Microsoft Corporation.*Virtual Machine|Hyper-V|1414", "Hyper-V virtual machine",
+     ["hv_vmbus", "hv_storvsc", "hv_netvsc", "hv_utils", "hv_balloon"],
+     ["hyperv-daemons"]),
+]
+
+
+def log(message):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    if os.environ.get("SABYOS_PNP_VERBOSE"):
+        print(line)
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def run(cmd, timeout=60, env=None):
+    full_env = dict(os.environ)
+    if env:
+        full_env.update(env)
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=timeout, env=full_env, text=True).stdout
+    except Exception as exc:
+        return str(exc)
+
+
+def installed_packages():
+    out = run(["dpkg-query", "-W", "-f=${Package}\t${Status}\n"], timeout=20)
+    installed = set()
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        name, status = line.split("\t", 1)
+        if status.strip() == "install ok installed":
+            installed.add(name.split(":")[0])
+    return installed
+
+
+def pci_devices():
+    devices = []
+    pci_dir = os.path.join(SYS, "bus/pci/devices")
+    try:
+        entries = sorted(os.listdir(pci_dir))
+    except OSError:
+        entries = []
+    for entry in entries:
+        base = os.path.join(pci_dir, entry)
+        vendor = read_text(os.path.join(base, "vendor")).lower()
+        device = read_text(os.path.join(base, "device")).lower()
+        klass = read_text(os.path.join(base, "class")).lower()
+        if not vendor:
+            continue
+        devices.append({"slot": entry, "vendor": vendor, "device": device,
+                        "class": klass[:4] if klass else ""})
+    return devices
+
+
+def acpi_ids():
+    found = set()
+    base = os.path.join(SYS, "bus/acpi/devices")
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        entries = []
+    for entry in entries:
+        found.add(entry.split(":")[0].upper())
+        hid = read_text(os.path.join(base, entry, "hid")).upper()
+        if hid:
+            found.add(hid)
+    return found
+
+
+def has_network(host="deb.debian.org", timeout=4):
+    try:
+        socket.create_connection((host, 443), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+def detect():
+    dmi = {
+        "vendor": read_text(os.path.join(SYS, "class/dmi/id/sys_vendor")),
+        "product": read_text(os.path.join(SYS, "class/dmi/id/product_name")),
+        "board": read_text(os.path.join(SYS, "class/dmi/id/board_name")),
+        "bios": read_text(os.path.join(SYS, "class/dmi/id/bios_vendor")),
+    }
+    dmi_text = " ".join(dmi.values())
+    cpuinfo = read_text(os.path.join(PROC, "cpuinfo"))[:4000]
+    cpu = "AMD" if "AuthenticAMD" in cpuinfo else ("Intel" if "GenuineIntel" in cpuinfo else "Unknown")
+
+    modules = []
+    packages = []
+    hardware = []
+    platform = "Physical computer"
+
+    for _key, pattern, label, mods, pkgs in VIRT_RULES:
+        if re.search(pattern, dmi_text, re.I):
+            platform = label
+            modules += mods
+            packages += pkgs
+            break
+
+    pci = pci_devices()
+    # VMware also shows up on the SVGA PCI device even when DMI strings are empty.
+    if platform == "Physical computer":
+        if any(d["vendor"] == "0x15ad" for d in pci):
+            platform = "VMware virtual machine"
+            modules += ["vmwgfx", "vmxnet3", "vmw_balloon", "vmw_pvscsi"]
+            packages += ["open-vm-tools", "open-vm-tools-desktop", "xserver-xorg-video-vmware"]
+        elif any(d["vendor"] == "0x80ee" for d in pci):
+            platform = "VirtualBox virtual machine"
+            modules += ["vboxguest", "vboxsf", "vboxvideo"]
+            packages += ["virtualbox-guest-utils", "virtualbox-guest-x11"]
+        elif any(d["vendor"] in ("0x1234", "0x1b36", "0x1af4") and d["class"].startswith("0x03") for d in pci):
+            platform = "QEMU/KVM virtual machine"
+            modules += ["virtio_gpu", "virtio_net", "qxl", "bochs_drm"]
+        elif "LENOVO" in dmi["vendor"].upper() or "LENOVO" in dmi["board"].upper():
+            platform = "Lenovo computer (%s %s)" % (dmi["vendor"], dmi["product"])
+
+    if "LENOVO" in dmi_text.upper():
+        modules += ["ideapad_laptop", "thinkpad_acpi"]
+
+    for dev in pci:
+        for rule in PCI_RULES:
+            if rule["vendor"] == dev["vendor"] and rule["class"] == dev["class"]:
+                hardware.append({
+                    "slot": dev["slot"], "vendor": dev["vendor"],
+                    "device": dev["device"], "class": dev["class"],
+                    "name": rule["name"],
+                })
+                modules += rule["modules"]
+                packages += rule["packages"]
+    # Deduplicate hardware by name + vendor/device
+    seen_hw = set()
+    unique_hw = []
+    for item in hardware:
+        key = (item["name"], item["vendor"], item["device"])
+        if key in seen_hw:
+            continue
+        seen_hw.add(key)
+        unique_hw.append(item)
+    hardware = unique_hw
+
+    acpi = acpi_ids()
+    for pattern, label, mods in ACPI_RULES:
+        if any(re.match(pattern, item) for item in acpi):
+            modules += mods
+            if "Lenovo" in label and "Lenovo computer" not in platform:
+                platform = "Lenovo computer (%s %s)" % (dmi["vendor"], dmi["product"])
+            if not any(h["name"] == label for h in hardware):
+                hardware.append({"slot": "ACPI", "vendor": "", "device": "",
+                                 "class": "acpi", "name": label})
+
+    if cpu == "AMD":
+        modules += ["k10temp", "sp5100_tco", "snd_hda_intel"]
+    elif cpu == "Intel":
+        modules += ["coretemp", "snd_hda_intel"]
+
+    # Deduplicate while keeping order
+    def uniq(items):
+        seen = set()
+        out = []
+        for item in items:
+            if item and item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+
+    modules = uniq(modules)
+    packages = uniq(packages)
+    installed = installed_packages()
+    missing = [p for p in packages if p not in installed]
+    return {
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "platform": platform,
+        "dmi": dmi,
+        "cpu": cpu,
+        "hardware": hardware,
+        "modules": modules,
+        "packages": packages,
+        "installed": [p for p in packages if p in installed],
+        "missing": missing,
+        "live": os.path.exists("/run/live") or "boot=live" in read_text("/proc/cmdline"),
+    }
+
+
+def load_modules(modules):
+    loaded = []
+    for module in modules:
+        if not module:
+            continue
+        out = run(["modprobe", "-q", module], timeout=15)
+        if out and "not found" not in out.lower() and "fatal" not in out.lower():
+            log("modprobe %s: %s" % (module, out.replace("\n", " ")))
+            continue
+        loaded.append(module)
+    return loaded
+
+
+def save_state(info, key="state"):
+    data = dict(info)
+    data[key] = True
+    for path in (STATE_FILE, PERSIST_FILE):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2, sort_keys=True)
+        except OSError:
+            pass
+
+
+def install_packages(packages, info=None):
+    if not packages:
+        return []
+    if not has_network():
+        log("offline; cannot install: " + " ".join(packages))
+        return packages
+    lists_dir = "/var/lib/apt/lists"
+    have_lists = os.path.isdir(lists_dir) and any(
+        name.endswith("_Packages") for name in os.listdir(lists_dir))
+    if not have_lists:
+        log("apt-get update")
+        run(["apt-get", "update", "-o", "APT::Sandbox::User=root",
+             "-o", "Acquire::Retries=1"], timeout=240,
+            env={"DEBIAN_FRONTEND": "noninteractive"})
+    cmd = ["apt-get", "install", "-y", "--no-install-recommends",
+           "-o", "APT::Sandbox::User=root",
+           "-o", "Dpkg::Options::=--force-confdef",
+           "-o", "Dpkg::Options::=--force-confold"] + list(packages)
+    log("apt-get install " + " ".join(packages))
+    out = run(cmd, timeout=1800, env={"DEBIAN_FRONTEND": "noninteractive"})
+    for line in out.splitlines()[-5:]:
+        log("apt: " + line)
+    installed = installed_packages()
+    failed = [p for p in packages if p not in installed]
+    if info is not None:
+        info["missing"] = failed
+        save_state(info)
+    return failed
+
+
+def cmd_boot():
+    info = detect()
+    if os.geteuid() == 0:
+        load_modules(info["modules"])
+    save_state(info)
+    log("platform: %s | live=%s | modules=%s | missing=%s" % (
+        info["platform"], info["live"], ",".join(info["modules"]),
+        ",".join(info["missing"]) or "none"))
+    return 0
+
+
+def cmd_online():
+    info = detect()
+    if not info["missing"]:
+        save_state(info)
+        return 0
+    log("installing missing drivers: " + " ".join(info["missing"]))
+    install_packages(info["missing"], info)
+    info = detect()
+    save_state(info)
+    return 0
+
+
+def cmd_fix():
+    info = detect()
+    failed = install_packages(info["missing"], info)
+    info = detect()
+    save_state(info)
+    print("Installed missing packages." if not failed else
+          "Could not install: " + ", ".join(failed))
+    print("Live (temporary drivers):" if info["live"] else
+          "Installed system (permanent drivers):", info["live"])
+    return 0 if not failed else 1
+
+
+def cmd_detect():
+    info = detect()
+    print("sabyOS Plug and Play driver status")
+    print("Platform     :", info["platform"])
+    print("CPU          :", info["cpu"])
+    print("Mode         :", "live boot (temporary drivers in RAM)" if info["live"]
+          else "installed system (drivers stay on disk)")
+    print("Hardware     :")
+    if info["hardware"]:
+        for item in info["hardware"]:
+            detail = ""
+            if item["vendor"]:
+                detail = " [%s:%s]" % (item["vendor"].replace("0x", ""),
+                                       item["device"].replace("0x", ""))
+            print("  - %s%s" % (item["name"], detail))
+    else:
+        print("  - no special devices found")
+    print("Kernel modules:", ", ".join(info["modules"]) or "none")
+    print("Packages     :")
+    if info["packages"]:
+        for pkg in info["packages"]:
+            print("  - %s (%s)" % (pkg, "installed" if pkg in info["installed"]
+                                    else "missing"))
+    else:
+        print("  - no extra packages needed")
+    return 0
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "detect"
+    if cmd == "boot":
+        return cmd_boot()
+    if cmd == "online":
+        return cmd_online()
+    if cmd == "fix":
+        return cmd_fix()
+    if cmd == "detect":
+        return cmd_detect()
+    print(__doc__)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+[org.kde.kdecoration2]
+BorderSize=Normal
+ButtonsOnLeft=
+ButtonsOnRight=IAX
+CloseOnDoubleClickOnMenu=false
+library=org.kde.breeze
+theme=Breeze
+
+[Plugins]
+blurEnabled=false
+contrastEnabled=false
+fadeEnabled=true
+kwin4_effect_scaleEnabled=false
+slideEnabled=false
+slidingpopupsEnabled=false
+screenshotEnabled=true

@@ -3,6 +3,7 @@
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
 rootfs is packed to squashfs (XZ) and assembled into a hybrid BIOS/UEFI ISO.
+The ISO must stay below 1,000,000,000 bytes to fit on a 1 GB USB drive.
 
 ## 1. Base system
 
@@ -12,8 +13,18 @@ debootstrap --arch=amd64 --include=systemd,systemd-sysv,locales,tzdata,ca-certif
 ```
 
 Add `contrib non-free non-free-firmware` to the apt sources (needed for
-firmware and some packages), then install the sabyOS package set inside the
-chroot:
+firmware and some packages). Add the i386 architecture and the WineHQ
+repository for the latest Wine 11 (64-bit support; see the Wine note below):
+
+```bash
+dpkg --add-architecture i386
+mkdir -pm755 /etc/apt/keyrings
+wget -O /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key
+echo "deb [signed-by=/etc/apt/keyrings/winehq-archive.key] https://dl.winehq.org/wine-builds/debian/ bookworm main" \
+    > /etc/apt/sources.list.d/winehq.list
+```
+
+Then install the sabyOS package set inside the chroot:
 
 ```bash
 apt-get update
@@ -30,30 +41,65 @@ apt-get install -y --no-install-recommends \
   sddm sddm-theme-debian-breeze \
   plymouth plymouth-themes \
   mesa-utils libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgbm1 libvulkan1 \
-  mesa-vulkan-drivers firmware-linux firmware-linux-nonfree \
+  mesa-vulkan-drivers mesa-va-drivers firmware-linux firmware-linux-nonfree \
   firmware-amd-graphics firmware-iwlwifi firmware-realtek \
-  wine64 wine winetricks \
-  flatpak zram-tools earlyoom \
-  qps curl
+  firmware-brcm80211 firmware-sof-signed firmware-intel-sound \
+  alsa-utils usbutils libnotify-bin xdg-utils ffmpeg \
+  python3-pyqt5 python3-psutil \
+  winehq-stable wine-stable wine-stable-amd64 wine-stable-i386 \
+  flatpak zram-tools curl
 ```
 
 Notes:
 
+- **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
+  The `wine-stable` wrapper package provides `/usr/bin/wine*`. Bookworm's
+  WineHQ packages are not WoW64, so the 64-bit loader still needs the 32-bit
+  startup pieces from `wine-stable-i386` to create a prefix. To fit under
+  1 GB, keep only the small import-closure of the 32-bit bootstrap DLLs:
+  `python3 tools/trim-wine32.py /path/to/chroot` copies the 26 needed files
+  (`rundll32.exe`, `wineboot.exe`, `setupapi.dll`, `ole32.dll`, `explorer.exe`,
+  `winemenubuilder.exe` and their imports, about 67 MB) from
+  `i386-windows` and removes the remaining ~540 MB. Then purge
+  `wine-stable-i386` and the unused i386 library packages, keep only
+  `libc6:i386 libgcc-s1:i386 libcrypt1:i386 gcc-12-base:i386`, restore
+  `/opt/wine-stable/bin`, `/opt/wine-stable/share`, the 26 bootstrap DLLs
+  and the `/usr/bin/wine*` symlinks, and mark `wine-stable-amd64` and the
+  kept i386 packages as manual (`apt-mark manual`). This gives Wine 11 for
+  64-bit Windows programs; 32-bit Windows programs are not supported.
+  Purge Debian's old `wine`, `wine64`, `libwine` and `winetricks` packages.
+  Download the latest `winetricks` script from
+  <https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks>
+  and install it as `/usr/local/bin/winetricks`.
+- **yt-dlp**: unpack the latest `yt-dlp` wheel into `/opt/sabyos/yt-dlp` and
+  put the wrapper at `/usr/local/bin/yt-dlp` (provided in `overlay/`).
 - **Firefox Developer Edition** is not in Debian. Download the Linux x64
   tarball from Mozilla and unpack it to `/opt/firefox-developer-edition`.
   The overlay adds the launcher, icon and default preferences. Purge
   `firefox-esr` if it was installed by the desktop task.
-- `wine64` is 64-bit only. 32-bit Windows programs need `wine32` (i386
-  multiarch), which is left out to keep the ISO under 1 GB.
 - The config in `overlay/etc/xdg/mimeapps.list` and
   `overlay/usr/share/applications/` registers `.exe`, `.msi`, `.bat`, `.cmd`,
-  `.deb` and `.AppImage`.
+  `.deb`, `.AppImage` and the `sabyos://` URI handler.
 - **VMware support**: `open-vm-tools` and `open-vm-tools-desktop` add the
   VMware guest service, clipboard, drag and drop and screen resize.
   `xserver-xorg-video-vmware` adds the X11 display driver. The Debian 12
   kernel already contains `vmwgfx` (3D display) and `vmxnet3` (network).
 - Add the Flathub remote as a system remote:
   `flatpak remote-add --if-not-exists --system flathub /usr/share/sabyos/flathub.flatpakrepo`
+- Remove packages and files that are not needed so the ISO stays under 1 GB:
+  purge `kate gwenview okular kate5-data libgs10 fonts-noto-core
+  poppler-data`, then remove `/usr/share/man`, `/usr/share/doc`,
+  `/usr/share/info`, `/usr/share/gtk-doc`, `/usr/share/icons/Papirus`
+  (keep `Papirus-Dark`), `/usr/share/icons/Adwaita`,
+  `/usr/share/icons/breeze-dark`, non-English `/usr/share/locale/*` folders,
+  `/usr/share/poppler`,   apt caches, apt lists, logs, `/boot/initrd.img-*`
+  (after copying it to the ISO), `/tmp/*`, `/debootstrap` and `/workspace`.
+  Keep `/var/cache/debconf` (run `perl /usr/share/debconf/fix_db.pl` if it
+  is empty). `live-config` needs the debconf templates to create the live
+  user; without them the live login fails.
+  Delete unused Wine development archives:
+  `find /opt/wine-stable/lib/wine -name '*.a' -delete` (about 120 MB, not
+  used at runtime).
 
 ## 2. Apply the overlay and theme
 
@@ -62,6 +108,8 @@ Notes:
 python3 tools/make-wallpaper.py
 cp -a overlay/. /path/to/chroot/
 chmod +x /path/to/chroot/usr/local/bin/sabyos-* \
+         /path/to/chroot/usr/local/bin/yt-dlp \
+         /path/to/chroot/usr/local/bin/winetricks \
          /path/to/chroot/usr/share/sabyos/gaming-setup.sh
 ```
 
@@ -78,17 +126,32 @@ cp tools/theme-setup.sh /path/to/chroot/usr/local/bin/sabyos-theme-setup
 chroot /path/to/chroot /usr/local/bin/sabyos-theme-setup
 ```
 
+`overlay/lib/live/config/0085-sddm` stops `live-config` from adding an
+autologin entry, so the live ISO shows the sabyOS SDDM lock/login screen
+(password `live`) instead of signing in automatically.
+
 Enable the sabyOS services inside the chroot:
 
 ```bash
 systemctl enable sabyos-lowram.service sabyos-windows-drive.service \
-                 zramswap.service earlyoom.service open-vm-tools.service
+                 sabyos-audio-init.service sabyos-pnp.service \
+                 sabyos-pnp-online.service zramswap.service \
+                 open-vm-tools.service
 systemctl enable --now sabyos-update-check.timer   # in a booted system
 ```
 
 Also set `/etc/initramfs-tools/initramfs.conf` to `COMPRESS=gzip` and run
 `update-initramfs -u -k $(uname -r)` inside the chroot. The gzip initrd boots
-on more machines than the default XZ initrd.
+on more machines than the default XZ initrd. The Plymouth theme in
+`overlay/usr/share/plymouth/themes/sabyos/` is copied into the initrd, so run
+`update-initramfs` again after changing it.
+
+**Permissions:** before packing, run `sudo tools/fix-permissions.sh
+/path/to/chroot`. It makes folders 755, restores the setuid root bit (4755)
+on `sudo`, `pkexec`, `su`, `passwd`, `mount`, `fusermount3` and the other
+helpers, and makes `sudoers`/polkit files 440. Without this, `sudo` fails with
+"must be owned by uid 0 and have the setuid bit set" and Calamares cannot
+start.
 
 ## 3. Stage the ISO files
 
@@ -105,12 +168,14 @@ The UEFI boot image (`boot/grub/efi.img`, 8 MB FAT image containing
 `EFI/BOOT/BOOTX64.EFI`) is built with `grub-mkimage` using the `linux`
 module. `iso/EFI/BOOT/grub.cfg` chains to `/boot/grub/grub.cfg`.
 `boot/grub/grub.cfg` and `isolinux/isolinux.cfg` have the "Low RAM mode",
-"Safe graphics" and "Boot from local drive" entries.
+"Safe graphics" and "Boot from local drive" entries. Both menus wait 3
+seconds.
 
 ## 4. Build the ISO
 
 ```bash
 ./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.0.0-amd64.iso
+ls -l sabyOS-1.0.0-amd64.iso   # must be < 1,000,000,000 bytes
 ```
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression

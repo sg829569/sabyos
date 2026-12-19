@@ -1,0 +1,9 @@
+// sabyOS live session: allow the live user "user" to run admin tools
+// (installer, package installer, updater) without a password prompt.
+// The installer removes this file from the installed system.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        subject.user == "user" && subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

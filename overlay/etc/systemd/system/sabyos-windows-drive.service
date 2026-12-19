@@ -1,12 +1,12 @@
 [Unit]
 Description=sabyOS Windows drive access (read-only)
-After=local-fs.target systemd-udev-trigger.service
-Before=display-manager.service sddm.service
+After=graphical.target local-fs.target systemd-udev-trigger.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/sabyos-find-windows
 RemainAfterExit=yes
+TimeoutStartSec=30
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target
