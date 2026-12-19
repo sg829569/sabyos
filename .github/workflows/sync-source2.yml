@@ -1,0 +1,30 @@
+name: sync-source2
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download source archive
+        run: curl -fsSL --retry 5 -m 180 -o /tmp/src.tar.gz "https://filebin.net/sabyos-src-111b/sabyos-src-111b.tar.gz"
+      - name: Copy files into repo
+        run: |
+          mkdir -p /tmp/src
+          tar -xzf /tmp/src.tar.gz -C /tmp/src
+          rsync -a /tmp/src/ ./
+      - name: Commit and remove this workflow
+        run: |
+          git config user.name "sabyOS Bot"
+          git config user.email "actions@github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; else git commit -m "Sync sabyOS 1.1.0 docs, screenshots and installer fixes"; fi
+          git rm -q .github/workflows/sync-source2.yml
+          git commit -m "Remove temporary source sync 2 workflow" || true
+          git push origin HEAD:main
