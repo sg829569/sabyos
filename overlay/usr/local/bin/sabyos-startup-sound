@@ -1,0 +1,9 @@
+#!/bin/bash
+# Play the sabyOS Longhorn-style startup sound after the desktop is ready.
+set -u
+if [ -r "$HOME/.config/sabyos/sounds.conf" ] && grep -q '^startup=false' "$HOME/.config/sabyos/sounds.conf" 2>/dev/null; then
+    exit 0
+fi
+sleep 4
+logger -t sabyos-sounds "playing startup sound" 2>/dev/null || true
+/usr/local/bin/sabyos-play-sound startup

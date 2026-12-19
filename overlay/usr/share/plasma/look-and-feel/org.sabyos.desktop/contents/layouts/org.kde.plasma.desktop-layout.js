@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.0.0 desktop layout
+ * sabyOS 1.3.0 desktop layout
  * A Windows 11 style desktop: a single full-width bottom panel with
  * centered Start + pinned/running apps, and a system tray + clock on the right.
  */
@@ -31,7 +31,6 @@ kickoff.writeConfig("favorites", [
     "applications:sabyos-taskmanager.desktop",
     "applications:sabyos-update.desktop",
     "applications:sabyos-windows-app.desktop",
-    "applications:sabyos-installer.desktop",
     "applications:sabyos-welcome.desktop"
 ])
 
@@ -45,8 +44,7 @@ tasks.writeConfig("launchers", [
     "applications:sabyos-store.desktop",
     "applications:systemsettings.desktop",
     "applications:sabyos-taskmanager.desktop",
-    "applications:sabyos-windows-app.desktop",
-    "applications:sabyos-installer.desktop"
+    "applications:sabyos-windows-app.desktop"
 ])
 tasks.writeConfig("showToolTips", true)
 tasks.writeConfig("highlightWindows", true)
@@ -67,6 +65,9 @@ clock.currentConfigGroup = ["Configuration", "Appearance"]
 clock.writeConfig("showDate", true)
 clock.writeConfig("dateFormat", "shortDate")
 clock.writeConfig("use24hFormat", 2)
+clock.writeConfig("fontFamily", "Ubuntu")
+clock.writeConfig("boldText", false)
+clock.currentConfigGroup = ["Configuration", "Configuration", "Appearance"]
 clock.writeConfig("fontFamily", "Ubuntu")
 clock.writeConfig("boldText", false)
 

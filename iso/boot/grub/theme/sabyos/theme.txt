@@ -1,4 +1,4 @@
-# sabyOS 1.2.0 GRUB theme
+# sabyOS 1.3.0 GRUB theme
 title-text: ""
 desktop-image: "background.png"
 desktop-color: "#050A08"
@@ -13,7 +13,7 @@ bottom-bar: false
     left = 8%
     width = 84%
     align = "left"
-    text = "sabyOS 1.2.0  ·  Green Bloom  ·  Debian 12 base"
+    text = "sabyOS 1.3.0  ·  Green Bloom  ·  Debian 12 base"
     color = "#7cf2ae"
     font = "Unifont Regular 16"
 }

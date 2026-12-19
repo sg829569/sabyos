@@ -1,8 +1,10 @@
 [kdeglobals][KDE]
+SingleClick=false
 widgetStyle=Fusion
 contrast=4
 
 [kdeglobals][General]
+SingleClick=false
 ColorScheme=SabyDarkGreen
 LookAndFeelPackage=org.sabyos.desktop
 Font=Ubuntu,10,-1,5,50,0,0,0,0,0

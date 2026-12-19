@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Windows Drive Shortcuts
+Comment=Add desktop and file manager shortcuts for the Windows drive
+Exec=/usr/local/bin/sabyos-windows-drive-links
+Icon=drive-harddisk
+Terminal=false
+NoDisplay=true
+OnlyShowIn=KDE;

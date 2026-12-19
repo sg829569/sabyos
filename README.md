@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.2.0 "Green Bloom"
+# sabyOS 1.3.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,32 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.2.0 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.0 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.0
+
+- **Installer app is removed after install.** The "Install sabyOS" icon, the
+  Start menu entry and the installer launcher are removed from the installed
+  drive. Existing installs remove them at the next boot after the update.
+- **Better Windows drive access.** sabyOS looks at every NTFS partition,
+  including Windows on the same disk as sabyOS (dual-boot). It mounts the
+  Windows C: drive at `/media/sabyos/Windows` read/write when Windows was shut
+  down fully (read-only as a safe fallback), and adds a **Windows C: Drive**
+  desktop icon, a Dolphin Places entry and a GTK file dialog bookmark.
+- **Longhorn-style sounds.** Original synthesized chimes inspired by the
+  Windows Longhorn/Vista sound style play for login/startup, logout/shutdown,
+  notifications, warnings and errors. Preview them with
+  `sabyos-play-sound startup` (or `logon`, `logoff`, `notify`, `error`).
+- **Ubuntu font fixed everywhere.** The taskbar clock, panel menus, tooltips,
+  window titles and GTK apps now use Ubuntu. Existing user settings are fixed
+  at the next boot after the update.
+- **Small fixes.** Version text on the boot splash is current (1.3.0), new
+  desktops keep two-click icons by default, and the installer no longer adds
+  an installer favourite to the Start menu or taskbar.
 
 ## New in 1.2.0
 

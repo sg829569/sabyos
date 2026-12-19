@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Startup Sound
+Comment=Play the Longhorn-style sabyOS start sound
+Exec=/usr/local/bin/sabyos-startup-sound
+Icon=audio-speakers
+Terminal=false
+NoDisplay=true
+OnlyShowIn=KDE;

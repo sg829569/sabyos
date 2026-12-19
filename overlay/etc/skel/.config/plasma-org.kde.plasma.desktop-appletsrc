@@ -42,13 +42,13 @@ immutability=1
 plugin=org.kde.plasma.kickoff
 
 [Containments][57][Applets][59][Configuration][Configuration][General]
-favorites=applications:firefox-developer-edition.desktop,applications:sabyos-store.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-update.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-installer.desktop,applications:sabyos-welcome.desktop
+favorites=applications:firefox-developer-edition.desktop,applications:sabyos-store.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-update.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-welcome.desktop
 favoritesDisplay=0
 favoritesPortedToKAstats=false
 icon=sabyos
 
 [Containments][57][Applets][59][Configuration][General]
-favorites=applications:firefox-developer-edition.desktop,applications:sabyos-store.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-update.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-installer.desktop,applications:sabyos-welcome.desktop
+favorites=applications:firefox-developer-edition.desktop,applications:sabyos-store.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-update.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-welcome.desktop
 icon=sabyos
 
 [Containments][57][Applets][59][Configuration][Shortcuts]
@@ -61,11 +61,11 @@ plugin=org.kde.plasma.icontasks
 [Containments][57][Applets][60][Configuration][Configuration][General]
 groupedTaskVisualization=0
 highlightWindows=true
-launchers=applications:firefox-developer-edition.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:sabyos-store.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-installer.desktop
+launchers=applications:firefox-developer-edition.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:sabyos-store.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-windows-app.desktop
 showToolTips=true
 
 [Containments][57][Applets][60][Configuration][General]
-launchers=applications:firefox-developer-edition.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:sabyos-store.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-windows-app.desktop,applications:sabyos-installer.desktop
+launchers=applications:firefox-developer-edition.desktop,applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:sabyos-store.desktop,applications:systemsettings.desktop,applications:sabyos-taskmanager.desktop,applications:sabyos-windows-app.desktop
 
 [Containments][57][Applets][61]
 immutability=1
@@ -90,13 +90,13 @@ immutability=1
 plugin=org.kde.plasma.digitalclock
 
 [Containments][57][Applets][71][Configuration][Appearance]
-fontFamily=Noto Sans
+fontFamily=Ubuntu
 use24hFormat=2
 
 [Containments][57][Applets][71][Configuration][Configuration][Appearance]
 boldText=false
 dateFormat=shortDate
-fontFamily=Noto Sans
+fontFamily=Ubuntu
 showDate=true
 use24hFormat=2
 

@@ -1,0 +1,94 @@
+#!/usr/bin/python3
+"""Add easy shortcuts to the Windows drive for the current user.
+
+Creates a desktop shortcut, a Dolphin Places entry and a GTK bookmark for
+/media/sabyos/Windows. Safe to run again; the finder service and the user
+autostart both call it after the Windows partition is mounted.
+"""
+import os
+import stat
+import sys
+
+WINDOWS = "/media/sabyos/Windows"
+HREF = "file:///media/sabyos/Windows"
+DESKTOP = """[Desktop Entry]
+Type=Application
+Name=Windows C: Drive
+Name[en_GB]=Windows C: Drive
+Comment=Browse and copy files from your Windows install
+Exec=dolphin --new-window /media/sabyos/Windows
+Icon=drive-harddisk
+Terminal=false
+Categories=System;FileManager;
+"""
+
+
+def write_file(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def main():
+    if not os.path.exists(WINDOWS):
+        return 0
+    home = os.path.expanduser("~")
+    if not home or home == "/" or not os.path.isdir(home):
+        return 0
+    # 1. Desktop shortcut (one click to browse Windows files).
+    try:
+        write_file(os.path.join(home, "Desktop", "Windows C Drive.desktop"), DESKTOP, 0o755)
+    except OSError:
+        pass
+    # 2. Dolphin / KDE file dialog Places entry.
+    try:
+        places = os.path.join(home, ".local", "share", "user-places.xbel")
+        os.makedirs(os.path.dirname(places), exist_ok=True)
+        if os.path.exists(places):
+            with open(places, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        else:
+            text = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<xbel version="1.0" '
+                    'xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
+                    'xmlns:kde="http://www.kde.org/standards/kde/">\n</xbel>\n')
+        if HREF not in text:
+            bookmark = (
+                '  <bookmark href="%s">\n'
+                '    <title>Windows C: Drive</title>\n'
+                '    <info>\n'
+                '      <metadata owner="http://freedesktop.org">\n'
+                '        <bookmark:icon name="drive-harddisk"/>\n'
+                '      </metadata>\n'
+                '    </info>\n'
+                '  </bookmark>\n' % HREF)
+            if "</xbel>" in text:
+                text = text.replace("</xbel>", bookmark + "</xbel>", 1)
+            else:
+                text += "\n" + bookmark
+            write_file(places, text, 0o644)
+    except OSError:
+        pass
+    # 3. GTK file dialog bookmark.
+    try:
+        gtk = os.path.join(home, ".config", "gtk-3.0", "bookmarks")
+        os.makedirs(os.path.dirname(gtk), exist_ok=True)
+        existing = ""
+        if os.path.exists(gtk):
+            with open(gtk, encoding="utf-8", errors="replace") as fh:
+                existing = fh.read()
+        if HREF not in existing:
+            if existing and not existing.endswith("\n"):
+                existing += "\n"
+            existing += HREF + " Windows C Drive\n"
+            write_file(gtk, existing, 0o644)
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

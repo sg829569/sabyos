@@ -249,7 +249,7 @@ def run():
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.2.0 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.3.0 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )
@@ -284,11 +284,16 @@ def run():
         "etc/polkit-1/rules.d/49-sabyos-live.rules",
         "etc/xdg/autostart/calamares-desktop-icon.desktop",
         "etc/skel/Desktop/sabyos-installer.desktop",
+        "usr/share/applications/sabyos-installer.desktop",
+        "usr/share/applications/calamares.desktop",
+        "usr/local/bin/sabyos-installer",
         "home/user",
     ):
         _remove(root, rel)
     for pattern in ("home/*/Desktop/sabyos-installer.desktop",
-                    "home/*/Desktop/sabyos-windows-app.desktop"):
+                    "home/*/Desktop/sabyos-windows-app.desktop",
+                    "usr/share/icons/*/apps/sabyos-installer.png",
+                    "usr/share/icons/*/*/apps/sabyos-installer.png"):
         _remove_glob(root, pattern)
     for rel in ("var/cache/apt/archives", "var/cache/apt", "var/lib/apt/lists",
                 "var/cache/swcatalog", "var/cache/man", "var/log/installer"):

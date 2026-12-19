@@ -11,6 +11,12 @@ for d in /tmp /var/tmp /dev/shm; do
     [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
 done
 
+# Installed systems: remove the installer app, fix the Ubuntu fonts and add
+# the Longhorn-style sound settings for existing users.
+if [ -x /usr/local/bin/sabyos-installed-fix ] && [ -e /etc/sabyos/installed ]; then
+    /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
+fi
+
 [ -e /etc/sabyos/lowram-disabled ] && exit 0
 
 mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)

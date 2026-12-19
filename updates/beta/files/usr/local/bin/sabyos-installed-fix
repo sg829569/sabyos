@@ -1,0 +1,282 @@
+#!/usr/bin/python3
+"""Fix installed sabyOS systems after an update or at boot.
+
+Runs as root from sabyos-lowram.service on every boot of an installed system.
+It is safe to run again: it only changes files when needed.
+
+1. Removes the live installer app from an installed system (desktop icon,
+   Start menu entry, launcher script and menu entries in Plasma favorites).
+2. Sets Ubuntu as the font for the taskbar clock, panel menus, window titles
+   and GTK apps in every user home folder.
+3. Adds the Longhorn-style notification sound settings for users that do not
+   have them yet.
+"""
+import configparser
+import os
+import stat
+import sys
+
+INSTALLED_MARKER = "/etc/sabyos/installed"
+INSTALLER_PATHS = [
+    "usr/share/applications/sabyos-installer.desktop",
+    "usr/share/applications/calamares.desktop",
+    "usr/local/bin/sabyos-installer",
+    "etc/skel/Desktop/sabyos-installer.desktop",
+    "etc/xdg/autostart/calamares-desktop-icon.desktop",
+]
+NOTIFYRC = """# sabyOS Longhorn-style notification and logout sounds
+[Event/exitkde]
+Action=Sound
+Sound=Oxygen-Sys-Log-Out.ogg
+
+[Event/messageInformation]
+Action=Sound
+Sound=Oxygen-Sys-App-Message.ogg
+
+[Event/messageWarning]
+Action=Sound
+Sound=Oxygen-Sys-Warning.ogg
+
+[Event/messageCritical]
+Action=Sound
+Sound=Oxygen-Sys-App-Error-Critical.ogg
+
+[Event/warning]
+Action=Sound
+Sound=Oxygen-Sys-App-Error.ogg
+
+[Event/fatalerror]
+Action=Sound
+Sound=Oxygen-Sys-App-Error-Serious.ogg
+
+[Event/notification]
+Action=Sound
+Sound=Oxygen-Sys-Special.ogg
+"""
+
+
+def _write_preserve(path, text, owner=None, mode=None):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".sabyos-fix.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if owner:
+            os.chown(tmp, owner[0], owner[1])
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(path + ".sabyos-fix.tmp")
+        except OSError:
+            pass
+        return False
+
+
+def _owner_mode(path):
+    try:
+        st = os.stat(path)
+        return (st.st_uid, st.st_gid), stat.S_IMODE(st.st_mode)
+    except OSError:
+        return None, None
+
+
+def _ubuntu_family(value, fallback="Ubuntu"):
+    value = value.strip()
+    if not value:
+        return fallback
+    parts = value.split(",", 1)
+    family = parts[0].strip().strip('"\'')
+    if family in ("Ubuntu", "Ubuntu Mono") or family.startswith("Ubuntu"):
+        return value
+    new_family = "Ubuntu Mono" if "Mono" in family and fallback != "Ubuntu" else fallback
+    if fallback == "Ubuntu":
+        new_family = "Ubuntu"
+    if len(parts) > 1:
+        return new_family + "," + parts[1]
+    return new_family
+
+
+def fix_kdeglobals(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    lines = text.splitlines()
+    out = []
+    section = None
+    seen_general = False
+    seen_kde = False
+    keys_general = set()
+    keys_wm = set()
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip()
+            if section == "General":
+                seen_general = True
+            if section == "KDE":
+                seen_kde = True
+            out.append(line)
+            continue
+        if section == "General" and "=" in s and not s.startswith("#"):
+            key, val = s.split("=", 1)
+            k = key.strip()
+            if k in ("Font", "menuFont", "toolBarFont", "taskbarFont", "smallestReadableFont"):
+                keys_general.add(k)
+                out.append("%s=%s" % (key.strip(), _ubuntu_family(val)))
+                continue
+        if section == "WM" and "=" in s and not s.startswith("#"):
+            key, val = s.split("=", 1)
+            k = key.strip()
+            if k in ("activeFont", "inactiveFont"):
+                keys_wm.add(k)
+                out.append("%s=%s" % (key.strip(), _ubuntu_family(val)))
+                continue
+        out.append(line)
+    # Add missing font keys in [General].
+    defaults = {
+        "Font": "Ubuntu,10,-1,5,50,0,0,0,0,0",
+        "menuFont": "Ubuntu,10,-1,5,50,0,0,0,0,0",
+        "toolBarFont": "Ubuntu,10,-1,5,50,0,0,0,0,0",
+        "taskbarFont": "Ubuntu,10,-1,5,50,0,0,0,0,0",
+        "smallestReadableFont": "Ubuntu,9,-1,5,50,0,0,0,0,0",
+    }
+    missing = [k for k in defaults if k not in keys_general]
+    if missing:
+        if not seen_general:
+            out = ["[General]"] + out
+            seen_general = True
+            # insert after header
+            insert_at = 1
+        else:
+            insert_at = None
+            for idx, line in enumerate(out):
+                if line.strip() == "[General]":
+                    insert_at = idx + 1
+                    break
+            if insert_at is None:
+                insert_at = len(out)
+        for k in missing:
+            out.insert(insert_at, "%s=%s" % (k, defaults[k]))
+            insert_at += 1
+    if not seen_kde:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[KDE]")
+        out.append("SingleClick=false")
+    new_text = "\n".join(out) + "\n"
+    if new_text == text:
+        return False
+    owner, mode = _owner_mode(path)
+    return _write_preserve(path, new_text, owner, mode)
+
+
+def fix_appletsrc(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    out = []
+    changed = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("fontFamily=") or s.startswith("font="):
+            key = s.split("=", 1)[0]
+            if s.startswith("fontFamily=") and line != "fontFamily=Ubuntu":
+                out.append("fontFamily=Ubuntu")
+                changed = True
+                continue
+        if s.startswith("favorites=") or s.startswith("launchers="):
+            key, val = s.split("=", 1)
+            items = [x for x in val.split(",") if x and x != "applications:sabyos-installer.desktop"]
+            new = key + "=" + ",".join(items)
+            if new != line:
+                changed = True
+            out.append(new)
+            continue
+        out.append(line)
+    if not changed:
+        return False
+    owner, mode = _owner_mode(path)
+    return _write_preserve(path, "\n".join(out) + "\n", owner, mode)
+
+
+def fix_gtk(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    new = text
+    for name in ("Noto Sans", "DejaVu Sans", "Sans Serif", "Cantarell", "Liberation Sans", "Arial"):
+        new = new.replace(name, "Ubuntu")
+    if new == text:
+        return False
+    owner, mode = _owner_mode(path)
+    return _write_preserve(path, new, owner, mode)
+
+
+def fix_user_home(home):
+    if not os.path.isdir(home):
+        return
+    cfg = os.path.join(home, ".config")
+    fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"))
+    fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
+    fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
+    fix_gtk(os.path.join(cfg, "gtk-4.0", "settings.ini"))
+    fix_gtk(os.path.join(cfg, "gtk-2.0", "gtkrc"))
+    notify = os.path.join(cfg, "plasma_workspace.notifyrc")
+    if not os.path.exists(notify):
+        owner, mode = _owner_mode(cfg)
+        if owner:
+            try:
+                os.chown(os.path.join(home, ".config"), owner[0], owner[1])
+            except OSError:
+                pass
+        _write_preserve(notify, NOTIFYRC, owner, 0o644)
+    # Remove old desktop installer shortcuts in every home.
+    try:
+        os.unlink(os.path.join(home, "Desktop", "sabyos-installer.desktop"))
+    except OSError:
+        pass
+
+
+def main():
+    if not os.path.exists(INSTALLED_MARKER) and os.environ.get("SABYOS_FIX_FORCE") != "1":
+        return 0
+    # 1. Remove the installer app from an installed drive.
+    for rel in INSTALLER_PATHS:
+        try:
+            os.unlink("/" + rel)
+        except OSError:
+            pass
+    for root, dirs, files in os.walk("/usr/share/icons"):
+        for name in files:
+            if name == "sabyos-installer.png":
+                try:
+                    os.unlink(os.path.join(root, name))
+                except OSError:
+                    pass
+    # 2. Fix fonts and settings for all real users, plus root if it has KDE config.
+    homes = []
+    try:
+        for name in os.listdir("/home"):
+            p = os.path.join("/home", name)
+            if os.path.isdir(p):
+                homes.append(p)
+    except OSError:
+        pass
+    if os.path.isdir("/root/.config"):
+        homes.append("/root")
+    for home in homes:
+        fix_user_home(home)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
