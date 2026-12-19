@@ -150,7 +150,7 @@ normal Linux programs. Nothing runs in a web page.
   Debian package updates. It is not a rolling release like Arch
 - Printing, Bluetooth audio and some laptop fingerprint readers are basic
   Debian defaults and are not tested
-- The live ISO is not stored in this git repository (it is about 950 MB, under 1 GB).
+- The live ISO is not stored in this git repository (it is about 890 MB, under 1 GB).
   Build it from the source with the steps in [BUILD.md](BUILD.md)
 
 ## Tested and not tested
@@ -158,6 +158,8 @@ normal Linux programs. Nothing runs in a web page.
 Tested in a virtual machine (QEMU/KVM):
 
 - Live boot on BIOS (2 GB RAM) and UEFI (4.5 GB RAM)
+- Live boot of the build with the supplied Windows Me green wallpaper and
+  the VMware guest packages (BIOS, 3 GB RAM)
 - Low RAM mode turns on at 2 GB RAM and stays off at 4.5 GB RAM
 - Desktop layout, Start menu, dark green theme, Ubuntu font, sharp corners
 - Firefox Developer Edition, sabyOS Store (Flathub catalog)
