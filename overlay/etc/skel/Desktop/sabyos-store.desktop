@@ -2,7 +2,7 @@
 Type=Application
 Version=1.0
 Name=sabyOS Store
-Comment=Install more apps and games
+Comment=Install apps and games for sabyOS
 Exec=/usr/local/bin/sabyos-store
 Icon=sabyos-store
 Terminal=false

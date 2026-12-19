@@ -13,7 +13,11 @@ if [ "${mem_kb:-0}" -lt 8388608 ]; then low=1; fi
 if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
 [ "$low" = "1" ] || exit 0
 
-echo "[sabyos] Light desktop mode is on. Turning off desktop effects and file indexing."
+if [ "${mem_kb:-0}" -lt 1200000 ]; then
+    echo "[sabyos] Very low RAM (under 1.2 GB): light desktop and zram swap."
+else
+    echo "[sabyos] Light desktop mode is on. Turning off desktop effects and file indexing."
+fi
 
 # Stop the Baloo file indexer if it started.
 if command -v balooctl6 >/dev/null 2>&1; then
@@ -22,6 +26,30 @@ elif command -v balooctl >/dev/null 2>&1; then
     balooctl disable >/dev/null 2>&1 || true
 fi
 systemctl --user mask baloo_file.service >/dev/null 2>&1 || true
+
+# For a very small machine, keep the session lighter still. Stop the update
+# check timer until the user asks for updates, and turn off the indexer and
+# accessibility helpers that are not needed at boot.
+if [ "${mem_kb:-0}" -lt 1200000 ]; then
+    systemctl stop sabyos-update-check.timer >/dev/null 2>&1 || true
+    systemctl disable sabyos-update-check.timer >/dev/null 2>&1 || true
+    systemctl stop sabyos-pnp-online.service >/dev/null 2>&1 || true
+
+    # Stop and block background package refresh services before they fill the
+    # small live RAM overlay (apt lists + PackageKit cache can take 280 MB).
+    for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
+               apt-daily-upgrade.service packagekit.service \
+               packagekit-offline-update.service unattended-upgrades.service; do
+        systemctl stop "$svc" >/dev/null 2>&1 || true
+        systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+    done
+    if grep -qw 'boot=live' /proc/cmdline 2>/dev/null; then
+        rm -rf /var/cache/PackageKit /var/lib/PackageKit \
+               /var/cache/apt/archives/*.deb /var/lib/apt/lists/* \
+               /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin \
+               2>/dev/null || true
+    fi
+fi
 
 for home in /etc/skel /home/*; do
     [ -d "$home" ] || continue
@@ -71,10 +99,23 @@ Exec=/bin/true
 Hidden=true
 NoDisplay=true
 EOF
+    # sabyOS has its own Update app; the Discover notifier starts PackageKit
+    # and downloads apt lists at boot, which is heavy on low-RAM machines.
+    cat > "$cfg/autostart/org.kde.discover.notifier.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable Discover notifier
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
 done
 
-sysctl -q -w vm.swappiness=10 2>/dev/null || true
+# zram swap likes to be used. On very small RAM use it eagerly.
+sysctl -q -w vm.swappiness=100 2>/dev/null || true
 sysctl -q -w vm.vfs_cache_pressure=50 2>/dev/null || true
+sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
+sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true
 
 touch /run/sabyos-lowram
 exit 0

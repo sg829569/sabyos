@@ -1,17 +1,607 @@
-#!/bin/bash
-# sabyOS Store: opens Discover with Flathub ready and a friendly first-run check.
-set -u
+#!/usr/bin/python3
+"""sabyOS Store - a native, OS-themed app store for sabyOS.
 
-# Make sure Flathub exists so users can install apps without the terminal.
-if command -v flatpak >/dev/null 2>&1; then
-    if ! flatpak remotes --system 2>/dev/null | grep -q '^flathub'; then
-        if [ -f /usr/share/sabyos/flathub.flatpakrepo ]; then
-            flatpak remote-add --if-not-exists --system flathub /usr/share/sabyos/flathub.flatpakrepo >/dev/null 2>&1 || true
-        else
-            flatpak remote-add --if-not-exists --system flathub \
-                https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
-        fi
-    fi
-fi
+The Store is written in Python with Qt 5 (the same toolkit as the sabyOS Task
+Manager). It has a small curated catalog of Debian packages and Flathub apps,
+one-click install with a progress log, an Installed view, and buttons for the
+sabyOS Update app and Discover for the full Flathub catalog. Install work is
+done by sabyos-store-helper through pkexec.
+"""
+import os
+import subprocess
+import sys
 
-exec plasma-discover "$@"
+try:
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    from PyQt5.QtCore import Qt
+except ImportError:
+    os.execvp("plasma-discover", ["plasma-discover"] + sys.argv[1:])
+
+STORE_HELPER = "/usr/local/bin/sabyos-store-helper"
+UPDATE_APP = "/usr/local/bin/sabyos-update-gui"
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
+QFrame#sidebar { background: #091710; border-right: 1px solid #1c3a2b; }
+QLabel#storeTitle { font-size: 16pt; font-weight: 600; color: #f0fcf5; }
+QLabel#storeSub { color: #7fbf9f; font-size: 9pt; }
+QListWidget#nav { background: transparent; border: none; outline: none; }
+QListWidget#nav::item {
+    color: #c4dfd2; padding: 10px 12px; margin: 2px 8px; border-radius: 4px;
+}
+QListWidget#nav::item:selected {
+    background: #174a33; color: #f4fff9; border-left: 3px solid #2be879;
+}
+QListWidget#nav::item:hover:!selected { background: #10271c; }
+QLabel#sideNote { color: #6f9b85; font-size: 8.5pt; }
+QLineEdit {
+    background: #0e1e16; color: #e8f6ee; border: 1px solid #2a4d3b;
+    border-radius: 4px; padding: 9px 12px;
+}
+QLineEdit:focus { border-color: #2be879; }
+QPushButton {
+    background-color: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 4px; padding: 7px 14px;
+}
+QPushButton:hover { background-color: #173b2a; border-color: #2be879; }
+QPushButton:pressed { background-color: #1b6b46; }
+QPushButton#primary {
+    background-color: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background-color: #54f294; border-color: #54f294; }
+QPushButton#installedBtn {
+    background-color: #0c1913; color: #7cf2ae; border: 1px solid #1f4030;
+}
+QPushButton:disabled { color: #5d7c6b; background-color: #0a1510; border-color: #173023; }
+QFrame#hero {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #0b2418, stop:0.55 #145a38, stop:1 #1c8a54);
+    border: 1px solid #2be879; border-radius: 6px;
+}
+QLabel#heroTitle { font-size: 22pt; font-weight: 600; color: #f4fff9; }
+QLabel#heroSub { font-size: 11pt; color: #c6eed9; }
+QLabel#heroBadge {
+    background: #07110c; color: #7cf2ae; border: 1px solid #2be879;
+    border-radius: 10px; padding: 4px 10px; font-size: 8.5pt; font-weight: 600;
+}
+QLabel#sectionTitle { font-size: 15pt; font-weight: 600; color: #e8f6ee; }
+QLabel#muted { color: #8fb8a3; }
+QFrame#card {
+    background: #0c1a13; border: 1px solid #1d3b2c; border-radius: 6px;
+}
+QFrame#card:hover { border-color: #2be879; background: #0f2118; }
+QLabel#appName { font-size: 11pt; font-weight: 600; color: #f0fcf5; }
+QLabel#appMeta { color: #7fb59b; font-size: 8.5pt; }
+QLabel#appDesc { color: #b5d6c4; font-size: 9pt; }
+QScrollArea { border: none; background: transparent; }
+QScrollBar:vertical { background: #07110c; width: 10px; }
+QScrollBar::handle:vertical { background: #28513c; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QStatusBar { background: #091710; color: #8fb8a3; }
+QProgressDialog { background: #0c1a13; color: #e8f6ee; }
+"""
+
+CATALOG = [
+    # Featured apps and everyday tools (Debian apt packages).
+    {"id": "vlc", "kind": "apt", "name": "VLC media player", "cat": "Apps",
+     "icon": "vlc", "size": "70 MB", "featured": True,
+     "desc": "Play almost every video, music and stream format."},
+    {"id": "gimp", "kind": "apt", "name": "GIMP", "cat": "Creativity",
+     "icon": "gimp", "size": "130 MB", "featured": True,
+     "desc": "Edit photos and create images with a free Photoshop alternative."},
+    {"id": "steam", "kind": "apt", "name": "Steam", "cat": "Games",
+     "icon": "steam", "size": "2 MB + games", "featured": True,
+     "desc": "Game store and launcher for Windows and Linux games."},
+    {"id": "obs-studio", "kind": "apt", "name": "OBS Studio", "cat": "Creativity",
+     "icon": "obs-studio", "size": "120 MB", "featured": True,
+     "desc": "Record your screen and stream to Twitch or YouTube."},
+    {"id": "com.discordapp.Discord", "kind": "flatpak", "name": "Discord",
+     "cat": "Apps", "icon": "discord", "size": "~100 MB", "featured": True,
+     "desc": "Chat and voice calls with friends and communities (Flathub)."},
+    {"id": "com.spotify.Client", "kind": "flatpak", "name": "Spotify",
+     "cat": "Apps", "icon": "spotify", "size": "~200 MB", "featured": True,
+     "desc": "Play music and podcasts (Flathub). Needs a Spotify account."},
+    {"id": "krita", "kind": "apt", "name": "Krita", "cat": "Creativity",
+     "icon": "krita", "size": "250 MB", "featured": True,
+     "desc": "Draw and paint digital art with a KDE painting studio."},
+    {"id": "p7zip-full", "kind": "apt", "name": "7-Zip", "cat": "System",
+     "icon": "package-x-generic", "size": "10 MB", "featured": True,
+     "desc": "Open and create 7z, zip, rar and many other archives."},
+    # Apps / internet.
+    {"id": "thunderbird", "kind": "apt", "name": "Thunderbird", "cat": "Apps",
+     "icon": "thunderbird", "size": "180 MB",
+     "desc": "Email, calendar and contacts from Mozilla."},
+    {"id": "qbittorrent", "kind": "apt", "name": "qBittorrent", "cat": "Apps",
+     "icon": "qbittorrent", "size": "30 MB",
+     "desc": "Download torrents with a clean, open-source client."},
+    {"id": "transmission-gtk", "kind": "apt", "name": "Transmission", "cat": "Apps",
+     "icon": "transmission", "size": "20 MB",
+     "desc": "A light and simple BitTorrent downloader."},
+    {"id": "remmina", "kind": "apt", "name": "Remmina", "cat": "Apps",
+     "icon": "remmina", "size": "40 MB",
+     "desc": "Connect to remote desktops with RDP, VNC and SSH."},
+    {"id": "filezilla", "kind": "apt", "name": "FileZilla", "cat": "Apps",
+     "icon": "filezilla", "size": "25 MB",
+     "desc": "Transfer files with FTP, FTPS and SFTP."},
+    {"id": "org.telegram.desktop", "kind": "flatpak", "name": "Telegram Desktop",
+     "cat": "Apps", "icon": "telegram", "size": "~120 MB",
+     "desc": "Fast cloud messaging and calls (Flathub)."},
+    {"id": "com.usebottles.bottles", "kind": "flatpak", "name": "Bottles",
+     "cat": "Apps", "icon": "bottles", "size": "~400 MB",
+     "desc": "Run Windows apps and games with Wine in easy bottles (Flathub)."},
+    # Games.
+    {"id": "supertuxkart", "kind": "apt", "name": "SuperTuxKart", "cat": "Games",
+     "icon": "supertuxkart", "size": "500 MB",
+     "desc": "Free kart racing game with many characters and tracks."},
+    {"id": "0ad", "kind": "apt", "name": "0 A.D.", "cat": "Games",
+     "icon": "0ad", "size": "1.2 GB",
+     "desc": "Free real-time strategy game set in ancient times."},
+    {"id": "xonotic", "kind": "apt", "name": "Xonotic", "cat": "Games",
+     "icon": "xonotic", "size": "900 MB",
+     "desc": "Fast arena first-person shooter."},
+    {"id": "wesnoth", "kind": "apt", "name": "The Battle for Wesnoth", "cat": "Games",
+     "icon": "wesnoth", "size": "400 MB",
+     "desc": "Turn-based fantasy strategy game."},
+    {"id": "minetest", "kind": "apt", "name": "Minetest", "cat": "Games",
+     "icon": "minetest", "size": "60 MB",
+     "desc": "Open-source block building and survival game."},
+    # Creativity.
+    {"id": "inkscape", "kind": "apt", "name": "Inkscape", "cat": "Creativity",
+     "icon": "inkscape", "size": "180 MB",
+     "desc": "Draw and edit vector graphics and SVG files."},
+    {"id": "blender", "kind": "apt", "name": "Blender", "cat": "Creativity",
+     "icon": "blender", "size": "250 MB",
+     "desc": "3D modeling, animation and rendering."},
+    {"id": "audacity", "kind": "apt", "name": "Audacity", "cat": "Creativity",
+     "icon": "audacity", "size": "70 MB",
+     "desc": "Record and edit audio and podcasts."},
+    {"id": "kdenlive", "kind": "apt", "name": "Kdenlive", "cat": "Creativity",
+     "icon": "kdenlive", "size": "220 MB",
+     "desc": "Edit videos with a powerful multi-track editor."},
+    {"id": "handbrake", "kind": "apt", "name": "HandBrake", "cat": "Creativity",
+     "icon": "handbrake", "size": "60 MB",
+     "desc": "Convert videos for phones, tablets and the web."},
+    {"id": "darktable", "kind": "apt", "name": "darktable", "cat": "Creativity",
+     "icon": "darktable", "size": "150 MB",
+     "desc": "Organize and develop camera raw photos."},
+    # Developer.
+    {"id": "git", "kind": "apt", "name": "Git", "cat": "Developer",
+     "icon": "git", "size": "25 MB",
+     "desc": "Version control for source code and projects."},
+    {"id": "python3-pip", "kind": "apt", "name": "Python pip", "cat": "Developer",
+     "icon": "python3", "size": "10 MB",
+     "desc": "Install Python packages from PyPI."},
+    {"id": "build-essential", "kind": "apt", "name": "C/C++ build tools",
+     "cat": "Developer", "icon": "applications-development", "size": "150 MB",
+     "desc": "GCC, make and headers for compiling software."},
+    {"id": "wireshark", "kind": "apt", "name": "Wireshark", "cat": "Developer",
+     "icon": "wireshark", "size": "220 MB",
+     "desc": "Inspect network traffic and debug protocols."},
+    {"id": "neovim", "kind": "apt", "name": "Neovim", "cat": "Developer",
+     "icon": "nvim", "size": "30 MB",
+     "desc": "Modern terminal text editor."},
+    {"id": "vim", "kind": "apt", "name": "Vim", "cat": "Developer",
+     "icon": "vim", "size": "30 MB",
+     "desc": "Classic powerful terminal text editor."},
+    # System.
+    {"id": "gparted", "kind": "apt", "name": "GParted", "cat": "System",
+     "icon": "gparted", "size": "20 MB",
+     "desc": "Create, resize and repair disk partitions."},
+    {"id": "htop", "kind": "apt", "name": "htop", "cat": "System",
+     "icon": "utilities-terminal", "size": "2 MB",
+     "desc": "Interactive process and memory viewer for the terminal."},
+    {"id": "neofetch", "kind": "apt", "name": "Neofetch", "cat": "System",
+     "icon": "utilities-terminal", "size": "1 MB",
+     "desc": "Show sabyOS system information in the terminal."},
+    {"id": "timeshift", "kind": "apt", "name": "Timeshift", "cat": "System",
+     "icon": "timeshift", "size": "40 MB",
+     "desc": "Make system snapshots and restore the system after changes."},
+    {"id": "keepassxc", "kind": "apt", "name": "KeePassXC", "cat": "System",
+     "icon": "keepassxc", "size": "40 MB",
+     "desc": "Store passwords safely in an offline database."},
+    {"id": "com.github.tchx84.Flatseal", "kind": "flatpak", "name": "Flatseal",
+     "cat": "System", "icon": "flatseal", "size": "~20 MB",
+     "desc": "Manage permissions for Flatpak apps."},
+]
+
+NAV = [
+    ("Featured", "starred"),
+    ("Apps", "applications-internet"),
+    ("Games", "applications-games"),
+    ("Creativity", "applications-graphics"),
+    ("Developer", "applications-development"),
+    ("System", "applications-system"),
+    ("Installed", "emblem-ok-symbolic"),
+]
+
+
+def installed_set():
+    packages = set()
+    flatpaks = set()
+    try:
+        out = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Package}\t${Status}\n"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, text=True).stdout
+        for line in out.splitlines():
+            if "\t" in line:
+                pkg, status = line.split("\t", 1)
+                if "install ok installed" in status:
+                    packages.add(pkg.strip())
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(
+            ["flatpak", "list", "--app", "--columns=application"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, text=True).stdout
+        for line in out.splitlines():
+            if line.strip():
+                flatpaks.add(line.strip())
+    except Exception:
+        pass
+    return packages, flatpaks
+
+
+class AppCard(QtWidgets.QFrame):
+    def __init__(self, app, installed, on_install):
+        super().__init__()
+        self.app = app
+        self.on_install = on_install
+        self.setObjectName("card")
+        self.setMinimumHeight(188)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(7)
+
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(10)
+        icon = QtWidgets.QLabel()
+        icon.setFixedSize(48, 48)
+        qicon = QtGui.QIcon.fromTheme(app["icon"])
+        if qicon.isNull():
+            qicon = QtGui.QIcon.fromTheme("system-software-install")
+        if qicon.isNull():
+            qicon = QtGui.QIcon("/usr/share/icons/hicolor/64x64/apps/sabyos-store.png")
+        icon.setPixmap(qicon.pixmap(48, 48))
+        icon.setAlignment(Qt.AlignCenter)
+        top.addWidget(icon)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(2)
+        name = QtWidgets.QLabel(app["name"])
+        name.setObjectName("appName")
+        name.setWordWrap(True)
+        titles.addWidget(name)
+        meta = QtWidgets.QLabel("%s  •  %s  •  %s" % (
+            app["cat"], app["size"], "Flathub" if app["kind"] == "flatpak" else "Debian"))
+        meta.setObjectName("appMeta")
+        titles.addWidget(meta)
+        top.addLayout(titles, 1)
+        layout.addLayout(top)
+
+        desc = QtWidgets.QLabel(app["desc"])
+        desc.setObjectName("appDesc")
+        desc.setWordWrap(True)
+        layout.addWidget(desc, 1)
+
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.addStretch(1)
+        self.button = QtWidgets.QPushButton("Installed" if installed else "Install")
+        self.button.setObjectName("installedBtn" if installed else "primary")
+        self.button.setEnabled(not installed)
+        self.button.setMinimumWidth(110)
+        # Set the colors on the button itself: this also works with the Breeze
+        # style, where a window-level stylesheet can leave QPushButton text
+        # and fill with the same dark color.
+        if installed:
+            self.button.setStyleSheet(
+                "QPushButton { background-color: #0c1913; color: #7cf2ae; "
+                "border: 1px solid #1f4030; border-radius: 4px; padding: 7px 14px; }"
+                "QPushButton:disabled { background-color: #0c1913; color: #7cf2ae; "
+                "border: 1px solid #1f4030; }")
+        else:
+            self.button.setStyleSheet(
+                "QPushButton { background-color: #2be879; color: #04110b; "
+                "border: 1px solid #2be879; border-radius: 4px; padding: 7px 14px; "
+                "font-weight: 600; }"
+                "QPushButton:hover { background-color: #54f294; border-color: #54f294; }"
+                "QPushButton:pressed { background-color: #20b85f; }"
+                "QPushButton:disabled { background-color: #173b2a; color: #c6eed9; "
+                "border-color: #2be879; }")
+        self.button.clicked.connect(lambda: self.on_install(self.app))
+        bottom.addWidget(self.button)
+        layout.addLayout(bottom)
+
+    def set_busy(self, text):
+        self.button.setText(text)
+        self.button.setEnabled(False)
+
+
+class StoreWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("sabyOS Store")
+        self.resize(1160, 740)
+        self.setMinimumSize(900, 600)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos-store.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(STYLE)
+        self.current_cat = "Featured"
+        self.packages, self.flatpaks = installed_set()
+        self.busy = False
+        self.cards = []
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Sidebar.
+        sidebar = QtWidgets.QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(220)
+        side = QtWidgets.QVBoxLayout(sidebar)
+        side.setContentsMargins(0, 18, 0, 14)
+        side.setSpacing(6)
+        brand_row = QtWidgets.QHBoxLayout()
+        brand_row.setContentsMargins(16, 0, 12, 4)
+        brand_row.setSpacing(10)
+        logo = QtWidgets.QLabel()
+        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        if not pix.isNull():
+            logo.setPixmap(pix.scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        brand_row.addWidget(logo)
+        bt = QtWidgets.QVBoxLayout()
+        bt.setSpacing(0)
+        st = QtWidgets.QLabel("sabyOS Store")
+        st.setObjectName("storeTitle")
+        bt.addWidget(st)
+        ss = QtWidgets.QLabel("Green Bloom catalogue")
+        ss.setObjectName("storeSub")
+        bt.addWidget(ss)
+        brand_row.addLayout(bt, 1)
+        side.addLayout(brand_row)
+
+        self.nav = QtWidgets.QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setIconSize(QtCore.QSize(18, 18))
+        style = QtWidgets.QApplication.style()
+        for label, icon_name in NAV:
+            qi = QtGui.QIcon.fromTheme(icon_name)
+            if qi.isNull():
+                qi = style.standardIcon(QtWidgets.QStyle.SP_FileDialogContentsView)
+            self.nav.addItem(QtWidgets.QListWidgetItem(qi, label))
+        self.nav.currentRowChanged.connect(self.select_category)
+        side.addWidget(self.nav, 1)
+
+        note = QtWidgets.QLabel(
+            "Curated apps install with apt and Flatpak.\n"
+            "Need the full catalogue? Open Discover.")
+        note.setObjectName("sideNote")
+        note.setWordWrap(True)
+        note.setContentsMargins(16, 4, 12, 4)
+        side.addWidget(note)
+
+        upd_btn = QtWidgets.QPushButton("sabyOS Update")
+        upd_btn.setToolTip("Open the sabyOS Update app (channels, hotfixes, rollback)")
+        upd_btn.setContentsMargins(0, 0, 0, 0)
+        upd_btn.clicked.connect(self.open_update)
+        wrap = QtWidgets.QWidget()
+        wl = QtWidgets.QVBoxLayout(wrap)
+        wl.setContentsMargins(14, 4, 14, 0)
+        wl.setSpacing(6)
+        wl.addWidget(upd_btn)
+        disc_btn = QtWidgets.QPushButton("Open Discover")
+        disc_btn.setToolTip("Open KDE Discover for the full Flathub and Debian catalogue")
+        disc_btn.clicked.connect(self.open_discover)
+        wl.addWidget(disc_btn)
+        side.addWidget(wrap)
+        outer.addWidget(sidebar)
+
+        # Main area.
+        main = QtWidgets.QWidget()
+        ml = QtWidgets.QVBoxLayout(main)
+        ml.setContentsMargins(22, 18, 22, 14)
+        ml.setSpacing(12)
+        outer.addWidget(main, 1)
+
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(10)
+        self.search = QtWidgets.QLineEdit()
+        self.search.setPlaceholderText("Search apps, games and tools")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.build_grid)
+        top.addWidget(self.search, 1)
+        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn.clicked.connect(self.refresh_installed)
+        top.addWidget(refresh_btn)
+        ml.addLayout(top)
+
+        hero = QtWidgets.QFrame()
+        hero.setObjectName("hero")
+        hero.setFixedHeight(118)
+        hl = QtWidgets.QHBoxLayout(hero)
+        hl.setContentsMargins(24, 16, 24, 16)
+        htext = QtWidgets.QVBoxLayout()
+        htext.setSpacing(4)
+        ht = QtWidgets.QLabel("The Green Bloom Store")
+        ht.setObjectName("heroTitle")
+        htext.addWidget(ht)
+        hs = QtWidgets.QLabel(
+            "One-click apps for sabyOS. Dark green, simple and no terminal needed.")
+        hs.setObjectName("heroSub")
+        hs.setWordWrap(True)
+        htext.addWidget(hs)
+        hl.addLayout(htext, 1)
+        badge = QtWidgets.QLabel("sabyOS 1.1  •  Ubuntu font")
+        badge.setObjectName("heroBadge")
+        badge.setAlignment(Qt.AlignTop)
+        hl.addWidget(badge)
+        ml.addWidget(hero)
+
+        self.section_title = QtWidgets.QLabel("Featured")
+        self.section_title.setObjectName("sectionTitle")
+        ml.addWidget(self.section_title)
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.grid_host = QtWidgets.QWidget()
+        self.grid_host.setStyleSheet("background: transparent;")
+        self.grid = QtWidgets.QGridLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 0, 6, 8)
+        self.grid.setSpacing(12)
+        self.grid.setAlignment(Qt.AlignTop)
+        scroll.setWidget(self.grid_host)
+        ml.addWidget(scroll, 1)
+
+        self.status = self.statusBar()
+        self.status.showMessage(
+            "sabyOS Store  •  %d apps in the catalogue" % len(CATALOG))
+        self.select_category(0)
+
+    def open_update(self):
+        QtCore.QProcess.startDetached(UPDATE_APP, [])
+        self.status.showMessage("Opening sabyOS Update...")
+
+    def open_discover(self):
+        QtCore.QProcess.startDetached("plasma-discover", [])
+        self.status.showMessage("Opening KDE Discover...")
+
+    def refresh_installed(self):
+        self.packages, self.flatpaks = installed_set()
+        self.build_grid()
+        self.status.showMessage("App list refreshed.")
+
+    def is_installed(self, app):
+        return app["id"] in (self.packages if app["kind"] == "apt" else self.flatpaks)
+
+    def select_category(self, row):
+        if row < 0:
+            return
+        self.current_cat = NAV[row][0]
+        self.section_title.setText(self.current_cat)
+        self.build_grid()
+
+    def build_grid(self):
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        query = self.search.text().strip().lower()
+        apps = []
+        for app in CATALOG:
+            if self.current_cat == "Featured" and not app.get("featured"):
+                continue
+            if self.current_cat not in ("Featured", "Installed") and app["cat"] != self.current_cat:
+                continue
+            if self.current_cat == "Installed" and not self.is_installed(app):
+                continue
+            if query and query not in (
+                    app["name"] + " " + app["desc"] + " " + app["cat"]).lower():
+                continue
+            apps.append(app)
+        if not apps:
+            empty = QtWidgets.QLabel(
+                "No apps match this view." if not query else
+                "No apps match \"%s\"." % self.search.text())
+            empty.setObjectName("muted")
+            self.grid.addWidget(empty, 0, 0)
+            return
+        columns = 3
+        for index, app in enumerate(apps):
+            card = AppCard(app, self.is_installed(app), self.install_app)
+            self.grid.addWidget(card, index // columns, index % columns)
+            self.cards.append(card)
+        for col in range(columns):
+            self.grid.setColumnStretch(col, 1)
+
+    def install_app(self, app):
+        if self.busy:
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Install " + app["name"],
+            "Install %s now?\n\n%s\n\nThis needs administrator rights and Internet."
+            % (app["name"], app["desc"]),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.Yes)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.busy = True
+        for card in self.cards:
+            if card.app is app:
+                card.set_busy("Installing...")
+            else:
+                card.button.setEnabled(False)
+        self.progress = QtWidgets.QProgressDialog(
+            "Installing %s...\nThis can take a few minutes." % app["name"], "", 0, 0, self)
+        self.progress.setWindowTitle("sabyOS Store")
+        self.progress.setCancelButton(None)
+        self.progress.setWindowModality(Qt.WindowModal)
+        self.progress.setMinimumDuration(0)
+        self.progress.show()
+        self.status.showMessage("Installing %s..." % app["name"])
+        self.output = ""
+        self.active_app = app
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._read_output)
+        self.proc.finished.connect(self._install_finished)
+        self.proc.errorOccurred.connect(self._install_error)
+        self.proc.start("pkexec", [STORE_HELPER, app["kind"], app["id"]])
+
+    def _read_output(self):
+        self.output += bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+
+    def _install_error(self, _err):
+        if hasattr(self, "progress") and self.progress:
+            self.progress.close()
+        self._finish_install(-1, "Could not start the installer helper.")
+
+    def _install_finished(self, code, _status):
+        self._read_output()
+        if hasattr(self, "progress") and self.progress:
+            self.progress.close()
+        self._finish_install(code, self.output)
+
+    def _finish_install(self, code, output):
+        self.busy = False
+        app = self.active_app
+        self.packages, self.flatpaks = installed_set()
+        self.cards = []
+        self.build_grid()
+        tail = "\n".join((output or "").strip().splitlines()[-12:])
+        if code == 0:
+            self.status.showMessage("%s installed." % app["name"])
+            QtWidgets.QMessageBox.information(
+                self, "Installed", "%s is installed.\n\nYou can open it from the Start menu."
+                % app["name"])
+        else:
+            self.status.showMessage("Install failed for %s." % app["name"])
+            QtWidgets.QMessageBox.warning(
+                self, "Install failed",
+                "Could not install %s.\n\n%s\n\nCheck your Internet connection and try again."
+                % (app["name"], tail[-1500:]))
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Store")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = StoreWindow()
+    window.show()
+    if "--screenshot" in sys.argv:
+        args = sys.argv
+        idx = args.index("--screenshot")
+        shot = args[idx + 1] if len(args) > idx + 1 else "/tmp/store.png"
+        QtCore.QTimer.singleShot(3500, lambda: (window.grab().save(shot), app.quit()))
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

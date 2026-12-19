@@ -1,0 +1,46 @@
+#!/bin/bash
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+
+# Install luks utilities if needed.
+# Also, set secure permissions for the initramfs if we're configuring
+# full-disk-encryption. The initramfs is re-generated later in the
+# installation process so we only set the permissions snippet without
+# regenerating the initramfs right now:
+if [ "$(mount | grep $CHROOT" " | cut -c -16)" = "/dev/mapper/luks" ]; then
+    echo "UMASK=0077" > $CHROOT/etc/initramfs-tools/conf.d/initramfs-permissions
+    chroot $CHROOT apt-get -y install cryptsetup-initramfs cryptsetup keyutils
+fi
+
+echo "Running bootloader-config..."
+
+# sabyOS: the installer runs offline. grub-pc-bin / grub-efi-amd64-bin and
+# grub-install are already in the image, so the meta package download is only
+# needed when the real GRUB binaries are missing. Also make /boot/grub first,
+# because grub-mkconfig writes grub.cfg there and does not create the folder.
+mkdir -p "$CHROOT/boot/grub"
+
+install_grub_meta() {
+    pkg="$1"
+    binpkg="$2"
+    if chroot "$CHROOT" dpkg -s "$pkg" >/dev/null 2>&1; then
+        return 0
+    fi
+    if chroot "$CHROOT" dpkg -s "$binpkg" >/dev/null 2>&1 && [ -x "$CHROOT/usr/sbin/grub-install" ]; then
+        echo " * $binpkg is installed; skip downloading $pkg."
+        return 0
+    fi
+    DEBIAN_FRONTEND=noninteractive chroot "$CHROOT" apt-get -y install "$pkg"
+}
+
+if [ -d /sys/firmware/efi/efivars ]; then
+    echo " * Installing grub-efi (uefi)..."
+    install_grub_meta grub-efi-amd64 grub-efi-amd64-bin
+else
+    echo " * install grub... (bios)"
+    install_grub_meta grub-pc grub-pc-bin
+fi
+
+# Re-enable os-prober:
+sed -i "s/#GRUB_DISABLE_OS_PROBER=false/# OS_PROBER re-enabled by Debian Calamares installation:\nGRUB_DISABLE_OS_PROBER=false/g" $CHROOT/etc/default/grub
+chroot $CHROOT /usr/sbin/update-grub

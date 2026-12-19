@@ -1,0 +1,13 @@
+sabyOS 1.1.1 beta test hotfix
+
+This file is the small beta test update for sabyOS 1.1.0.
+Use it to test the beta channel, the update check and rollback.
+
+How to test:
+1. Run: sudo sabyos-update --channel beta
+2. Run: sabyos-update --check
+3. Run: sudo sabyos-update --apply
+4. Check: cat /etc/sabyos-release
+5. Undo: sudo sabyos-update --rollback
+
+After rollback, /etc/sabyos-release must show 1.1.0 again.

@@ -1,4 +1,4 @@
-# Building sabyOS 1.0.0 from source
+# Building sabyOS 1.1.0 from source
 
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
@@ -32,7 +32,7 @@ apt-get install -y --no-install-recommends \
   kde-plasma-desktop plasma-workspace plasma-discover plasma-discover-backend-flatpak \
   kwin-x11 kwin-decoration-oxygen systemsettings dolphin konsole kdialog \
   kio-extras kio-admin gvfs-backends fonts-ubuntu papirus-icon-theme \
-  calamares calamares-settings-debian \
+  calamares calamares-settings-debian locales libc-l10n squashfs-tools rsync \
   live-boot live-config live-config-systemd live-tools live-task-localisation \
   grub-common grub-pc-bin grub-efi-amd64-bin grub2-common \
   efibootmgr dosfstools mtools os-prober ntfs-3g \
@@ -116,6 +116,9 @@ chmod +x /path/to/chroot/usr/local/bin/sabyos-* \
 `tools/make-wallpaper.py` reads `artwork/wallpaper.jpg` and writes the
 1920x1080 and 3840x2160 wallpapers, the Plasma previews, the login background,
 the Calamares welcome and slide pictures and the GRUB background.
+`tools/make-xbox-installer.py` builds the Xbox 360 style Calamares orb,
+welcome, slide pictures and the sabyOS Installer icons. Run it before copying
+the overlay.
 
 Run `tools/theme-setup.sh` inside the chroot. It builds the
 `saby-dark-green` Plasma style, recolors Papirus folders green, brands
@@ -128,7 +131,27 @@ chroot /path/to/chroot /usr/local/bin/sabyos-theme-setup
 
 `overlay/lib/live/config/0085-sddm` stops `live-config` from adding an
 autologin entry, so the live ISO shows the sabyOS SDDM lock/login screen
-(password `live`) instead of signing in automatically.
+(live password `poyo_tesing404`, shown on the lock screen) instead of signing
+in automatically. The password hash is in
+`overlay/lib/live/config/0030-user-setup`. The installer does not copy the
+live account to disk: the Users page asks the user for their own password.
+
+Calamares needs `locales` and `/usr/sbin/locale-gen`, `/etc/locale.gen` to
+finish an install. The unpackfs step also needs `unsquashfs`
+(`squashfs-tools`) and `rsync`; without them the install stops with
+"Failed to find unsquashfs" or "rsync failed with error code 127". Keep
+`/var/cache/debconf` in the installed system. The welcome check in
+`overlay/etc/calamares/modules/welcome.conf` allows 0.5 GB RAM and 8 GB disk.
+`overlay/etc/calamares/modules/packages.conf` lists only live packages that
+are installed. `sabyos-components` checks the target dpkg status before it
+purges anything.
+
+The installed system needs `grub-pc-bin` (BIOS) and `grub-efi-amd64-bin`
+(UEFI), plus an empty `/boot/grub` folder before `update-grub` runs. The
+overlay adds `/boot/grub/.keep` and a fixed
+`overlay/usr/sbin/bootloader-config`: it creates `/boot/grub` and skips the
+`apt-get install grub-pc` download when `grub-pc-bin` and `grub-install` are
+already in the target (offline install).
 
 Enable the sabyOS services inside the chroot:
 
@@ -174,28 +197,37 @@ seconds.
 ## 4. Build the ISO
 
 ```bash
-./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.0.0-amd64.iso
-ls -l sabyOS-1.0.0-amd64.iso   # must be < 1,000,000,000 bytes
+./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.1.0-amd64.iso
+ls -l sabyOS-1.1.0-amd64.iso   # must be < 1,000,000,000 bytes
 ```
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
 and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
 UEFI (GRUB). The result is about 900 MB and fits on a 1 GB USB drive.
 
-Write it to a USB stick with `dd if=sabyOS-1.0.0-amd64.iso of=/dev/sdX
+Write it to a USB stick with `dd if=sabyOS-1.1.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).
 
 ## 5. Publish a hotfix (no USB flash)
 
-See [updates/README.md](updates/README.md). In short:
+See [updates/README.md](updates/README.md). In short: test on beta first,
+then promote to stable.
 
 ```bash
-python3 scripts/make-update.py 1.0.1 "Fix notes" overlay/usr/local/bin/some-file
-git add updates && git commit -m "Update 1.0.1" && git push
+# 1. Test hotfix on beta
+python3 scripts/make-update.py --channel beta 1.1.1-beta1 \
+    "Fix notes for testers" overlay/usr/local/bin/some-file
+git add updates/beta && git commit -m "Beta hotfix 1.1.1-beta1" && git push
+
+# 2. After testing, publish to stable
+python3 scripts/make-update.py --channel stable 1.1.1 \
+    "Fix notes for all users" overlay/usr/local/bin/some-file
+git add updates/stable && git commit -m "Release 1.1.1" && git push
 ```
 
 Installed systems pick it up from the sabyOS Update app or
-`sabyos-update --apply`.
+`sabyos-update --apply`. Users can roll back with `sabyos-update --rollback`
+or `sabyos-update --rollback 1.1.0`.
 
 ## 6. Overrides folder
 

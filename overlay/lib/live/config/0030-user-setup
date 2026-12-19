@@ -67,10 +67,11 @@ Config ()
 			;;
 	esac
 
-	# Default password is: live
-	# passwords can be generated with 'echo "live" | mkpasswd -s',
-	# a blank password is 'U6aMy0wojraho'.
-	_PASSWORD="8Ab05sVQ4LLps"
+	# sabyOS live session password: poyo_tesing404
+	# This password is for the live USB only. The installed system does not
+	# copy this account: the installer asks the user for their own password.
+	# Hash generated with: openssl passwd -6 -salt sabyos poyo_tesing404
+	_PASSWORD='$6$sabyos$Iu9BGNZRVUv6w2RxVuv1UPT.XmSf0bcSjQGoMrNoSpZO8Z4m3vzSGVP3EK/d3zvil5ZoyeZRZ/L6zLA232UuI1'
 
 cat > /tmp/live-config.cfg << EOF
 user-setup passwd/make-user boolean true

@@ -4,8 +4,13 @@
 Reads the packagechooser selection, installs the chosen optional apps, removes
 the large components that were not chosen (for example Wine), and cleans up
 the installed system so it stays small and has no live-only files.
+
+The job is careful: it only purges package names that are really installed,
+and it keeps /var/cache/debconf so package installs work after installation.
 """
+import glob
 import os
+import re
 import shutil
 
 import libcalamares
@@ -19,7 +24,6 @@ INSTALL = {
     "media": ["vlc"],
 }
 
-# Packages removed when an item is not ticked.
 WINE_PACKAGES = [
     "winehq-stable", "wine-stable", "wine-stable-amd64", "wine-stable-i386",
     "wine", "wine64", "libwine", "winetricks",
@@ -62,6 +66,45 @@ def _remove(root, relpath):
         pass
 
 
+def _remove_glob(root, pattern):
+    base = root.rstrip("/") + "/"
+    for path in glob.glob(base + pattern.lstrip("/")):
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+def _installed_packages(root, names):
+    """Return only the package names that are installed in the target."""
+    wanted = set(names)
+    installed = set()
+    status = os.path.join(root.rstrip("/"), "var/lib/dpkg/status")
+    try:
+        with open(status, encoding="utf-8", errors="replace") as fh:
+            data = fh.read()
+    except OSError:
+        return []
+    for block in data.split("\n\n"):
+        m_pkg = re.search(r"^Package:\s*(\S+)", block, re.M)
+        m_status = re.search(r"^Status:\s*(.+)$", block, re.M)
+        if m_pkg and m_status and "install ok installed" in m_status.group(1):
+            if m_pkg.group(1) in wanted:
+                installed.add(m_pkg.group(1))
+    return sorted(installed)
+
+
+def _purge_if_installed(root, package_names, timeout=600):
+    """Purge installed packages from a list. Missing names are ignored."""
+    present = _installed_packages(root, package_names)
+    if not present:
+        return 0
+    return _apt(["purge", "--auto-remove"] + present, timeout=timeout)
+
+
 def run():
     root = libcalamares.globalstorage.value("rootMountPoint") or "/"
     raw = ""
@@ -98,17 +141,19 @@ def run():
     # 2. Remove large components the user did not tick.
     if "wine" not in selected:
         libcalamares.utils.debug("sabyOS: removing Wine (not selected)")
-        _apt(["purge", "--auto-remove"] + WINE_PACKAGES, timeout=600)
-        _remove(root, "opt/wine-stable")
-        _remove(root, "usr/local/bin/wine")
-        _remove(root, "usr/local/bin/winetricks")
-        for name in ("wine", "wine64", "wineboot", "winecfg", "wineconsole",
-                     "winedbg", "winefile", "winemine", "winepath", "wineserver",
-                     "winetricks", "msiexec", "notepad", "regedit", "regsvr32"):
-            _remove(root, "usr/bin/" + name)
+        _purge_if_installed(root, WINE_PACKAGES, timeout=600)
+        for rel in ("opt/wine-stable", "usr/local/bin/wine", "usr/local/bin/winetricks"):
+            _remove(root, rel)
+        for pattern in (
+            "usr/bin/wine*",
+            "usr/share/applications/wine*.desktop",
+            "usr/share/applications/sabyos-winecfg.desktop",
+            "usr/share/applications/sabyos-windows-app.desktop",
+        ):
+            _remove_glob(root, pattern)
     else:
         # Keep Wine, but remove the old Debian Wine 8 packages if any remain.
-        _apt(["purge", "wine", "wine64", "libwine"], timeout=300)
+        _purge_if_installed(root, ["wine", "wine64", "libwine"], timeout=300)
 
     # 3. Keep the boot menu fast (3 seconds) and similar to Windows.
     grub_default = os.path.join(root.rstrip("/"), "etc/default/grub")
@@ -125,16 +170,53 @@ def run():
     except OSError:
         pass
 
+    # 3b. Installed systems must not show the live password. Set a clean
+    # message of the day and preselect the new user on the SDDM login screen.
+    _write(
+        root, "etc/motd",
+        "   Welcome to sabyOS 1.1.0 (Green Bloom)\n\n"
+        "   Update channel: sabyos-update --set-channel stable|beta\n"
+        "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
+    )
+    new_user = ""
+    try:
+        with open(os.path.join(root.rstrip("/"), "etc/passwd"), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.strip().split(":")
+                if len(parts) < 7:
+                    continue
+                try:
+                    uid = int(parts[2])
+                except ValueError:
+                    continue
+                if 1000 <= uid < 60000 and parts[6] not in ("/usr/sbin/nologin", "/bin/false"):
+                    new_user = parts[0]
+                    break
+    except OSError:
+        pass
+    if new_user:
+        _write(root, "var/lib/sddm/state.conf",
+               "[Last]\nSession=plasma.desktop\nUser=%s\n" % new_user)
+        try:
+            os.chmod(os.path.join(root.rstrip("/"), "var/lib/sddm/state.conf"), 0o644)
+        except OSError:
+            pass
+
     # 4. Remove live-only files and clean package caches for a small install.
+    # Keep /var/cache/debconf: without it, apt and dpkg break after install.
     for rel in (
         "etc/sudoers.d/90-sabyos-live",
         "etc/polkit-1/rules.d/49-sabyos-live.rules",
         "etc/xdg/autostart/calamares-desktop-icon.desktop",
+        "etc/skel/Desktop/sabyos-installer.desktop",
         "home/user",
     ):
         _remove(root, rel)
+    for pattern in ("home/*/Desktop/sabyos-installer.desktop",
+                    "home/*/Desktop/sabyos-windows-app.desktop"):
+        _remove_glob(root, pattern)
     for rel in ("var/cache/apt/archives", "var/cache/apt", "var/lib/apt/lists",
-                "var/cache/swcatalog", "var/cache/man", "var/cache/debconf"):
+                "var/cache/swcatalog", "var/cache/man", "var/log/installer"):
         _remove(root, rel)
     for d in ("var/cache/apt/archives/partial", "var/lib/apt/lists/partial",
               "var/cache/apt", "var/lib/apt/lists"):

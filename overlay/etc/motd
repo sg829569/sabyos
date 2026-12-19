@@ -1,4 +1,8 @@
-   Welcome to sabyOS 1.0.0 (Green Bloom)
-   Debian 12 base · KDE Plasma 5.27 · Dark Green Edition
+   Welcome to sabyOS 1.1.0 (Green Bloom)
 
-   Type "sabyos-welcome" for system info and help.
+   Live session password: poyo_tesing404
+   Installed system: use the password you chose during install.
+
+   Update channel: sabyos-update --channel stable|beta
+   Updates:        sabyos-update --check / --apply / --rollback
+

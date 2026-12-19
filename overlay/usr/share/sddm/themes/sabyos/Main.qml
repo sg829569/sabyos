@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.0.0 SDDM login theme
+ * sabyOS 1.1.0 SDDM login theme
  */
 import QtQuick 2.15
 import QtQuick.Window 2.15
@@ -11,14 +11,20 @@ Rectangle {
     height: 1080
     color: "#050A08"
 
-    property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : "user"
+    property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
     property string errorText: ""
 
     function tryLogin() {
         errorText = "";
+        var username = userField.text.trim();
+        if (username === "") {
+            errorText = "Enter your user name.";
+            userField.forceActiveFocus();
+            return;
+        }
         if (typeof sddm !== "undefined") {
-            sddm.login(currentUser, passwordField.text, sessionIndex);
+            sddm.login(username, passwordField.text, sessionIndex);
         }
     }
 
@@ -76,7 +82,7 @@ Rectangle {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 26
-            text: "VERSION 1.0.0  ·  GREEN BLOOM"
+            text: "VERSION 1.1.0  ·  GREEN BLOOM"
             color: "#7FC9A2"
             font.family: "Ubuntu"
             font.pixelSize: 12
@@ -115,11 +121,32 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TextInput {
+                    id: userField
+                    Layout.preferredWidth: 112
+                    Layout.maximumWidth: 132
+                    Layout.fillHeight: true
+                    verticalAlignment: TextInput.AlignVCenter
                     text: root.currentUser
                     color: "#B8D6C5"
+                    selectionColor: "#2BE879"
+                    selectedTextColor: "#04110B"
                     font.family: "Ubuntu"
                     font.pixelSize: 15
+                    clip: true
+                    selectByMouse: true
+                    KeyNavigation.tab: passwordField
+                    Keys.onReturnPressed: passwordField.forceActiveFocus()
+                    Keys.onEnterPressed: passwordField.forceActiveFocus()
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "User"
+                        color: "#6F9884"
+                        font.family: "Ubuntu"
+                        font.pixelSize: 15
+                        visible: userField.text.length === 0
+                    }
                 }
 
                 Item {
@@ -139,6 +166,7 @@ Rectangle {
                         font.pixelSize: 15
                         clip: true
                         focus: true
+                        KeyNavigation.backtab: userField
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -193,7 +221,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 2
             visible: typeof config !== "undefined" && String(config.liveHint) === "1"
-            text: "Live session password: live"
+            text: "Live session password: poyo_tesing404"
             color: "#7CF2AE"
             font.family: "Ubuntu"
             font.pixelSize: 13
@@ -282,7 +310,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 34
-        text: "sabyOS 1.0.0"
+        text: "sabyOS 1.1.0"
         color: "#A6CDB8"
         font.family: "Ubuntu"
         font.pixelSize: 14
@@ -305,5 +333,10 @@ Rectangle {
         function onLoginSucceeded() { root.errorText = ""; }
     }
 
-    Component.onCompleted: passwordField.forceActiveFocus()
+    Component.onCompleted: {
+        if (userField.text.length > 0)
+            passwordField.forceActiveFocus();
+        else
+            userField.forceActiveFocus();
+    }
 }

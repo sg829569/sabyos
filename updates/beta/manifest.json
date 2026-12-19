@@ -1,0 +1,15 @@
+{
+  "version": "1.1.1-beta1",
+  "channel": "beta",
+  "codename": "Green Bloom",
+  "released": "2026-12-19",
+  "notes": "Beta test hotfix for sabyOS 1.1.0. Adds beta channel release notes so testers can try the update, check the new version, and test rollback to 1.1.0.",
+  "files": [
+    {
+      "path": "usr/share/sabyos/release-notes-1.1.1-beta1.txt",
+      "url": "files/usr/share/sabyos/release-notes-1.1.1-beta1.txt",
+      "sha256": "db60ee569abbae5cfc47528abf863617529d6d5455aa6da9103be22332acb4d6",
+      "mode": "0644"
+    }
+  ]
+}

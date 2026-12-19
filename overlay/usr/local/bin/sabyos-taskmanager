@@ -665,7 +665,7 @@ class MainWindow(QtWidgets.QMainWindow):
             item = QtWidgets.QListWidgetItem(themed_icon(icon_name, fallback), name)
             self.nav.addItem(item)
         side.addWidget(self.nav, 1)
-        brand = QtWidgets.QLabel("sabyOS 1.0  \u2022  Windows 11 style")
+        brand = QtWidgets.QLabel("sabyOS 1.1  \u2022  Ubuntu font")
         brand.setObjectName("brand")
         brand.setAlignment(Qt.AlignCenter)
         side.addWidget(brand)

@@ -1,0 +1,48 @@
+#!/bin/sh
+# sabyOS Store installer helper. Runs as root through pkexec.
+# Usage: sabyos-store-helper apt PACKAGE
+#        sabyos-store-helper flatpak APP-ID
+set -u
+
+if [ "$(id -u)" != "0" ]; then
+    echo "sabyOS Store needs administrator rights." >&2
+    exit 1
+fi
+
+KIND="${1:-}"
+NAME="${2:-}"
+
+case "$NAME" in
+    ""|*[!A-Za-z0-9._+-]*)
+        echo "Bad app id: $NAME" >&2
+        exit 2
+        ;;
+esac
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+
+case "$KIND" in
+    apt)
+        echo "Updating package lists..."
+        apt-get update || exit $?
+        echo "Installing $NAME..."
+        apt-get install -y --no-install-recommends "$NAME"
+        ;;
+    flatpak)
+        echo "Preparing Flathub..."
+        if [ -f /usr/share/sabyos/flathub.flatpakrepo ]; then
+            flatpak remote-add --if-not-exists --system flathub \
+                /usr/share/sabyos/flathub.flatpakrepo || true
+        else
+            flatpak remote-add --if-not-exists --system flathub \
+                https://dl.flathub.org/repo/flathub.flatpakrepo || true
+        fi
+        echo "Installing $NAME from Flathub..."
+        flatpak install -y --system flathub "$NAME"
+        ;;
+    *)
+        echo "Unknown app type: $KIND" >&2
+        exit 2
+        ;;
+esac

@@ -1,40 +1,455 @@
-#!/bin/bash
-# sabyOS Update: simple graphical front-end for sabyos-update.
-set -u
+#!/usr/bin/python3
+"""sabyOS Update app: themed window for channels, updates and rollback.
 
-CHECK="$(/usr/local/bin/sabyos-update --check 2>&1)"
-if [ $? -ne 0 ]; then
-    kdialog --title "sabyOS Update" --error "$CHECK"
-    exit 0
-fi
+It uses the same sabyos-update engine as the command line:
+  stable channel = normal tested releases
+  beta channel   = hotfixes and test updates first
+Every update saves a rollback snapshot. The Roll back button restores an
+older version without needing the USB stick.
+"""
+import json
+import subprocess
+import sys
 
-if echo "$CHECK" | grep -q 'is up to date'; then
-    CHOICE=$(kdialog --title "sabyOS Update" --menu \
-        "$CHECK\n\nWhat do you want to do?" \
-        full "Install system package updates (Debian apt)" \
-        close "Close")
-else
-    CHOICE=$(kdialog --title "sabyOS Update" --menu \
-        "$CHECK\n\nWhat do you want to do?" \
-        apply "Install the sabyOS update now" \
-        full "Install system package updates (Debian apt)" \
-        close "Close")
-fi
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
 
-case "${CHOICE:-}" in
-    apply)
-        OUT="$(pkexec /usr/local/bin/sabyos-update --apply 2>&1)"
-        if [ $? -eq 0 ]; then
-            kdialog --title "sabyOS Update" --msgbox "$OUT"
-        else
-            kdialog --title "sabyOS Update" --error "$OUT"
-        fi
-        ;;
-    full)
-        konsole -e bash -c "pkexec env DEBIAN_FRONTEND=noninteractive apt-get update && pkexec env DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; echo; read -n 1 -p 'Press Enter to close...'"
-        ;;
-    *)
-        exit 0
-        ;;
-esac
-exit 0
+UPDATE = "/usr/local/bin/sabyos-update"
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
+QFrame#header {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
+    border-bottom: 1px solid #2be879;
+}
+QLabel#title { font-size: 21pt; font-weight: 600; color: #f2fff8; }
+QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QLabel#versionChip {
+    background: #07110c; color: #7cf2ae; border: 1px solid #2be879;
+    border-radius: 12px; padding: 5px 12px; font-weight: 600;
+}
+QFrame#card {
+    background: #0c1a13; border: 1px solid #1e4030; border-radius: 6px;
+}
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
+QLabel#muted { color: #8fb8a3; }
+QLabel#bigStatus { font-size: 14pt; font-weight: 600; color: #7cf2ae; }
+QComboBox, QLineEdit {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 4px; padding: 7px 9px;
+}
+QComboBox:focus, QLineEdit:focus { border-color: #2be879; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView {
+    background: #10241a; color: #e8f6ee; border: 1px solid #2be879;
+    selection-background-color: #1b6b46; outline: none;
+}
+QPushButton {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 4px; padding: 8px 16px;
+}
+QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton:pressed { background: #1b6b46; }
+QPushButton#primary {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: #54f294; }
+QPushButton#danger { border-color: #6b3a3a; color: #ffc7ce; }
+QPushButton#danger:hover { background: #3a1a1f; border-color: #ff6b7a; }
+QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QTextEdit, QPlainTextEdit {
+    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    border-radius: 4px; selection-background-color: #2be879;
+    selection-color: #04110b;
+}
+QProgressBar {
+    background: #0a1510; border: 1px solid #28513c; border-radius: 4px;
+    text-align: center; height: 18px; color: #e8f6ee;
+}
+QProgressBar::chunk { background: #2be879; border-radius: 3px; }
+QScrollBar:vertical { background: #07110c; width: 10px; }
+QScrollBar::handle:vertical { background: #28513c; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+"""
+
+CHANNEL_HELP = {
+    "stable": "Tested releases for normal use. Recommended for every PC.",
+    "beta": "Hotfixes and test updates first, before they reach stable.",
+}
+
+
+class UpdateWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("sabyOS Update")
+        self.resize(820, 690)
+        self.setMinimumSize(700, 580)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(STYLE)
+        self.info = {}
+        self.history = []
+        self.busy = False
+        self.pending_callback = None
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QtWidgets.QFrame()
+        header.setObjectName("header")
+        hl = QtWidgets.QHBoxLayout(header)
+        hl.setContentsMargins(22, 16, 22, 16)
+        logo = QtWidgets.QLabel()
+        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        if not pix.isNull():
+            logo.setPixmap(pix.scaled(46, 46, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        hl.addWidget(logo)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(0)
+        t = QtWidgets.QLabel("sabyOS Update")
+        t.setObjectName("title")
+        titles.addWidget(t)
+        s = QtWidgets.QLabel("Updates, channels and rollback")
+        s.setObjectName("subtitle")
+        titles.addWidget(s)
+        hl.addLayout(titles)
+        hl.addStretch(1)
+        self.version_chip = QtWidgets.QLabel("sabyOS")
+        self.version_chip.setObjectName("versionChip")
+        hl.addWidget(self.version_chip)
+        outer.addWidget(header)
+
+        body = QtWidgets.QVBoxLayout()
+        body.setContentsMargins(20, 16, 20, 16)
+        body.setSpacing(12)
+        outer.addLayout(body, 1)
+
+        # Channel card.
+        channel_card = QtWidgets.QFrame()
+        channel_card.setObjectName("card")
+        cl = QtWidgets.QVBoxLayout(channel_card)
+        cl.setContentsMargins(16, 12, 16, 12)
+        cl.setSpacing(6)
+        row = QtWidgets.QHBoxLayout()
+        ct = QtWidgets.QLabel("Update channel")
+        ct.setObjectName("cardTitle")
+        row.addWidget(ct)
+        row.addStretch(1)
+        self.channel_combo = QtWidgets.QComboBox()
+        self.channel_combo.addItem("Stable - normal releases", "stable")
+        self.channel_combo.addItem("Beta - hotfixes and testing", "beta")
+        self.channel_combo.setMinimumWidth(240)
+        row.addWidget(self.channel_combo)
+        self.save_channel_btn = QtWidgets.QPushButton("Save channel")
+        self.save_channel_btn.clicked.connect(self.save_channel)
+        row.addWidget(self.save_channel_btn)
+        cl.addLayout(row)
+        self.channel_help = QtWidgets.QLabel(CHANNEL_HELP["stable"])
+        self.channel_help.setObjectName("muted")
+        self.channel_help.setWordWrap(True)
+        cl.addWidget(self.channel_help)
+        self.channel_combo.currentIndexChanged.connect(self._channel_changed)
+        body.addWidget(channel_card)
+
+        # Update card.
+        update_card = QtWidgets.QFrame()
+        update_card.setObjectName("card")
+        ul = QtWidgets.QVBoxLayout(update_card)
+        ul.setContentsMargins(16, 12, 16, 12)
+        ul.setSpacing(8)
+        self.status_label = QtWidgets.QLabel("Checking for updates...")
+        self.status_label.setObjectName("bigStatus")
+        self.status_label.setWordWrap(True)
+        ul.addWidget(self.status_label)
+        self.notes = QtWidgets.QPlainTextEdit()
+        self.notes.setReadOnly(True)
+        self.notes.setMinimumHeight(120)
+        self.notes.setPlainText("")
+        ul.addWidget(self.notes)
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setVisible(False)
+        ul.addWidget(self.progress)
+        btn_row = QtWidgets.QHBoxLayout()
+        self.check_btn = QtWidgets.QPushButton("Check for updates")
+        self.check_btn.clicked.connect(self.check_updates)
+        btn_row.addWidget(self.check_btn)
+        self.install_btn = QtWidgets.QPushButton("Install update")
+        self.install_btn.setObjectName("primary")
+        self.install_btn.clicked.connect(self.install_update)
+        self.install_btn.setEnabled(False)
+        btn_row.addWidget(self.install_btn)
+        btn_row.addStretch(1)
+        self.full_btn = QtWidgets.QPushButton("System packages (Debian)...")
+        self.full_btn.clicked.connect(self.system_packages)
+        btn_row.addWidget(self.full_btn)
+        ul.addLayout(btn_row)
+        body.addWidget(update_card)
+
+        # Rollback card.
+        rollback_card = QtWidgets.QFrame()
+        rollback_card.setObjectName("card")
+        rl = QtWidgets.QVBoxLayout(rollback_card)
+        rl.setContentsMargins(16, 12, 16, 12)
+        rl.setSpacing(6)
+        rt = QtWidgets.QLabel("Rollback")
+        rt.setObjectName("cardTitle")
+        rl.addWidget(rt)
+        rrow = QtWidgets.QHBoxLayout()
+        self.rollback_combo = QtWidgets.QComboBox()
+        self.rollback_combo.setMinimumWidth(260)
+        rrow.addWidget(self.rollback_combo, 1)
+        self.rollback_btn = QtWidgets.QPushButton("Roll back")
+        self.rollback_btn.setObjectName("danger")
+        self.rollback_btn.clicked.connect(self.rollback)
+        rrow.addWidget(self.rollback_btn)
+        rl.addLayout(rrow)
+        self.rollback_note = QtWidgets.QLabel(
+            "Rollback restores the version saved before your last sabyOS update. "
+            "Your personal files and installed apps are not removed."
+        )
+        self.rollback_note.setObjectName("muted")
+        self.rollback_note.setWordWrap(True)
+        rl.addWidget(self.rollback_note)
+        body.addWidget(rollback_card)
+
+        # Log.
+        log_title = QtWidgets.QLabel("Activity")
+        log_title.setObjectName("muted")
+        body.addWidget(log_title)
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(130)
+        body.addWidget(self.log)
+
+        self.refresh_state(first=True)
+
+    def append_log(self, text):
+        text = (text or "").strip()
+        if text:
+            self.log.appendPlainText(text)
+            self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
+
+    def _channel_changed(self):
+        ch = self.channel_combo.currentData() or "stable"
+        self.channel_help.setText(CHANNEL_HELP.get(ch, ""))
+
+    def run_command(self, args, label, callback):
+        if self.busy:
+            return
+        self.busy = True
+        self.set_controls(False)
+        self.progress.setVisible(True)
+        self.append_log("$ " + " ".join(args))
+        self.pending_callback = callback
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.finished.connect(self._command_finished)
+        self.proc.errorOccurred.connect(self._command_error)
+        self.proc.start(args[0], args[1:])
+
+    def _command_error(self, _err):
+        self.append_log("Could not start: " + " ".join(self.proc.program()))
+        self._finish_command(-1)
+
+    def _command_finished(self, code, _status):
+        data = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+        self.append_log(data)
+        self._finish_command(code)
+
+    def _finish_command(self, code):
+        self.busy = False
+        self.progress.setVisible(False)
+        self.set_controls(True)
+        callback = self.pending_callback
+        self.pending_callback = None
+        if callback:
+            callback(code)
+
+    def set_controls(self, enabled):
+        self.check_btn.setEnabled(enabled)
+        self.install_btn.setEnabled(enabled and bool(self.info.get("available")))
+        self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.count()))
+        self.save_channel_btn.setEnabled(enabled)
+        self.full_btn.setEnabled(enabled)
+        self.channel_combo.setEnabled(enabled)
+        self.rollback_combo.setEnabled(enabled)
+
+    def refresh_state(self, first=False):
+        if self.busy:
+            return
+        self.busy = True
+        self.set_controls(False)
+        self._run_capture([UPDATE, "--history", "--json"], self._got_history, first)
+        self._run_capture([UPDATE, "--check", "--json"], self._got_check, False)
+
+    def _run_capture(self, args, callback, reenable):
+        try:
+            proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=45, text=True)
+        except Exception as exc:
+            callback(None, str(exc) if reenable else None)
+            return
+        try:
+            data = json.loads(proc.stdout.strip() or "{}")
+        except ValueError:
+            data = {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()}
+        callback(data, None)
+
+    def _got_history(self, data, _err):
+        if not isinstance(data, dict):
+            data = {"history": [], "rollback_to": []}
+        self.history = data.get("history") or []
+        self.rollback_combo.clear()
+        seen = []
+        for record in reversed(self.history):
+            from_v = str(record.get("from_version", ""))
+            to_v = str(record.get("to_version", ""))
+            if from_v and from_v not in seen:
+                seen.append(from_v)
+                self.rollback_combo.addItem(
+                    "%s  (undo %s)" % (from_v, to_v), from_v)
+        if not seen:
+            self.rollback_combo.addItem("No rollback snapshot saved yet", "")
+            self.rollback_btn.setEnabled(False)
+        self.busy = False
+        if self.info:
+            self.set_controls(True)
+
+    def _got_check(self, data, _err):
+        self.busy = False
+        if not isinstance(data, dict) or not data.get("ok"):
+            msg = (data or {}).get("error", "Cannot check for updates.")
+            self.status_label.setText("Could not check for updates")
+            self.notes.setPlainText(str(msg))
+            self.install_btn.setEnabled(False)
+            self.set_controls(True)
+            self.install_btn.setEnabled(False)
+            return
+        self.info = data
+        installed = data.get("installed", "?")
+        channel = data.get("channel", "stable")
+        latest = data.get("latest", "?")
+        self.version_chip.setText("sabyOS %s  •  %s channel" % (installed, channel))
+        idx = self.channel_combo.findData(channel)
+        if idx >= 0 and self.channel_combo.currentIndex() != idx:
+            self.channel_combo.blockSignals(True)
+            self.channel_combo.setCurrentIndex(idx)
+            self.channel_combo.blockSignals(False)
+            self._channel_changed()
+        if data.get("available"):
+            self.status_label.setText(
+                "sabyOS %s is ready to install (you have %s)." % (latest, installed))
+            text = data.get("notes") or "A new update is available."
+            self.install_btn.setEnabled(True)
+        else:
+            self.status_label.setText(
+                "sabyOS %s is up to date on the %s channel." % (installed, channel))
+            text = data.get("notes") or "No newer update on this channel."
+            self.install_btn.setEnabled(False)
+        meta = []
+        if data.get("released"):
+            meta.append("Released: " + data["released"])
+        if data.get("codename"):
+            meta.append("Codename: " + data["codename"])
+        if data.get("files"):
+            meta.append("Files in this update: %d" % data["files"])
+        self.notes.setPlainText("\n".join(meta + ["", text]).strip())
+        self.set_controls(True)
+
+    def check_updates(self):
+        self.status_label.setText("Checking for updates...")
+        self.refresh_state()
+
+    def _after_set_channel(self, code):
+        if code == 0:
+            self.refresh_state()
+        else:
+            self.append_log("Channel was not changed.")
+
+    def save_channel(self):
+        channel = self.channel_combo.currentData() or "stable"
+        self.run_command(["pkexec", UPDATE, "--set-channel", channel],
+                         "set channel", self._after_set_channel)
+
+    def install_update(self):
+        if not self.info.get("available"):
+            return
+        channel = self.info.get("channel", "stable")
+        latest = self.info.get("latest", "new version")
+        answer = QtWidgets.QMessageBox.question(
+            self, "Install sabyOS update",
+            "Install sabyOS %s from the %s channel now?\n\n"
+            "The old files are saved so you can roll back." % (latest, channel),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.Yes)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.run_command(["pkexec", UPDATE, "--apply", "--channel", channel],
+                         "install update", self._after_apply)
+
+    def _after_apply(self, code):
+        if code == 0:
+            self.append_log("Update installed. You can roll back from this window at any time.")
+        self.refresh_state()
+
+    def rollback(self):
+        target = self.rollback_combo.currentData() or ""
+        if not target:
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Roll back sabyOS",
+            "Roll back to sabyOS %s?\n\n"
+            "The files changed by later updates are restored to their older versions." % target,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        args = ["pkexec", UPDATE, "--rollback"]
+        if target:
+            args.append(target)
+        self.run_command(args, "rollback", self._after_rollback)
+
+    def _after_rollback(self, code):
+        if code == 0:
+            self.append_log("Rollback finished. Reboot to be sure every change is reversed.")
+        self.refresh_state()
+
+    def system_packages(self):
+        answer = QtWidgets.QMessageBox.question(
+            self, "System packages",
+            "Install Debian system package updates now?\n\n"
+            "This uses apt-get update and apt-get upgrade. It can take a few minutes.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.run_command(["pkexec", UPDATE, "--full"], "system packages",
+                         lambda _code: self.append_log("System package update finished."))
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Update")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = UpdateWindow()
+    window.show()
+    if "--screenshot" in sys.argv:
+        args = sys.argv
+        idx = args.index("--screenshot")
+        shot = args[idx + 1] if len(args) > idx + 1 else "/tmp/update.png"
+        QtCore.QTimer.singleShot(3500, lambda: (window.grab().save(shot), app.quit()))
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

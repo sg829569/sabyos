@@ -1,5 +1,6 @@
-/* sabyOS: sharp edges for GTK apps. */
+/* sabyOS: Ubuntu font everywhere and sharp edges for GTK apps. */
 * {
+    font-family: "Ubuntu", sans-serif;
     border-radius: 0 !important;
     -gtk-outline-radius: 0 !important;
 }

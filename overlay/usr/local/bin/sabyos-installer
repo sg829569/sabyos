@@ -7,9 +7,20 @@ set -u
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
 
 # The live media has an empty or stale fstab. Move it away while Calamares runs
-# so Calamares does not get confused by it.
+# so Calamares does not get confused by it. Always put it back when Calamares
+# exits, even if the user closes the window or the process is stopped.
+FSTAB_MOVED=0
+restore_fstab() {
+    if [ "$FSTAB_MOVED" = "1" ] && [ -f /etc/fstab.sabyos-live ] && [ ! -f /etc/fstab ]; then
+        mv -f /etc/fstab.sabyos-live /etc/fstab 2>/dev/null || true
+    fi
+}
+trap restore_fstab EXIT INT TERM
+
 if [ -f /etc/fstab ] && ! grep -qE '^UUID=|^PARTUUID=' /etc/fstab 2>/dev/null; then
-    mv -f /etc/fstab /etc/fstab.sabyos-live 2>/dev/null || true
+    if mv -f /etc/fstab /etc/fstab.sabyos-live 2>/dev/null; then
+        FSTAB_MOVED=1
+    fi
 fi
 
 if [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1; then
@@ -18,14 +29,42 @@ fi
 
 export DISPLAY="${DISPLAY:-}"
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-kde}"
+export LANG="${LANG:-en_US.UTF-8}"
 
+# Debug mode: SABYOS_INSTALLER_DEBUG=1 sabyos-installer
+# Writes Calamares debug output to /tmp/sabyos-installer.log.
+is_live=0
 if [ -e /run/live ] || grep -qw 'boot=live' /proc/cmdline 2>/dev/null; then
+    is_live=1
+fi
+
+if [ "${SABYOS_INSTALLER_DEBUG:-0}" = "1" ]; then
+    CALAMARES_FLAGS="-d"
+    if [ "$is_live" = "1" ]; then
+        # shellcheck disable=SC2086
+        sudo -n env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+            QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME" \
+            LANG="$LANG" /usr/bin/calamares $CALAMARES_FLAGS \
+            > /tmp/sabyos-installer.log 2>&1
+        rc=$?
+    else
+        # shellcheck disable=SC2086
+        pkexec env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+            QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME" \
+            LANG="$LANG" /usr/bin/calamares $CALAMARES_FLAGS \
+            > /tmp/sabyos-installer.log 2>&1
+        rc=$?
+    fi
+elif [ "$is_live" = "1" ]; then
     sudo -n env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        QT_AUTO_SCREEN_SCALE_FACTOR=1 /usr/bin/calamares
+        QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME" \
+        LANG="$LANG" /usr/bin/calamares
     rc=$?
 else
     pkexec env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-        QT_AUTO_SCREEN_SCALE_FACTOR=1 /usr/bin/calamares
+        QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_QPA_PLATFORMTHEME="$QT_QPA_PLATFORMTHEME" \
+        LANG="$LANG" /usr/bin/calamares
     rc=$?
 fi
 
@@ -33,7 +72,14 @@ if [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1; then
     xhost -si:localuser:root >/dev/null 2>&1 || true
 fi
 
-if [ -f /etc/fstab.sabyos-live ] && [ ! -f /etc/fstab ]; then
-    mv -f /etc/fstab.sabyos-live /etc/fstab 2>/dev/null || true
+restore_fstab
+
+# If Calamares crashed, keep a short note so the problem can be reported.
+if [ "$rc" -ne 0 ] && [ -n "${DISPLAY:-}" ] && command -v kdialog >/dev/null 2>&1; then
+    if [ -f /tmp/sabyos-installer.log ]; then
+        kdialog --title "sabyOS Installer" --error \
+            "The installer closed with code $rc. The log is in /tmp/sabyos-installer.log." \
+            >/dev/null 2>&1 || true
+    fi
 fi
 exit $rc

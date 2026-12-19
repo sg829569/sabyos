@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.0.0 "Green Bloom"
+# sabyOS 1.1.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,13 +18,51 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.0.0 live desktop](screenshots/desktop.webp)
+![sabyOS 1.1.0 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
 
-## What changed in this build
+## New in 1.1.0
+
+- **Ubuntu font everywhere.** Fontconfig, KDE Plasma, Qt, GTK 2/3/4, SDDM,
+  Calamares, the sabyOS Store and the Update app use Ubuntu (Ubuntu Mono for
+  fixed-width text) as a strong first choice. If Ubuntu has no glyph, such as
+  CJK or emoji, the normal fallback font is still used
+- **Live password is now `poyo_tesing404`.** This password is only for the
+  live USB session. It is shown on the live lock screen. When sabyOS is
+  installed to a disk, the installer asks you to make your own user name and
+  password, and the live account is not copied to the installed system
+- **Installer can run on 800 MB of RAM.** The Calamares welcome check now
+  needs 0.5 GB RAM (not 1 GB) and 8 GB storage (not 10 GB). Low RAM mode turns
+  on below 8 GB, uses zram swap and turns off heavy desktop services on very
+  small machines (under 1.2 GB RAM)
+- **Fixed installer failures.** added the missing `locales` package and
+  `/etc/locale.gen` (Calamares needs `locale-gen` to finish an install), kept
+  `/var/cache/debconf` in the installed system so apt and dpkg keep working,
+  only purged Wine package names that are really installed, trimmed the
+  live-package removal list to packages that exist, restored `/etc/fstab`
+  with a trap even if the installer window is closed, and removed the live
+  "Install sabyOS" desktop icon after install
+- **Xbox 360 style installer.** Carbon black, brushed silver and glossy green
+  blade look with rounded green buttons, a new glossy green "S" orb logo,
+  new welcome and slide artwork and new installer icons. The Ubuntu font is
+  used on every installer screen
+- **New sabyOS Store app.** A native Qt 5 app with the sabyOS Green Bloom
+  look: sidebar, featured banner, search, categories, app cards with icons,
+  install buttons and progress, an Installed view, a button for sabyOS
+  Update and a button for KDE Discover (full Flathub catalogue). It installs
+  curated Debian packages and Flathub apps with one click
+- **Update channels and rollback.** Choose **stable** (tested releases,
+  default) or **beta** (hotfixes and test updates first). The Update app and
+  `sabyos-update` save a rollback snapshot before every update. **Roll back**
+  restores the previous version and its files, or you can go back to a
+  specific version. See [Updates without reflashing](#updates-without-reflashing-the-usb)
+- **Drive requirement for new installs:** install media now fits the same
+  1 GB USB limit; the new ISO is sabyOS 1.1.0
+
+## What changed in 1.0.0
 
 - **Fixed the installer and sudo.** `sudo`, `pkexec` and `su` keep their
   setuid root bits in the live and installed system, so `sudo apt update`
@@ -33,8 +71,9 @@ normal Linux programs. Nothing runs in a web page.
   and a spinning Windows-style circle on the classic green background
 - **Lock screen.** The sabyOS lock screen shows at boot before the desktop.
   Press **Meta + L** to lock at any time. It also locks after 10 minutes idle
-  and when the PC wakes from sleep. On the live USB the password is `live`
-  (shown on the lock screen); after install, sign in with your own password
+  and when the PC wakes from sleep. On the live USB the password is
+  `poyo_tesing404` (shown on the lock screen); after install, sign in with
+  your own password from the installer
 - **Windows-style window buttons.** Minimize, maximize and close buttons are
   on the right side of every window title bar
 - **Sound works at boot.** sabyOS starts with the sound card unmuted at 85%
@@ -84,15 +123,21 @@ normal Linux programs. Nothing runs in a web page.
 - Files with **Dolphin**, terminal with **Konsole**, settings with **System
   Settings**
 - **Ubuntu font**, dark green look and sharp edges are set for every new user
-- **sabyOS Store**: open it to install thousands of apps and games from
-  Flathub with one click (no terminal needed)
+- **sabyOS Store**: a native, Green Bloom themed store. It lists featured
+  apps, games, creative tools, developer tools and system tools. Click
+  Install to install a Debian package or a Flathub app with one click. Use
+  **Open Discover** inside the Store for the full Flathub catalogue
 - **Task Manager**: click the Task Manager icon on the taskbar, or press
   **Ctrl + Shift + Esc**, to see running programs and memory use and close
   stuck apps
 - **Low RAM mode**: turns on by itself when the PC has less than 8 GB of RAM
-  (there is also a "Low RAM mode" entry in the boot menu)
+  (there is also a "Low RAM mode" entry in the boot menu). The installer
+  check and low-memory tuning allow a PC with 800 MB of RAM. On very small
+  machines (under 1.2 GB RAM) zram swap is used eagerly and background
+  services are stopped
 - **Lock screen**: shown at boot, **Meta + L**, or after 10 minutes idle. The
-  live USB password is `live`
+  live USB password is `poyo_tesing404`. Installed systems use the password
+  chosen during install
 
 ### Plug and Play drivers
 - `sabyos-pnp` reads the computer vendor/model (DMI), PCI/USB IDs and ACPI IDs
@@ -188,22 +233,37 @@ normal Linux programs. Nothing runs in a web page.
   and `sudo systemctl enable --now open-vm-tools` once
 
 ### Updates without reflashing the USB
-- **sabyOS Update** in the Start menu checks the public GitHub repository for
-  a newer version or hotfix, shows the release notes, and installs it with
-  one click. You do not need to flash the USB again
-- A background timer checks for updates every day
-- In a terminal: `sabyos-update --check`, `sabyos-update --apply`, or
+- **sabyOS Update** in the Start menu (and the **sabyOS Update** button in
+  sabyOS Store) checks the public GitHub repository for a newer version on
+  your channel, shows the release notes, and installs it with one click. You
+  do not need to flash the USB again
+- **Two channels.** `stable` is for normal users and gets tested releases.
+  `beta` gets hotfixes and test updates first. The channel is saved in
+  `/etc/sabyos/update.conf`; choose it in the Update app or with
+  `sudo sabyos-update --channel beta` / `--channel stable`
+- **Rollback.** Before an update changes any file, the old files and
+  `/etc/sabyos-release` are saved under `/var/lib/sabyos-updates/backups/`.
+  Roll back the last update in the Update app, or use
+  `sudo sabyos-update --rollback`. To go back to a specific version, use
+  `sudo sabyos-update --rollback 1.1.0`. `sabyos-update --history` shows the
+  saved snapshots. If an update fails halfway, the old files are put back at
+  once and the version number does not change
+- A background timer checks for updates every day on machines with enough
+  RAM. In a terminal: `sabyos-update --check`, `sudo sabyos-update --apply`,
+  `sabyos-update --history`, `sabyos-update --rollback [VERSION]`, or
   `sabyos-update --full` (also installs Debian package updates)
-- The sabyOS Store / Discover can also install Debian system updates
-- How updates are published is in [updates/README.md](updates/README.md)
+- How to publish a beta hotfix and then promote it to stable is in
+  [updates/README.md](updates/README.md)
 
 ### Installer
 - **Install sabyOS** (desktop icon, Start menu or the installer icon on the
-  taskbar) starts the Calamares installer with sabyOS branding. It supports
-  BIOS and UEFI boot, whole disk or alongside Windows, and asks for your user
-  name and password
-- The "Apps and features" page lets you choose optional components so the
-  installed system stays small
+  taskbar) starts the Xbox 360 style Calamares installer. It supports BIOS
+  and UEFI boot, whole disk or alongside Windows, and asks for your own user
+  name and password for the installed system
+- The installer check accepts **800 MB of RAM** and 8 GB of disk. The
+  "Apps and features" page lets you choose optional components so the
+  installed system stays small. Do not tick optional apps for the smallest
+  install
 
 ## What it cannot do (yet)
 
@@ -220,7 +280,11 @@ normal Linux programs. Nothing runs in a web page.
 - The Store, Steam, option installs in the installer and updates need an
   internet connection
 - sabyOS Update installs the overlay files listed in the update feed and
-  Debian package updates. It is not a rolling release like Arch
+  Debian package updates. It is not a rolling release like Arch. Rollback
+  restores files changed by sabyOS updates; it does not roll back Debian
+  packages installed by `apt`
+- The sabyOS Store catalogue is a curated list. Use **Open Discover** in the
+  Store for the full Flathub catalogue
 - Printing, Bluetooth audio and some laptop fingerprint readers are basic
   Debian defaults and are not tested
 - The live ISO is not stored in this git repository (it is under 1 GB).
@@ -290,9 +354,10 @@ Not tested end-to-end yet:
 - `iso/` - GRUB and ISOLINUX configs and themes (boot binaries are not in git)
 - `firefox/` - Firefox Developer Edition default preferences
 - `tools/` - in-rootfs green theme setup script, `make-wallpaper.py`, which
-  builds all background sizes from the source picture, and
-  `fix-permissions.sh`, which restores setuid bits before packing the ISO
-- `updates/` - remote update feed read by sabyOS Update
+  builds all background sizes from the source picture, `make-xbox-installer.py`,
+  which builds the Xbox 360 style installer orb, welcome, slides and icons,
+  and `fix-permissions.sh`, which restores setuid bits before packing the ISO
+- `updates/` - stable and beta update feeds read by sabyOS Update
 - `scripts/` - update manifest builder and override helper
 - `overrides/` - sample override folder for quick changes from GitHub web
 - `build-iso.sh` - packs the rootfs to squashfs and builds the hybrid ISO
