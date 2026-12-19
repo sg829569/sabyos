@@ -1,0 +1,37 @@
+name: sync-source
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Source archive URL
+        required: true
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Replace source with release archive
+        run: |
+          set -e
+          curl -fsSL -o /tmp/source.tar.gz "${{ inputs.url }}"
+          tar -tzf /tmp/source.tar.gz >/dev/null
+          mkdir -p /tmp/keep
+          cp .github/workflows/publish-iso.yml /tmp/keep/
+          cp .github/workflows/validate-overrides.yml /tmp/keep/ || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          mkdir -p .github/workflows
+          cp /tmp/keep/publish-iso.yml .github/workflows/
+          cp /tmp/keep/validate-overrides.yml .github/workflows/ || true
+          tar -xzf /tmp/source.tar.gz -C .
+          git add -A
+          git -c user.name="sabyOS" -c user.email="sabyos@users.noreply.github.com" commit -m "Release sabyOS 1.2.0 source, apps and update manifests" || true
+          git push
+      - name: Remove temporary workflow
+        run: |
+          git rm .github/workflows/sync-source.yml
+          git -c user.name="sabyOS" -c user.email="sabyos@users.noreply.github.com" commit -m "Remove temporary source sync workflow"
+          git push
