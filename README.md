@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.7 "Green Bloom"
+# sabyOS 1.3.8 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,35 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.7 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.8 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.8
+
+- **Lower RAM use on 4 GB systems.** Firefox uses a memory saver setup:
+  inactive tabs can unload when memory is low, content processes are limited
+  to 2 and the memory cache is smaller. KDE and Qt programs use fewer memory
+  arenas (`MALLOC_ARENA_MAX=2`). The idle screensaver helper no longer keeps
+  PyQt5 loaded; it uses a light Python process and starts the screensaver
+  only when needed.
+- **Low RAM tuning for 4 GB VMs.** Low RAM mode stops the Klipper clipboard
+  history and, in a virtual machine, the power daemon. zram swap tuning uses
+  swappiness 150, page-cluster 0, fewer cache clusters and lower emergency
+  free memory. These changes reduce idle memory use with Firefox open.
+- **New original Longhorn-style sounds.** The startup, logon, logoff,
+  notification, positive, warning and error sounds are new original
+  synthesized sounds with soft choir pads, glassy bells, a warm stereo echo
+  and longer tails. Preview them with `sabyos-play-sound startup` (or
+  `logon`, `logoff`, `notify`, `positive`, `warning`, `error`). No Microsoft
+  sound files are included. All sounds are made by `tools/make-sounds.py`.
+- **Crazy Error app.** New joke app in the Start menu. Click **Start Crazy
+  Error** to fill the screen with fake sabyOS error windows in time with an
+  original fast chiptune tune. Press **Esc** or **Stop** to end it. Every
+  window is fake and no files are changed. The tune is an original waveform,
+  not the linked third-party song.
 
 ## New in 1.3.7
 
@@ -283,7 +307,11 @@ normal Linux programs. Nothing runs in a web page.
   (there is also a "Low RAM mode" entry in the boot menu). The installer
   check and low-memory tuning allow a PC with 800 MB of RAM. On very small
   machines (under 1.2 GB RAM) zram swap is used eagerly and background
-  services are stopped
+  services are stopped. On 4 GB systems, low RAM mode also stops the Klipper
+  clipboard history and the VM power daemon, and uses lighter zram tuning
+- **Crazy Error**: a joke app in the Start menu. Click **Start Crazy Error**
+  for fake sabyOS error windows in time with an original fast tune. Press
+  **Esc** or **Stop** to end it. No files are changed
 - **Lock screen**: shown at boot, **Meta + L**, or after 10 minutes idle. The
   live USB password is `poyo_tesing404`. Installed systems use the password
   chosen during install
