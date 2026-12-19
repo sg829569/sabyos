@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.0.0
+        default: v1.1.0
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -23,15 +23,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download ISO
+        env:
+          URL: ${{ inputs.iso_url }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha256 }}
         run: |
-          curl -fL --retry 3 --retry-delay 5 -o sabyOS-1.0.0-amd64.iso "${{ inputs.iso_url }}"
-          ls -l sabyOS-1.0.0-amd64.iso
-          if [ -n "${{ inputs.sha256 }}" ]; then
-            echo "${{ inputs.sha256 }}  sabyOS-1.0.0-amd64.iso" | sha256sum -c -
+          FILE="sabyOS-${TAG#v}-amd64.iso"
+          curl -fL --retry 3 --retry-delay 5 -o "$FILE" "$URL"
+          ls -l "$FILE"
+          if [ -n "$SHA" ]; then
+            echo "$SHA  $FILE" | sha256sum -c -
           fi
       - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          gh release upload "${{ inputs.tag }}" sabyOS-1.0.0-amd64.iso --clobber --repo "${{ github.repository }}"
-          gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" --json assets --jq '.assets[] | {name, size, url}'
+          FILE="sabyOS-${TAG#v}-amd64.iso"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "sabyOS ${TAG#v} Green Bloom live/installable Debian 12 desktop ISO and source. Ubuntu font system-wide, Xbox 360 style installer, themed sabyOS Store, stable/beta update channels with rollback, live password poyo_tesing404 and own password after install, install on 800 MB RAM."
+          fi
+          gh release upload "$TAG" "$FILE" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | {name, size, url}'
