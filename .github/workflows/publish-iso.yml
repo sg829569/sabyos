@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.2.0
+        default: v1.3.0
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.2.0 Green Bloom live/installable Debian 12 desktop ISO and source. Fixed Update detection, Debian 12 repo in the Store, winget for official Microsoft winget-pkgs, choice of Wine 11 or sabyOS Compatibility Layer, installer multi-select check boxes, sudo password option, two-click desktop by default or one click, Start menu one click, sabyOS Screensaver app with Bubbles, Steam Flatpak permission fix, and optimizations. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.0 Green Bloom live/installable Debian 12 desktop ISO and source. Removes the installer app after install to drive. Finds a Windows install on the same drive for easy file transfer: mounts the Windows C: drive at /media/sabyos/Windows read/write when safe (read-only fallback), with a Windows C: Drive desktop icon, Dolphin Places entry and GTK bookmark. Adds original Longhorn-style startup, logon, logoff, notification, warning and error sounds. Fixes the Ubuntu font in the taskbar clock, menus, tooltips, window titles and GTK apps. Version splash 1.3.0, two-click desktop by default. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
