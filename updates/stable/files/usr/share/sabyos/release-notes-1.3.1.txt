@@ -1,0 +1,24 @@
+sabyOS 1.3.1 "Green Bloom" release notes
+=========================================
+
+Fixes
+-----
+- User access and mode command. The installer makes sure the new user is in
+  the admin and desktop groups and owns their home folder. Run
+  "sabyos-user-mode status" to see access, "sabyos-user-mode root" for full
+  administrator access with no password, and "sabyos-user-mode normal" to ask
+  for the password again.
+
+- pkexec and its dependencies are installed explicitly with the sudo
+  password option and checked by the installer. A new command,
+  sabyos-check-deps, checks pkexec, sudo, polkitd, the Polkit KDE agent,
+  PyQt5 and every app launcher command.
+- All admin actions (Store installs, .deb installer, sudo toggle, Update,
+  Gaming Setup) now use sabyos-admin-run: password-free sudo first, pkexec
+  by full path second, and a terminal with sudo if pkexec is missing.
+
+- Update app fix. The Install update, Roll back, Change channel and System
+  packages buttons no longer fail with "Could not start: pkexec". The app now
+  uses password-free sudo on default installs, finds pkexec by full path when
+  sudo asks for a password, and opens a terminal for sudo if pkexec is
+  missing. System Settings also finds pkexec by full path for the sudo toggle.

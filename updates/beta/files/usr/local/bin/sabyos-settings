@@ -3,10 +3,11 @@
 
 Opens from System Settings > System Administration > sabyOS Settings,
 from the Start menu, or with: sabyos-settings
-The sudo toggle uses /usr/local/bin/sabyos-sudo-password through pkexec.
+The sudo toggle uses /usr/local/bin/sabyos-sudo-password through sabyos-admin-run.
 The click mode uses /usr/local/bin/sabyos-click-mode for the current user.
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -57,7 +58,14 @@ QScrollBar:vertical { background: #07110c; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #2a5942; border-radius: 4px; min-height: 28px; }
 QScrollBar::handle:vertical:hover { background: #2be879; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
+
+def _pkexec_bin():
+    for path in ("/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which("pkexec") or "pkexec"
+parent; }
 """
 
 
@@ -319,12 +327,15 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.busy = True
         self.apply_btn.setEnabled(False)
         self.status_label.setText("Applying...")
-        self.append_log("$ pkexec %s %s" % (HELPER, want))
+        admin = "/usr/local/bin/sabyos-admin-run"
+        if not (os.path.isfile(admin) and os.access(admin, os.X_OK)):
+            admin = _pkexec_bin()
+        self.append_log("$ %s %s %s" % (admin, HELPER, want))
         self.proc = QtCore.QProcess(self)
         self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.proc.finished.connect(self._apply_finished)
         self.proc.errorOccurred.connect(self._apply_error)
-        self.proc.start("pkexec", [HELPER, want])
+        self.proc.start(admin, [HELPER, want])
 
     def _apply_finished(self, code, _status):
         data = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace").strip()
@@ -340,7 +351,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
     def _apply_error(self, _err):
         self.busy = False
-        self.append_log("Could not start pkexec.")
+        self.append_log("Could not start the administrator helper. Run sabyos-check-deps to check the system.")
         self.refresh_state()
 
     def runner_file(self):

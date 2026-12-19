@@ -5,7 +5,7 @@ The Store is written in Python with Qt 5 (the same toolkit as the sabyOS Task
 Manager). It has a small curated catalog of Debian packages and Flathub apps,
 one-click install with a progress log, an Installed view, and buttons for the
 sabyOS Update app and Discover for the full Flathub catalog. Install work is
-done by sabyos-store-helper through pkexec.
+done by sabyos-store-helper through sabyos-admin-run (sudo or pkexec).
 """
 import lzma
 import os
@@ -796,7 +796,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.proc.readyReadStandardOutput.connect(self._read_output)
         self.proc.finished.connect(self._install_finished)
         self.proc.errorOccurred.connect(self._install_error)
-        self.proc.start("pkexec", [STORE_HELPER, app["kind"], app["id"]])
+        self.proc.start("/usr/local/bin/sabyos-admin-run", [STORE_HELPER, app["kind"], app["id"]])
 
     def _read_output(self):
         self.output += bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
@@ -804,7 +804,7 @@ class StoreWindow(QtWidgets.QMainWindow):
     def _install_error(self, _err):
         if hasattr(self, "progress") and self.progress:
             self.progress.close()
-        self._finish_install(-1, "Could not start the installer helper.")
+        self._finish_install(-1, "Could not start the installer helper. Run sabyos-check-deps to check the system.")
 
     def _install_finished(self, code, _status):
         self._read_output()

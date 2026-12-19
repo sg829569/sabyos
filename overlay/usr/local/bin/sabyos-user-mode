@@ -1,0 +1,175 @@
+#!/bin/bash
+# sabyOS user mode switch.
+#   sabyos-user-mode status [USER]   show the current mode and access
+#   sabyos-user-mode root [USER]     full administrator: sudo groups, no-password sudo/polkit, pkexec installed
+#   sabyos-user-mode normal [USER]   normal user: admin actions ask for the password
+# Aliases: admin = root, user = normal, password = normal, nopasswd = root.
+set -u
+
+BIN=/usr/local/bin
+MODE="${1:-status}"
+TARGET="${2:-}"
+if [ -z "$TARGET" ]; then
+    if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+        TARGET="$SUDO_USER"
+    elif [ "$(id -u)" != "0" ]; then
+        TARGET="$(id -un)"
+    else
+        TARGET="$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd)"
+        [ -n "$TARGET" ] || TARGET=root
+    fi
+fi
+
+case "$MODE" in
+    admin|full|superuser) MODE=root ;;
+    user|password|require|required|standard) MODE=normal ;;
+    nopasswd|no-password) MODE=root ;;
+    root|normal|status) ;;
+    -h|--help|help)
+        echo "Usage: sabyos-user-mode [status|root|normal] [USER]"
+        echo "  status  show the user's groups and admin mode"
+        echo "  root    full administrator access (sudo groups, no password for admin actions)"
+        echo "  normal  normal user (admin actions ask for your password)"
+        exit 0
+        ;;
+    *)
+        echo "Usage: sabyos-user-mode [status|root|normal] [USER]" >&2
+        exit 2
+        ;;
+esac
+
+if ! id "$TARGET" >/dev/null 2>&1; then
+    echo "User not found: $TARGET" >&2
+    exit 1
+fi
+HOME_DIR="$(getent passwd "$TARGET" | cut -d: -f6)"
+UID_T="$(id -u "$TARGET")"
+
+groups_of() {
+    id -nG "$TARGET" 2>/dev/null || true
+}
+in_group() {
+    echo " $(groups_of) " | grep -q " $1 "
+}
+password_mode() {
+    if [ -f /etc/sudoers.d/90-sabyos-nopasswd ] && grep -q 'NOPASSWD' /etc/sudoers.d/90-sabyos-nopasswd 2>/dev/null \
+       && [ -f /etc/polkit-1/rules.d/49-sabyos-nopasswd.rules ]; then
+        echo "off"
+    else
+        echo "on"
+    fi
+}
+show_status() {
+    local pmode gs mode
+    pmode="$(password_mode)"
+    gs="$(groups_of | tr '\n' ' ' | sed 's/ *$//')"
+    if in_group sudo || in_group wheel; then
+        if [ "$pmode" = "off" ]; then
+            mode="root (full administrator, no password for admin actions)"
+        else
+            mode="normal user (asks for password for admin actions)"
+        fi
+    else
+        mode="normal user (no administrator access; run: sabyos-user-mode root)"
+    fi
+    echo "User: $TARGET (uid $UID_T/$(id -g "$TARGET"))"
+    echo "Groups: $gs"
+    echo "Mode: $mode"
+    echo "Sudo password required: $pmode"
+    if [ -x /usr/bin/pkexec ]; then echo "pkexec: installed"; else echo "pkexec: MISSING"; fi
+    if [ -x /usr/bin/sudo ]; then echo "sudo: installed"; else echo "sudo: MISSING"; fi
+    echo "Home: ${HOME_DIR:-none}"
+}
+
+if [ "$MODE" = "status" ]; then
+    show_status
+    exit 0
+fi
+
+if [ "$(id -u)" != "0" ]; then
+    if [ "$TARGET" != "$(id -un)" ] && ! in_group sudo && ! in_group wheel; then
+        echo "Changing another user needs administrator rights." >&2
+        exit 1
+    fi
+    if [ -x "$BIN/sabyos-admin-run" ]; then
+        exec "$BIN/sabyos-admin-run" "$BIN/sabyos-user-mode" "$MODE" "$TARGET"
+    fi
+    echo "This change needs administrator rights. Run it with sudo." >&2
+    exit 1
+fi
+
+# Install the admin tools if they are missing.
+install_missing_tools() {
+    local missing=()
+    [ -x /usr/bin/sudo ] || missing+=(sudo)
+    [ -x /usr/bin/pkexec ] || missing+=(pkexec polkitd)
+    [ -d /usr/lib/python3/dist-packages/PyQt5 ] || missing+=(python3-pyqt5)
+    [ -x /usr/bin/konsole ] || missing+=(konsole)
+    if [ "${#missing[@]}" -gt 0 ] && command -v apt-get >/dev/null 2>&1; then
+        echo "Installing missing tools: ${missing[*]}"
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}" >/dev/null 2>&1 || true
+    fi
+}
+install_missing_tools
+
+ALL_GROUPS="sudo adm users audio video plugdev netdev lpadmin scanner bluetooth cdrom floppy dip"
+add_existing_groups() {
+    local g want
+    for g in $ALL_GROUPS; do
+        if getent group "$g" >/dev/null 2>&1 && ! in_group "$g"; then
+            usermod -aG "$g" "$TARGET" 2>/dev/null || true
+        fi
+    done
+    # Make sure at least sudo and adm are present in /etc/group.
+    for g in sudo adm; do
+        if ! getent group "$g" >/dev/null 2>&1; then
+            groupadd -f "$g" 2>/dev/null || true
+        fi
+        if ! in_group "$g"; then
+            usermod -aG "$g" "$TARGET" 2>/dev/null || true
+        fi
+    done
+}
+
+fix_home_access() {
+    if [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ]; then
+        chown -R "$TARGET:$TARGET" "$HOME_DIR" 2>/dev/null || true
+        chmod u+rwx "$HOME_DIR" 2>/dev/null || true
+    fi
+    # Shared drive mount folder: let users list it, and keep Windows drive links current.
+    [ -d /media/sabyos ] && chmod 755 /media/sabyos 2>/dev/null || true
+    if [ -x "$BIN/sabyos-windows-drive-links" ] && [ -d /media/sabyos/Windows ] && [ -n "$HOME_DIR" ]; then
+        if command -v runuser >/dev/null 2>&1; then
+            runuser -u "$TARGET" -- env HOME="$HOME_DIR" "$BIN/sabyos-windows-drive-links" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+if [ "$MODE" = "root" ]; then
+    add_existing_groups
+    if getent group disk >/dev/null 2>&1 && ! in_group disk; then
+        usermod -aG disk "$TARGET" 2>/dev/null || true
+    fi
+    fix_home_access
+    if [ -x "$BIN/sabyos-sudo-password" ]; then
+        "$BIN/sabyos-sudo-password" off >/dev/null 2>&1 || true
+    fi
+    mkdir -p /etc/sabyos
+    printf 'root %s\n' "$TARGET" > /etc/sabyos/user-mode 2>/dev/null || true
+    echo "User $TARGET is now in root (full administrator) mode."
+    echo "All admin actions work without a password. Files in $HOME_DIR belong to $TARGET."
+else
+    add_existing_groups
+    fix_home_access
+    if [ -x "$BIN/sabyos-sudo-password" ]; then
+        "$BIN/sabyos-sudo-password" on >/dev/null 2>&1 || true
+    fi
+    mkdir -p /etc/sabyos
+    printf 'normal %s\n' "$TARGET" > /etc/sabyos/user-mode 2>/dev/null || true
+    echo "User $TARGET is now in normal user mode."
+    echo "Admin actions ask for the password of $TARGET."
+fi
+echo
+show_status
+exit 0

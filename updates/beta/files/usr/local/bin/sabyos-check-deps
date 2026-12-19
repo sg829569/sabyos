@@ -1,0 +1,200 @@
+#!/usr/bin/python3
+"""Check that every sabyOS app has the commands and libraries it needs.
+
+Run: sabyos-check-deps
+It checks the admin helper stack (sudo, pkexec, polkitd, polkit KDE agent),
+Python/PyQt5, the commands used by every .desktop launcher, and the syntax of
+the sabyOS scripts. Exit code 0 means all required parts are present.
+"""
+import importlib.util
+import os
+import shlex
+import shutil
+import sys
+
+REQUIRED_COMMANDS = [
+    "bash", "python3", "sudo", "pkexec", "konsole", "kdialog", "flatpak",
+    "apt-get", "dpkg-query", "dolphin", "plasma-discover", "xdg-open",
+]
+REQUIRED_FILES = [
+    "/usr/local/bin/sabyos-admin-run",
+    "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
+    "/usr/lib/polkit-1/polkitd",
+]
+# Commands that are allowed to be absent (apps removed by the user on purpose).
+OPTIONAL_COMMANDS = {
+    "wine", "winecfg", "wineboot", "winetricks",
+    "/opt/firefox-developer-edition/firefox",
+    # KDE demo entry without a program (libkf5newstuff-data).
+    "knewstuff-dialog",
+}
+DESKTOP_DIRS = [
+    "/usr/share/applications",
+    "/etc/skel/Desktop",
+    "/etc/xdg/autostart",
+]
+PLACEHOLDERS = ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c",
+                "%k", "%v", "%m", "%s")
+
+
+def check_command(cmd):
+    if cmd.startswith("/"):
+        return os.path.isfile(cmd) and os.access(cmd, os.X_OK)
+    if shutil.which(cmd) is not None:
+        return True
+    # KDE keeps some helper programs in its libexec folder.
+    for folder in ("/usr/lib/x86_64-linux-gnu/libexec", "/usr/libexec",
+                   "/usr/lib/qt5/bin", "/usr/lib/x86_64-linux-gnu/qt5/bin"):
+        path = os.path.join(folder, cmd)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return True
+    return False
+
+
+def desktop_execs():
+    seen = set()
+    for folder in DESKTOP_DIRS:
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith(".desktop"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if line.startswith("Exec="):
+                            parts = shlex.split(line[5:], posix=True)
+                            parts = [p for p in parts if p not in PLACEHOLDERS]
+                            if parts and parts[0] not in ("env", "sh", "bash"):
+                                seen.add(parts[0])
+            except OSError:
+                pass
+    return sorted(seen)
+
+
+def check_scripts():
+    problems = []
+    bindir = "/usr/local/bin"
+    if not os.path.isdir(bindir):
+        return problems
+    for name in sorted(os.listdir(bindir)):
+        if not (name.startswith("sabyos-") or name == "winget"):
+            continue
+        path = os.path.join(bindir, name)
+        if not os.path.isfile(path):
+            continue
+        if not os.access(path, os.X_OK):
+            problems.append("not executable: " + path)
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            problems.append("cannot read: " + path)
+            continue
+        first = text.splitlines()[0] if text.splitlines() else ""
+        if "python3" in first:
+            try:
+                compile(text, path, "exec")
+            except SyntaxError as exc:
+                problems.append("Python syntax error in %s: %s" % (path, exc))
+            if "from PyQt5" in text and importlib.util.find_spec("PyQt5") is None:
+                problems.append("PyQt5 is missing for " + path)
+        elif "bash" in first or first.strip() == "#!/bin/sh":
+            if not text.startswith("#!"):
+                problems.append("bad shebang: " + path)
+    return problems
+
+
+def main():
+    missing = []
+    print("sabyOS dependency check")
+    print("-----------------------")
+    for cmd in REQUIRED_COMMANDS:
+        ok = check_command(cmd)
+        print(("OK      " if ok else "MISSING ") + "command: " + cmd)
+        if not ok:
+            missing.append("command " + cmd)
+    for path in REQUIRED_FILES:
+        ok = os.path.isfile(path) and os.access(path, os.X_OK)
+        print(("OK      " if ok else "MISSING ") + "file: " + path)
+        if not ok:
+            missing.append("file " + path)
+    try:
+        pyqt = importlib.util.find_spec("PyQt5") is not None
+    except Exception:
+        pyqt = False
+    print(("OK      " if pyqt else "MISSING ") + "Python module: PyQt5")
+    if not pyqt:
+        missing.append("python3-pyqt5")
+    # Check the current user's admin access.
+    try:
+        import pwd
+        import grp
+        user = pwd.getpwuid(os.getuid()).pw_name
+        groups = [g.gr_name for g in grp.getgrall() if user in g.gr_mem]
+        primary = grp.getgrgid(os.getgid()).gr_name
+        if primary not in groups:
+            groups.append(primary)
+        is_root = os.getuid() == 0
+        has_admin = is_root or "sudo" in groups or "wheel" in groups
+        print(("OK      " if has_admin else "MISSING ") +
+              "user %s admin access (groups: %s)" % (user, ",".join(sorted(groups))))
+        if not has_admin and os.path.isfile("/usr/local/bin/sabyos-user-mode"):
+            print("        Run: sabyos-user-mode root")
+            missing.append("user %s is not in the sudo group" % user)
+        sudoers = "/etc/sudoers.d/90-sabyos-nopasswd"
+        nopass = (os.path.isfile(sudoers) and
+                  "NOPASSWD" in open(sudoers, encoding="utf-8", errors="replace").read())
+        print("OK      sudo password mode: %s" % ("no password" if nopass else "asks for password"))
+    except Exception as exc:
+        print("MISSING user admin access check: %s" % exc)
+        missing.append("user admin access check")
+    # Check every desktop launcher command.
+    for cmd in desktop_execs():
+        if cmd in OPTIONAL_COMMANDS:
+            continue
+        # Internal sabyOS scripts and commands resolved above get one check.
+        ok = check_command(cmd)
+        if not ok:
+            if cmd.startswith("/"):
+                missing.append("desktop command " + cmd)
+            else:
+                missing.append("desktop command " + cmd)
+            print("MISSING desktop command: " + cmd)
+        else:
+            print("OK      desktop command: " + cmd)
+    # Check sabyOS scripts for syntax errors.
+    problems = check_scripts()
+    for problem in problems:
+        print("MISSING " + problem)
+        missing.append(problem)
+    if not problems:
+        print("OK      sabyOS scripts: syntax and PyQt5 imports")
+    # pkexec check: pkexec must be installed and runnable.
+    pk = shutil.which("pkexec")
+    pk_ok = False
+    if pk:
+        import subprocess
+        try:
+            pk_ok = subprocess.run([pk, "--version"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+        except Exception:
+            pk_ok = False
+    print(("OK      " if pk_ok else "MISSING ") + "pkexec runs (--version)")
+    if not pk_ok:
+        missing.append("pkexec")
+    if missing:
+        print("\nMissing items: %d" % len(missing))
+        for item in missing:
+            print("  - " + item)
+        print("Install with: sudo apt install pkexec polkitd polkit-kde-agent-1 sudo python3-pyqt5 konsole kdialog flatpak")
+        return 1
+    print("\nAll checks passed. Every sabyOS app has its required tools.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

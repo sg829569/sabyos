@@ -14,7 +14,7 @@ fi
 # as 0755, which makes the download fail with: open(O_TMPFILE): Permission denied.
 for d in /var/tmp /tmp /dev/shm; do
     if [ -d "$d" ] && { [ ! -w "$d" ] || [ "$(stat -c %a "$d" 2>/dev/null)" != "1777" ]; }; then
-        pkexec chmod 1777 "$d" 2>/dev/null || sudo -n chmod 1777 "$d" 2>/dev/null || true
+        /usr/local/bin/sabyos-admin-run chmod 1777 "$d" >/dev/null 2>&1 || true
     fi
 done
 if ! flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then

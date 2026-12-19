@@ -1,0 +1,28 @@
+#!/bin/bash
+# Run a command with administrator rights for any sabyOS app.
+# Order: password-free sudo, pkexec by full path, then a terminal with sudo.
+# This keeps apps working even when pkexec is missing.
+set -u
+
+for s in /usr/bin/sudo /bin/sudo; do
+    if [ -x "$s" ] && "$s" -n true >/dev/null 2>&1; then
+        exec "$s" -n "$@"
+    fi
+done
+
+for p in /usr/bin/pkexec /bin/pkexec /usr/local/bin/pkexec; do
+    if [ -x "$p" ] && "$p" --version >/dev/null 2>&1; then
+        exec "$p" "$@"
+    fi
+done
+
+for t in /usr/bin/konsole /usr/bin/qterminal /usr/bin/xfce4-terminal /usr/bin/x-terminal-emulator; do
+    if [ -x "$t" ]; then
+        echo "pkexec is missing. Opening a terminal to ask for your password..." >&2
+        exec "$t" -e sudo "$@"
+    fi
+done
+
+echo "Cannot run as administrator: pkexec and sudo are missing." >&2
+echo "Install them with: sudo apt install pkexec polkitd sudo" >&2
+exit 127

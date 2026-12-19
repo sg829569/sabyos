@@ -8,6 +8,8 @@ Every update saves a rollback snapshot. The Roll back button restores an
 older version without needing the USB stick.
 """
 import json
+import os
+import shutil
 import subprocess
 import sys
 
@@ -15,6 +17,55 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 UPDATE = "/usr/local/bin/sabyos-update"
+
+
+def _pkexec_path():
+    """Find pkexec by full path, so a small PATH in the desktop cannot hide it."""
+    for path in ("/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which("pkexec") or ""
+
+
+def _pkexec_works(path):
+    if not path:
+        return False
+    try:
+        return subprocess.run([path, "--version"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except Exception:
+        return False
+
+
+def _sudo_nopasswd():
+    """Return the sudo path if sudo is allowed without a password."""
+    for path in ("/usr/bin/sudo", "/bin/sudo"):
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+            continue
+        try:
+            if subprocess.run([path, "-n", "true"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
+                return path
+        except Exception:
+            pass
+        return ""
+    sudo = shutil.which("sudo")
+    if sudo:
+        try:
+            if subprocess.run([sudo, "-n", "true"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
+                return sudo
+        except Exception:
+            pass
+    return ""
+
+
+def _terminal_path():
+    for path in ("/usr/bin/konsole", "/usr/bin/qterminal", "/usr/bin/xfce4-terminal",
+                 "/usr/bin/xterm", "/usr/bin/x-terminal-emulator"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which("konsole") or shutil.which("x-terminal-emulator") or ""
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
@@ -243,6 +294,28 @@ class UpdateWindow(QtWidgets.QMainWindow):
         ch = self.channel_combo.currentData() or "stable"
         self.channel_help.setText(CHANNEL_HELP.get(ch, ""))
 
+    def run_privileged(self, extra_args, label, callback):
+        """Run sabyos-update as root without relying on PATH or one helper.
+
+        Order: password-free sudo (default sabyOS installs), then pkexec by
+        full path, then a terminal with sudo so the user can type a password.
+        """
+        sudo = _sudo_nopasswd()
+        if sudo:
+            self.run_command([sudo, "-n", UPDATE] + extra_args, label, callback)
+            return
+        pkexec = _pkexec_path()
+        if _pkexec_works(pkexec):
+            self.run_command([pkexec, UPDATE] + extra_args, label, callback)
+            return
+        term = _terminal_path()
+        if term:
+            self.append_log("Opening a terminal to ask for your password...")
+            self.run_command([term, "-e", "sudo", UPDATE] + extra_args, label, callback)
+            return
+        self.append_log("Could not start an administrator helper. Open a terminal and run:\n"
+                        "  sudo sabyos-update " + " ".join(extra_args))
+
     def run_command(self, args, label, callback):
         if self.busy:
             return
@@ -387,8 +460,8 @@ class UpdateWindow(QtWidgets.QMainWindow):
 
     def save_channel(self):
         channel = self.channel_combo.currentData() or "stable"
-        self.run_command(["pkexec", UPDATE, "--set-channel", channel],
-                         "set channel", self._after_set_channel)
+        self.run_privileged(["--set-channel", channel],
+                            "set channel", self._after_set_channel)
 
     def install_update(self):
         # Only install when the server version is newer than the installed one.
@@ -407,8 +480,8 @@ class UpdateWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.Yes)
         if answer != QtWidgets.QMessageBox.Yes:
             return
-        self.run_command(["pkexec", UPDATE, "--apply", "--channel", channel],
-                         "install update", self._after_apply)
+        self.run_privileged(["--apply", "--channel", channel],
+                            "install update", self._after_apply)
 
     def _after_apply(self, code):
         if code == 0:
@@ -427,10 +500,10 @@ class UpdateWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.No)
         if answer != QtWidgets.QMessageBox.Yes:
             return
-        args = ["pkexec", UPDATE, "--rollback"]
+        args = ["--rollback"]
         if target:
             args.append(target)
-        self.run_command(args, "rollback", self._after_rollback)
+        self.run_privileged(args, "rollback", self._after_rollback)
 
     def _after_rollback(self, code):
         if code == 0:
@@ -446,8 +519,8 @@ class UpdateWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.No)
         if answer != QtWidgets.QMessageBox.Yes:
             return
-        self.run_command(["pkexec", UPDATE, "--full"], "system packages",
-                         lambda _code: self.append_log("System package update finished."))
+        self.run_privileged(["--full"], "system packages",
+                            lambda _code: self.append_log("System package update finished."))
 
 
 def main():

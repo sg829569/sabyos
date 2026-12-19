@@ -275,6 +275,33 @@ def main():
         homes.append("/root")
     for home in homes:
         fix_user_home(home)
+    # Make sure normal desktop users keep their admin groups after updates.
+    import pwd
+    import subprocess
+    for home in homes:
+        if not home.startswith("/home/"):
+            continue
+        try:
+            st = os.stat(home)
+            entry = pwd.getpwuid(st.st_uid)
+        except (OSError, KeyError):
+            continue
+        if entry.pw_name == "root":
+            continue
+        try:
+            cur = subprocess.run(["id", "-nG", entry.pw_name],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, timeout=10).stdout.split()
+            groups = [g for g in ("sudo", "adm", "users", "audio", "video",
+                                  "plugdev", "netdev", "lpadmin", "scanner",
+                                  "bluetooth", "cdrom", "floppy", "dip")
+                      if g not in cur]
+            if groups:
+                subprocess.run(["usermod", "-aG", ",".join(groups), entry.pw_name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=30)
+        except Exception:
+            pass
     return 0
 
 

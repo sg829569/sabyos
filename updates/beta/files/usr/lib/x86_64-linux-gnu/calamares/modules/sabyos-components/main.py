@@ -249,7 +249,7 @@ def run():
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.3.0 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.3.1 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )
@@ -276,6 +276,70 @@ def run():
             os.chmod(os.path.join(root.rstrip("/"), "var/lib/sddm/state.conf"), 0o644)
         except OSError:
             pass
+
+    # 3c. Make sure the admin and app tools are installed. Fresh installs
+    # from the ISO already have them. If a package is missing, install it now
+    # with apt (best effort: an offline install still finishes).
+    required_tools = (
+        ("usr/bin/pkexec", ["pkexec", "polkitd"]),
+        ("usr/bin/sudo", ["sudo"]),
+        ("usr/bin/python3", ["python3"]),
+        ("usr/bin/python3", ["python3-pyqt5"]),
+        ("usr/lib/python3/dist-packages/PyQt5", ["python3-pyqt5"]),
+        ("usr/bin/konsole", ["konsole"]),
+        ("usr/bin/kdialog", ["kdialog"]),
+        ("usr/bin/flatpak", ["flatpak"]),
+        ("usr/bin/apt-get", ["apt"]),
+        ("usr/bin/dolphin", ["dolphin"]),
+    )
+    missing_pkgs = []
+    for rel, pkgs in required_tools:
+        if not os.path.exists(os.path.join(root.rstrip("/"), rel)):
+            for pkg in pkgs:
+                if pkg not in missing_pkgs:
+                    missing_pkgs.append(pkg)
+    if missing_pkgs:
+        libcalamares.utils.warning(
+            "sabyOS: installing missing required tools: " + " ".join(missing_pkgs))
+        _apt(["update"], timeout=180)
+        rc = _apt(["install", "--no-install-recommends"] + missing_pkgs, timeout=600)
+        if rc != 0:
+            libcalamares.utils.warning(
+                "Could not install required tools now: " + " ".join(missing_pkgs))
+    else:
+        libcalamares.utils.debug("sabyOS: all required admin and app tools are installed")
+
+    # 3d. Make sure the new user can access their files and admin tools.
+    if new_user:
+        try:
+            import pwd as _pwd
+            entry = _pwd.getpwnam(new_user)
+            user_groups = []
+            group_file = os.path.join(root.rstrip("/"), "etc/group")
+            names_in_group = set()
+            try:
+                with open(group_file, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        parts = line.strip().split(":")
+                        if parts and len(parts) >= 3:
+                            names_in_group.add(parts[0])
+            except OSError:
+                pass
+            for g in ("sudo", "adm", "users", "audio", "video", "plugdev",
+                      "netdev", "lpadmin", "scanner", "bluetooth", "cdrom",
+                      "floppy", "dip"):
+                if g in names_in_group and g != entry.pw_name:
+                    user_groups.append(g)
+            if user_groups:
+                _target_call(["usermod", "-aG", ",".join(user_groups), new_user], timeout=60)
+            if os.path.isdir(entry.pw_dir):
+                _target_call(["chown", "-R", "%d:%d" % (entry.pw_uid, entry.pw_gid),
+                              entry.pw_dir], timeout=120)
+            libcalamares.utils.debug(
+                "sabyOS: user %s has groups %s and owns %s" %
+                (new_user, ",".join(user_groups), entry.pw_dir))
+        except Exception as exc:
+            libcalamares.utils.warning("sabyOS: could not finish user access setup: %s" % exc)
 
     # 4. Remove live-only files and clean package caches for a small install.
     # Keep /var/cache/debconf: without it, apt and dpkg break after install.

@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.0 "Green Bloom"
+# sabyOS 1.3.1 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,27 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.0 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.1 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.1
+
+- **Update app fix.** The Install update, Roll back, Change channel and System
+  packages buttons no longer fail with "Could not start: pkexec". The app now
+  uses password-free sudo on default installs, finds pkexec by full path when
+  sudo asks for a password, and opens a terminal for sudo if pkexec is
+  missing. System Settings, Store, the .deb installer and Gaming Setup use the
+  same `sabyos-admin-run` helper.
+- **pkexec installed and dependencies checked.** The installer now installs
+  and checks pkexec, polkitd, sudo, PyQt5 and the admin tools. Run
+  `sabyos-check-deps` to check every app and launcher on your system.
+- **User access command.** The installer ensures the new user is in the admin
+  and desktop groups and owns their home folder. `sabyos-user-mode status`
+  shows access, `sabyos-user-mode root` gives full administrator access with
+  no password, and `sabyos-user-mode normal` asks for the password again.
 
 ## New in 1.3.0
 

@@ -18,7 +18,9 @@ if ! kdialog --title "Install Debian Package" --yesno \
     exit 0
 fi
 
-OUT="$(pkexec env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
+ADMIN="/usr/local/bin/sabyos-admin-run"
+[ -x "$ADMIN" ] || ADMIN="pkexec"
+OUT="$("$ADMIN" env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
 if [ $? -eq 0 ]; then
     kdialog --title "Install Debian Package" --msgbox "Installed:\n$(basename "$FILE")"
 else
