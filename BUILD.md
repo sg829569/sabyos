@@ -25,7 +25,8 @@ apt-get install -y --no-install-recommends \
   live-boot live-config live-config-systemd live-tools live-task-localisation \
   grub-common grub-pc-bin grub-efi-amd64-bin grub2-common \
   efibootmgr dosfstools mtools os-prober ntfs-3g \
-  xserver-xorg-core xserver-xorg-video-* xinit x11-xserver-utils \
+  xserver-xorg-core xserver-xorg-video-* xserver-xorg-video-vmware xinit x11-xserver-utils \
+  open-vm-tools open-vm-tools-desktop \
   sddm sddm-theme-debian-breeze \
   plymouth plymouth-themes \
   mesa-utils libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgbm1 libvulkan1 \
@@ -47,16 +48,26 @@ Notes:
 - The config in `overlay/etc/xdg/mimeapps.list` and
   `overlay/usr/share/applications/` registers `.exe`, `.msi`, `.bat`, `.cmd`,
   `.deb` and `.AppImage`.
+- **VMware support**: `open-vm-tools` and `open-vm-tools-desktop` add the
+  VMware guest service, clipboard, drag and drop and screen resize.
+  `xserver-xorg-video-vmware` adds the X11 display driver. The Debian 12
+  kernel already contains `vmwgfx` (3D display) and `vmxnet3` (network).
 - Add the Flathub remote as a system remote:
   `flatpak remote-add --if-not-exists --system flathub /usr/share/sabyos/flathub.flatpakrepo`
 
 ## 2. Apply the overlay and theme
 
 ```bash
+# Build the classic green wallpaper files (needs python3-pil and Pillow).
+python3 tools/make-wallpaper.py
 cp -a overlay/. /path/to/chroot/
 chmod +x /path/to/chroot/usr/local/bin/sabyos-* \
          /path/to/chroot/usr/share/sabyos/gaming-setup.sh
 ```
+
+`tools/make-wallpaper.py` reads `artwork/wallpaper.jpg` and writes the
+1920x1080 and 3840x2160 wallpapers, the Plasma previews, the login background,
+the Calamares welcome and slide pictures and the GRUB background.
 
 Run `tools/theme-setup.sh` inside the chroot. It builds the
 `saby-dark-green` Plasma style, recolors Papirus folders green, brands
@@ -71,7 +82,7 @@ Enable the sabyOS services inside the chroot:
 
 ```bash
 systemctl enable sabyos-lowram.service sabyos-windows-drive.service \
-                 zramswap.service earlyoom.service
+                 zramswap.service earlyoom.service open-vm-tools.service
 systemctl enable --now sabyos-update-check.timer   # in a booted system
 ```
 
@@ -104,7 +115,7 @@ module. `iso/EFI/BOOT/grub.cfg` chains to `/boot/grub/grub.cfg`.
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
 and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
-UEFI (GRUB). The result is about 750 MB and fits on a 1 GB USB drive.
+UEFI (GRUB). The result is about 900 MB and fits on a 1 GB USB drive.
 
 Write it to a USB stick with `dd if=sabyOS-1.0.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).

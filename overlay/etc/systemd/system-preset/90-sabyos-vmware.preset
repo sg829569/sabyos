@@ -1,0 +1,2 @@
+# Enable the VMware guest service when open-vm-tools is installed.
+enable open-vm-tools.service

@@ -4,10 +4,11 @@
 
 # sabyOS 1.0.0 "Green Bloom"
 
-A full Linux operating system with a Windows 11 style desktop, a fully dark
-green theme, and a small download that fits on a 1 GB USB drive. It starts as
-a live desktop straight from the USB stick and can also install itself to the
-hard drive. It is built on Debian 12 (bookworm) with KDE Plasma 5.27.
+A full Linux operating system with a Windows 11 style desktop, a classic
+Windows Me style green background, a dark green theme, and a small download
+that fits on a 1 GB USB drive. It starts as a live desktop straight from the
+USB stick and can also install itself to the hard drive. It is built on
+Debian 12 (bookworm) with KDE Plasma 5.27. It also runs in VMware.
 
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are
@@ -19,12 +20,15 @@ normal Linux programs. Nothing runs in a web page.
 
 ![sabyOS 1.0.0 live desktop](screenshots/desktop.webp)
 
-![sabyOS dark green wallpaper](artwork/wallpaper.svg)
+![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 - Windows 11 style desktop: one centered bottom taskbar with the Start button,
   pinned apps, running apps, and a system tray and clock on the right
-- Dark green theme everywhere: green wallpaper, green folders, green Plasma
-  style, green login screen, boot splash, installer and boot menu
+- Classic green background (from the supplied Windows Me wallpaper picture) on
+  the desktop, login screen, installer and boot menu. The 4:3 picture is
+  kept in full and the sides are extended to fill a widescreen display
+- Dark green theme everywhere: green folders, green Plasma style, green login
+  screen, boot splash and installer
 - Sharp corners on windows, menus, buttons and dialogs (no rounded edges)
 - Ubuntu font for the whole system (Ubuntu Mono for fixed-width text)
 
@@ -34,6 +38,7 @@ normal Linux programs. Nothing runs in a web page.
 - Web browsing with **Firefox Developer Edition** (the default browser)
 - Files with **Dolphin**, terminal with **Konsole**, settings with **System
   Settings**
+- **Ubuntu font**, dark green look and sharp edges are set for every new user
 - **sabyOS Store**: open it to install thousands of apps and games from
   Flathub with one click (no terminal needed)
 - **Task Manager**: click the Task Manager icon on the taskbar, or press
@@ -66,7 +71,7 @@ normal Linux programs. Nothing runs in a web page.
 - **LOCKDOWN Protocol** is a Windows game, so it runs through Steam Play
   (Proton). UE4SS Lua mods work under Proton: put the UE4SS files in the
   game's `Win64` folder where `LOCKDOWNProtocol.exe` lives and add this to
-the game's Launch Options in Steam:
+  the game's Launch Options in Steam:
 
       WINEDLLOVERRIDES="dwmapi=n,b" %command%
 
@@ -94,6 +99,26 @@ the game's Launch Options in Steam:
   alongside"
 - For Windows laptops, turn off **Secure Boot** in the firmware settings
   before booting the USB (the boot loader is not signed)
+
+### VMware
+- **VMware Workstation, Player, Fusion and ESXi** work with the open VMware
+  guest drivers that are included: `open-vm-tools`,
+  `open-vm-tools-desktop` and the X11 `vmware` display driver, plus the
+  `vmwgfx` graphics and `vmxnet3` network drivers from the Debian 12 kernel
+- Clipboard copy and paste, drag and drop between host and guest, automatic
+  screen resize for the desktop, time sync and clean shutdown work when
+  `open-vm-tools.service` is enabled (it is enabled in this ISO)
+- Make a new virtual machine and choose **Linux > Debian 12 64-bit** (or
+  **Other Linux 6.x kernel 64-bit**). Give it at least 2 GB of RAM and 20 GB
+  of disk. Attach the sabyOS ISO and start the virtual machine
+- Turn on **Accelerate 3D graphics** in the virtual machine settings for
+  smoother Plasma and games. Secure Boot must stay off
+- Shared folders can be mounted in a terminal with
+  `sudo vmhgfs-fuse .host:/ /mnt/hgfs -o allow_other` after you turn on a
+  shared folder in the VMware settings
+- If you installed an older sabyOS build, run
+  `sudo apt install open-vm-tools open-vm-tools-desktop xserver-xorg-video-vmware`
+  and `sudo systemctl enable --now open-vm-tools` once
 
 ### Updates without reflashing the USB
 - **sabyOS Update** in the Start menu checks the public GitHub repository for
@@ -125,8 +150,8 @@ the game's Launch Options in Steam:
   Debian package updates. It is not a rolling release like Arch
 - Printing, Bluetooth audio and some laptop fingerprint readers are basic
   Debian defaults and are not tested
-- The live ISO is not stored in this git repository (it is about 950 MB,
-  under 1 GB). Build it from the source with the steps in [BUILD.md](BUILD.md)
+- The live ISO is not stored in this git repository (it is about 950 MB, under 1 GB).
+  Build it from the source with the steps in [BUILD.md](BUILD.md)
 
 ## Tested and not tested
 
@@ -151,17 +176,22 @@ Not tested end-to-end yet:
   configured, but the full install was not finished in the test machine)
 - Downloading and installing a real `.deb` or `.AppImage` from the file manager
 - Installing and running a game in Steam / Proton, including UE4SS mods
+- Booting inside VMware and checking clipboard, drag and drop and screen
+  resize there (the guest drivers are installed and enabled, but VMware was
+  not available in the test machine)
 - Writing the ISO to a physical 1 GB USB drive
 - Real Wi-Fi, printer, Bluetooth and laptop GPU hardware
 
 ## Project layout
 
-- `artwork/` - SVG sources for the logo, wallpaper and icons, and `generated/logo-64.png`
+- `artwork/` - SVG sources for the logo and icons, and the classic green
+  wallpaper (`wallpaper.jpg`, the supplied 640x480 picture)
 - `overlay/` - files copied into the Debian root filesystem (`/etc`, `/usr`,
   `/home/user` skeleton)
 - `iso/` - GRUB and ISOLINUX configs and themes (boot binaries are not in git)
 - `firefox/` - Firefox Developer Edition default preferences
-- `tools/` - in-rootfs green theme setup script
+- `tools/` - in-rootfs green theme setup script and `make-wallpaper.py`, which
+  builds all background sizes from the source picture
 - `updates/` - remote update feed read by sabyOS Update
 - `scripts/` - update manifest builder and override helper
 - `overrides/` - sample override folder for quick changes from GitHub web

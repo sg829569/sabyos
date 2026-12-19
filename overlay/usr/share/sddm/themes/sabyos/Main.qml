@@ -36,13 +36,14 @@ Rectangle {
         asynchronous: false
     }
 
-    // Dark green veil keeps the login card readable.
+    // Light dark veil keeps the login card readable without hiding the
+    // classic green background.
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: "#99050A08" }
-            GradientStop { position: 0.45; color: "#66050A08" }
-            GradientStop { position: 1.0; color: "#CC030705" }
+            GradientStop { position: 0.0; color: "#66030A06" }
+            GradientStop { position: 0.45; color: "#33030A06" }
+            GradientStop { position: 1.0; color: "#99030A06" }
         }
     }
 

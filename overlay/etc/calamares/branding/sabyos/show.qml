@@ -33,7 +33,7 @@ Presentation
             wrapMode: Text.WordWrap
             color: "#E8F6EE"
             font.pixelSize: 14
-            text: "<b>Welcome to sabyOS 1.0.0</b><br/>A dark green desktop built on Debian 12.<br/>Your files, apps and settings are copied to this computer."
+            text: "<b>Welcome to sabyOS 1.0.0</b><br/>A classic green desktop built on Debian 12. It also runs in VMware.<br/>Your files, apps and settings are copied to this computer."
         }
     }
 
