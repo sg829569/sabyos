@@ -10,10 +10,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: \${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Download and extract source
         run: |
-          curl -fsSL "https://filebin.net/sabyos131bsrc1797703179/sabyos-131-src.tar.gz" -o /tmp/src.tar.gz
+          curl -fsSL "https://filebin.net/sabyos131csrc1797703458/sabyos-131-src.tar.gz" -o /tmp/src.tar.gz
           mkdir -p /tmp/src
           tar xzf /tmp/src.tar.gz -C /tmp/src
       - name: Copy files and push
