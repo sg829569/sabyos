@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.1.0
+        default: v1.2.0
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,8 +40,25 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
+          NOTES=$(cat <<'EOF'
+sabyOS 1.2.0 Green Bloom live/installable Debian 12 desktop ISO and source.
+
+- sabyOS Update detects the latest version correctly and disables Install when up to date.
+- sabyOS Store loads apps from the Debian 12 repositories.
+- winget command installs Windows apps from the official Microsoft winget-pkgs repository.
+- Choose Standard Wine 11 or the sabyOS Compatibility Layer for Windows apps in sabyOS Settings.
+- Installer check boxes: Windows apps, LibreOffice, Steam and gaming tools, developer tools, VLC, and "Ask for sudo password".
+- Sudo password choice in the installer and sabyOS Settings.
+- Desktop icons open with two clicks by default, or one click. The Start menu always uses one click.
+- New sabyOS Screensaver app: Bubbles, Mystify, Green Rain, Blank or Off.
+- Fixed Steam/Flatpak open(O_TMPFILE): Permission denied by keeping /tmp, /var/tmp and /dev/shm at 1777.
+- Speed and size optimizations, with daily apt timers, PackageKit and the Discover notifier disabled.
+
+Live session password: poyo_tesing404. Installed users choose their own password.
+EOF
+)
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "sabyOS ${TAG#v} Green Bloom live/installable Debian 12 desktop ISO and source. Ubuntu font system-wide, Xbox 360 style installer, themed sabyOS Store, stable/beta update channels with rollback, live password poyo_tesing404 and own password after install, install on 800 MB RAM."
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
           gh release upload "$TAG" "$FILE" --clobber --repo "$GITHUB_REPOSITORY"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | {name, size, url}'
