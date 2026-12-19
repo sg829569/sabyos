@@ -9,6 +9,8 @@ done by sabyos-store-helper through sabyos-admin-run (sudo or pkexec).
 """
 import lzma
 import os
+import pwd
+import shutil
 import subprocess
 import sys
 import time
@@ -21,6 +23,24 @@ except ImportError:
     os.execvp("plasma-discover", ["plasma-discover"] + sys.argv[1:])
 
 STORE_HELPER = "/usr/local/bin/sabyos-store-helper"
+
+
+def _sudo_path():
+    for path in ("/usr/bin/sudo", "/bin/sudo"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which("sudo") or ""
+
+
+def _sudo_nopasswd():
+    sudo = _sudo_path()
+    if not sudo:
+        return ""
+    try:
+        return sudo if subprocess.run([sudo, "-n", "true"], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=5).returncode == 0 else ""
+    except Exception:
+        return ""
 UPDATE_APP = "/usr/local/bin/sabyos-update-gui"
 REPO_CACHE = os.path.join(os.path.expanduser("~"), ".cache", "sabyos-store")
 REPO_MAX_AGE = 7 * 24 * 3600
@@ -253,9 +273,10 @@ CATALOG = [
     {"id": "gimp", "kind": "apt", "name": "GIMP", "cat": "Creativity",
      "icon": "gimp", "size": "130 MB", "featured": True,
      "desc": "Edit photos and create images with a free Photoshop alternative."},
-    {"id": "steam", "kind": "apt", "name": "Steam", "cat": "Games",
-     "icon": "steam", "size": "2 MB + games", "featured": True,
-     "desc": "Game store and launcher for Windows and Linux games."},
+    {"id": "steam", "kind": "steam", "name": "Steam", "cat": "Games",
+     "icon": "steam", "size": "Valve launcher + games", "featured": True,
+     "source": "Valve Steam website",
+     "desc": "Game store and launcher for Windows and Linux games. Installs from Valve's official Steam repository, not Flatpak."},
     {"id": "obs-studio", "kind": "apt", "name": "OBS Studio", "cat": "Creativity",
      "icon": "obs-studio", "size": "120 MB", "featured": True,
      "desc": "Record your screen and stream to Twitch or YouTube."},
@@ -671,6 +692,8 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.start_repo_load(True)
 
     def is_installed(self, app):
+        if app["kind"] == "steam":
+            return "steam-launcher" in self.packages or "steam" in self.packages
         return app["id"] in (self.packages if app["kind"] == "apt" else self.flatpaks)
 
     def select_category(self, row):
@@ -775,6 +798,29 @@ class StoreWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.Yes)
         if answer != QtWidgets.QMessageBox.Yes:
             return
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if sudo:
+            cmd = [sudo, "-n", STORE_HELPER, app["kind"], app["id"]]
+        else:
+            sudo = _sudo_path()
+            if not sudo:
+                QtWidgets.QMessageBox.warning(
+                    self, "Administrator rights needed",
+                    "sudo is not installed. Run: sabyos-user-mode root")
+                return
+            try:
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto install %s:" % (user, app["name"]),
+                QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                return
+            cmd = [sudo, "-S", "-p", "", STORE_HELPER, app["kind"], app["id"]]
+            stdin_data = password + "\n"
         self.busy = True
         for card in self.cards:
             if card.app is app:
@@ -796,7 +842,11 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.proc.readyReadStandardOutput.connect(self._read_output)
         self.proc.finished.connect(self._install_finished)
         self.proc.errorOccurred.connect(self._install_error)
-        self.proc.start("/usr/local/bin/sabyos-admin-run", [STORE_HELPER, app["kind"], app["id"]])
+        self.proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.proc.waitForStarted(2000):
+                self.proc.write(stdin_data.encode("utf-8"))
+                self.proc.closeWriteChannel()
 
     def _read_output(self):
         self.output += bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")

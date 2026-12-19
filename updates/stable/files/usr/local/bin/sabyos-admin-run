@@ -10,6 +10,15 @@ for s in /usr/bin/sudo /bin/sudo; do
     fi
 done
 
+# In a terminal, ask sudo directly there. No polkit window can close.
+if [ -t 0 ] && [ -t 1 ]; then
+    for s in /usr/bin/sudo /bin/sudo; do
+        if [ -x "$s" ]; then
+            exec "$s" "$@"
+        fi
+    done
+fi
+
 for p in /usr/bin/pkexec /bin/pkexec /usr/local/bin/pkexec; do
     if [ -x "$p" ] && "$p" --version >/dev/null 2>&1; then
         exec "$p" "$@"

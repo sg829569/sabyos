@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.3.1 SDDM login theme
+ * sabyOS 1.3.2 SDDM login theme
  */
 import QtQuick 2.15
 import QtQuick.Window 2.15
@@ -82,7 +82,7 @@ Rectangle {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 26
-            text: "VERSION 1.3.1  ·  GREEN BLOOM"
+            text: "VERSION 1.3.2  ·  GREEN BLOOM"
             color: "#7FC9A2"
             font.family: "Ubuntu"
             font.pixelSize: 12
@@ -310,7 +310,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 34
-        text: "sabyOS 1.3.1"
+        text: "sabyOS 1.3.2"
         color: "#A6CDB8"
         font.family: "Ubuntu"
         font.pixelSize: 14

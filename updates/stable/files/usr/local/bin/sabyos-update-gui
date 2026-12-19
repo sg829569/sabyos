@@ -60,12 +60,11 @@ def _sudo_nopasswd():
     return ""
 
 
-def _terminal_path():
-    for path in ("/usr/bin/konsole", "/usr/bin/qterminal", "/usr/bin/xfce4-terminal",
-                 "/usr/bin/xterm", "/usr/bin/x-terminal-emulator"):
+def _sudo_path():
+    for path in ("/usr/bin/sudo", "/bin/sudo"):
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
-    return shutil.which("konsole") or shutil.which("x-terminal-emulator") or ""
+    return shutil.which("sudo") or ""
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
@@ -295,28 +294,39 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.channel_help.setText(CHANNEL_HELP.get(ch, ""))
 
     def run_privileged(self, extra_args, label, callback):
-        """Run sabyos-update as root without relying on PATH or one helper.
+        """Run sabyos-update with admin rights without a polkit popup.
 
-        Order: password-free sudo (default sabyOS installs), then pkexec by
-        full path, then a terminal with sudo so the user can type a password.
+        If sudo works without a password, use it. Otherwise ask for the
+        password in this window and send it to sudo on standard input. This
+        replaces pkexec, whose password window can close before it is used.
         """
         sudo = _sudo_nopasswd()
         if sudo:
             self.run_command([sudo, "-n", UPDATE] + extra_args, label, callback)
             return
-        pkexec = _pkexec_path()
-        if _pkexec_works(pkexec):
-            self.run_command([pkexec, UPDATE] + extra_args, label, callback)
+        sudo = _sudo_path()
+        if not sudo:
+            self.append_log("sudo is not installed. Run: sabyos-user-mode root")
             return
-        term = _terminal_path()
-        if term:
-            self.append_log("Opening a terminal to ask for your password...")
-            self.run_command([term, "-e", "sudo", UPDATE] + extra_args, label, callback)
+        try:
+            import pwd
+            user = pwd.getpwuid(os.getuid()).pw_name
+        except Exception:
+            user = os.environ.get("USER", "your user")
+        password, ok = QtWidgets.QInputDialog.getText(
+            self, "Administrator password",
+            "Enter the password for %s\nso sabyOS can install updates:" % user,
+            QtWidgets.QLineEdit.Password)
+        if not ok:
+            self.append_log("Cancelled. No changes were made.")
             return
-        self.append_log("Could not start an administrator helper. Open a terminal and run:\n"
-                        "  sudo sabyos-update " + " ".join(extra_args))
+        if not password:
+            self.append_log("No password was entered. Click the button again.")
+            return
+        self.run_command([sudo, "-S", "-p", "", UPDATE] + extra_args, label,
+                         callback, stdin_data=password + "\n")
 
-    def run_command(self, args, label, callback):
+    def run_command(self, args, label, callback, stdin_data=None):
         if self.busy:
             return
         self.busy = True
@@ -329,6 +339,10 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.proc.finished.connect(self._command_finished)
         self.proc.errorOccurred.connect(self._command_error)
         self.proc.start(args[0], args[1:])
+        if stdin_data is not None:
+            if self.proc.waitForStarted(2000):
+                self.proc.write(stdin_data.encode("utf-8"))
+                self.proc.closeWriteChannel()
 
     def _command_error(self, _err):
         self.append_log("Could not start: " + " ".join(self.proc.program()))

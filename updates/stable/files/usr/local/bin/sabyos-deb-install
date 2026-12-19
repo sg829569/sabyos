@@ -14,14 +14,29 @@ fi
 FILE="$(readlink -f "$FILE")"
 
 if ! kdialog --title "Install Debian Package" --yesno \
-    "Install this package now?\n\n$(basename "$FILE")\n\napt will ask for your password and install any needed dependencies."; then
+    "Install this package now?\n\n$(basename "$FILE")\n\napt will install the package and any needed dependencies."; then
     exit 0
 fi
 
-ADMIN="/usr/local/bin/sabyos-admin-run"
-[ -x "$ADMIN" ] || ADMIN="pkexec"
-OUT="$("$ADMIN" env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
-if [ $? -eq 0 ]; then
+SUDO="$(command -v sudo 2>/dev/null || true)"
+[ -n "$SUDO" ] || SUDO=/usr/bin/sudo
+if [ ! -x "$SUDO" ]; then
+    kdialog --title "Install Debian Package" --error "sudo is not installed. Run: sabyos-user-mode root"
+    exit 1
+fi
+if "$SUDO" -n true 2>/dev/null; then
+    OUT="$("$SUDO" -n env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
+    RC=$?
+else
+    PASS="$(kdialog --title "Install Debian Package" --password "Enter your password to install:\n$(basename "$FILE")")" || exit 0
+    if [ -z "$PASS" ]; then
+        kdialog --title "Install Debian Package" --error "No password was entered."
+        exit 1
+    fi
+    OUT="$(printf '%s\n' "$PASS" | "$SUDO" -S -p '' env DEBIAN_FRONTEND=noninteractive apt-get install -y "$FILE" 2>&1)"
+    RC=$?
+fi
+if [ $RC -eq 0 ]; then
     kdialog --title "Install Debian Package" --msgbox "Installed:\n$(basename "$FILE")"
 else
     kdialog --title "Install Debian Package" --error "Install failed:\n\n$OUT"

@@ -19,7 +19,7 @@ import libcalamares
 # image, so ticking "wine" only keeps it.
 INSTALL = {
     "office": ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress"],
-    "gaming": ["steam", "gamemode", "mangohud"],
+    "gaming": ["gamemode", "mangohud"],
     "dev": ["build-essential", "git", "python3-pip", "python3-venv"],
     "media": ["vlc"],
 }
@@ -173,6 +173,13 @@ def run():
             pending += wanted
             libcalamares.utils.warning(
                 "Could not install optional apps (offline?): " + " ".join(wanted))
+    if "gaming" in selected:
+        libcalamares.utils.debug("sabyOS: installing Steam from Valve's official repository")
+        rc = _target_call(["/usr/local/bin/sabyos-steam-install"], timeout=1800)
+        if rc != 0:
+            pending.append("steam")
+            libcalamares.utils.warning(
+                "Could not install Steam from Valve's repository (offline?)")
 
     # 2. Remove large components the user did not tick.
     if "wine" not in selected:
@@ -249,7 +256,7 @@ def run():
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.3.1 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.3.2 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )

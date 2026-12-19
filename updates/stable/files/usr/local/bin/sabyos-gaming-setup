@@ -1,0 +1,8 @@
+#!/bin/bash
+# sabyOS Gaming Setup: friendly launcher that opens the Steam installer.
+set -u
+if ! kdialog --title "Steam and Proton Setup" --yesno \
+    "This installs Steam from Valve's official Steam website (Steam repository), not Flatpak.\n\nUse it to play Portal, Portal 2, LOCKDOWN Protocol and other Steam games. Windows-only games run with Proton (Steam Play).\n\nIt needs internet access and about 1.5 GB of disk space.\n\nContinue?"; then
+    exit 0
+fi
+exec konsole -e /usr/share/sabyos/gaming-setup.sh

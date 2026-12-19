@@ -1,0 +1,98 @@
+#!/bin/bash
+# Install Steam the official way from Valve's Steam website/repository.
+# Not Flatpak. Uses:
+#   https://repo.steampowered.com/steam/ (Valve official Debian repository)
+#   https://repo.steampowered.com/steam/archive/stable/steam_latest.deb
+# Run as a normal user: it asks for admin rights with sabyos-admin-run.
+set -u
+
+if [ "$(id -u)" != "0" ]; then
+    if [ -x /usr/local/bin/sabyos-admin-run ]; then
+        exec /usr/local/bin/sabyos-admin-run /usr/local/bin/sabyos-steam-install "$@"
+    fi
+    echo "This needs administrator rights. Run it with: sudo sabyos-steam-install" >&2
+    exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+KEY=/usr/share/keyrings/steam.gpg
+LIST=/etc/apt/sources.list.d/steam-stable.list
+DEB=/tmp/steam_latest.deb
+
+fetch() {
+    # $1 = URL, $2 = output file
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 20 "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        return 1
+    fi
+}
+
+echo "sabyOS Steam installer (official Valve Steam website, not Flatpak)"
+echo "=================================================================="
+echo
+
+echo "Enabling 32-bit packages for Steam..."
+dpkg --add-architecture i386
+
+mkdir -p /usr/share/keyrings /etc/apt/sources.list.d
+TMPKEY="$(mktemp)"
+if fetch "https://repo.steampowered.com/steam/archive/stable/steam.gpg" "$TMPKEY"; then
+    install -m 0644 "$TMPKEY" "$KEY"
+    echo "Added the official Steam signing key."
+else
+    echo "Warning: could not download the Steam signing key."
+fi
+rm -f "$TMPKEY"
+
+cat > "$LIST" <<'EOF'
+# Valve official Steam repository (https://repo.steampowered.com/steam/)
+deb [arch=amd64,i386 signed-by=/usr/share/keyrings/steam.gpg] https://repo.steampowered.com/steam/ stable steam
+EOF
+
+echo "Updating package lists from Valve and Debian..."
+apt-get update -o APT::Sandbox::User=root || true
+
+echo "Installing Steam from Valve's official repository..."
+if apt-get install -y -o APT::Sandbox::User=root \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+    steam-launcher; then
+    echo "Steam launcher installed."
+else
+    echo "Repository install failed. Trying Valve's official steam_latest.deb file..."
+    if fetch "https://repo.steampowered.com/steam/archive/stable/steam_latest.deb" "$DEB"; then
+        if apt-get install -y -o APT::Sandbox::User=root \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$DEB"; then
+            echo "Steam installed from Valve's official .deb."
+            rm -f "$DEB"
+        else
+            rm -f "$DEB"
+            echo "Steam install failed. Check your Internet connection and try again."
+            exit 1
+        fi
+    else
+        echo "Steam install failed: could not download from Valve's website."
+        echo "Check your Internet connection and try again."
+        exit 1
+    fi
+fi
+
+# Valve recommends these 32-bit and 64-bit OpenGL drivers. Extra packages are
+# best effort so the main Steam install still works if one name is not found.
+apt-get install -y --no-install-recommends -o APT::Sandbox::User=root \
+    libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
+    libgl1-mesa-glx:amd64 libgl1-mesa-glx:i386 >/dev/null 2>&1 || true
+
+echo
+if command -v steam >/dev/null 2>&1 || [ -x /usr/bin/steam ] || [ -x /usr/games/steam ]; then
+    echo "Steam is installed."
+    echo "Open Steam from the Start menu and sign in."
+    echo "For Windows games: Steam > Settings > Compatibility > Enable Steam Play for all titles."
+else
+    echo "Steam was installed, but the steam command was not found."
+    echo "Log out and back in, then open Steam from the Start menu."
+fi
+exit 0

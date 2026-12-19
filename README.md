@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.1 "Green Bloom"
+# sabyOS 1.3.2 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,23 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.1 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.2 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.2
+
+- **Steam from the official Steam website.** Gaming Setup, the Store and the
+  installer's gaming option now install Steam from Valve's official Steam
+  repository (`repo.steampowered.com/steam`) or Valve's official
+  `steam_latest.deb`, not Flatpak.
+- **Password prompt no longer disappears.** The Update app, Store, System
+  Settings and the .deb installer now ask for your password in their own
+  window and use sudo directly. They no longer open a polkit/pkexec window
+  that closes by itself. Terminal tools ask for the password in the same
+  terminal. Default no-password installs still need no password.
 
 ## New in 1.3.1
 
