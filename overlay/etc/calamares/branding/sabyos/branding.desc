@@ -1,5 +1,5 @@
 ---
-# sabyOS 1.3.7 installer branding - Xbox 360 dashboard style.
+# sabyOS 1.3.8 installer branding - Xbox 360 dashboard style.
 componentName:   sabyos
 welcomeStyleCalamares: true
 welcomeExpandingLogo: true
@@ -10,10 +10,10 @@ windowPlacement: center
 strings:
     productName:         sabyOS
     shortProductName:    sabyOS
-    version:             1.3.7
-    shortVersion:        1.3.7
-    versionedName:       sabyOS 1.3.7 (Green Bloom)
-    shortVersionedName:  sabyOS 1.3.7
+    version:             1.3.8
+    shortVersion:        1.3.8
+    versionedName:       sabyOS 1.3.8 (Green Bloom)
+    shortVersionedName:  sabyOS 1.3.8
     bootloaderEntryName: sabyOS
     productUrl:          https://github.com/sg829569/sabyos
     supportUrl:          https://github.com/sg829569/sabyos/issues

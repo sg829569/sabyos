@@ -1,72 +1,150 @@
 #!/usr/bin/python3
-"""sabyOS Screensaver daemon.
+"""sabyOS Screensaver daemon (light, low RAM).
 
-Starts with the KDE desktop. It reads ~/.config/sabyos-screensaver.conf and
-shows the selected screensaver after the set idle time. Any key press or mouse
-movement closes it. Use the sabyOS Screensaver app to change the choice.
+Runs without PyQt5 while idle to save memory. It reads the X11 idle time
+with libXss through ctypes. When the selected idle time passes, it starts
+/usr/local/bin/sabyos-screensaver --saver-only <saver>. PyQt5 then loads
+only while the screensaver is on screen. When the screensaver closes, the
+daemon resets the idle timer and goes back to sleeping.
 """
+import configparser
+import ctypes
 import os
+import signal
+import subprocess
 import sys
 import time
 
-sys.path.insert(0, "/usr/share/sabyos")
+CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".config", "sabyos-screensaver.conf")
+SAVERS = ("bubbles", "mystify", "matrix", "blank", "off")
+DEFAULT_SAVER = "bubbles"
+DEFAULT_MINUTES = 5
+SCREENSAVER_APP = "/usr/local/bin/sabyos-screensaver"
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt
 
-from screensaver_common import IdleMonitor, ScreensaverWindow, load_config
+def load_config():
+    saver = DEFAULT_SAVER
+    minutes = DEFAULT_MINUTES
+    cp = configparser.ConfigParser()
+    try:
+        cp.read(CONFIG_FILE, encoding="utf-8")
+        saver = cp.get("General", "saver", fallback=saver).strip().lower()
+        minutes = cp.getint("General", "idle_minutes", fallback=minutes)
+    except Exception:
+        pass
+    if saver not in SAVERS:
+        saver = DEFAULT_SAVER
+    minutes = max(1, min(120, int(minutes)))
+    return {"saver": saver, "idle_minutes": minutes}
 
 
-class SaverDaemon(QtWidgets.QObject):
-    def __init__(self, app):
-        super().__init__()
-        self.app = app
-        self.monitor = IdleMonitor()
-        self.window = None
-        self.last_config = (None, 0.0)
-        self.config = load_config()
-        self.config_time = 0.0
-        self.timer = QtCore.QTimer(self)
-        self.timer.timeout.connect(self.poll)
-        self.timer.start(1500)
+class _XScreenSaverInfo(ctypes.Structure):
+    _fields_ = [
+        ("window", ctypes.c_ulong),
+        ("state", ctypes.c_int),
+        ("kind", ctypes.c_int),
+        ("til_or_since", ctypes.c_ulong),
+        ("idle", ctypes.c_ulong),
+        ("eventMask", ctypes.c_ulong),
+    ]
 
-    def current_config(self):
-        now = time.time()
-        if now - self.config_time > 2.0:
-            self.config = load_config()
-            self.config_time = now
-        return self.config
 
-    def poll(self):
-        if self.window is not None:
-            return
-        cfg = self.current_config()
-        saver = cfg.get("saver", "bubbles")
-        if saver == "off":
-            return
-        idle = self.monitor.idle_ms()
-        limit = max(1, int(cfg.get("idle_minutes", 5))) * 60 * 1000
-        if idle >= limit:
-            self.show_saver(saver)
+class IdleMonitor:
+    """Read and reset X11 idle time with libXss (Plasma X11 session)."""
 
-    def show_saver(self, saver):
-        self.window = ScreensaverWindow(saver)
-        self.window.closed.connect(self._closed)
-        self.window.showFullScreen()
+    def __init__(self):
+        self.display = None
+        self.root = None
+        self.info = None
+        self.xss = None
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            self.xss = ctypes.CDLL("libXss.so.1")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            self.xss.XScreenSaverAllocInfo.restype = ctypes.POINTER(_XScreenSaverInfo)
+            self.xss.XScreenSaverQueryInfo.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XScreenSaverInfo)]
+            self.xss.XScreenSaverQueryInfo.restype = ctypes.c_int
+            self.xss.XResetScreenSaver.argtypes = [ctypes.c_void_p]
+            self.display = x11.XOpenDisplay(None)
+            if self.display:
+                self.root = x11.XDefaultRootWindow(self.display)
+                self.info = self.xss.XScreenSaverAllocInfo()
+        except Exception:
+            self.display = None
 
-    def _closed(self):
-        self.window = None
-        self.monitor.reset()
-        # Give the desktop a moment to settle and reset the idle counter.
-        QtCore.QTimer.singleShot(2500, lambda: self.monitor.reset())
+    def idle_ms(self):
+        if not self.display or not self.info:
+            return 0
+        try:
+            if self.xss.XScreenSaverQueryInfo(self.display, self.root, self.info):
+                return int(self.info.contents.idle)
+        except Exception:
+            pass
+        return 0
+
+    def reset(self):
+        if self.display:
+            try:
+                self.xss.XResetScreenSaver(self.display)
+            except Exception:
+                pass
 
 
 def main():
-    app = QtWidgets.QApplication(sys.argv)
-    app.setApplicationName("sabyOS Screensaver Daemon")
-    app.setQuitOnLastWindowClosed(False)
-    daemon = SaverDaemon(app)
-    return app.exec_()
+    monitor = IdleMonitor()
+    child = None
+
+    def _stop(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        while True:
+            if child is not None:
+                if child.poll() is None:
+                    time.sleep(0.4)
+                    continue
+                child = None
+                monitor.reset()
+                # Let the desktop settle and reset its idle counter.
+                time.sleep(2.5)
+                continue
+            cfg = load_config()
+            if cfg["saver"] == "off":
+                time.sleep(1.5)
+                continue
+            limit = max(1, int(cfg["idle_minutes"])) * 60 * 1000
+            if monitor.idle_ms() >= limit:
+                try:
+                    child = subprocess.Popen(
+                        [SCREENSAVER_APP, "--saver-only", cfg["saver"]],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+                except OSError:
+                    child = None
+                    time.sleep(5.0)
+                    continue
+                time.sleep(0.4)
+                continue
+            time.sleep(1.2)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        if child is not None and child.poll() is None:
+            try:
+                child.terminate()
+                child.wait(timeout=2)
+            except Exception:
+                try:
+                    child.kill()
+                except Exception:
+                    pass
+    return 0
 
 
 if __name__ == "__main__":

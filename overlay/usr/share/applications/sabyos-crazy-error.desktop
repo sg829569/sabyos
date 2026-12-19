@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Crazy Error
+GenericName=Error Pop-up Party
+Comment=Fake sabyOS error windows in time with an original fast tune
+Exec=/usr/local/bin/sabyos-crazy-error
+Icon=sabyos
+Terminal=false
+Categories=Game;Fun;
+Keywords=crazy;error;meme;party;music;fun;joke;popup;
+StartupNotify=true

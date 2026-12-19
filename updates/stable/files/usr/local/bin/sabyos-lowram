@@ -129,13 +129,39 @@ Exec=/bin/true
 Hidden=true
 NoDisplay=true
 EOF
+    # Klipper only keeps a clipboard history; normal copy and paste still work
+    # without the extra background process on low-RAM desktops.
+    cat > "$cfg/autostart/klipper.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable Klipper clipboard history
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    # A virtual machine does not need the battery/power daemon.
+    if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
+        cat > "$cfg/autostart/powerdevil.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable power daemon in virtual machines
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    fi
 done
 
-# zram swap likes to be used. On very small RAM use it eagerly.
-sysctl -q -w vm.swappiness=100 2>/dev/null || true
-sysctl -q -w vm.vfs_cache_pressure=50 2>/dev/null || true
+# zram swap likes to be used. Tune it for compressed swap and lower caches.
+sysctl -q -w vm.swappiness=150 2>/dev/null || true
+sysctl -q -w vm.vfs_cache_pressure=100 2>/dev/null || true
 sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
 sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true
+sysctl -q -w vm.page-cluster=0 2>/dev/null || true
+sysctl -q -w vm.watermark_boost_factor=0 2>/dev/null || true
+if [ "${mem_kb:-0}" -ge 2500000 ]; then
+    sysctl -q -w vm.min_free_kbytes=32768 2>/dev/null || true
+fi
 
 touch /run/sabyos-lowram
 exit 0

@@ -1,0 +1,435 @@
+#!/usr/bin/python3
+"""sabyOS Crazy Error: a joke app with fake error windows and an original tune.
+
+Click Start to fill the screen with sabyOS error windows in time with a fast
+original chiptune loop. Every window is fake. Nothing is changed on the
+computer. Press Esc or the Stop button to end it.
+"""
+import os
+import random
+import shutil
+import sys
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+SOUND_FILE = "/usr/share/sounds/sabyos-longhorn/crazy-error.ogg"
+BEAT_MS = 187  # 160 BPM eighth notes
+MAX_WINDOWS = 46
+
+MESSAGES = [
+    "The operation completed successfully... maybe.",
+    "Error 0x5ABY: Too many perfect green pixels.",
+    "Task Manager is looking back at you.",
+    "Firefox says two tabs are enough for today.",
+    "RAM went to get a glass of water. It will be right back.",
+    "The old version was not deleted. It is hiding in /dev/fun.",
+    "Portal: First Slice requests one more library.",
+    "Steam is thinking about a sale.",
+    "Your cursor has left the screen. Please call it back.",
+    "Longhorn called. It wants its echo back.",
+    "Cannot open file: everything_is_fine.txt",
+    "Unexpected success detected. Please remain calm.",
+    "The desktop is 100 percent organic, free-range pixels.",
+    "Warning: warning dialog could not be loaded.",
+    "This error dialog has encountered an error dialog.",
+    "Keyboard not found. Press the green button to continue.",
+    "Zram swap is ready. It is always ready.",
+    "System Settings wants to turn it off and on again.",
+    "The VM says 4 GB is plenty for this party.",
+    "A wild update appeared! It used confusion.",
+    "The green button was pressed too many times.",
+    "Error: error message is missing. Continue anyway.",
+    "SabyOS Update checked for updates and found more errors.",
+    "Your computer is 29 percent memory and 71 percent chaos.",
+    "The window manager lost this window. Please hold on.",
+    "Fatal joke: nothing is broken. Keep using sabyOS.",
+]
+
+TITLES = [
+    "sabyOS Error", "sabyOS Warning", "Task Manager", "sabyOS Update",
+    "Steam Helper", "Portal Fix", "Longhorn Sound Service",
+    "System Settings", "Firefox Memory Saver", "Desktop",
+]
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QWidget#root { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+    stop:0 #07110c, stop:0.55 #0b2418, stop:1 #114d30); color: #e8f6ee; }
+QFrame#topbar { background: #07110c; border-bottom: 1px solid #2be879; }
+QLabel#appTitle { font-size: 12pt; font-weight: 600; color: #f2fff8; }
+QLabel#appLogo {
+    background: #2be879; color: #04110b; border-radius: 15px;
+    font-size: 15pt; font-weight: 700;
+}
+QLabel#counter {
+    background: #10241a; color: #7cf2ae; border: 1px solid #28513c;
+    border-radius: 11px; padding: 4px 10px; font-weight: 600;
+}
+QFrame#panel {
+    background: #0c1a13; border: 1px solid #2be879; border-radius: 10px;
+}
+QLabel#bigTitle { font-size: 34pt; font-weight: 700; color: #7cf2ae; }
+QLabel#subTitle { font-size: 12pt; color: #c8efd9; }
+QLabel#note { color: #8fb8a3; }
+QLabel#watermark {
+    font-size: 72pt; font-weight: 700; color: #123d27;
+}
+QPushButton {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 9px 18px;
+}
+QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton#primary {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 700; font-size: 12pt; padding: 11px 26px;
+}
+QPushButton#primary:hover { background: #54f294; }
+QPushButton#danger { border-color: #6b3a3a; color: #ffc7ce; }
+QPushButton#danger:hover { background: #3a1a1f; border-color: #ff6b7a; }
+QCheckBox { color: #c8efd9; spacing: 8px; }
+QWidget#errorWindow {
+    background: #0b1a12; border: 2px solid #2be879;
+}
+QFrame#errorTitleBar {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0d2c1d, stop:0.6 #145a38, stop:1 #1f8f58);
+    border-bottom: 1px solid #2be879;
+}
+QLabel#errorTitle { color: #f2fff8; font-weight: 700; }
+QLabel#errorIcon {
+    background: #e84855; color: #ffffff; border-radius: 22px;
+    font-size: 22pt; font-weight: 700;
+}
+QLabel#errorText { color: #e8f6ee; font-size: 10.5pt; }
+QPushButton#okButton {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600; padding: 6px 22px;
+}
+QPushButton#okButton:hover { background: #54f294; }
+QPushButton#closeX {
+    background: transparent; border: none; color: #e8f6ee;
+    font-weight: 700; padding: 2px 8px;
+}
+QPushButton#closeX:hover { background: #e84855; color: #ffffff; }
+"""
+
+
+class FakeErrorWindow(QtWidgets.QWidget):
+    def __init__(self, owner, title, message):
+        super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
+        self.owner = owner
+        self.setObjectName("errorWindow")
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setFixedSize(random.randint(310, 410), random.randint(142, 182))
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(0)
+
+        bar = QtWidgets.QFrame()
+        bar.setObjectName("errorTitleBar")
+        bar.setFixedHeight(32)
+        bl = QtWidgets.QHBoxLayout(bar)
+        bl.setContentsMargins(8, 2, 4, 2)
+        bl.setSpacing(6)
+        mini = QtWidgets.QLabel("S")
+        mini.setObjectName("appLogo")
+        mini.setFixedSize(22, 22)
+        mini.setAlignment(Qt.AlignCenter)
+        mini.setStyleSheet("font-size: 10pt; border-radius: 11px;")
+        bl.addWidget(mini)
+        tl = QtWidgets.QLabel(title)
+        tl.setObjectName("errorTitle")
+        bl.addWidget(tl, 1)
+        xbtn = QtWidgets.QPushButton("X")
+        xbtn.setObjectName("closeX")
+        xbtn.setFixedSize(26, 24)
+        xbtn.clicked.connect(self.close)
+        bl.addWidget(xbtn)
+        outer.addWidget(bar)
+
+        body = QtWidgets.QHBoxLayout()
+        body.setContentsMargins(14, 12, 14, 8)
+        body.setSpacing(12)
+        icon = QtWidgets.QLabel("!")
+        icon.setObjectName("errorIcon")
+        icon.setFixedSize(44, 44)
+        icon.setAlignment(Qt.AlignCenter)
+        body.addWidget(icon, 0, Qt.AlignTop)
+        text = QtWidgets.QLabel(message)
+        text.setObjectName("errorText")
+        text.setWordWrap(True)
+        text.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+        body.addWidget(text, 1)
+        outer.addLayout(body, 1)
+
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.setContentsMargins(14, 0, 14, 10)
+        bottom.addStretch(1)
+        ok = QtWidgets.QPushButton("OK")
+        ok.setObjectName("okButton")
+        ok.setFixedWidth(86)
+        ok.clicked.connect(self.close)
+        bottom.addWidget(ok)
+        outer.addLayout(bottom)
+
+    def closeEvent(self, event):
+        try:
+            self.owner.remove_dialog(self)
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+
+class CrazyErrorWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("sabyOS Crazy Error")
+        self.resize(760, 500)
+        self.setMinimumSize(620, 420)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.running = False
+        self.error_count = 0
+        self.dialogs = []
+        self.music_cmd = self._find_music_player()
+        self.music = QtCore.QProcess(self)
+        self.music.finished.connect(self._music_finished)
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        topbar = QtWidgets.QFrame()
+        topbar.setObjectName("topbar")
+        topbar.setFixedHeight(58)
+        tl = QtWidgets.QHBoxLayout(topbar)
+        tl.setContentsMargins(16, 8, 16, 8)
+        tl.setSpacing(10)
+        logo = QtWidgets.QLabel("S")
+        logo.setObjectName("appLogo")
+        logo.setFixedSize(30, 30)
+        logo.setAlignment(Qt.AlignCenter)
+        tl.addWidget(logo)
+        title = QtWidgets.QLabel("sabyOS Crazy Error")
+        title.setObjectName("appTitle")
+        tl.addWidget(title)
+        tl.addStretch(1)
+        self.counter = QtWidgets.QLabel("Errors: 0")
+        self.counter.setObjectName("counter")
+        tl.addWidget(self.counter)
+        self.stop_btn = QtWidgets.QPushButton("Stop (Esc)")
+        self.stop_btn.setObjectName("danger")
+        self.stop_btn.clicked.connect(self.stop)
+        self.stop_btn.setEnabled(False)
+        tl.addWidget(self.stop_btn)
+        outer.addWidget(topbar)
+
+        self.body = QtWidgets.QWidget()
+        body_layout = QtWidgets.QVBoxLayout(self.body)
+        body_layout.setContentsMargins(24, 24, 24, 24)
+        body_layout.setSpacing(12)
+        outer.addWidget(self.body, 1)
+
+        self.panel = QtWidgets.QFrame()
+        self.panel.setObjectName("panel")
+        self.panel.setMaximumWidth(650)
+        pl = QtWidgets.QVBoxLayout(self.panel)
+        pl.setContentsMargins(30, 24, 30, 24)
+        pl.setSpacing(12)
+        heading = QtWidgets.QLabel("CRAZY ERROR")
+        heading.setObjectName("bigTitle")
+        heading.setAlignment(Qt.AlignCenter)
+        pl.addWidget(heading)
+        sub = QtWidgets.QLabel(
+            "Fake sabyOS error windows in time with an original fast tune.")
+        sub.setObjectName("subTitle")
+        sub.setWordWrap(True)
+        sub.setAlignment(Qt.AlignCenter)
+        pl.addWidget(sub)
+        note = QtWidgets.QLabel(
+            "This is a joke app. Every window is fake and no files are changed.\n"
+            "Click Start, then press Esc or Stop to end the chaos.")
+        note.setObjectName("note")
+        note.setWordWrap(True)
+        note.setAlignment(Qt.AlignCenter)
+        pl.addWidget(note)
+        self.sound_box = QtWidgets.QCheckBox("Play original fast tune")
+        self.sound_box.setChecked(True)
+        self.sound_box.setEnabled(bool(self.music_cmd))
+        if not self.music_cmd:
+            self.sound_box.setText("Play original fast tune (no audio player found)")
+        self.sound_box.setStyleSheet("margin-top: 6px;")
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.sound_box)
+        row.addStretch(1)
+        pl.addLayout(row)
+        btn_row = QtWidgets.QHBoxLayout()
+        btn_row.addStretch(1)
+        self.start_btn = QtWidgets.QPushButton("Start Crazy Error")
+        self.start_btn.setObjectName("primary")
+        self.start_btn.clicked.connect(self.start)
+        btn_row.addWidget(self.start_btn)
+        btn_row.addStretch(1)
+        pl.addLayout(btn_row)
+        body_layout.addStretch(1)
+        body_layout.addWidget(self.panel, 0, Qt.AlignCenter)
+        self.watermark = QtWidgets.QLabel("CRAZY ERROR")
+        self.watermark.setObjectName("watermark")
+        self.watermark.setAlignment(Qt.AlignCenter)
+        self.watermark.hide()
+        body_layout.addWidget(self.watermark, 1)
+        self.hint = QtWidgets.QLabel(
+            "All pop-ups are fake. Press Esc or Stop to end the party.")
+        self.hint.setObjectName("note")
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.hide()
+        body_layout.addWidget(self.hint, 0, Qt.AlignBottom)
+
+        QtWidgets.QApplication.instance().installEventFilter(self)
+
+    def _find_music_player(self):
+        if os.environ.get("SABYOS_CRAZY_ERROR_MUTE") == "1":
+            return []
+        if not os.path.isfile(SOUND_FILE):
+            return []
+        for name, args in (
+                ("paplay", [SOUND_FILE]),
+                ("pw-play", [SOUND_FILE]),
+                ("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet",
+                            "-loop", "0", SOUND_FILE])):
+            path = shutil.which(name)
+            if path:
+                return [path] + args
+        return []
+
+    def eventFilter(self, obj, event):
+        if (self.running and event.type() == QtCore.QEvent.KeyPress and
+                event.key() == Qt.Key_Escape):
+            self.stop()
+            return True
+        return super().eventFilter(obj, event)
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self.error_count = 0
+        self.counter.setText("Errors: 0")
+        self.panel.hide()
+        self.watermark.show()
+        self.hint.show()
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self._beat)
+        self.timer.start(BEAT_MS)
+        self._start_music()
+        self._beat()
+        self._beat()
+        self._beat()
+
+    def stop(self):
+        if not self.running:
+            return
+        self.running = False
+        if hasattr(self, "timer") and self.timer is not None:
+            self.timer.stop()
+            self.timer.deleteLater()
+            self.timer = None
+        try:
+            self.music.kill()
+        except Exception:
+            pass
+        for dialog in list(self.dialogs):
+            dialog.close()
+        self.dialogs = []
+        self.watermark.hide()
+        self.hint.hide()
+        self.panel.show()
+        self.stop_btn.setEnabled(False)
+        self.start_btn.setEnabled(True)
+        self.counter.setText("Errors: 0")
+        self.showNormal()
+        self.resize(760, 500)
+
+    def _start_music(self):
+        if not self.music_cmd or not self.sound_box.isChecked():
+            return
+        self._play_music()
+
+    def _play_music(self):
+        if not self.running or not self.music_cmd:
+            return
+        if self.music.state() == QtCore.QProcess.NotRunning:
+            self.music.start(self.music_cmd[0], self.music_cmd[1:])
+
+    def _music_finished(self):
+        if self.running and self.music_cmd and self.sound_box.isChecked():
+            QtCore.QTimer.singleShot(40, self._play_music)
+
+    def _beat(self):
+        if not self.running:
+            return
+        self.error_count += 1
+        self.counter.setText("Errors: %d" % self.error_count)
+        spawn_count = 1
+        if self.error_count % 4 == 0:
+            spawn_count = 2
+        elif self.error_count % 7 == 0:
+            spawn_count = 3
+        for _ in range(spawn_count):
+            if len(self.dialogs) >= MAX_WINDOWS:
+                try:
+                    self.dialogs[0].close()
+                except Exception:
+                    self.dialogs.pop(0)
+            self._spawn_one()
+
+    def _spawn_one(self):
+        dialog = FakeErrorWindow(self, random.choice(TITLES), random.choice(MESSAGES))
+        screen = QtWidgets.QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen is not None else QtCore.QRect(0, 0, 1280, 800)
+        min_y = area.top() + 78
+        max_x = max(area.left(), area.right() - dialog.width() + 1)
+        max_y = max(min_y, area.bottom() - dialog.height() + 1)
+        x = random.randint(area.left(), max_x)
+        y = random.randint(min_y, max_y)
+        dialog.move(x, y)
+        self.dialogs.append(dialog)
+        dialog.show()
+
+    def remove_dialog(self, dialog):
+        try:
+            self.dialogs.remove(dialog)
+        except ValueError:
+            pass
+
+    def closeEvent(self, event):
+        self.stop()
+        super().closeEvent(event)
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Crazy Error")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    app.setStyleSheet(STYLE)
+    window = CrazyErrorWindow()
+    window.show()
+    if "--start" in sys.argv:
+        QtCore.QTimer.singleShot(100, window.start)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

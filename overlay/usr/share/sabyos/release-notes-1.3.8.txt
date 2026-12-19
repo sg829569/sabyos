@@ -1,0 +1,33 @@
+sabyOS 1.3.8 "Green Bloom" release notes
+=========================================
+
+More RAM for Firefox and games
+------------------------------
+- Firefox now uses a memory-saver setup: inactive tabs can unload when
+  memory is low, content processes are limited to 2, and the memory cache is
+  smaller. This helps a 4 GB VM with Firefox tabs open.
+- KDE and Qt apps use fewer memory arenas (MALLOC_ARENA_MAX=2).
+- The idle screensaver helper no longer keeps PyQt5 in memory. It uses a
+  small Python process and loads the screensaver app only while it is shown.
+- Low RAM mode on 4 GB machines now stops the Klipper clipboard history and,
+  in a virtual machine, the power daemon. zram swap tuning uses swappiness
+  150, page-cluster 0, fewer cache clusters and lower emergency free memory.
+
+New original Longhorn-style sounds
+----------------------------------
+- New original synthesized sounds replace the old chimes: startup, logon,
+  logoff, notification, positive, warning and error. They use soft choir
+  pads, glassy bells, a warm stereo echo and longer natural tails.
+- No Microsoft sound files are included. All sounds are made by
+  tools/make-sounds.py for sabyOS.
+
+Crazy Error app
+---------------
+- New app in the Start menu: Crazy Error. Click Start to see fake sabyOS
+  error windows pop up in time with an original fast chiptune tune.
+- Press Esc or Stop to end it. Every window is fake and no files are changed.
+- The tune is an original waveform made for sabyOS, not the linked
+  third-party song.
+
+Includes sabyOS 1.3.7: Delete old versions button in sabyOS Update and
+sabyos-update --delete-backups; 1.3.6 gaming fixes; and earlier releases.
