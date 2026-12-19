@@ -1,0 +1,21 @@
+sabyOS 1.3.5 "Green Bloom" release notes
+=========================================
+
+Fixes
+-----
+- Steam installer: it now installs the support packages that Steam asks for,
+  including xdg-desktop-portal-kde, xdg-desktop-portal, bubblewrap and the
+  64-bit and 32-bit graphics libraries. Steam starts without the "Steam needs
+  to install these additional packages" prompt and the PackageKit masked
+  error.
+  If Steam is already installed, run "Steam and Proton Setup" (or
+  sabyos-steam-install in a terminal) one time to install the missing
+  packages.
+- Task Manager: it no longer crashes when you click a process. The process
+  list now reads the selected row correctly, so "End task" works for the
+  selected process.
+- Includes all sabyOS 1.3.4 changes: installer check boxes are visible and
+  work. Includes 1.3.3: no large 8.4 GB swap partition; root uses the whole
+  disk. Includes 1.3.2: Steam from Valve's official Steam website and
+  repository (not Flatpak), and in-app sudo password prompts that do not
+  disappear.

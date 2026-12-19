@@ -183,7 +183,7 @@ class ProcessesPage(QtWidgets.QWidget):
 
     def _selection_changed(self):
         items = self.table.selectedItems()
-        self.selected_pid = int(items[1].text(1)) if items and items[1].text(1).isdigit() else None
+        self.selected_pid = int(items[0].text(1)) if items and items[0].text(1).isdigit() else None
         self.end_btn.setEnabled(self.selected_pid is not None)
 
     def refresh(self):

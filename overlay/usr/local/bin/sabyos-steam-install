@@ -80,11 +80,23 @@ else
     fi
 fi
 
-# Valve recommends these 32-bit and 64-bit OpenGL drivers. Extra packages are
-# best effort so the main Steam install still works if one name is not found.
+# Install every package that Steam's own dependency checker (steamdeps) asks
+# for. Then Steam starts without the "Steam needs to install these additional
+# packages" prompt (which also shows a PackageKit error on sabyOS).
+echo "Installing Steam support packages..."
+STEAM_DEPS="libc6:amd64 libc6:i386 libegl1:amd64 libegl1:i386 libgbm1:amd64 libgbm1:i386 libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 libgl1:amd64 libgl1:i386 xdg-desktop-portal xdg-desktop-portal-kde bubblewrap"
+if ! apt-get install -y --no-install-recommends -o APT::Sandbox::User=root \
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+    $STEAM_DEPS; then
+    echo "Warning: some Steam support packages could not be installed."
+    echo "If Steam asks to install packages, run this installer again."
+else
+    echo "Steam support packages installed."
+fi
+
+# Steam libraries from the Valve repository. Extra packages are best effort.
 apt-get install -y --no-install-recommends -o APT::Sandbox::User=root \
-    libgl1-mesa-dri:amd64 libgl1-mesa-dri:i386 \
-    libgl1-mesa-glx:amd64 libgl1-mesa-glx:i386 >/dev/null 2>&1 || true
+    steam-libs-amd64 steam-libs-i386 >/dev/null 2>&1 || true
 
 echo
 if command -v steam >/dev/null 2>&1 || [ -x /usr/bin/steam ] || [ -x /usr/games/steam ]; then
