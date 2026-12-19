@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.3.3
+        default: v1.3.4
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.3 Green Bloom live/installable Debian 12 desktop ISO and source. Installer fix: no large 8.4 GB swap partition. The root partition now uses the whole disk, so more space is free for the OS and your files. sabyOS uses zram swap in RAM. Includes 1.3.2: Steam installs from Valve official Steam website and repository (repo.steampowered.com/steam), not Flatpak, with official steam_latest.deb fallback; administrator password prompts no longer disappear in Update, Store, System Settings and .deb installer. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.4 Green Bloom live/installable Debian 12 desktop ISO and source. Installer fix: check boxes on the Apps and features page are visible and work again. Includes 1.3.3: no large 8.4 GB swap partition; root uses the whole disk. Includes 1.3.2: Steam from Valve official Steam website and repository (not Flatpak); administrator password prompts no longer disappear. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
