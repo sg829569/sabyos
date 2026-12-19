@@ -31,7 +31,7 @@ slideshow:               "show.qml"
 style:
    sidebarBackground:    "#090e0b"
    sidebarText:          "#e7efea"
-   sidebarTextSelect:    "#07110b"
+   sidebarTextSelect:    "#f4fff9"
    sidebarStyle:         "sabyos"
 
 slideshowAPI: 2

@@ -44,7 +44,15 @@ normal Linux programs. Nothing runs in a web page.
   only purged Wine package names that are really installed, trimmed the
   live-package removal list to packages that exist, restored `/etc/fstab`
   with a trap even if the installer window is closed, and removed the live
-  "Install sabyOS" desktop icon after install
+  "Install sabyOS" desktop icon after install. Also added the missing
+  `squashfs-tools` (`unsquashfs`) and `rsync` tools, fixed boot loader setup
+  (`/boot/grub` is created, the offline `grub-pc` download is skipped when
+  `grub-pc-bin` is present), and now builds the initramfs before GRUB writes
+  `grub.cfg`, so the installed system has an `initrd` line and boots
+- **Clean installed login.** The installed login screen shows your new user
+  name, the user name can be edited, and the installed message of the day
+  no longer shows the live USB password `poyo_tesing404`. The live password
+  hint only appears on the live USB lock screen
 - **Xbox 360 style installer.** Carbon black, brushed silver and glossy green
   blade look with rounded green buttons, a new glossy green "S" orb logo,
   new welcome and slide artwork and new installer icons. The Ubuntu font is
@@ -292,46 +300,52 @@ normal Linux programs. Nothing runs in a web page.
 
 ## Tested and not tested
 
-Tested in a virtual machine (QEMU/KVM) with this build:
+Tested in a virtual machine (QEMU/KVM) with this 1.1.0 build:
 
-- Live ISO boot on BIOS with 3 GB RAM: Windows-style boot splash, sabyOS
-  lock/login screen with the `live` password hint, login, and desktop
-- Lock screen with Meta + L and unlock with the `live` password
-- Desktop shows only the sabyOS icons (Install sabyOS, sabyOS Store)
-- Ubuntu font is the default (`fc-match sans-serif`)
-- Task Manager opens with Ctrl + Shift + Esc and looks like Windows 11
-- Minimize, maximize and close buttons are on the right side of windows
-- `sudo` is setuid root and works without errors (`sudo -n true` passes)
-- The installer opens from the desktop launcher and from the `sabyos://install`
-  link handler (`sabyos-uri sabyos://install`). Calamares shows the sabyOS
-  branding and the Apps and features page, then stops at the minimum
-  requirements check because the test VM has no disk
-- `x-scheme-handler/sabyos` maps to `sabyos-uri.desktop`, and the Firefox
-  default preferences and policy include the external `sabyos` protocol handler
-- Sound starts unmuted at 85% (`amixer` shows Master Playback 85% [on])
-- Wine 11.0.0.0 prints `wine-11.0` and runs a 64-bit Windows program headless
-- `sabyos-pnp detect` detects QEMU/KVM, lists the hardware, modules and
-  packages, and reports live boot mode (temporary drivers in RAM)
-- Low RAM mode turns on with 3 GB RAM; `systemctl --failed` shows no failures
-- Live boot on BIOS (2 GB RAM) and UEFI (4.5 GB RAM) in earlier builds
-- Desktop layout, Start menu, dark green theme, sharp corners
-- Firefox Developer Edition, sabyOS Store (Flathub catalog)
-- `sabyos-pnp detect` also detects a Lenovo laptop with AMD GPU/HDMI audio,
-  Realtek network and AMD GPIO controllers in a mock hardware test and maps
-  them to Linux drivers
-- A Windows NTFS disk is mounted read-only and appears as "Windows C: Drive"
-  in an earlier build
-- sabyOS Update reports "up to date" in an earlier build
-- File types are mapped for `.exe`, `.msi`, `.bat`, `.cmd`, `.deb` and
-  `.AppImage`
+- Live ISO boot on BIOS with 800 MB RAM: serial login and graphical login
+  with `user` / `poyo_tesing404` on the sabyOS login screen (with the live
+  password hint and an editable user name field)
+- Ubuntu font is the default (`fc-match sans-serif` and `fc-match Arial` show
+  Ubuntu, `fc-match monospace` shows Ubuntu Mono, KDE font is Ubuntu 10)
+- Low RAM mode is active at 800 MB; zram swap is active; `systemctl --failed`
+  shows no failed units; apt-daily, apt-daily-upgrade, PackageKit and
+  unattended-upgrades are masked at runtime and no package refresh runs at
+  boot, so the live RAM overlay stays at about 8 MB (7.6 MB measured)
+- sabyOS Store and sabyOS Update open from the live desktop with the Green
+  Bloom theme and Ubuntu font. sabyOS Update shows the beta hotfix notes and
+  rollback buttons
+- Calamares Xbox 360 style installer at 800 MB: the welcome check passes
+  (`ram`, `storage`, `root` and `partitions` satisfied), the Apps and features
+  page opens with the Xbox 360 promotion, and a full GUI install to a 14 GB
+  disk finishes all jobs (user `Saby Tester`, name `sabytest`, host
+  `sabyos-pc`, own password `sabytest123`, no optional apps)
+- Installed system on the test disk: BIOS GRUB menu shows `sabyOS GNU/Linux`,
+  `grub.cfg` has an `initrd` line, the disk boots at 800 MB to the sabyOS login
+  screen (user name preselected, no live password hint) and KDE Plasma
+  desktop; `/etc/sabyos-release` shows 1.1.0; `/home/user` and the live
+  sudoers/polkit rules are removed; `sabytest` is UID 1000 and `sudo` asks for
+  the installed password; fonts are Ubuntu and Ubuntu Mono; low RAM mode and
+  zram are active; `systemctl --failed` shows no failures; the update channel
+  is stable and `sabyos-update --check` says up to date
+- Beta update flow from the live 1.1.0 system at 800 MB with the public
+  GitHub feed: `--check --channel beta` offered `1.1.1-beta1`; `--apply`
+  downloaded the file, checked its SHA-256, updated `/etc/sabyos-release` and
+  saved a rollback snapshot; `--rollback` restored 1.1.0, removed the new file
+  and cleared the history; the stable channel reported up to date
+- Earlier 1.1.0 build tests: lock screen with Meta + L, desktop icons (only
+  Install sabyOS and sabyOS Store), Task Manager with Ctrl + Shift + Esc,
+  window buttons on the right, setuid `sudo`, `sabyos://install` link handler,
+  Firefox `sabyos` protocol policy, audio unmuted at 85%, Wine 11.0.0.0
+  headless 64-bit program, `sabyos-pnp detect` (QEMU/KVM and mock Lenovo AMD
+  hardware), read-only Windows NTFS mount, file type mapping for `.exe`,
+  `.msi`, `.bat`, `.cmd`, `.deb` and `.AppImage`, BIOS and UEFI boot in QEMU
 
 Not tested end-to-end yet:
 
-- Completing a full disk install and booting sabyOS and Windows from the GRUB
-  menu (the installer, component job, GRUB, `os-prober` and `ntfs-3g` are
-  included and configured, but the full install was not finished in the test
-  machine)
-- Installing optional components from the installer with Internet
+- Booting Windows from GRUB alongside sabyOS (the test VM has no Windows
+  disk; `os-prober`, `ntfs-3g` and GRUB are included and configured)
+- Installing optional apps (LibreOffice, Steam/gaming tools, developer tools,
+  VLC) from the installer with Internet
 - Windows driver files on real laptop hardware (the supplied `.sys`/`.inf`
   files were inspected and their hardware IDs were mapped, but they cannot
   run on Linux and were not loaded)

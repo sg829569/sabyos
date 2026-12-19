@@ -31,5 +31,8 @@ chmod 755 "$ROOT/etc/sudoers.d" "$ROOT/etc/polkit-1/rules.d"
 
 # Scripts and desktop launchers stay executable.
 chmod +x "$ROOT"/usr/local/bin/sabyos-* "$ROOT"/usr/local/bin/yt-dlp \
-         "$ROOT"/usr/local/bin/winetricks "$ROOT"/usr/bin/sabyos-welcome 2>/dev/null || true
+         "$ROOT"/usr/local/bin/winetricks "$ROOT"/usr/bin/sabyos-welcome \
+         "$ROOT"/usr/sbin/bootloader-config \
+         "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py \
+         2>/dev/null || true
 exit 0

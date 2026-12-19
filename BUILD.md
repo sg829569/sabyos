@@ -146,12 +146,31 @@ finish an install. The unpackfs step also needs `unsquashfs`
 are installed. `sabyos-components` checks the target dpkg status before it
 purges anything.
 
+Keep `/lib` as a symlink to `usr/lib` in a merged-/usr rootfs. If you unpack
+`rsync` (or another `.deb`) with `dpkg -x` after the rootfs is built,
+`/lib/systemd/system/rsync.service` can turn `/lib` into a real folder. Then
+`/sbin/init -> /lib/systemd/systemd` fails at boot with `run-init: can't
+execute '/sbin/init'`. Move the unit to `/usr/lib/systemd/system/` and run
+`ln -s usr/lib /path/to/chroot/lib` again.
+
 The installed system needs `grub-pc-bin` (BIOS) and `grub-efi-amd64-bin`
 (UEFI), plus an empty `/boot/grub` folder before `update-grub` runs. The
 overlay adds `/boot/grub/.keep` and a fixed
 `overlay/usr/sbin/bootloader-config`: it creates `/boot/grub` and skips the
 `apt-get install grub-pc` download when `grub-pc-bin` and `grub-install` are
 already in the target (offline install).
+
+Calamares runs `initramfscfg` and `initramfs` before `bootloader-config`,
+`grubcfg` and `bootloader` (see `overlay/etc/calamares/settings.conf`). If
+`update-grub` runs before the initramfs exists, `grub.cfg` has no `initrd`
+line and the installed system stops at boot with
+`VFS: Unable to mount root fs on unknown-block(0,0)`.
+
+`sabyos-components` writes a clean installed `/etc/motd` (no live password)
+and sets `/var/lib/sddm/state.conf` to the new user name so the login screen
+shows it. The sabyOS SDDM theme in
+`overlay/usr/share/sddm/themes/sabyos/Main.qml` also has an editable user
+name field, so another user can still sign in.
 
 Enable the sabyOS services inside the chroot:
 
