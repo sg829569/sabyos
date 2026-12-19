@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.2 "Green Bloom"
+# sabyOS 1.3.4 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,25 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.2 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.4 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.4
+
+- **Installer check boxes fixed.** On the "Apps and features" page, the check
+  boxes are visible again and work. The green tick images now load from the
+  full path. Click a box to choose optional apps, Steam and gaming tools, or
+  the "Ask for sudo password" option.
+
+## New in 1.3.3
+
+- **No big swap partition.** The installer now uses the whole disk for the
+  root partition and makes no 8.4 GB swap partition. The OS files are about
+  3.2 GB (about 2.4 GB without Wine). sabyOS uses zram (compressed RAM) for
+  swap.
 
 ## New in 1.3.2
 
