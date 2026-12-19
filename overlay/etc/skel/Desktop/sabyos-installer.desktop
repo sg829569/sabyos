@@ -2,7 +2,7 @@
 Type=Application
 Version=1.0
 Name=Install sabyOS
-Comment=Install sabyOS 1.1.0 on this computer
+Comment=Install sabyOS 1.2.0 on this computer
 Exec=/usr/local/bin/sabyos-installer
 Icon=sabyos-installer
 Terminal=false

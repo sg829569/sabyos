@@ -5,6 +5,12 @@
 # command line has sabyos.lowram=1. This keeps the desktop light for everyone.
 set -u
 
+# Repair temp folder permissions on every boot. Some 1.1.0 installs packed
+# /tmp and /var/tmp as 0755, which breaks Flatpak (O_TMPFILE: Permission denied).
+for d in /tmp /var/tmp /dev/shm; do
+    [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
+done
+
 [ -e /etc/sabyos/lowram-disabled ] && exit 0
 
 mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
@@ -38,8 +44,9 @@ if [ "${mem_kb:-0}" -lt 1200000 ]; then
     # Stop and block background package refresh services before they fill the
     # small live RAM overlay (apt lists + PackageKit cache can take 280 MB).
     for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
-               apt-daily-upgrade.service packagekit.service \
-               packagekit-offline-update.service unattended-upgrades.service; do
+               apt-daily-upgrade.service packagekit.service packagekit-timer.timer \
+               packagekit-offline-update.service unattended-upgrades.service \
+               motd-news.timer motd-news.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
     done

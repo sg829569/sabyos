@@ -1,7 +1,18 @@
 #!/bin/bash
 # sabyOS Windows app launcher.
-# Opens a Windows .exe or .msi program with Wine.
+# Opens a Windows .exe or .msi program with the chosen runner:
+#   sabyos-windows-app [--wine|--compat] [FILE]
+# Without a flag it uses the default runner saved in sabyOS Settings.
 set -u
+
+RUNNER=""
+while [ "${1:-}" = "--wine" ] || [ "${1:-}" = "--compat" ]; do
+    case "$1" in
+        --wine) RUNNER="wine" ;;
+        --compat) RUNNER="compat" ;;
+    esac
+    shift
+done
 
 FILE="${1:-}"
 if [ -z "$FILE" ]; then
@@ -13,12 +24,13 @@ if [ ! -f "$FILE" ]; then
     exit 1
 fi
 
-export WINEDLLOVERRIDES="mscoree,mshtml="
-export WINEDEBUG="${WINEDEBUG:--all}"
-export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+RUNNER_ARGS=()
+if [ -n "$RUNNER" ]; then
+    RUNNER_ARGS=(--runner "$RUNNER")
+fi
 
 case "${FILE,,}" in
-    *.msi) exec wine msiexec /i "$FILE" ;;
-    *.bat|*.cmd) exec wine cmd /c "$FILE" ;;
-    *)     exec wine "$FILE" ;;
+    *.msi) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- msiexec /i "$FILE" ;;
+    *.bat|*.cmd) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- cmd /c "$FILE" ;;
+    *)     exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- "$FILE" ;;
 esac

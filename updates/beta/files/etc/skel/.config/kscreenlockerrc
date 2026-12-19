@@ -1,0 +1,15 @@
+[$Version]
+update_info=kscreenlockerrc.upd
+
+[Daemon]
+Autolock=true
+LockGrace=0
+LockOnResume=true
+Timeout=1800
+
+[Greeter]
+PreserveLogin=false
+
+[Greeter][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/sabyOS/contents/images/3840x2160.png
+PreviewImage=file:///usr/share/wallpapers/sabyOS/contents/images/3840x2160.png

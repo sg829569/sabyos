@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Screensaver
+Comment=Shows the chosen sabyOS screensaver after the idle time
+Exec=/usr/local/bin/sabyos-screensaver-daemon
+Icon=preferences-desktop-screensaver
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;

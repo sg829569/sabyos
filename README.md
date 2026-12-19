@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.1.0 "Green Bloom"
+# sabyOS 1.2.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,47 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.1.0 live desktop](screenshots/desktop.webp)
+![sabyOS 1.2.0 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.2.0
+
+- **sabyOS Update works correctly.** It compares your installed version with
+  the latest version. It says "You are on the latest version" and disables
+  the Install button ("Up to date") when no update is needed.
+- **sabyOS Store + Debian 12 repository.** The Store loads packages from the
+  Debian 12 `bookworm` repositories too, so you can search and install more
+  apps with one click. The helper also fixes `/tmp`, `/var/tmp` and
+  `/dev/shm` permissions.
+- **`winget` command.** Install Windows apps from the official Microsoft
+  `winget-pkgs` repository:
+  `winget search 7zip`, `winget install --id 7zip.7zip --exact`.
+- **Pick how Windows apps run.** In **sabyOS Settings** choose **Standard
+  Wine 11** or the **sabyOS Compatibility Layer** (a separate modern 64-bit
+  Windows 10 profile with extra graphics and DLL tuning). Right-click a
+  Windows app to use the other runner once. `winget install --runner compat`
+  also works.
+- **Installer check boxes with multi-select.** Tick any apps and features you
+  want: Windows apps (Wine), LibreOffice, Steam and gaming tools, developer
+  tools, VLC, and "Ask for sudo password".
+- **Sudo password choice.** Keep the password prompt (default) or allow sudo
+  and admin apps without a password. Change it later in **System Settings >
+  System Administration > sabyOS Settings** (or `sudo sabyos-sudo-password
+  on|off`).
+- **One-click or two-click desktop.** Desktop icons open with **two clicks**
+  by default, like Windows. Choose one or two clicks in **sabyOS Settings**.
+  The Start menu app launcher always opens apps with one click.
+- **Screensaver app.** **sabyOS Screensaver** in System Settings > Appearance
+  or the Start menu offers **Bubbles** (Windows style), **Mystify**, **Green
+  Rain**, **Blank** and **Off**, with an idle time.
+- **Steam Flatpak fix.** `/tmp`, `/var/tmp` and `/dev/shm` are 1777 again, so
+  Flatpak and Steam no longer fail with `open(O_TMPFILE): Permission denied`.
+- **Optimizations.** Daily apt timers, PackageKit and the Discover notifier
+  are masked, and the default lock screen delay is longer so the chosen
+  screensaver shows first.
 
 ## New in 1.1.0
 

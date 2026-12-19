@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+"""sabyOS Screensaver daemon.
+
+Starts with the KDE desktop. It reads ~/.config/sabyos-screensaver.conf and
+shows the selected screensaver after the set idle time. Any key press or mouse
+movement closes it. Use the sabyOS Screensaver app to change the choice.
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, "/usr/share/sabyos")
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+from screensaver_common import IdleMonitor, ScreensaverWindow, load_config
+
+
+class SaverDaemon(QtWidgets.QObject):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.monitor = IdleMonitor()
+        self.window = None
+        self.last_config = (None, 0.0)
+        self.config = load_config()
+        self.config_time = 0.0
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(1500)
+
+    def current_config(self):
+        now = time.time()
+        if now - self.config_time > 2.0:
+            self.config = load_config()
+            self.config_time = now
+        return self.config
+
+    def poll(self):
+        if self.window is not None:
+            return
+        cfg = self.current_config()
+        saver = cfg.get("saver", "bubbles")
+        if saver == "off":
+            return
+        idle = self.monitor.idle_ms()
+        limit = max(1, int(cfg.get("idle_minutes", 5))) * 60 * 1000
+        if idle >= limit:
+            self.show_saver(saver)
+
+    def show_saver(self, saver):
+        self.window = ScreensaverWindow(saver)
+        self.window.closed.connect(self._closed)
+        self.window.showFullScreen()
+
+    def _closed(self):
+        self.window = None
+        self.monitor.reset()
+        # Give the desktop a moment to settle and reset the idle counter.
+        QtCore.QTimer.singleShot(2500, lambda: self.monitor.reset())
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Screensaver Daemon")
+    app.setQuitOnLastWindowClosed(False)
+    daemon = SaverDaemon(app)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

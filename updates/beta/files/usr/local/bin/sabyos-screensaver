@@ -1,0 +1,249 @@
+#!/usr/bin/python3
+"""sabyOS Screensaver: choose a screensaver like Windows Bubbles.
+
+Open from System Settings > Workspace > sabyOS Screensaver, the Start menu, or
+run: sabyos-screensaver
+Settings are saved in ~/.config/sabyos-screensaver.conf. The background
+daemon (sabyos-screensaver-daemon, started with the desktop) shows the chosen
+screensaver after the selected idle time.
+"""
+import os
+import sys
+
+sys.path.insert(0, "/usr/share/sabyos")
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+from screensaver_common import SAVERS, load_config, save_config, ScreensaverWindow
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
+QFrame#header {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
+    border-bottom: 1px solid #2be879;
+}
+QLabel#title { font-size: 20pt; font-weight: 600; color: #f2fff8; }
+QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QFrame#card {
+    background: #0c1a13; border: 1px solid #1e4030; border-radius: 8px;
+}
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
+QLabel#muted { color: #94bfa8; }
+QLabel#statusGood { font-size: 11pt; font-weight: 600; color: #7cf2ae; }
+QListWidget {
+    background: #0d1813; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 6px; outline: none; padding: 4px;
+}
+QListWidget::item { padding: 9px 10px; border-radius: 5px; margin: 2px; }
+QListWidget::item:selected {
+    background: #174a33; color: #f4fff9; border-left: 3px solid #2be879;
+}
+QListWidget::item:hover:!selected { background: #10271c; }
+QSpinBox {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 4px; padding: 6px;
+}
+QPushButton {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 9px 18px;
+}
+QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton#primary {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: #54f294; }
+QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QPlainTextEdit {
+    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    border-radius: 5px;
+}
+"""
+
+
+class ScreensaverSettings(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("sabyOS Screensaver")
+        self.resize(720, 640)
+        self.setMinimumSize(620, 560)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(STYLE)
+        self.preview_window = None
+        self.config = load_config()
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QtWidgets.QFrame()
+        header.setObjectName("header")
+        hl = QtWidgets.QHBoxLayout(header)
+        hl.setContentsMargins(22, 16, 22, 16)
+        logo = QtWidgets.QLabel()
+        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        if not pix.isNull():
+            logo.setPixmap(pix.scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        hl.addWidget(logo)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(0)
+        title = QtWidgets.QLabel("sabyOS Screensaver")
+        title.setObjectName("title")
+        titles.addWidget(title)
+        sub = QtWidgets.QLabel("Choose a screensaver, like Windows Bubbles")
+        sub.setObjectName("subtitle")
+        titles.addWidget(sub)
+        hl.addLayout(titles, 1)
+        outer.addWidget(header)
+
+        body = QtWidgets.QVBoxLayout()
+        body.setContentsMargins(20, 16, 20, 16)
+        body.setSpacing(12)
+        outer.addLayout(body, 1)
+
+        card = QtWidgets.QFrame()
+        card.setObjectName("card")
+        cl = QtWidgets.QVBoxLayout(card)
+        cl.setContentsMargins(16, 14, 16, 14)
+        cl.setSpacing(8)
+        ct = QtWidgets.QLabel("Screensaver")
+        ct.setObjectName("cardTitle")
+        cl.addWidget(ct)
+        self.list = QtWidgets.QListWidget()
+        self.list.setMinimumHeight(210)
+        for key, name, desc in SAVERS:
+            item = QtWidgets.QListWidgetItem("%s  -  %s" % (name, desc))
+            item.setData(Qt.UserRole, key)
+            self.list.addItem(item)
+            if key == self.config["saver"]:
+                self.list.setCurrentItem(item)
+        self.list.currentRowChanged.connect(self._selection_changed)
+        cl.addWidget(self.list)
+        row = QtWidgets.QHBoxLayout()
+        wait_label = QtWidgets.QLabel("Start after")
+        wait_label.setObjectName("muted")
+        row.addWidget(wait_label)
+        self.minutes = QtWidgets.QSpinBox()
+        self.minutes.setRange(1, 120)
+        self.minutes.setSuffix(" minutes")
+        self.minutes.setValue(int(self.config["idle_minutes"]))
+        self.minutes.valueChanged.connect(self._selection_changed)
+        row.addWidget(self.minutes)
+        row.addWidget(QtWidgets.QLabel("without keyboard or mouse activity"))
+        row.addStretch(1)
+        cl.addLayout(row)
+        self.status = QtWidgets.QLabel("")
+        self.status.setObjectName("statusGood")
+        cl.addWidget(self.status)
+        buttons = QtWidgets.QHBoxLayout()
+        self.preview_btn = QtWidgets.QPushButton("Preview")
+        self.preview_btn.clicked.connect(self.preview)
+        buttons.addWidget(self.preview_btn)
+        buttons.addStretch(1)
+        self.save_btn = QtWidgets.QPushButton("Save")
+        self.save_btn.setObjectName("primary")
+        self.save_btn.clicked.connect(self.save)
+        buttons.addWidget(self.save_btn)
+        self.close_btn = QtWidgets.QPushButton("Close")
+        self.close_btn.clicked.connect(self.close)
+        buttons.addWidget(self.close_btn)
+        cl.addLayout(buttons)
+        body.addWidget(card)
+
+        note = QtWidgets.QLabel(
+            "The sabyOS screensaver daemon starts with the desktop. Press any key or move "
+            "the mouse to close the screensaver. The desktop lock screen still protects "
+            "your computer after a longer idle time.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        body.addWidget(note)
+
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(70)
+        body.addWidget(self.log)
+        self._selection_changed()
+
+    def selected_saver(self):
+        item = self.list.currentItem()
+        return item.data(Qt.UserRole) if item is not None else "off"
+
+    def _selection_changed(self):
+        saver = self.selected_saver()
+        self.preview_btn.setEnabled(saver != "off")
+        changed = (saver != self.config["saver"]
+                   or self.minutes.value() != int(self.config["idle_minutes"]))
+        self.save_btn.setEnabled(changed)
+        if saver == "off":
+            self.status.setText("Screensaver is off.")
+        else:
+            self.status.setText("Selected: %s, after %d minutes." % (
+                dict((k, n) for k, n, _ in SAVERS).get(saver, saver), self.minutes.value()))
+
+    def preview(self):
+        saver = self.selected_saver()
+        if saver == "off":
+            return
+        if self.preview_window is not None:
+            try:
+                self.preview_window.close_saver()
+            except Exception:
+                pass
+        self.preview_window = ScreensaverWindow(saver, preview_seconds=8)
+        self.preview_window.closed.connect(self._preview_closed)
+        self.preview_window.showFullScreen()
+        self.append_log("Previewing %s. Press any key or move the mouse to stop." % saver)
+
+    def _preview_closed(self):
+        self.preview_window = None
+        self.append_log("Preview closed.")
+
+    def append_log(self, text):
+        self.log.appendPlainText(text)
+
+    def save(self):
+        saver = self.selected_saver()
+        minutes = self.minutes.value()
+        try:
+            save_config(saver, minutes)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, "sabyOS Screensaver",
+                                          "Could not save the settings: %s" % exc)
+            return
+        self.config = {"saver": saver, "idle_minutes": minutes}
+        self._selection_changed()
+        self.save_btn.setEnabled(False)
+        self.append_log("Saved: %s after %d minutes." % (saver, minutes))
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Screensaver")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    # Optional preview mode for tests: sabyos-screensaver --preview-only bubbles
+    if "--preview-only" in sys.argv:
+        idx = sys.argv.index("--preview-only")
+        saver = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "bubbles"
+        win = ScreensaverWindow(saver, preview_seconds=6)
+        win.closed.connect(app.quit)
+        win.showFullScreen()
+        return app.exec_()
+    window = ScreensaverSettings()
+    window.show()
+    if "--screenshot" in sys.argv:
+        idx = sys.argv.index("--screenshot")
+        shot = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "/tmp/screensaver.png"
+        QtCore.QTimer.singleShot(2200, lambda: (window.grab().save(shot), app.quit()))
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

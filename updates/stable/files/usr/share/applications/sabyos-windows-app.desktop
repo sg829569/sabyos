@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Run Windows App
+GenericName=Windows program runner
+Comment=Open a Windows .exe or .msi program with Wine or the sabyOS Compatibility Layer
+Exec=/usr/local/bin/sabyos-windows-app %f
+Icon=bottles_wine
+Terminal=false
+Categories=System;Utility;
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msdos-program;application/x-msi;application/x-ms-shortcut;application/x-bat;
+Keywords=windows;exe;msi;wine;program;compat;compatibility;
+Actions=Wine;Compat;
+[Desktop Action Wine]
+Name=Run with standard Wine 11
+Exec=/usr/local/bin/sabyos-windows-app --wine %f
+[Desktop Action Compat]
+Name=Run with sabyOS Compatibility Layer
+Exec=/usr/local/bin/sabyos-windows-app --compat %f

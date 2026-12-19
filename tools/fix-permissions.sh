@@ -10,6 +10,11 @@ ROOT=${ROOT%/}
 # Workspace tools can leave folders with mode 700. The live user cannot start
 # apps from a 700 folder, so make all folders readable and searchable.
 find "$ROOT" -xdev -type d -exec chmod 755 {} +
+# Keep the standard world-writable sticky folders. Flatpak fails with
+# "open(O_TMPFILE): Permission denied" when /var/tmp is 0755.
+for d in tmp var/tmp dev/shm run/lock; do
+    [ -d "$ROOT/$d" ] && chmod 1777 "$ROOT/$d"
+done
 
 # Setuid root helpers (the ISO rootfs is packed with mksquashfs -all-root).
 for f in \
@@ -30,9 +35,11 @@ done
 chmod 755 "$ROOT/etc/sudoers.d" "$ROOT/etc/polkit-1/rules.d"
 
 # Scripts and desktop launchers stay executable.
-chmod +x "$ROOT"/usr/local/bin/sabyos-* "$ROOT"/usr/local/bin/yt-dlp \
-         "$ROOT"/usr/local/bin/winetricks "$ROOT"/usr/bin/sabyos-welcome \
+chmod +x "$ROOT"/usr/local/bin/sabyos-* "$ROOT"/usr/local/bin/winget \
+         "$ROOT"/usr/local/bin/yt-dlp "$ROOT"/usr/local/bin/winetricks \
+         "$ROOT"/usr/bin/sabyos-welcome \
          "$ROOT"/usr/sbin/bootloader-config \
          "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py \
+         "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-choices/main.py \
          2>/dev/null || true
 exit 0

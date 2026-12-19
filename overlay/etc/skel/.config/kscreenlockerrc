@@ -5,7 +5,7 @@ update_info=kscreenlockerrc.upd
 Autolock=true
 LockGrace=0
 LockOnResume=true
-Timeout=600
+Timeout=1800
 
 [Greeter]
 PreserveLogin=false

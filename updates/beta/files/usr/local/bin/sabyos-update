@@ -1,0 +1,826 @@
+#!/usr/bin/python3
+# sabyOS Update: channels, remote hotfixes and rollback.
+#
+#   sabyos-update --check                 check the selected channel
+#   sabyos-update --apply                 download, verify and install it
+#   sabyos-update --rollback [VERSION]    undo the last update or go back to VERSION
+#   sabyos-update --history               show saved rollback snapshots
+#   sabyos-update --channel stable|beta   select the update channel (saved)
+#   sabyos-update --set-channel NAME      same as --channel, for scripts
+#   sabyos-update --full                  also install Debian system packages
+#
+# A checked one-off channel test is possible with:
+#   sabyos-update --check --channel beta
+#
+# The update feeds are public JSON manifests in the GitHub repository:
+#   updates/stable/manifest.json   normal releases for all users
+#   updates/beta/manifest.json     hotfixes and test builds
+#
+# Before an update changes any file, the old files and /etc/sabyos-release
+# are saved under /var/lib/sabyos-updates/backups/. Every update can be
+# rolled back to the version it replaced, even after a reboot.
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+DEFAULT_BASE = (
+    "https://raw.githubusercontent.com/sg829569/sabyos/main/updates"
+)
+CHANNELS = ("stable", "beta")
+DEFAULT_CHANNEL = "stable"
+USER_AGENT = "sabyOS-Update/2.0"
+STATE_DIR = "/var/lib/sabyos-updates"
+MAX_MANIFEST = 2 * 1024 * 1024
+MAX_FILE = 512 * 1024 * 1024
+
+
+def root_dir():
+    return os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def state_root():
+    return root_dir() + STATE_DIR
+
+
+def backups_dir():
+    return state_root() + "/backups"
+
+
+def history_file():
+    return state_root() + "/history.json"
+
+
+def conf_path():
+    return root_dir() + "/etc/sabyos/update.conf"
+
+
+def read_conf():
+    conf = {}
+    path = conf_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, value = line.split("=", 1)
+                    conf[key.strip()] = value.strip().strip("\"'")
+        except OSError:
+            pass
+    return conf
+
+
+def _atomic_write(path, text, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".sabyos-write-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def write_channel(channel):
+    path = conf_path()
+    lines = []
+    found = False
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = []
+    for i, line in enumerate(lines):
+        if line.strip().startswith("SABYOS_CHANNEL="):
+            lines[i] = 'SABYOS_CHANNEL="%s"' % channel
+            found = True
+    if not found:
+        if not lines:
+            lines = ["# sabyOS Update settings."]
+        lines.append('SABYOS_CHANNEL="%s"' % channel)
+    _atomic_write(path, "\n".join(lines) + "\n", 0o644)
+
+
+def validate_channel(channel):
+    channel = (channel or "").strip().lower()
+    if channel not in CHANNELS:
+        raise ValueError("Unknown channel: %s (use stable or beta)" % channel)
+    return channel
+
+
+def selected_channel(override=None):
+    if override:
+        return validate_channel(override)
+    env_channel = os.environ.get("SABYOS_CHANNEL", "").strip().lower()
+    if env_channel in CHANNELS:
+        return env_channel
+    channel = read_conf().get("SABYOS_CHANNEL", DEFAULT_CHANNEL).strip().lower()
+    return channel if channel in CHANNELS else DEFAULT_CHANNEL
+
+
+def manifest_url(channel):
+    full = os.environ.get("SABYOS_UPDATE_URL") or read_conf().get("SABYOS_UPDATE_URL")
+    if full:
+        return full
+    base = (
+        os.environ.get("SABYOS_UPDATE_BASE")
+        or read_conf().get("SABYOS_UPDATE_BASE")
+        or DEFAULT_BASE
+    ).rstrip("/")
+    return "%s/%s/manifest.json" % (base, channel)
+
+
+def current_version():
+    path = root_dir() + "/etc/sabyos-release"
+    version = "0"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("SABYOS_VERSION="):
+                    version = line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return version
+
+
+def parse_version(version):
+    """Compare versions like 1.1.0, v1.1.0+build and 1.1.1-beta1 correctly.
+
+    Build metadata after '+' is ignored. Trailing zero parts are ignored, so
+    1.1 and 1.1.0 compare equal. A pre-release (beta, rc, ...) is older than
+    the final release with the same core version.
+    """
+    text = str(version or "").strip().strip("\"'").lower()
+    text = text.lstrip("v")
+    text = text.split("+", 1)[0]
+    match = re.match(r"^([0-9]+(?:\.[0-9]+)*)(?:[-._]?(.*))?$", text)
+    if not match:
+        nums = tuple(int(x) for x in re.findall(r"\d+", text)) or (0,)
+        return (nums, 0, ())
+    core = [int(x) for x in match.group(1).split(".")]
+    while len(core) > 1 and core[-1] == 0:
+        core.pop()
+    core = tuple(core)
+    pre = (match.group(2) or "").strip()
+    if not pre:
+        return (core, 1, ())
+    prekey = tuple(
+        (0, int(part)) if part.isdigit() else (1, part)
+        for part in re.findall(r"\d+|[a-z]+", pre)
+    )
+    return (core, 0, prekey)
+
+
+def compare_versions(remote, local):
+    """Return 1 when remote is newer, 0 when equal, -1 when remote is older."""
+    a = parse_version(remote)
+    b = parse_version(local)
+    return (a > b) - (a < b)
+
+
+def newer(remote, local):
+    return compare_versions(remote, local) > 0
+
+
+def fetch(url, dest=None):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https", "file"):
+        raise RuntimeError("Unsupported URL: %s" % url)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=35) as response:
+        if dest is None:
+            data = response.read(MAX_MANIFEST + 1)
+            if len(data) > MAX_MANIFEST:
+                raise RuntimeError("The update manifest is too large.")
+            return data.decode("utf-8")
+        total = 0
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_FILE:
+                    raise RuntimeError("Update file is too large: %s" % url)
+                fh.write(chunk)
+    return None
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 256), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_manifest(url):
+    try:
+        data = json.loads(fetch(url))
+    except Exception as exc:
+        raise RuntimeError("Cannot reach the update server: %s" % exc)
+    if not isinstance(data, dict) or "version" not in data:
+        raise RuntimeError("The update manifest is not valid.")
+    if "files" in data and not isinstance(data["files"], list):
+        raise RuntimeError("The update manifest file list is not valid.")
+    return data
+
+
+def load_history():
+    try:
+        with open(history_file(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_history(history):
+    _atomic_write(history_file(), json.dumps(history, indent=2) + "\n", 0o644)
+
+
+def require_root(action):
+    if os.geteuid() != 0 and not root_dir():
+        print(
+            "sabyOS Update needs administrator rights for %s.\n"
+            "Run it again with sudo or pkexec (the sabyOS Update app does this for you)."
+            % action,
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def rollback_options(history=None):
+    history = load_history() if history is None else history
+    options = []
+    for record in history:
+        from_v = str(record.get("from_version", ""))
+        if from_v and from_v not in options:
+            options.append(from_v)
+    return options
+
+
+def check_info(channel_override=None):
+    channel = selected_channel(channel_override)
+    url = manifest_url(channel)
+    manifest = load_manifest(url)
+    local = current_version()
+    remote = str(manifest["version"]).strip()
+    cmp = compare_versions(remote, local)
+    if cmp > 0:
+        status = "update_available"
+    elif cmp == 0:
+        status = "up_to_date"
+    else:
+        status = "newer_than_channel"
+    info = {
+        "ok": True,
+        "installed": local,
+        "channel": channel,
+        "channels": list(CHANNELS),
+        "latest": remote,
+        "available": cmp > 0,
+        "up_to_date": cmp <= 0,
+        "status": status,
+        "comparison": cmp,
+        "released": manifest.get("released") or "",
+        "codename": manifest.get("codename") or "",
+        "notes": (manifest.get("notes") or "").strip(),
+        "files": len(manifest.get("files") or []),
+        "rollback_to": rollback_options(),
+    }
+    return info
+
+
+def do_check(quiet, channel_override=None, as_json=False):
+    try:
+        info = check_info(channel_override)
+    except RuntimeError as exc:
+        if as_json:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+        elif not quiet:
+            print(str(exc), file=sys.stderr)
+        return 2
+    if as_json:
+        print(json.dumps(info, ensure_ascii=False))
+        return 0
+    local = info["installed"]
+    remote = info["latest"]
+    channel = info["channel"]
+    if not info["available"]:
+        if not quiet:
+            print("Installed: %s" % local)
+            print("Latest:    %s (%s channel)" % (remote, channel))
+            if info.get("status") == "newer_than_channel":
+                print(
+                    "Your sabyOS %s is newer than the %s channel (%s). "
+                    "No update is needed." % (local, channel, remote)
+                )
+            else:
+                print(
+                    "sabyOS %s is the latest version on the %s channel. "
+                    "No update is needed." % (local, channel)
+                )
+        return 0
+    if quiet:
+        print(
+            "sabyOS %s is available on the %s channel (installed: %s)."
+            % (remote, channel, local)
+        )
+        return 0
+    print("Installed: %s" % local)
+    print("Latest:    %s (%s channel)" % (remote, channel))
+    print(
+        "Update %s is available on the %s channel (you have %s)."
+        % (remote, channel, local)
+    )
+    if info["released"]:
+        print("Release date: %s" % info["released"])
+    if info["notes"]:
+        print("")
+        print("What is new:")
+        for line in info["notes"].splitlines():
+            print("  %s" % line)
+    print("")
+    print("Install it with: sabyos-update --apply")
+    if info["rollback_to"]:
+        print(
+            "You can undo it later with: sabyos-update --rollback"
+        )
+    print("Or open the sabyOS Update app from the Start menu.")
+    return 0
+
+
+def do_set_channel(channel):
+    try:
+        channel = validate_channel(channel)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if not require_root("changing the update channel"):
+        return 1
+    write_channel(channel)
+    if channel == "beta":
+        print(
+            "sabyOS update channel set to beta. "
+            "Beta receives hotfixes and test updates before stable."
+        )
+    else:
+        print("sabyOS update channel set to stable. Stable receives tested releases.")
+    return 0
+
+
+def _valid_rel(rel):
+    rel = str(rel or "").lstrip("/")
+    if not rel:
+        return None
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    if "\x00" in rel or "\\" in rel:
+        return None
+    return rel
+
+
+def _resolve_entries(manifest, url):
+    base = url.rsplit("/", 1)[0] + "/"
+    manifest_is_file = url.startswith("file:")
+    entries = []
+    seen = set()
+    for entry in manifest.get("files") or []:
+        if not isinstance(entry, dict):
+            raise RuntimeError("Bad entry in the update manifest.")
+        rel = _valid_rel(entry.get("path"))
+        if not rel:
+            raise RuntimeError("Skipping bad path: %r" % entry.get("path"))
+        if rel in seen:
+            raise RuntimeError("Duplicate path in the update manifest: %s" % rel)
+        seen.add(rel)
+        expect = str(entry.get("sha256", "")).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expect):
+            raise RuntimeError("Missing or bad SHA-256 for %s" % rel)
+        file_url = str(entry.get("url") or ("files/" + rel))
+        file_url = urllib.parse.urljoin(base, file_url)
+        scheme = urllib.parse.urlparse(file_url).scheme
+        if scheme not in ("http", "https") and not (scheme == "file" and manifest_is_file):
+            raise RuntimeError("Unsupported download URL for %s" % rel)
+        mode = entry.get("mode")
+        if mode is not None:
+            try:
+                mode = int(str(mode), 8)
+            except ValueError:
+                raise RuntimeError("Bad file mode for %s" % rel)
+            if mode < 0 or mode > 0o7777:
+                raise RuntimeError("Bad file mode for %s" % rel)
+        entries.append({"path": rel, "url": file_url, "sha256": expect, "mode": mode})
+    return entries
+
+
+def _set_release_version(remote, codename):
+    release = root_dir() + "/etc/sabyos-release"
+    lines = []
+    if os.path.isfile(release):
+        try:
+            with open(release, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = []
+    found = False
+    for i, line in enumerate(lines):
+        if line.startswith("SABYOS_VERSION="):
+            lines[i] = 'SABYOS_VERSION="%s"' % remote
+            found = True
+    if not found:
+        lines.insert(0, 'SABYOS_VERSION="%s"' % remote)
+    if codename:
+        for i, line in enumerate(lines):
+            if line.startswith("SABYOS_CODENAME="):
+                lines[i] = 'SABYOS_CODENAME="%s"' % codename
+    _atomic_write(release, "\n".join(lines) + "\n", 0o644)
+
+
+def _safe_unlink(path):
+    try:
+        if os.path.lexists(path):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def _restore_record(snapshot, record):
+    """Put back the files saved by one snapshot record."""
+    for item in record.get("files", []):
+        rel = _valid_rel(item.get("path"))
+        if not rel:
+            continue
+        dest = os.path.join(root_dir().rstrip("/") + "/", rel)
+        backup_rel = item.get("backup") or ""
+        if item.get("existed"):
+            backup = os.path.join(snapshot, backup_rel)
+            if not backup_rel or not os.path.isfile(backup):
+                raise RuntimeError("Backup file is missing for %s" % rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".sabyos-rollback-", dir=os.path.dirname(dest))
+            os.close(fd)
+            try:
+                shutil.copyfile(backup, tmp)
+                mode = item.get("mode")
+                os.chmod(tmp, int(mode) if mode is not None else 0o644)
+                os.replace(tmp, dest)
+            finally:
+                _safe_unlink(tmp)
+        else:
+            _safe_unlink(dest)
+    release = root_dir() + "/etc/sabyos-release"
+    save_release = os.path.join(snapshot, "release")
+    if record.get("release_existed"):
+        if not os.path.isfile(save_release):
+            raise RuntimeError("Backup of /etc/sabyos-release is missing")
+        os.makedirs(os.path.dirname(release), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".sabyos-rollback-", dir=os.path.dirname(release))
+        os.close(fd)
+        try:
+            shutil.copyfile(save_release, tmp)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, release)
+        finally:
+            _safe_unlink(tmp)
+    else:
+        _safe_unlink(release)
+
+
+def do_apply(channel_override=None):
+    if not require_root("installing an update"):
+        return 1
+    channel = selected_channel(channel_override)
+    url = manifest_url(channel)
+    try:
+        manifest = load_manifest(url)
+        entries = _resolve_entries(manifest, url)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    local = current_version()
+    remote = str(manifest["version"]).strip()
+    cmp = compare_versions(remote, local)
+    if cmp == 0:
+        print(
+            "sabyOS %s is the latest version on the %s channel. "
+            "No update is needed." % (local, channel)
+        )
+        return 0
+    if cmp < 0:
+        print(
+            "Your sabyOS %s is newer than the %s channel (%s). "
+            "No update is needed." % (local, channel, remote)
+        )
+        return 0
+    if not entries:
+        print("This update has no files to install.", file=sys.stderr)
+        return 1
+
+    os.makedirs(backups_dir(), exist_ok=True)
+    stage = tempfile.mkdtemp(prefix="stage-", dir=state_root())
+    snapshot = None
+    records = []
+    release_existed = False
+    try:
+        print("Downloading sabyOS %s from the %s channel..." % (remote, channel))
+        staged = []
+        for index, entry in enumerate(entries):
+            rel = entry["path"]
+            dest_stage = os.path.join(stage, "file-%04d" % index)
+            try:
+                fetch(entry["url"], dest_stage)
+            except Exception as exc:
+                raise RuntimeError("Download failed for %s: %s" % (rel, exc))
+            actual = sha256_file(dest_stage)
+            if actual != entry["sha256"]:
+                raise RuntimeError("Checksum mismatch for %s" % rel)
+            staged.append((entry, dest_stage))
+
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        safe_local = re.sub(r"[^A-Za-z0-9._-]", "_", local)
+        snap_id = "%s-%s" % (stamp, safe_local)
+        snapshot = os.path.join(backups_dir(), snap_id)
+        suffix = 1
+        while os.path.exists(snapshot):
+            suffix += 1
+            snapshot = os.path.join(backups_dir(), "%s-%d" % (snap_id, suffix))
+        os.makedirs(snapshot, exist_ok=False)
+
+        release = root_dir() + "/etc/sabyos-release"
+        release_existed = os.path.isfile(release)
+        if release_existed:
+            shutil.copyfile(release, os.path.join(snapshot, "release"))
+        for entry in entries:
+            rel = entry["path"]
+            dest = os.path.join(root_dir().rstrip("/") + "/", rel)
+            existed = os.path.isfile(dest)
+            backup_rel = ""
+            mode = None
+            if existed:
+                backup_rel = "files/" + rel
+                backup_path = os.path.join(snapshot, backup_rel)
+                os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+                shutil.copyfile(dest, backup_path)
+                mode = stat.S_IMODE(os.stat(dest).st_mode)
+            records.append({
+                "path": rel, "existed": existed, "backup": backup_rel,
+                "mode": mode,
+            })
+        meta = {
+            "id": os.path.basename(snapshot),
+            "from_version": local,
+            "to_version": remote,
+            "channel": channel,
+            "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+            "notes": (manifest.get("notes") or "").strip(),
+            "release_existed": release_existed,
+            "files": records,
+        }
+        _atomic_write(os.path.join(snapshot, "meta.json"),
+                      json.dumps(meta, indent=2) + "\n", 0o644)
+
+        print("Installing sabyOS %s over %s..." % (remote, local))
+        for entry, staged_file in staged:
+            rel = entry["path"]
+            dest = os.path.join(root_dir().rstrip("/") + "/", rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            old_mode = None
+            if os.path.isfile(dest):
+                old_mode = stat.S_IMODE(os.stat(dest).st_mode)
+            fd, tmp = tempfile.mkstemp(prefix=".sabyos-update-", dir=os.path.dirname(dest))
+            os.close(fd)
+            try:
+                shutil.copyfile(staged_file, tmp)
+                if entry["mode"] is not None:
+                    mode = entry["mode"]
+                elif old_mode is not None:
+                    mode = old_mode
+                else:
+                    mode = 0o644
+                os.chmod(tmp, mode)
+                os.replace(tmp, dest)
+            finally:
+                _safe_unlink(tmp)
+            print("  updated %s" % rel)
+
+        _set_release_version(remote, manifest.get("codename") or "")
+        history = load_history()
+        history.append({
+            "id": meta["id"],
+            "from_version": local,
+            "to_version": remote,
+            "channel": channel,
+            "timestamp": meta["timestamp"],
+        })
+        save_history(history)
+        print("sabyOS %s is installed. Reboot to be sure every change is active." % remote)
+        print("To undo this update later: sabyos-update --rollback")
+        return 0
+    except Exception as exc:
+        # Put back every file if anything went wrong while applying.
+        if snapshot and os.path.isdir(snapshot):
+            try:
+                if release_existed is not None:
+                    _restore_record(snapshot, {
+                        "files": records,
+                        "release_existed": release_existed,
+                    })
+            except Exception:
+                pass
+            shutil.rmtree(snapshot, ignore_errors=True)
+        print("Update failed: %s" % exc, file=sys.stderr)
+        print("No sabyOS update changes were kept.", file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def do_rollback(target=None):
+    if not require_root("rolling back an update"):
+        return 1
+    history = load_history()
+    if not history:
+        print("There is no saved rollback snapshot.", file=sys.stderr)
+        return 1
+    current = current_version()
+    target = (target or "").strip()
+    if target.lower() in ("", "last", "previous"):
+        start = len(history) - 1
+        expected = str(history[-1].get("from_version", ""))
+    else:
+        if target == current:
+            print("sabyOS %s is already installed." % current)
+            return 0
+        matches = [i for i, r in enumerate(history)
+                   if str(r.get("from_version", "")) == target]
+        if not matches:
+            options = rollback_options(history)
+            print(
+                "Cannot roll back to %s. Saved rollback versions: %s"
+                % (target, ", ".join(options) if options else "none"),
+                file=sys.stderr,
+            )
+            return 1
+        start = matches[0]
+        expected = target
+
+    undone = history[start:]
+    prepared = []
+    try:
+        for record in undone:
+            snap_id = record.get("id") or ""
+            snapshot = os.path.join(backups_dir(), snap_id)
+            meta_path = os.path.join(snapshot, "meta.json")
+            if not snap_id or not os.path.isfile(meta_path):
+                raise RuntimeError("Snapshot %s is missing" % snap_id)
+            with open(meta_path, encoding="utf-8") as fh:
+                meta = json.load(fh)
+            for item in meta.get("files", []):
+                if item.get("existed"):
+                    backup = os.path.join(snapshot, item.get("backup") or "")
+                    if not os.path.isfile(backup):
+                        raise RuntimeError("Backup file is missing for %s" % item.get("path"))
+            if meta.get("release_existed") and not os.path.isfile(os.path.join(snapshot, "release")):
+                raise RuntimeError("Snapshot %s has no release backup" % snap_id)
+            prepared.append((record, snapshot, meta))
+        print("Rolling back sabyOS %s to %s..." % (current, expected))
+        for record, snapshot, meta in reversed(prepared):
+            _restore_record(snapshot, meta)
+            print("  restored state before %s (from %s)" % (
+                record.get("to_version"), record.get("from_version")))
+        save_history(history[:start])
+        print("sabyOS %s is restored. Reboot to be sure every change is reversed." % expected)
+        return 0
+    except Exception as exc:
+        print("Rollback failed: %s" % exc, file=sys.stderr)
+        print("The rollback history was not changed. You can try again.", file=sys.stderr)
+        return 1
+
+
+def do_history(as_json=False):
+    history = load_history()
+    if as_json:
+        print(json.dumps({
+            "installed": current_version(),
+            "channel": selected_channel(),
+            "history": history,
+            "rollback_to": rollback_options(history),
+        }, ensure_ascii=False))
+        return 0
+    print("sabyOS %s (channel: %s)" % (current_version(), selected_channel()))
+    if not history:
+        print("No rollback snapshots yet.")
+        return 0
+    print("Rollback snapshots (newest first):")
+    for record in reversed(history):
+        print("  %s -> %s  [%s]  %s  (id %s)" % (
+            record.get("from_version"), record.get("to_version"),
+            record.get("channel"), record.get("timestamp"), record.get("id")))
+    print("Roll back with: sabyos-update --rollback [VERSION]")
+    return 0
+
+
+def do_full():
+    if not require_root("installing system package updates"):
+        return 1
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    for cmd in (["apt-get", "update"], ["apt-get", "-y", "upgrade"]):
+        code = subprocess.call(cmd, env=env)
+        if code != 0:
+            print("System package update failed.", file=sys.stderr)
+            return code
+    print("System package updates are installed.")
+    return 0
+
+
+def usage():
+    print("""sabyOS Update
+
+  sabyos-update --check [--channel stable|beta] [--json]
+  sabyos-update --apply [--channel stable|beta]
+  sabyos-update --rollback [VERSION]     undo the last update or go back
+  sabyos-update --history [--json]
+  sabyos-update --channel stable|beta    save the update channel
+  sabyos-update --set-channel NAME       save the channel (for scripts)
+  sabyos-update --full                   install Debian package updates
+
+Channels:
+  stable   tested releases for normal users
+  beta     hotfixes and test updates first
+
+Updates save the old files so you can always roll back.""")
+
+
+def main():
+    args = sys.argv[1:]
+    quiet = "--quiet" in args
+    as_json = "--json" in args
+    channel_override = None
+    if "--channel" in args:
+        idx = args.index("--channel")
+        if idx + 1 >= len(args):
+            print("--channel needs stable or beta", file=sys.stderr)
+            return 1
+        try:
+            channel_override = validate_channel(args[idx + 1])
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        del args[idx:idx + 2]
+    action_args = [a for a in args if a not in ("--quiet", "--json")]
+    try:
+        if "--set-channel" in action_args:
+            idx = action_args.index("--set-channel")
+            if idx + 1 >= len(action_args):
+                print("--set-channel needs stable or beta", file=sys.stderr)
+                return 1
+            return do_set_channel(action_args[idx + 1])
+        if "--check" in action_args:
+            return do_check(quiet, channel_override, as_json)
+        if "--apply" in action_args:
+            return do_apply(channel_override)
+        if "--rollback" in action_args:
+            idx = action_args.index("--rollback")
+            target = None
+            if idx + 1 < len(action_args) and not action_args[idx + 1].startswith("-"):
+                target = action_args[idx + 1]
+            return do_rollback(target)
+        if "--history" in action_args:
+            return do_history(as_json)
+        if "--full" in action_args:
+            return do_full()
+        if channel_override:
+            return do_set_channel(channel_override)
+        usage()
+        return 0
+    except KeyboardInterrupt:
+        print("", file=sys.stderr)
+        return 130
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

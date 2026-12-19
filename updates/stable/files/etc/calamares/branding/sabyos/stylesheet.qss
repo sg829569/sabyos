@@ -1,0 +1,405 @@
+/* sabyOS 1.2.0 Calamares stylesheet - Xbox 360 dashboard style.
+   Carbon black panels, brushed silver borders, glossy Xbox green buttons,
+   rounded corners and the Ubuntu font. */
+
+QWidget {
+    background-color: #0b100d;
+    color: #e7efea;
+    font-family: "Ubuntu";
+    font-size: 10.5pt;
+}
+
+QMainWindow, QDialog {
+    background-color: #0b100d;
+}
+
+QToolTip {
+    background-color: #121b16;
+    color: #f2fbf5;
+    border: 1px solid #9bf00b;
+    border-radius: 8px;
+    padding: 6px;
+}
+
+QLabel {
+    background-color: transparent;
+    color: #e7efea;
+}
+
+#sidebar {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #141c17, stop:0.08 #090e0b, stop:0.92 #090e0b, stop:1 #1a241e);
+    border-right: 2px solid #7cbf00;
+}
+
+#sidebar QLabel {
+    color: #d7e2dc;
+    background-color: transparent;
+}
+
+#sidebar QLabel#productName {
+    color: #f4fbf7;
+    font-size: 17pt;
+    font-weight: 700;
+}
+
+#sidebar QLabel#productVersion {
+    color: #9bf00b;
+    font-size: 9pt;
+    font-weight: 600;
+}
+
+#sidebar QListView {
+    background-color: transparent;
+    border: none;
+    color: #b9c9c0;
+    outline: none;
+}
+
+#sidebar QListView::item {
+    padding: 9px 12px;
+    margin: 3px 8px;
+    border-radius: 11px;
+}
+
+#sidebar QListView::item:hover {
+    background-color: #1b2a22;
+    color: #f4fbf7;
+}
+
+#sidebar QListView::item:selected {
+    background-color: #1b4a2c;
+    color: #f4fff9;
+    font-weight: 700;
+    border-left: 4px solid #9bf00b;
+    border-top: 1px solid #2f6b43;
+    border-bottom: 1px solid #2f6b43;
+}
+
+#mainApp {
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #0c130f, stop:0.50 #111b16, stop:1 #0a2c19);
+}
+
+QPushButton {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #4a5650, stop:0.48 #2a3530, stop:1 #151d19);
+    color: #f2fbf6;
+    border: 1px solid #77867d;
+    border-radius: 15px;
+    padding: 8px 20px;
+    min-width: 88px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #5a6961, stop:0.5 #34423b, stop:1 #1d2922);
+    border: 1px solid #c4d1c8;
+}
+
+QPushButton:pressed {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #1a241f, stop:1 #2d3a33);
+    border: 1px solid #9bf00b;
+}
+
+QPushButton:focus {
+    border: 1px solid #9bf00b;
+}
+
+QPushButton:default {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #e5ff99, stop:0.35 #b4f52e, stop:0.72 #79c800, stop:1 #4b8a00);
+    color: #07110b;
+    border: 1px solid #efffc4;
+    font-weight: 700;
+}
+
+QPushButton:default:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #f3ffd0, stop:0.4 #cbff58, stop:1 #64ad00);
+}
+
+QPushButton:default:pressed {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #7dbb18, stop:1 #d6ff70);
+}
+
+QPushButton:disabled {
+    background-color: #0e1712;
+    color: #5d7166;
+    border-color: #22352a;
+}
+
+QPushButton#aboutButton, QPushButton#supportButton, QPushButton#knownIssuesButton,
+QPushButton#releaseNotesButton {
+    border-radius: 12px;
+    padding: 6px 14px;
+    font-size: 9pt;
+    font-weight: 500;
+}
+
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    background-color: #0d1712;
+    color: #f0faf4;
+    border: 1px solid #4f6257;
+    border-radius: 10px;
+    padding: 7px 10px;
+    selection-background-color: #9bf00b;
+    selection-color: #07110b;
+}
+
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+QSpinBox:focus, QDoubleSpinBox:focus {
+    border: 1px solid #9bf00b;
+}
+
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
+    color: #5d7c6b;
+    background-color: #0a120e;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #111d17;
+    color: #eef8f2;
+    border: 1px solid #9bf00b;
+    border-radius: 8px;
+    selection-background-color: #2c7a12;
+    selection-color: #ffffff;
+    outline: none;
+}
+
+QListView, QTreeView, QTableView {
+    background-color: #0d1813;
+    alternate-background-color: #111f18;
+    color: #e7efea;
+    border: 1px solid #34463b;
+    border-radius: 10px;
+    gridline-color: #24362c;
+    selection-background-color: #2f7a1a;
+    selection-color: #ffffff;
+    outline: none;
+}
+
+QTreeView::item, QListView::item, QTableView::item {
+    padding: 5px;
+}
+
+QHeaderView::section {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #3d4942, stop:1 #1d2822);
+    color: #dce8e1;
+    border: none;
+    border-right: 1px solid #2d3d34;
+    border-bottom: 1px solid #2d3d34;
+    padding: 6px;
+    font-weight: 600;
+}
+
+QProgressBar {
+    background-color: #0b1510;
+    color: #f2fbf6;
+    border: 1px solid #4f6257;
+    border-radius: 10px;
+    text-align: center;
+    height: 22px;
+    font-weight: 600;
+}
+
+QProgressBar::chunk {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #dcff7a, stop:0.5 #9bf00b, stop:1 #5aa600);
+    border-radius: 9px;
+}
+
+QTabWidget::pane {
+    border: 1px solid #34463b;
+    border-radius: 10px;
+    top: -1px;
+}
+
+QTabBar::tab {
+    background-color: #121e18;
+    color: #b8c9c0;
+    border: 1px solid #34463b;
+    border-bottom: none;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+    padding: 8px 16px;
+}
+
+QTabBar::tab:selected {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #c6fa4a, stop:1 #6fb800);
+    color: #07110b;
+    font-weight: 700;
+}
+
+QCheckBox, QRadioButton {
+    color: #e7efea;
+    spacing: 8px;
+    background-color: transparent;
+}
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 17px;
+    height: 17px;
+}
+
+QGroupBox {
+    border: 1px solid #3a4c41;
+    border-radius: 10px;
+    margin-top: 14px;
+    padding-top: 12px;
+    color: #a9d0b9;
+    background-color: transparent;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 14px;
+    padding: 0 6px;
+    font-weight: 600;
+}
+
+QScrollBar:vertical {
+    background-color: #0a120e;
+    width: 12px;
+    margin: 0;
+}
+
+QScrollBar::handle:vertical {
+    background-color: #4a5d52;
+    border-radius: 5px;
+    min-height: 26px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background-color: #9bf00b;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
+
+QScrollBar:horizontal {
+    background-color: #0a120e;
+    height: 12px;
+    margin: 0;
+}
+
+QScrollBar::handle:horizontal {
+    background-color: #4a5d52;
+    border-radius: 5px;
+    min-width: 26px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background-color: #9bf00b;
+}
+
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+    width: 0;
+}
+
+QMenu {
+    background-color: #111d17;
+    color: #e7efea;
+    border: 1px solid #9bf00b;
+    border-radius: 8px;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 6px 18px;
+    border-radius: 5px;
+}
+
+QMenu::item:selected {
+    background-color: #2c7a12;
+    color: #ffffff;
+}
+
+QSplitter::handle {
+    background-color: #2a3d32;
+}
+
+
+/* Package chooser (Apps and features) page: Carbon black cards and readable list. */
+QWidget#PackageChooserPage {
+    background-color: transparent;
+}
+QListView#products {
+    min-width: 290px;
+    background-color: #0d1813;
+    color: #e7efea;
+    border: 1px solid #3a4c41;
+    border-radius: 12px;
+    padding: 6px;
+    outline: none;
+}
+QListView#products::item {
+    padding: 10px 12px;
+    margin: 2px 0px;
+    border-radius: 8px;
+}
+QListView#products::item:selected {
+    background-color: #2f7a1a;
+    color: #ffffff;
+    font-weight: 600;
+}
+QLabel#productName {
+    color: #f4fbf7;
+    font-size: 16pt;
+    font-weight: 700;
+    background-color: transparent;
+}
+QLabel#productDescription {
+    color: #c6d9ce;
+    font-size: 10.5pt;
+    background-color: transparent;
+}
+QLabel#productScreenshot {
+    background-color: #0b100d;
+    border: 1px solid #2d3d34;
+    border-radius: 10px;
+}
+
+/* Netinstall app and feature check boxes: clear green ticks on dark cards. */
+QTreeView::indicator, QListView::indicator, QCheckBox::indicator {
+    width: 22px;
+    height: 22px;
+}
+QTreeView::indicator:unchecked, QListView::indicator:unchecked, QCheckBox::indicator:unchecked {
+    image: url(check-off.png);
+}
+QTreeView::indicator:checked, QListView::indicator:checked, QCheckBox::indicator:checked {
+    image: url(check-on.png);
+}
+QTreeView::indicator:unchecked:hover, QTreeView::indicator:checked:hover,
+QListView::indicator:unchecked:hover, QListView::indicator:checked:hover,
+QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:checked:hover {
+    image: url(check-on.png);
+}
+QTreeView#groupswidget {
+    background-color: #0b1510;
+    color: #e7efea;
+    border: 1px solid #3a4c41;
+    border-radius: 12px;
+    padding: 6px;
+    font-size: 10.5pt;
+}
+QTreeView#groupswidget::item {
+    padding: 8px 6px;
+    border-radius: 8px;
+}
+QTreeView#groupswidget::item:selected {
+    background-color: #1b4a2c;
+    color: #f4fff9;
+}

@@ -1,0 +1,8 @@
+   Welcome to sabyOS 1.2.0 (Green Bloom)
+
+   Live session password: poyo_tesing404
+   Installed system: use the password you chose during install.
+
+   Update channel: sabyos-update --channel stable|beta
+   Updates:        sabyos-update --check / --apply / --rollback
+

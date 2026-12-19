@@ -1,0 +1,78 @@
+#!/bin/sh
+# sabyOS Store installer helper. Runs as root through pkexec.
+# Usage: sabyos-store-helper apt PACKAGE
+#        sabyos-store-helper flatpak APP-ID
+set -u
+
+if [ "$(id -u)" != "0" ]; then
+    echo "sabyOS Store needs administrator rights." >&2
+    exit 1
+fi
+
+KIND="${1:-}"
+NAME="${2:-}"
+
+case "$KIND" in
+    apt)
+        case "$NAME" in
+            ""|*[!a-z0-9+.-]*|.*|-*)
+                echo "Bad Debian package name: $NAME" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    flatpak)
+        case "$NAME" in
+            ""|*[!A-Za-z0-9._+-]*)
+                echo "Bad app id: $NAME" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        echo "Unknown app type: $KIND" >&2
+        exit 2
+        ;;
+esac
+
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+
+# Some old builds packed /var/tmp as 0755. Flatpak and ostree need a
+# world-writable sticky temp folder, or they fail with O_TMPFILE: Permission denied.
+for d in /tmp /var/tmp /dev/shm; do
+    [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
+done
+
+case "$KIND" in
+    apt)
+        # Refresh package lists only when they are missing or older than one day.
+        lists_ok=0
+        if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then
+            if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages' -mtime +1 -print -quit 2>/dev/null)" ]; then
+                lists_ok=1
+            fi
+        fi
+        if [ "$lists_ok" != "1" ]; then
+            echo "Updating Debian package lists..."
+            apt-get update -o APT::Sandbox::User=root || exit $?
+        fi
+        echo "Installing $NAME from the Debian 12 repository..."
+        apt-get install -y -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$NAME"
+        ;;
+    flatpak)
+        for d in /tmp /var/tmp /dev/shm; do
+            [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
+        done
+        echo "Preparing Flathub..."
+        if [ -f /usr/share/sabyos/flathub.flatpakrepo ]; then
+            flatpak remote-add --if-not-exists --system flathub \
+                /usr/share/sabyos/flathub.flatpakrepo || true
+        else
+            flatpak remote-add --if-not-exists --system flathub \
+                https://dl.flathub.org/repo/flathub.flatpakrepo || true
+        fi
+        echo "Installing $NAME from Flathub..."
+        flatpak install -y --system flathub "$NAME"
+        ;;
+esac

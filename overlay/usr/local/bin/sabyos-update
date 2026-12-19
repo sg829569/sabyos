@@ -160,14 +160,23 @@ def current_version():
 
 
 def parse_version(version):
-    """Compare versions like 1.1.0 and 1.1.1-beta1 correctly."""
-    text = str(version).strip().lower().lstrip("v")
-    match = re.match(r"^([0-9]+(?:\.[0-9]+)*)(?:[-._+]?(.*))?$", text)
+    """Compare versions like 1.1.0, v1.1.0+build and 1.1.1-beta1 correctly.
+
+    Build metadata after '+' is ignored. Trailing zero parts are ignored, so
+    1.1 and 1.1.0 compare equal. A pre-release (beta, rc, ...) is older than
+    the final release with the same core version.
+    """
+    text = str(version or "").strip().strip("\"'").lower()
+    text = text.lstrip("v")
+    text = text.split("+", 1)[0]
+    match = re.match(r"^([0-9]+(?:\.[0-9]+)*)(?:[-._]?(.*))?$", text)
     if not match:
         nums = tuple(int(x) for x in re.findall(r"\d+", text)) or (0,)
         return (nums, 0, ())
-    core = tuple(int(x) for x in match.group(1).split("."))
-    core = core + (0,) * max(0, 3 - len(core))
+    core = [int(x) for x in match.group(1).split(".")]
+    while len(core) > 1 and core[-1] == 0:
+        core.pop()
+    core = tuple(core)
     pre = (match.group(2) or "").strip()
     if not pre:
         return (core, 1, ())
@@ -178,8 +187,15 @@ def parse_version(version):
     return (core, 0, prekey)
 
 
+def compare_versions(remote, local):
+    """Return 1 when remote is newer, 0 when equal, -1 when remote is older."""
+    a = parse_version(remote)
+    b = parse_version(local)
+    return (a > b) - (a < b)
+
+
 def newer(remote, local):
-    return parse_version(remote) > parse_version(local)
+    return compare_versions(remote, local) > 0
 
 
 def fetch(url, dest=None):
@@ -266,14 +282,24 @@ def check_info(channel_override=None):
     url = manifest_url(channel)
     manifest = load_manifest(url)
     local = current_version()
-    remote = str(manifest["version"])
+    remote = str(manifest["version"]).strip()
+    cmp = compare_versions(remote, local)
+    if cmp > 0:
+        status = "update_available"
+    elif cmp == 0:
+        status = "up_to_date"
+    else:
+        status = "newer_than_channel"
     info = {
         "ok": True,
         "installed": local,
         "channel": channel,
         "channels": list(CHANNELS),
         "latest": remote,
-        "available": newer(remote, local),
+        "available": cmp > 0,
+        "up_to_date": cmp <= 0,
+        "status": status,
+        "comparison": cmp,
         "released": manifest.get("released") or "",
         "codename": manifest.get("codename") or "",
         "notes": (manifest.get("notes") or "").strip(),
@@ -300,7 +326,18 @@ def do_check(quiet, channel_override=None, as_json=False):
     channel = info["channel"]
     if not info["available"]:
         if not quiet:
-            print("sabyOS %s is up to date on the %s channel." % (local, channel))
+            print("Installed: %s" % local)
+            print("Latest:    %s (%s channel)" % (remote, channel))
+            if info.get("status") == "newer_than_channel":
+                print(
+                    "Your sabyOS %s is newer than the %s channel (%s). "
+                    "No update is needed." % (local, channel, remote)
+                )
+            else:
+                print(
+                    "sabyOS %s is the latest version on the %s channel. "
+                    "No update is needed." % (local, channel)
+                )
         return 0
     if quiet:
         print(
@@ -308,6 +345,8 @@ def do_check(quiet, channel_override=None, as_json=False):
             % (remote, channel, local)
         )
         return 0
+    print("Installed: %s" % local)
+    print("Latest:    %s (%s channel)" % (remote, channel))
     print(
         "Update %s is available on the %s channel (you have %s)."
         % (remote, channel, local)
@@ -479,9 +518,19 @@ def do_apply(channel_override=None):
         print(str(exc), file=sys.stderr)
         return 2
     local = current_version()
-    remote = str(manifest["version"])
-    if not newer(remote, local):
-        print("sabyOS %s is already up to date on the %s channel." % (local, channel))
+    remote = str(manifest["version"]).strip()
+    cmp = compare_versions(remote, local)
+    if cmp == 0:
+        print(
+            "sabyOS %s is the latest version on the %s channel. "
+            "No update is needed." % (local, channel)
+        )
+        return 0
+    if cmp < 0:
+        print(
+            "Your sabyOS %s is newer than the %s channel (%s). "
+            "No update is needed." % (local, channel, remote)
+        )
         return 0
     if not entries:
         print("This update has no files to install.", file=sys.stderr)

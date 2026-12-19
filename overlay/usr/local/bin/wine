@@ -1,6 +1,6 @@
 #!/bin/bash
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
-export WINEARCH=win64
-export WINEDLLOVERRIDES="mscoree,mshtml="
+export WINEARCH="${WINEARCH:-win64}"
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 export WINEDEBUG="${WINEDEBUG:--all}"
 exec /opt/wine-stable/bin/wine "$@"

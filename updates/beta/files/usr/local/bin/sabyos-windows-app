@@ -1,0 +1,36 @@
+#!/bin/bash
+# sabyOS Windows app launcher.
+# Opens a Windows .exe or .msi program with the chosen runner:
+#   sabyos-windows-app [--wine|--compat] [FILE]
+# Without a flag it uses the default runner saved in sabyOS Settings.
+set -u
+
+RUNNER=""
+while [ "${1:-}" = "--wine" ] || [ "${1:-}" = "--compat" ]; do
+    case "$1" in
+        --wine) RUNNER="wine" ;;
+        --compat) RUNNER="compat" ;;
+    esac
+    shift
+done
+
+FILE="${1:-}"
+if [ -z "$FILE" ]; then
+    FILE="$(kdialog --title "Run Windows App" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
+fi
+
+if [ ! -f "$FILE" ]; then
+    kdialog --error "The file was not found:\n$FILE" >/dev/null 2>&1
+    exit 1
+fi
+
+RUNNER_ARGS=()
+if [ -n "$RUNNER" ]; then
+    RUNNER_ARGS=(--runner "$RUNNER")
+fi
+
+case "${FILE,,}" in
+    *.msi) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- msiexec /i "$FILE" ;;
+    *.bat|*.cmd) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- cmd /c "$FILE" ;;
+    *)     exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- "$FILE" ;;
+esac

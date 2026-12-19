@@ -48,11 +48,16 @@ def _apt(args, timeout=1800):
     return _target_call(cmd, timeout)
 
 
-def _write(root, relpath, text):
+def _write(root, relpath, text, mode=None):
     path = os.path.join(root.rstrip("/") + "/" + relpath.lstrip("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
+    if mode is not None:
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
 
 
 def _remove(root, relpath):
@@ -105,23 +110,54 @@ def _purge_if_installed(root, package_names, timeout=600):
     return _apt(["purge", "--auto-remove"] + present, timeout=timeout)
 
 
+def _selected_components(choice_packages, choice_packagechooser):
+    """Turn netinstall package ticks (or old packagechooser ids) into ids."""
+    selected = []
+    def add(name):
+        if name and name not in selected:
+            selected.append(name)
+    package_map = {}
+    for item, pkgs in INSTALL.items():
+        for pkg in pkgs:
+            package_map[pkg] = item
+    for pkg in WINE_PACKAGES:
+        package_map[pkg] = "wine"
+    package_map["sudo"] = "sudo-password"
+    for pkg in choice_packages or []:
+        if pkg in package_map:
+            add(package_map[pkg])
+    for item in choice_packagechooser or []:
+        item = str(item).strip()
+        if item in ("wine", "office", "gaming", "dev", "media", "sudo-password"):
+            add(item)
+    return selected
+
+
 def run():
     root = libcalamares.globalstorage.value("rootMountPoint") or "/"
-    raw = ""
-    for key in ("packagechooser_packagechooser",
-                "packagechooser_sabyos-components",
-                "packagechooser"):
-        value = libcalamares.globalstorage.value(key)
-        if value:
-            raw = value if isinstance(value, str) else ",".join(value)
-            break
-    selected = [item.strip() for item in raw.split(",") if item.strip()]
-    libcalamares.utils.debug("sabyOS components selected: %r" % selected)
+    try:
+        choice_packages = libcalamares.globalstorage.value("sabyos_choices_packages") or []
+    except Exception:
+        choice_packages = []
+    try:
+        raw = libcalamares.globalstorage.value("sabyos_choices_packagechooser") or ""
+    except Exception:
+        raw = ""
+    if not raw:
+        for key in ("packagechooser_packagechooser",
+                    "packagechooser_sabyos-components",
+                    "packagechooser"):
+            value = libcalamares.globalstorage.value(key)
+            if value:
+                raw = value if isinstance(value, str) else ",".join(value)
+                break
+    choice_packagechooser = [x.strip() for x in raw.split(",") if x.strip()]
+    selected = _selected_components(choice_packages, choice_packagechooser)
+    libcalamares.utils.debug("sabyOS components selected: %r (packages: %r)" % (selected, choice_packages))
 
     # Remember the choice so the PnP helper and the update app can show it.
     _write(root, "etc/sabyos/installed-components", ",".join(selected) + "\n")
     _write(root, "etc/sabyos/installed", "1\n")
-
     # 1. Install optional apps that the user ticked (needs Internet).
     wanted = []
     for item, pkgs in INSTALL.items():
@@ -170,11 +206,50 @@ def run():
     except OSError:
         pass
 
+    # 3a. Configure sudo password mode chosen on the installer check box page.
+    nopasswd_sudoers = (
+        "# sabyOS: password-free sudo for members of the sudo group.\n"
+        "# Change this in System Settings > sabyOS Sudo Password or with:\n"
+        "#   sudo sabyos-sudo-password on\n"
+        "%sudo ALL=(ALL:ALL) NOPASSWD: ALL\n"
+    )
+    nopasswd_polkit = (
+        "/* sabyOS: members of the sudo group can use admin apps without a password.\n"
+        "   Change this in System Settings > sabyOS Sudo Password or with:\n"
+        "     sudo sabyos-sudo-password on */\n"
+        "polkit.addRule(function(action, subject) {\n"
+        "    if ((subject.isInGroup(\"sudo\") || subject.isInGroup(\"wheel\")) &&\n"
+        "        subject.local && subject.active) {\n"
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n"
+    )
+    if "sudo-password" in selected:
+        _remove(root, "etc/sudoers.d/90-sabyos-nopasswd")
+        _remove(root, "etc/polkit-1/rules.d/49-sabyos-nopasswd.rules")
+        _write(root, "etc/sabyos/sudo-password", "required\n")
+        libcalamares.utils.debug("sabyOS: sudo will ask for the user password")
+    else:
+        _write(root, "etc/sudoers.d/90-sabyos-nopasswd", nopasswd_sudoers, 0o440)
+        _write(root, "etc/polkit-1/rules.d/49-sabyos-nopasswd.rules", nopasswd_polkit, 0o644)
+        _write(root, "etc/sabyos/sudo-password", "not-required\n")
+        libcalamares.utils.debug("sabyOS: sudo and admin apps will not ask for a password")
+
+    # Standard writable sticky temp folders. Flatpak fails with
+    # open(O_TMPFILE): Permission denied when /var/tmp is 0755.
+    for rel in ("tmp", "var/tmp", "dev/shm"):
+        path = os.path.join(root.rstrip("/"), rel)
+        try:
+            if os.path.isdir(path):
+                os.chmod(path, 0o1777)
+        except OSError:
+            pass
+
     # 3b. Installed systems must not show the live password. Set a clean
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.1.0 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.2.0 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )

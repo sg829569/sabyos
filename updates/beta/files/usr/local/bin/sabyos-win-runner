@@ -1,0 +1,78 @@
+#!/bin/bash
+# sabyOS Windows app runner.
+# Usage: sabyos-win-runner [--runner wine|compat] -- PROGRAM [ARGS...]
+#
+# wine    Standard Wine 11 profile (default, ~/.wine)
+# compat  sabyOS Compatibility Layer: a separate modern 64-bit profile
+#         (~/.wine-sabyos) with Windows 10 mode, DXVK/VKD3D-friendly DLL
+#         overrides and desktop/game tuning.
+# The default runner is saved in /etc/sabyos/windows-runner by sabyOS Settings.
+set -u
+
+RUNNER=""
+if [ "${1:-}" = "--runner" ]; then
+    RUNNER="${2:-}"
+    shift 2 || true
+fi
+[ "${1:-}" = "--" ] && shift
+
+if [ -z "$RUNNER" ]; then
+    if [ -r "$HOME/.config/sabyos/windows-runner" ]; then
+        RUNNER="$(tr -d '[:space:]' < "$HOME/.config/sabyos/windows-runner")"
+    elif [ -r /etc/sabyos/windows-runner ]; then
+        RUNNER="$(tr -d '[:space:]' < /etc/sabyos/windows-runner)"
+    fi
+fi
+case "$RUNNER" in
+    wine|standard) RUNNER="wine" ;;
+    compat|sabyos|layer) RUNNER="compat" ;;
+    *) RUNNER="wine" ;;
+esac
+
+if [ "${1:-}" = "--print-runner" ]; then
+    echo "$RUNNER"
+    exit 0
+fi
+if [ "$#" -lt 1 ]; then
+    echo "Usage: sabyos-win-runner [--runner wine|compat] -- PROGRAM [ARGS...]" >&2
+    exit 2
+fi
+
+WINE_REAL=/opt/wine-stable/bin/wine
+WINE_WRAP=/usr/local/bin/wine
+if [ ! -x "$WINE_REAL" ] && [ ! -x "$WINE_WRAP" ]; then
+    echo "Wine is not installed. Install sabyOS with the Windows apps option ticked." >&2
+    exit 127
+fi
+WINE_CMD="$WINE_WRAP"
+[ -x "$WINE_CMD" ] || WINE_CMD="$WINE_REAL"
+
+export WINEARCH="${WINEARCH:-win64}"
+if [ "$RUNNER" = "compat" ]; then
+    export WINEPREFIX="${SABYOS_COMPAT_PREFIX:-$HOME/.wine-sabyos}"
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=d;d3d11=n;dxgi=n;d3d10core=n;d3d9=n}"
+    export WINEESYNC="${WINEESYNC:-1}"
+    export WINEFSYNC="${WINEFSYNC:-1}"
+    export WINEDEBUG="${WINEDEBUG:--all}"
+else
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+    export WINEDEBUG="${WINEDEBUG:--all}"
+fi
+
+# Create the Wine prefix on first use.
+if [ ! -f "$WINEPREFIX/system.reg" ]; then
+    mkdir -p "$WINEPREFIX"
+    "$WINE_CMD" wineboot -u >/dev/null 2>&1 || true
+    sleep 1
+fi
+
+# One-time setup for the modern compatibility layer profile.
+if [ "$RUNNER" = "compat" ] && [ ! -f "$WINEPREFIX/.sabyos-compat-ready" ]; then
+    "$WINE_CMD" reg add 'HKCU\Software\Wine' /v Version /d win10 /f >/dev/null 2>&1 || true
+    "$WINE_CMD" reg add 'HKCU\Control Panel\Desktop' /v MenuShowDelay /d 0 /f >/dev/null 2>&1 || true
+    "$WINE_CMD" reg add 'HKCU\Control Panel\Desktop' /v WaitToKillAppTimeout /d 2000 /f >/dev/null 2>&1 || true
+    touch "$WINEPREFIX/.sabyos-compat-ready" 2>/dev/null || true
+fi
+
+exec "$WINE_CMD" "$@"

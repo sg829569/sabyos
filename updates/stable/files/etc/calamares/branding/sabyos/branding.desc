@@ -1,0 +1,37 @@
+---
+# sabyOS 1.2.0 installer branding - Xbox 360 dashboard style.
+componentName:   sabyos
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 1024px,660px
+windowPlacement: center
+
+strings:
+    productName:         sabyOS
+    shortProductName:    sabyOS
+    version:             1.2.0
+    shortVersion:        1.2.0
+    versionedName:       sabyOS 1.2.0 (Green Bloom)
+    shortVersionedName:  sabyOS 1.2.0
+    bootloaderEntryName: sabyOS
+    productUrl:          https://github.com/sg829569/sabyos
+    supportUrl:          https://github.com/sg829569/sabyos/issues
+    knownIssuesUrl:      https://github.com/sg829569/sabyos/issues
+    releaseNotesUrl:     https://github.com/sg829569/sabyos#readme
+    donateUrl:           https://github.com/sg829569/sabyos
+
+images:
+    productLogo:         "sabyos-logo.png"
+    productIcon:         "sabyos-logo.png"
+    productWelcome:      "welcome.png"
+
+slideshow:               "show.qml"
+
+style:
+   sidebarBackground:    "#090e0b"
+   sidebarText:          "#e7efea"
+   sidebarTextSelect:    "#f4fff9"
+   sidebarStyle:         "sabyos"
+
+slideshowAPI: 2

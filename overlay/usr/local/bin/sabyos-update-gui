@@ -276,8 +276,10 @@ class UpdateWindow(QtWidgets.QMainWindow):
             callback(code)
 
     def set_controls(self, enabled):
+        available = bool(self.info.get("available"))
         self.check_btn.setEnabled(enabled)
-        self.install_btn.setEnabled(enabled and bool(self.info.get("available")))
+        self.install_btn.setEnabled(enabled and available)
+        self.install_btn.setText("Install update" if available else "Up to date")
         self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.count()))
         self.save_channel_btn.setEnabled(enabled)
         self.full_btn.setEnabled(enabled)
@@ -346,22 +348,29 @@ class UpdateWindow(QtWidgets.QMainWindow):
             self.channel_combo.setCurrentIndex(idx)
             self.channel_combo.blockSignals(False)
             self._channel_changed()
-        if data.get("available"):
+        available = bool(data.get("available")) and data.get("status") == "update_available"
+        if available:
             self.status_label.setText(
-                "sabyOS %s is ready to install (you have %s)." % (latest, installed))
+                "Update sabyOS %s is ready to install (you have %s)." % (latest, installed))
             text = data.get("notes") or "A new update is available."
-            self.install_btn.setEnabled(True)
         else:
-            self.status_label.setText(
-                "sabyOS %s is up to date on the %s channel." % (installed, channel))
-            text = data.get("notes") or "No newer update on this channel."
-            self.install_btn.setEnabled(False)
-        meta = []
+            if data.get("status") == "newer_than_channel":
+                self.status_label.setText(
+                    "You have sabyOS %s. It is newer than the %s channel (%s). No update needed."
+                    % (installed, channel, latest))
+            else:
+                self.status_label.setText(
+                    "You are on the latest version: sabyOS %s (%s channel)."
+                    % (installed, channel))
+            text = "No update is needed. You already have the newest version on this channel."
+            if data.get("notes"):
+                text += "\n\nLatest release notes:\n" + data["notes"]
+        meta = ["Installed: %s" % installed, "Latest: %s" % latest]
         if data.get("released"):
             meta.append("Released: " + data["released"])
         if data.get("codename"):
             meta.append("Codename: " + data["codename"])
-        if data.get("files"):
+        if available and data.get("files"):
             meta.append("Files in this update: %d" % data["files"])
         self.notes.setPlainText("\n".join(meta + ["", text]).strip())
         self.set_controls(True)
@@ -382,14 +391,18 @@ class UpdateWindow(QtWidgets.QMainWindow):
                          "set channel", self._after_set_channel)
 
     def install_update(self):
-        if not self.info.get("available"):
+        # Only install when the server version is newer than the installed one.
+        if not self.info.get("available") or self.info.get("status") != "update_available":
+            self.append_log("No update is needed. You are on the latest version.")
             return
         channel = self.info.get("channel", "stable")
         latest = self.info.get("latest", "new version")
+        installed = self.info.get("installed", "?")
         answer = QtWidgets.QMessageBox.question(
             self, "Install sabyOS update",
-            "Install sabyOS %s from the %s channel now?\n\n"
-            "The old files are saved so you can roll back." % (latest, channel),
+            "Install sabyOS %s from the %s channel now?\nYou have sabyOS %s.\n\n"
+            "The old files are saved so you can roll back."
+            % (latest, channel, installed),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.Yes)
         if answer != QtWidgets.QMessageBox.Yes:

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Screensaver
+Comment=Choose a screensaver like Windows Bubbles
+Icon=preferences-desktop-screensaver
+Exec=/usr/local/bin/sabyos-screensaver
+X-KDE-System-Settings-Category=appearance
+X-KDE-Weight=45
+X-KDE-StartupNotify=true
+Terminal=false

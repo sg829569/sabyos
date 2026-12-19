@@ -1,0 +1,1125 @@
+#!/usr/bin/python3
+"""winget for sabyOS - install Windows apps from the official Microsoft
+winget-pkgs repository with the sabyOS Wine compatibility layer.
+
+Commands:
+  winget search [QUERY]          search packages in microsoft/winget-pkgs
+  winget show PACKAGE            show package details and installer info
+  winget install PACKAGE         download, check SHA-256 and install with Wine
+  winget list                    list installed Windows apps
+  winget upgrade [--all]         list or install newer versions
+  winget uninstall PACKAGE       uninstall an app installed by winget
+  winget source list|update      show or refresh the winget source
+
+Package manifests come from the official repository:
+  https://github.com/microsoft/winget-pkgs
+Search uses the public winget-pkgs index (svrooij/winget-pkgs-index), which is
+a daily copy of the package names and versions in microsoft/winget-pkgs. If
+the index is not reachable, an exact package ID still works: the manifest is
+read directly from the official repository.
+
+Windows apps need Wine. Choose the runner with --runner wine or
+--runner compat, or set the default in sabyOS Settings > Windows apps.
+State is kept in ~/.local/share/sabyos-winget/installed.json.
+"""
+import argparse
+import ast
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+VERSION = "1.2.0"
+REPO = "https://github.com/microsoft/winget-pkgs"
+RAW_BASE = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests"
+API_BASE = "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests"
+INDEX_URLS = (
+    "https://raw.githubusercontent.com/svrooij/winget-pkgs-index/main/index.v2.json",
+    "https://github.com/svrooij/winget-pkgs-index/raw/main/index.v2.json",
+)
+CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "sabyos-winget")
+STATE_FILE = os.path.join(os.path.expanduser("~"), ".local", "share",
+                          "sabyos-winget", "installed.json")
+RUNNER = "/usr/local/bin/sabyos-win-runner"
+INDEX_MAX_AGE = 24 * 3600
+UA = "sabyOS-WinGet/1.0"
+
+
+def out(text=""):
+    print(text, flush=True)
+
+
+def err(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def http_get(url, dest=None, timeout=45):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        if dest is None:
+            return response.read()
+        with open(dest, "wb") as fh:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                fh.write(chunk)
+    return None
+
+
+def http_json(url, timeout=30):
+    data = http_get(url, timeout=timeout)
+    return json.loads(data.decode("utf-8", "replace"))
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 256), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# -------------------------- small YAML reader --------------------------
+
+def _strip_comment(text):
+    quote = None
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote and (quote == "'" or i == 0 or text[i - 1] != "\\"):
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or text[i - 1].isspace()):
+            return text[:i].rstrip()
+    return text.rstrip()
+
+
+def _scalar(value):
+    value = value.strip()
+    if not value:
+        return ""
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        return [] if not inner else [_scalar(x.strip()) for x in _split_inline(inner)]
+    if value.startswith("{") and value.endswith("}"):
+        result = {}
+        for part in _split_inline(value[1:-1]):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                result[k.strip().strip("'\"")] = _scalar(v)
+        return result
+    if (value.startswith('"') and value.endswith('"')) or \
+       (value.startswith("'") and value.endswith("'")):
+        try:
+            return ast.literal_eval(value)
+        except Exception:
+            return value[1:-1]
+    low = value.lower()
+    if low in ("true", "yes"):
+        return True
+    if low in ("false", "no"):
+        return False
+    if low in ("null", "~"):
+        return None
+    if re.fullmatch(r"-?[0-9]+", value):
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    return value
+
+
+def _split_inline(text):
+    parts = []
+    buf = ""
+    quote = None
+    depth = 0
+    for ch in text:
+        if quote:
+            buf += ch
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf += ch
+        elif ch in "[{":
+            depth += 1
+            buf += ch
+        elif ch in "]}":
+            depth -= 1
+            buf += ch
+        elif ch == "," and depth == 0:
+            parts.append(buf.strip())
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        parts.append(buf.strip())
+    return parts
+
+
+def parse_yaml(text):
+    """Parse the small YAML subset used by winget-pkgs manifests."""
+    try:
+        import yaml  # optional, not installed by default
+        data = yaml.safe_load(text)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    lines = []
+    raw_lines = text.splitlines()
+    for idx, raw in enumerate(raw_lines):
+        if "\t" in raw:
+            raw = raw.replace("\t", "  ")
+        stripped = raw.strip()
+        if not stripped or stripped in ("---", "..."):
+            continue
+        if stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        content = _strip_comment(stripped)
+        if not content:
+            continue
+        if indent == 0 and ":" in content and not content.startswith("-"):
+            # top-level document key; winget manifests have several keys
+            pass
+        if content.startswith("- ") or content == "-":
+            lines.append((indent, "-"))
+            rest = content[2:].strip() if content.startswith("- ") else ""
+            if rest:
+                lines.append((indent + 2, rest))
+        else:
+            lines.append((indent, content))
+
+    n = len(lines)
+
+    def parse_scalar_rest(rest, i, indent):
+        rest = rest.strip()
+        if rest in ("|", "|-", "|+", ">", ">-", ">+", "|2", ">2"):
+            folded = rest.startswith(">")
+            parts = []
+            j = i
+            while j < n and lines[j][0] > indent:
+                parts.append(lines[j][1])
+                j += 1
+            text = (" " if folded else "\n").join(parts)
+            return text, j
+        return _scalar(rest), i
+
+    def parse_node(i, indent):
+        if i >= n:
+            return None, i
+        if lines[i][1] == "-":
+            return parse_list(i, indent)
+        return parse_map(i, indent)
+
+    def parse_list(i, indent):
+        out_list = []
+        while i < n and lines[i][0] == indent and lines[i][1] == "-":
+            i += 1
+            if i < n and lines[i][0] > indent:
+                value, i = parse_node(i, lines[i][0])
+                out_list.append(value)
+            else:
+                out_list.append(None)
+        return out_list, i
+
+    def parse_map(i, indent):
+        out_map = {}
+        while i < n and lines[i][0] == indent and lines[i][1] != "-":
+            content = lines[i][1]
+            if ": " in content:
+                key, rest = content.split(": ", 1)
+            elif content.endswith(":"):
+                key, rest = content[:-1], ""
+            else:
+                i += 1
+                continue
+            key = key.strip().strip("'\"")
+            i += 1
+            if rest.strip() == "":
+                # A block sequence can be at the same indent as its key
+                # (winget manifests use top-level "Key:" then "- item").
+                if i < n and (lines[i][0] > indent
+                              or (lines[i][0] == indent and lines[i][1] == "-")):
+                    value, i = parse_node(i, lines[i][0])
+                else:
+                    value = None
+            else:
+                value, i = parse_scalar_rest(rest, i, indent)
+            out_map[key] = value
+        return out_map, i
+
+    if not lines:
+        return {}
+    result, _ = parse_node(0, lines[0][0])
+    return result if isinstance(result, dict) else {}
+
+
+# --------------------------- source index ---------------------------
+
+def index_cache_path():
+    return os.path.join(CACHE_DIR, "index.v2.json")
+
+
+def load_index(force=False, quiet=False):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    path = index_cache_path()
+    stale = (not os.path.isfile(path) or force
+             or time.time() - os.path.getmtime(path) > INDEX_MAX_AGE)
+    if stale:
+        last_error = "no URL tried"
+        for url in INDEX_URLS:
+            tmp = path + ".part"
+            try:
+                if not quiet:
+                    err("Updating winget package index...")
+                http_get(url, dest=tmp, timeout=90)
+                if os.path.getsize(tmp) < 100000:
+                    raise RuntimeError("index file is too small")
+                os.replace(tmp, path)
+                last_error = ""
+                break
+            except Exception as exc:
+                last_error = str(exc)
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        if last_error and not os.path.isfile(path):
+            raise RuntimeError("Cannot load the winget index: %s" % last_error)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        os.unlink(path)
+        raise RuntimeError("The winget index file is not valid. Run winget source update.")
+    if isinstance(data, dict):
+        data = data.get("packages") or data.get("Packages") or []
+    return data if isinstance(data, list) else []
+
+
+def entry_id(entry):
+    return str(entry.get("PackageId") or entry.get("id") or "")
+
+
+def entry_name(entry):
+    return str(entry.get("Name") or entry.get("name") or entry_id(entry))
+
+
+def entry_version(entry):
+    return str(entry.get("Version") or entry.get("version") or "")
+
+
+def find_index_entry(package_id):
+    package_id = (package_id or "").strip()
+    if not package_id:
+        return None
+    try:
+        entries = load_index(quiet=True)
+    except RuntimeError:
+        return None
+    lowered = package_id.lower()
+    for entry in entries:
+        if entry_id(entry).lower() == lowered:
+            return entry
+    return None
+
+
+# --------------------------- manifests ---------------------------
+
+def _raw_url(parts, version, filename):
+    # The repo path has the first letter of the publisher, then all ID
+    # segments: Git.Git -> g/Git/Git/<version>/Git.Git.installer.yaml
+    first = parts[0][0].lower()
+    encoded = [urllib.parse.quote(p, safe="") for p in parts]
+    return "%s/%s/%s/%s" % (RAW_BASE, first, "/".join(encoded),
+                            "/".join([urllib.parse.quote(version, safe=""), urllib.parse.quote(filename, safe="")]))
+
+
+def _api_contents(parts):
+    first = parts[0][0].lower()
+    encoded = [urllib.parse.quote(p, safe="") for p in parts]
+    url = "%s/%s/%s?ref=master" % (API_BASE, first, "/".join(encoded))
+    try:
+        data = http_json(url, timeout=20)
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    return data
+
+
+def _version_key(version):
+    nums = [int(x) for x in re.findall(r"\d+", version)] or [0]
+    return (nums, version)
+
+
+def resolve_manifest(package_id, version=None):
+    """Return (version, installer_dict, locale_dict) from the official repo."""
+    package_id = (package_id or "").strip()
+    if not package_id or "." not in package_id:
+        raise RuntimeError("Bad package id: %r (example: Git.Git)" % package_id)
+    entry = find_index_entry(package_id)
+    version = version or (entry_version(entry) if entry else "")
+    segments = package_id.split(".")
+    tried = []
+    # The manifest folder follows the package ID segments, e.g.
+    # manifests/g/Git/Git/<version>/Git.Git.installer.yaml.
+    candidates = []
+    for depth in range(len(segments), 1, -1):
+        candidates.append(segments[:depth])
+    installer = None
+    locale = None
+    resolved_version = version
+
+    def try_fetch_yaml(parts, ver, suffix_candidates):
+        for suffix in suffix_candidates:
+            url = _raw_url(parts, ver, package_id + suffix)
+            try:
+                text = http_get(url, timeout=25).decode("utf-8", "replace")
+                if text:
+                    return parse_yaml(text), url
+            except Exception:
+                pass
+        return None, None
+
+    for parts in candidates:
+        ver = resolved_version
+        if not ver:
+            listing = _api_contents(parts)
+            versions = [x.get("name") for x in listing
+                        if x.get("type") == "dir" and re.search(r"\d", x.get("name") or "")]
+            if versions:
+                ver = sorted(versions, key=_version_key)[-1]
+            else:
+                continue
+        inst, url = try_fetch_yaml(parts, ver, [".installer.yaml", ".yaml"])
+        if inst is None:
+            # Ask the GitHub contents API for the version folder. Package IDs
+            # with sub-packages can be nested deeper than the simple path.
+            listing = _api_contents(parts)
+            dirs = [x for x in listing if x.get("type") == "dir"]
+            dir_names = [x.get("name") for x in dirs]
+            if ver not in dir_names:
+                version_dirs = [x for x in dir_names if re.search(r"\d", x or "")]
+                if version_dirs:
+                    ver = sorted(version_dirs, key=_version_key)[-1]
+            if ver:
+                inst, url = try_fetch_yaml(parts, ver, [".installer.yaml", ".yaml"])
+            if inst is None:
+                # List files inside the version folder and pick the manifest.
+                files = _api_contents(parts + [ver])
+                names = [x.get("name") for x in files if x.get("type") == "file"]
+                inst_name = next((x for x in names if x.endswith(".installer.yaml")), None)
+                if inst_name:
+                    url = _raw_url(parts, ver, inst_name)
+                    try:
+                        inst = parse_yaml(http_get(url, timeout=25).decode("utf-8", "replace"))
+                    except Exception:
+                        inst = None
+                if inst is not None and not locale:
+                    loc_name = next((x for x in names if ".locale.en-US.yaml" in x), None) \
+                        or next((x for x in names if ".locale.yaml" in x), None)
+                    if loc_name:
+                        try:
+                            locale = parse_yaml(http_get(_raw_url(parts, ver, loc_name),
+                                                         timeout=25).decode("utf-8", "replace"))
+                        except Exception:
+                            locale = {}
+        if inst is not None:
+            resolved_version = ver
+            break
+        tried.append("/".join(parts))
+
+    if installer is None and inst is None:
+        raise RuntimeError(
+            "Package %s was not found in the official winget repository (tried %s)."
+            % (package_id, ", ".join(tried)))
+    installer = inst or {}
+    if locale is None:
+        for parts in candidates:
+            loc, _ = try_fetch_yaml(parts, resolved_version,
+                                    [".locale.en-US.yaml", ".locale.yaml"])
+            if loc:
+                locale = loc
+                break
+    locale = locale or {}
+    if not isinstance(installer, dict) or not (installer.get("Installers") or installer.get("InstallerUrl")):
+        raise RuntimeError("The installer manifest for %s is empty." % package_id)
+    # Merge top-level fields into locale metadata for display.
+    meta = dict(locale)
+    for key in ("PackageIdentifier", "PackageVersion", "PackageName", "Publisher",
+                "ShortDescription", "Description", "License", "HomepageUrl",
+                "Moniker", "Tags"):
+        if key not in meta and key in installer:
+            meta[key] = installer[key]
+    if not meta.get("PackageIdentifier"):
+        meta["PackageIdentifier"] = installer.get("PackageIdentifier") or package_id
+    if not meta.get("PackageVersion"):
+        meta["PackageVersion"] = installer.get("PackageVersion") or resolved_version
+    if not meta.get("PackageName"):
+        meta["PackageName"] = entry_name(entry) if entry else package_id
+    return resolved_version, installer, meta
+
+
+def select_installer(installer, scope=None):
+    "Choose the best x64/neutral Windows installer entry from a manifest."
+    entries = installer.get("Installers")
+    if not isinstance(entries, list) or not entries:
+        entries = [installer]
+    top_type = str(installer.get("InstallerType") or "").lower()
+    supported = {"exe", "msi", "inno", "nullsoft", "wix", "burn", "portable", "msix"}
+    best = None
+    best_score = -1
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("InstallerUrl")
+        if not url:
+            continue
+        itype = str(item.get("InstallerType") or top_type or "exe").lower()
+        arch = str(item.get("Architecture") or "x64").lower()
+        if itype in ("msix", "appx", "msixbundle", "appxbundle", "zip"):
+            # Wine cannot run MSIX/AppX packages. Keep zip as a last resort.
+            if itype != "zip":
+                continue
+        score = 0
+        if itype in supported:
+            score += 10
+        if arch in ("x64", "x86_64", "amd64"):
+            score += 5
+        elif arch in ("neutral", "arm64"):
+            score += 2 if arch == "neutral" else 0
+        else:
+            score += 1
+        if scope and str(item.get("Scope") or "").lower() == scope.lower():
+            score += 3
+        if itype not in ("msix", "appx", "msixbundle", "appxbundle"):
+            score += 2
+        if score > best_score:
+            best_score = score
+            best = item
+    if best is None:
+        raise RuntimeError(
+            "This package only has installers that Wine cannot run (for example MSIX or ARM64).")
+    if not best.get("InstallerUrl"):
+        raise RuntimeError("The installer manifest has no download URL.")
+    return best
+
+
+def silent_args(installer):
+    switches = installer.get("InstallerSwitches")
+    if isinstance(switches, dict):
+        for key in ("Silent", "SilentWithProgress", "Custom"):
+            value = switches.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+# --------------------------- state ---------------------------
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, STATE_FILE)
+
+
+def runner_default():
+    for path in (os.path.join(os.path.expanduser("~"), ".config", "sabyos", "windows-runner"),
+                 "/etc/sabyos/windows-runner"):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                value = fh.read().strip().lower()
+            if value in ("wine", "compat"):
+                return value
+        except OSError:
+            pass
+    env = os.environ.get("SABYOS_WINDOWS_RUNNER", "").strip().lower()
+    if env in ("wine", "compat"):
+        return env
+    return "wine"
+
+
+def check_runner():
+    if os.path.isfile("/opt/wine-stable/bin/wine") or shutil.which("wine"):
+        if not os.path.isfile(RUNNER):
+            raise RuntimeError("sabyos-win-runner is missing. Reinstall sabyOS Windows support.")
+        return True
+    raise RuntimeError(
+        "Wine is not installed on this system.\n"
+        "Install sabyOS with the 'Windows apps (Wine 11)' option ticked, or run:\n"
+        "  sudo apt update && sudo apt install wine-stable-amd64")
+
+
+def run_wine(runner, args, capture=False, timeout=None):
+    check_runner()
+    cmd = [RUNNER, "--runner", runner, "--"] + args
+    env = dict(os.environ)
+    env.setdefault("WINEDEBUG", "-all")
+    if capture:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=timeout, env=env)
+    return subprocess.run(cmd, env=env, timeout=timeout)
+
+
+def query_uninstall_entries(runner):
+    try:
+        proc = run_wine(
+            runner,
+            ["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", "/s"],
+            capture=True, timeout=45)
+    except Exception:
+        return []
+    text = proc.stdout or ""
+    entries = []
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("HKEY_"):
+            current = {"key": line}
+            if entries and not entries[-1].get("DisplayName"):
+                pass
+        elif current is not None and "REG_SZ" in line:
+            parts = re.split(r"\s+REG_SZ\s+", line, maxsplit=1)
+            if len(parts) == 2:
+                name, value = parts[0].strip(), parts[1].strip()
+                current[name] = value
+                if name == "DisplayName":
+                    entries.append(current)
+    return entries
+
+
+# --------------------------- commands ---------------------------
+
+def cmd_search(args):
+    query = (args.query or "").strip()
+    if args.id:
+        query = (query + " " + args.id).strip() if query else args.id.strip()
+    if not query:
+        err("Type a package name to search. Example: winget search 7zip")
+        return 1
+    try:
+        entries = load_index()
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+    words = [w.lower() for w in query.split()]
+    exact = bool(args.exact)
+    matches = []
+    for entry in entries:
+        pid = entry_id(entry)
+        name = entry_name(entry)
+        tags = entry.get("Tags") or []
+        hay = " ".join([pid, name] + [str(t) for t in tags]).lower()
+        if exact:
+            if pid.lower() != query.lower() and name.lower() != query.lower():
+                continue
+        elif not all(w in hay for w in words):
+            continue
+        matches.append(entry)
+    if not matches:
+        out("No packages found for \"%s\"." % query)
+        out("Tip: use the exact package ID with: winget show <Publisher.Package>")
+        return 1
+    limit = args.limit or 30
+    shown = matches[:limit]
+    id_w = max([len("Id")] + [len(entry_id(e)) for e in shown])
+    name_w = max([len("Name")] + [len(entry_name(e)) for e in shown])
+    ver_w = max([len("Version")] + [len(entry_version(e)) for e in shown])
+    out("%-*s  %-*s  %-*s  %s" % (name_w, "Name", id_w, "Id", ver_w, "Version", "Source"))
+    out("%s  %s  %s  %s" % ("-" * name_w, "-" * id_w, "-" * ver_w, "------"))
+    for entry in shown:
+        out("%-*s  %-*s  %-*s  %s" % (
+            name_w, entry_name(entry)[:name_w], id_w, entry_id(entry),
+            ver_w, entry_version(entry), "winget"))
+    if len(matches) > limit:
+        out("")
+        out("Showing %d of %d results. Add more words or use --limit N." % (limit, len(matches)))
+    out("")
+    out("Install with: winget install --id <Id> --exact")
+    return 0
+
+
+def cmd_show(args):
+    package_id = args.package or args.id
+    if not package_id:
+        err("winget show needs a package id. Example: winget show --id 7zip.7zip")
+        return 1
+    try:
+        version, installer, meta = resolve_manifest(package_id, args.version)
+        selected = select_installer(installer, args.scope)
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+    out("Found %s [%s]" % (meta.get("PackageName") or package_id, package_id))
+    out("Version: %s" % (meta.get("PackageVersion") or version))
+    if meta.get("Publisher"):
+        out("Publisher: %s" % meta["Publisher"])
+    if meta.get("License"):
+        out("License: %s" % meta["License"])
+    if meta.get("HomepageUrl"):
+        out("Homepage: %s" % meta["HomepageUrl"])
+    desc = meta.get("ShortDescription") or meta.get("Description") or ""
+    if desc:
+        out("Description: %s" % str(desc).strip().replace("\n", " "))
+    itype = selected.get("InstallerType") or installer.get("InstallerType") or "exe"
+    out("Installer: %s (%s)" % (itype, selected.get("Architecture") or "neutral"))
+    out("Installer URL: %s" % selected.get("InstallerUrl"))
+    if selected.get("InstallerSha256"):
+        out("SHA-256: %s" % selected["InstallerSha256"])
+    out("Source: winget (%s)" % REPO)
+    out("Install with: winget install --id %s --exact" % package_id)
+    return 0
+
+
+def cmd_install(args, upgrading=False):
+    query = args.package or args.id
+    if not query:
+        err("winget install needs a package ID. Example: winget install --id Git.Git --exact")
+        return 1
+    package_id = query
+    try:
+        entry = find_index_entry(query)
+        if entry:
+            package_id = entry_id(entry)
+        elif not args.id and "." not in query:
+            entries = load_index(quiet=True)
+            words = query.lower().split()
+            scored = []
+            for e in entries:
+                hay = (entry_id(e) + " " + entry_name(e)).lower()
+                if all(w in hay for w in words):
+                    scored.append(e)
+            if not scored:
+                err("No package named %r found. Try: winget search %s" % (query, query))
+                return 1
+            if len(scored) > 1 and not args.exact:
+                out("Several packages match %r:" % query)
+                for e in scored[:10]:
+                    out("  %s  %s  %s" % (entry_id(e), entry_name(e), entry_version(e)))
+                out("Use the full ID: winget install --id <Id> --exact")
+                return 1
+            package_id = entry_id(scored[0])
+        version, installer, meta = resolve_manifest(package_id, args.version)
+        selected = select_installer(installer, args.scope)
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+
+    state = load_state()
+    previous = state.get(package_id)
+    if previous and not args.force and not upgrading and not args.version:
+        same = previous.get("version") == version
+        if same:
+            out("%s [%s] version %s is already installed." % (
+                meta.get("PackageName") or package_id, package_id, version))
+            out("Use --force to reinstall it, or 'winget uninstall --id %s'." % package_id)
+            return 0
+    if previous and upgrading and _version_key(previous.get("version", "0")) >= _version_key(version) and not args.force:
+        out("%s is already up to date (%s)." % (package_id, previous.get("version")))
+        return 0
+
+    runner = args.runner or runner_default()
+    try:
+        check_runner()
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+
+    url = selected["InstallerUrl"]
+    expected = str(selected.get("InstallerSha256") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        err("The manifest has no valid SHA-256 checksum. Refusing to download it.")
+        return 2
+    filename = os.path.basename(urllib.parse.urlparse(url).path) or (package_id + ".exe")
+    filename = re.sub(r"[^A-Za-z0-9._+-]", "_", filename)
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    download_dir = os.path.join(CACHE_DIR, "downloads")
+    os.makedirs(download_dir, exist_ok=True)
+    dest = os.path.join(download_dir, expected[:16] + "-" + filename)
+
+    name = meta.get("PackageName") or package_id
+    out("Found %s [%s] version %s" % (name, package_id, version))
+    out("Source: winget (%s)" % REPO)
+    out("Runner: %s" % ("sabyOS Compatibility Layer" if runner == "compat" else "Wine 11"))
+    if args.accept_package_agreements or args.accept_source_agreements:
+        pass
+    if not os.path.isfile(dest) or sha256_file(dest) != expected:
+        out("Downloading %s ..." % url)
+        tmp = dest + ".part"
+        try:
+            http_get(url, dest=tmp, timeout=300)
+        except Exception as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            err("Download failed: %s" % exc)
+            return 1
+        actual = sha256_file(tmp)
+        if actual != expected:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            err("Checksum mismatch for %s.\nExpected: %s\nGot:      %s" % (filename, expected, actual))
+            return 1
+        os.replace(tmp, dest)
+        out("Checksum OK.")
+    else:
+        out("Using cached download (checksum OK).")
+
+    itype = str(selected.get("InstallerType") or installer.get("InstallerType") or "exe").lower()
+    switches = silent_args(selected)
+    interactive = bool(args.interactive)
+    if itype == "msi":
+        if interactive:
+            wine_args = ["msiexec", "/i", dest]
+        else:
+            wine_args = ["msiexec", "/i", dest] + ((switches or "/qn /norestart").split())
+    elif itype in ("inno",):
+        sw = switches if switches is not None else "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
+        wine_args = [dest] + ([] if interactive else sw.split())
+    elif itype in ("nullsoft",):
+        sw = switches if switches is not None else "/S"
+        wine_args = [dest] + ([] if interactive else sw.split())
+    elif itype in ("wix", "burn"):
+        sw = switches if switches is not None else "/quiet /norestart"
+        wine_args = [dest] + ([] if interactive else sw.split())
+    else:
+        sw = switches if switches is not None else "/S"
+        wine_args = [dest] + ([] if interactive else sw.split())
+    if args.location:
+        loc = ["/D=" + args.location] if itype in ("nullsoft",) else []
+        wine_args += loc
+    out("Installing %s with %s..." % (name, "sabyOS Compatibility Layer" if runner == "compat" else "Wine 11"))
+    if runner == "compat" and not args.interactive:
+        out("Tip: if the installer has no silent option, run the downloaded file from")
+        out("      Settings > Windows apps, or use: winget install --id %s --interactive" % package_id)
+    try:
+        proc = run_wine(runner, wine_args)
+        code = proc.returncode
+    except KeyboardInterrupt:
+        err("Install cancelled.")
+        return 130
+    except Exception as exc:
+        err("Could not start the installer with Wine: %s" % exc)
+        return 1
+    if code not in (0, 1641, 3010):
+        if not interactive:
+            err("The installer returned code %s. Some installers need interactive mode." % code)
+            err("Try: winget install --id %s --interactive" % package_id)
+        else:
+            err("The installer returned code %s." % code)
+        return 1
+    state[package_id] = {
+        "id": package_id,
+        "name": name,
+        "version": version,
+        "publisher": meta.get("Publisher") or "",
+        "installer_type": itype,
+        "installer_file": dest,
+        "runner": runner,
+        "scope": args.scope or selected.get("Scope") or "user",
+        "installed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    # Try to remember the Windows uninstall command for later removal.
+    try:
+        entries = query_uninstall_entries(runner)
+        lowered = name.lower()
+        for item in entries:
+            display = str(item.get("DisplayName") or "").lower()
+            if lowered and (lowered in display or display in lowered):
+                state[package_id]["uninstall_string"] = item.get("UninstallString") or ""
+                break
+    except Exception:
+        pass
+    save_state(state)
+    out("%s [%s] version %s is installed." % (name, package_id, version))
+    out("Run it from the Start menu, or use: winget list")
+    return 0
+
+
+def cmd_list(args):
+    state = load_state()
+    if not state:
+        out("No Windows apps installed by winget yet.")
+        return 0
+    try:
+        entries = {entry_id(e).lower(): e for e in load_index(quiet=True)}
+    except RuntimeError:
+        entries = {}
+    name_w = max([len("Name")] + [len(str(v.get("name") or k)) for k, v in state.items()])
+    id_w = max([len("Id")] + [len(str(v.get("id") or k)) for k, v in state.items()])
+    ver_w = max([len("Version")] + [len(str(v.get("version") or "")) for v in state.values()])
+    out("%-*s  %-*s  %-*s  %-10s  %s" % (name_w, "Name", id_w, "Id", ver_w, "Version", "Available", "Source"))
+    for key in sorted(state, key=lambda x: str(state[x].get("name") or x).lower()):
+        item = state[key]
+        latest = ""
+        e = entries.get(str(item.get("id") or key).lower())
+        if e and _version_key(entry_version(e)) > _version_key(str(item.get("version") or "0")):
+            latest = entry_version(e)
+        out("%-*s  %-*s  %-*s  %-10s  %s" % (
+            name_w, str(item.get("name") or key)[:name_w], id_w, str(item.get("id") or key),
+            ver_w, str(item.get("version") or ""), latest or "-", "winget"))
+    return 0
+
+
+def cmd_upgrade(args):
+    state = load_state()
+    if not state:
+        out("No Windows apps installed by winget. Nothing to upgrade.")
+        return 0
+    try:
+        entries = {entry_id(e).lower(): e for e in load_index(quiet=True)}
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+    upgrades = []
+    for key, item in state.items():
+        pid = str(item.get("id") or key)
+        e = entries.get(pid.lower())
+        if e and _version_key(entry_version(e)) > _version_key(str(item.get("version") or "0")):
+            upgrades.append((pid, str(item.get("version") or "?"), entry_version(e)))
+    if not upgrades:
+        out("All winget apps are up to date.")
+        return 0
+    if not args.all and not args.id:
+        out("Name / Id / Installed version / Available version")
+        for pid, old, new in upgrades:
+            out("  %s  %s -> %s" % (pid, old, new))
+        out("")
+        out("Upgrade all with: winget upgrade --all")
+        return 0
+    targets = upgrades
+    if args.id:
+        targets = [u for u in upgrades if u[0].lower() == args.id.lower()]
+        if not targets:
+            out("%s is already up to date." % args.id)
+            return 0
+    rc = 0
+    for pid, old, new in targets:
+        out("")
+        out("Upgrading %s from %s to %s..." % (pid, old, new))
+        sub = argparse.Namespace(package=None, id=pid, version=None, scope=args.scope,
+                                 runner=args.runner, force=False, interactive=args.interactive,
+                                 location=None, exact=True, accept_package_agreements=True,
+                                 accept_source_agreements=True)
+        code = cmd_install(sub, upgrading=True)
+        if code != 0:
+            rc = code
+    return rc
+
+
+def cmd_uninstall(args):
+    query = args.package or args.id
+    if not query:
+        err("winget uninstall needs a package id. Example: winget uninstall --id 7zip.7zip")
+        return 1
+    state = load_state()
+    key = None
+    for k, item in state.items():
+        if k.lower() == query.lower() or str(item.get("id") or "").lower() == query.lower() \
+           or str(item.get("name") or "").lower() == query.lower():
+            key = k
+            break
+    if key is None:
+        err("%s is not listed in the winget installed apps. Run 'winget list'." % query)
+        return 1
+    item = state[key]
+    runner = args.runner or item.get("runner") or runner_default()
+    uninstall = str(item.get("uninstall_string") or "")
+    if not uninstall:
+        try:
+            for e in query_uninstall_entries(runner):
+                display = str(e.get("DisplayName") or "").lower()
+                if display and (display in str(item.get("name", "")).lower()
+                                or str(item.get("name", "")).lower() in display):
+                    uninstall = e.get("UninstallString") or ""
+                    if uninstall:
+                        break
+        except Exception:
+            pass
+    if not uninstall:
+        err("Could not find the Windows uninstall command for %s." % item.get("name", key))
+        err("You can remove it with: sabyos-win-runner --runner %s -- uninstaller" % runner)
+        return 1
+    # Remove surrounding quotes and run through cmd.exe, like Windows does.
+    cmdline = uninstall.strip()
+    if cmdline.startswith('"') and cmdline.endswith('"') and cmdline.count('"') == 2:
+        cmdline = cmdline[1:-1]
+    if not re.search(r"\s/[Ss]\b", cmdline):
+        cmdline += " /S"
+    out("Uninstalling %s..." % item.get("name", key))
+    try:
+        code = run_wine(runner, ["cmd", "/c", cmdline]).returncode
+    except Exception as exc:
+        err("Uninstall failed: %s" % exc)
+        return 1
+    if code not in (0, 1605, 1641, 3010):
+        err("The uninstaller returned code %s. Removing the app from the winget list anyway." % code)
+    del state[key]
+    save_state(state)
+    out("%s is removed." % item.get("name", key))
+    return 0
+
+
+def cmd_source(args):
+    action = (args.action or "list").lower()
+    if action in ("list", "ls"):
+        out("Name    Type    Argument")
+        out("------  ------  --------")
+        out("winget  Git     %s" % REPO)
+        out("")
+        out("The winget source is the official Microsoft winget-pkgs repository.")
+        out("Search index: svrooij/winget-pkgs-index (daily copy of winget-pkgs).")
+        out("Installers are downloaded from the official manifest URLs.")
+        return 0
+    if action in ("update", "refresh"):
+        try:
+            entries = load_index(force=True)
+        except RuntimeError as exc:
+            err(str(exc))
+            return 2
+        out("winget source updated: %d packages." % len(entries))
+        return 0
+    err("winget source: use 'list' or 'update'.")
+    return 1
+
+
+def cmd_info(_args):
+    out("winget %s (sabyOS)" % VERSION)
+    out("Source: winget -> %s" % REPO)
+    try:
+        with open("/etc/sabyos/windows-runner", encoding="utf-8") as fh:
+            configured = fh.read().strip()
+    except OSError:
+        configured = runner_default()
+    out("Default runner: %s (%s)" % (
+        configured, "sabyOS Compatibility Layer" if configured == "compat" else "Wine 11"))
+    out("Wine: %s" % ("found" if (os.path.isfile("/opt/wine-stable/bin/wine") or shutil.which("wine"))
+                       else "not installed"))
+    out("Install folder: %s" % os.path.dirname(STATE_FILE))
+    return 0
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="winget",
+        description="Install Windows apps from the official Microsoft winget repository on sabyOS.",
+        add_help=True)
+    parser.add_argument("--version", action="version", version="winget %s (sabyOS)" % VERSION)
+    parser.add_argument("--info", action="store_true", help="show winget and Wine information")
+    sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("search", aliases=["find"], help="search the winget repository")
+    p.add_argument("query", nargs="?", help="words to search for")
+    p.add_argument("-e", "--exact", action="store_true", help="exact package ID or name")
+    p.add_argument("--id", help="filter by package ID")
+    p.add_argument("--source", default="winget")
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("show", aliases=["info"], help="show package details")
+    p.add_argument("package", nargs="?")
+    p.add_argument("--id")
+    p.add_argument("-v", "--version")
+    p.add_argument("--scope")
+    p.add_argument("--source", default="winget")
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("install", aliases=["add"], help="download and install a package")
+    p.add_argument("package", nargs="?")
+    p.add_argument("--id")
+    p.add_argument("-v", "--version")
+    p.add_argument("-e", "--exact", action="store_true")
+    p.add_argument("--scope", choices=["user", "machine"])
+    p.add_argument("--location")
+    p.add_argument("--runner", choices=["wine", "compat"],
+                   help="Wine 11 or the sabyOS Compatibility Layer")
+    p.add_argument("--force", action="store_true", help="reinstall the same version")
+    p.add_argument("--interactive", "--silent", dest="interactive", action="store_true",
+                   help="show the normal installer window instead of silent mode")
+    p.add_argument("--accept-package-agreements", action="store_true")
+    p.add_argument("--accept-source-agreements", action="store_true")
+    p.add_argument("--disable-interactivity", action="store_true")
+    p.add_argument("--source", default="winget")
+    p.set_defaults(func=cmd_install)
+
+    p = sub.add_parser("list", aliases=["ls"], help="list installed Windows apps")
+    p.add_argument("--source", default="winget")
+    p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("upgrade", aliases=["update"], help="list or install upgrades")
+    p.add_argument("package", nargs="?")
+    p.add_argument("--id")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--scope", choices=["user", "machine"])
+    p.add_argument("--runner", choices=["wine", "compat"])
+    p.add_argument("--interactive", action="store_true")
+    p.add_argument("--accept-package-agreements", action="store_true")
+    p.add_argument("--accept-source-agreements", action="store_true")
+    p.set_defaults(func=cmd_upgrade)
+
+    p = sub.add_parser("uninstall", aliases=["remove", "rm"], help="uninstall a Windows app")
+    p.add_argument("package", nargs="?")
+    p.add_argument("--id")
+    p.add_argument("--runner", choices=["wine", "compat"])
+    p.add_argument("--source", default="winget")
+    p.set_defaults(func=cmd_uninstall)
+
+    p = sub.add_parser("source", help="manage winget sources")
+    p.add_argument("action", nargs="?", default="list")
+    p.set_defaults(func=cmd_source)
+
+    return parser
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.info:
+        return cmd_info(args)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 0
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        err("")
+        return 130
+    except BrokenPipeError:
+        return 0
+    except RuntimeError as exc:
+        err(str(exc))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

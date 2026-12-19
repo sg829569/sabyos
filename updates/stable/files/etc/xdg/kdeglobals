@@ -1,0 +1,18 @@
+[General]
+Font=Ubuntu,10,-1,5,50,0,0,0,0,0
+FixedWidthFont=Ubuntu Mono,10,-1,5,50,0,0,0,0,0
+menuFont=Ubuntu,10,-1,5,50,0,0,0,0,0
+toolBarFont=Ubuntu,10,-1,5,50,0,0,0,0,0
+taskbarFont=Ubuntu,10,-1,5,50,0,0,0,0,0
+smallestReadableFont=Ubuntu,9,-1,5,50,0,0,0,0,0
+
+[KDE]
+SingleClick=false
+widgetStyle=Fusion
+
+[Icons]
+Theme=Papirus-Dark
+
+[WM]
+activeFont=Ubuntu,10,-1,5,50,0,0,0,0,0
+inactiveFont=Ubuntu,10,-1,5,50,0,0,0,0,0

@@ -1,0 +1,456 @@
+#!/usr/bin/python3
+"""sabyOS Settings: sudo password, Windows runner and click mode options.
+
+Opens from System Settings > System Administration > sabyOS Settings,
+from the Start menu, or with: sabyos-settings
+The sudo toggle uses /usr/local/bin/sabyos-sudo-password through pkexec.
+The click mode uses /usr/local/bin/sabyos-click-mode for the current user.
+"""
+import os
+import subprocess
+import sys
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+HELPER = "/usr/local/bin/sabyos-sudo-password"
+CLICK_HELPER = "/usr/local/bin/sabyos-click-mode"
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
+QFrame#header {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
+    border-bottom: 1px solid #2be879;
+}
+QLabel#title { font-size: 20pt; font-weight: 600; color: #f2fff8; }
+QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QFrame#card {
+    background: #0c1a13; border: 1px solid #1e4030; border-radius: 8px;
+}
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
+QLabel#muted { color: #94bfa8; }
+QLabel#statusGood { font-size: 12pt; font-weight: 600; color: #7cf2ae; }
+QLabel#statusWarn { font-size: 12pt; font-weight: 600; color: #ffd27a; }
+QRadioButton {
+    color: #e8f6ee; spacing: 10px; padding: 8px 6px; background: transparent;
+}
+QRadioButton::indicator { width: 18px; height: 18px; }
+QRadioButton:hover { color: #ffffff; }
+QPushButton {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 9px 18px;
+}
+QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton#primary {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: #54f294; }
+QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QPlainTextEdit {
+    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    border-radius: 5px;
+}
+QScrollBar:vertical { background: #07110c; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #2a5942; border-radius: 4px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+"""
+
+
+class SettingsWindow(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("sabyOS Settings")
+        self.resize(740, 720)
+        self.setMinimumSize(640, 560)
+        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(STYLE)
+        self.busy = False
+        self.pending_callback = None
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QtWidgets.QFrame()
+        header.setObjectName("header")
+        hl = QtWidgets.QHBoxLayout(header)
+        hl.setContentsMargins(22, 16, 22, 16)
+        logo = QtWidgets.QLabel()
+        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        if not pix.isNull():
+            logo.setPixmap(pix.scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        hl.addWidget(logo)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(0)
+        title = QtWidgets.QLabel("sabyOS Settings")
+        title.setObjectName("title")
+        titles.addWidget(title)
+        sub = QtWidgets.QLabel("Sudo password, Windows app runner and desktop clicks")
+        sub.setObjectName("subtitle")
+        titles.addWidget(sub)
+        hl.addLayout(titles, 1)
+        outer.addWidget(header)
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: #07110c; border: none; } "
+                             "QScrollArea > QWidget > QWidget { background: #07110c; }")
+        body_widget = QtWidgets.QWidget()
+        body = QtWidgets.QVBoxLayout(body_widget)
+        body.setContentsMargins(20, 18, 20, 18)
+        body.setSpacing(12)
+        scroll.setWidget(body_widget)
+        outer.addWidget(scroll, 1)
+
+        card = QtWidgets.QFrame()
+        card.setObjectName("card")
+        cl = QtWidgets.QVBoxLayout(card)
+        cl.setContentsMargins(18, 16, 18, 16)
+        cl.setSpacing(10)
+        ct = QtWidgets.QLabel("Sudo password")
+        ct.setObjectName("cardTitle")
+        cl.addWidget(ct)
+        self.status_label = QtWidgets.QLabel("Checking current setting...")
+        self.status_label.setObjectName("statusGood")
+        cl.addWidget(self.status_label)
+        self.password_radio = QtWidgets.QRadioButton(
+            "Ask for my password (recommended)")
+        self.nopass_radio = QtWidgets.QRadioButton(
+            "No sudo password (allow sudo and admin apps without a password)")
+        self.password_radio.setToolTip(
+            "sudo, pkexec and admin apps ask for your password each time.")
+        self.nopass_radio.setToolTip(
+            "Members of the sudo group can run sudo, pkexec and admin apps without a password.")
+        cl.addWidget(self.password_radio)
+        self.password_hint = QtWidgets.QLabel(
+            "Keeps your computer safer. sudo, pkexec and admin apps ask for your password.")
+        self.password_hint.setObjectName("muted")
+        self.password_hint.setWordWrap(True)
+        cl.addWidget(self.password_hint)
+        cl.addSpacing(4)
+        cl.addWidget(self.nopass_radio)
+        self.nopass_hint = QtWidgets.QLabel(
+            "Convenient, but less safe. Anyone at your unlocked desktop can run admin commands "
+            "and change system files without a password.")
+        self.nopass_hint.setObjectName("muted")
+        self.nopass_hint.setWordWrap(True)
+        cl.addWidget(self.nopass_hint)
+        cl.addSpacing(6)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        self.apply_btn = QtWidgets.QPushButton("Apply")
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(self.apply_setting)
+        row.addWidget(self.apply_btn)
+        cl.addLayout(row)
+        body.addWidget(card)
+
+        # Windows app runner card.
+        runner_card = QtWidgets.QFrame()
+        runner_card.setObjectName("card")
+        rcl = QtWidgets.QVBoxLayout(runner_card)
+        rcl.setContentsMargins(18, 16, 18, 16)
+        rcl.setSpacing(8)
+        rt = QtWidgets.QLabel("Run Windows apps with")
+        rt.setObjectName("cardTitle")
+        rcl.addWidget(rt)
+        self.runner_status = QtWidgets.QLabel("Current runner: Standard Wine 11")
+        self.runner_status.setObjectName("statusGood")
+        rcl.addWidget(self.runner_status)
+        self.wine_radio = QtWidgets.QRadioButton(
+            "Standard Wine 11 (clean profile in ~/.wine)")
+        self.compat_radio = QtWidgets.QRadioButton(
+            "sabyOS Compatibility Layer (modern 64-bit profile in ~/.wine-sabyos)")
+        self.wine_radio.setToolTip("Use the normal Wine 11 prefix for Windows apps and installers.")
+        self.compat_radio.setToolTip(
+            "Separate Windows 10 profile with extra graphics and DLL tuning for modern apps and games.")
+        rcl.addWidget(self.wine_radio)
+        self.wine_hint = QtWidgets.QLabel(
+            "Original Wine 11 setup. Best for apps and installers that already work in Wine.")
+        self.wine_hint.setObjectName("muted")
+        self.wine_hint.setWordWrap(True)
+        rcl.addWidget(self.wine_hint)
+        rcl.addWidget(self.compat_radio)
+        self.compat_hint = QtWidgets.QLabel(
+            "A separate modern Windows 10 profile with DXVK/VKD3D-friendly overrides and "
+            "speed tuning. Use it for modern Windows apps and games. winget install also "
+            "has --runner wine or --runner compat for a one-time choice.")
+        self.compat_hint.setObjectName("muted")
+        self.compat_hint.setWordWrap(True)
+        rcl.addWidget(self.compat_hint)
+        rrow = QtWidgets.QHBoxLayout()
+        rrow.addStretch(1)
+        self.runner_apply_btn = QtWidgets.QPushButton("Apply")
+        self.runner_apply_btn.setObjectName("primary")
+        self.runner_apply_btn.clicked.connect(self.apply_runner)
+        rrow.addWidget(self.runner_apply_btn)
+        rcl.addLayout(rrow)
+        body.addWidget(runner_card)
+
+        # Desktop click behavior card.
+        click_card = QtWidgets.QFrame()
+        click_card.setObjectName("card")
+        ccl = QtWidgets.QVBoxLayout(click_card)
+        ccl.setContentsMargins(18, 16, 18, 16)
+        ccl.setSpacing(8)
+        clt = QtWidgets.QLabel("Open apps and icons on the desktop")
+        clt.setObjectName("cardTitle")
+        ccl.addWidget(clt)
+        self.click_status = QtWidgets.QLabel("Current mode: Two clicks to open")
+        self.click_status.setObjectName("statusGood")
+        ccl.addWidget(self.click_status)
+        self.double_radio = QtWidgets.QRadioButton("Open with two clicks (default)")
+        self.single_radio = QtWidgets.QRadioButton("Open with one click")
+        self.double_radio.setToolTip("Click once to select. Click again (double-click) to open a desktop icon.")
+        self.single_radio.setToolTip("Click a desktop icon once to open it.")
+        ccl.addWidget(self.double_radio)
+        ccl.addWidget(self.single_radio)
+        click_hint = QtWidgets.QLabel(
+            "Two clicks is the default for desktop icons, files and folders, like Windows. "
+            "The Start menu app launcher always opens apps with one click.")
+        click_hint.setObjectName("muted")
+        click_hint.setWordWrap(True)
+        ccl.addWidget(click_hint)
+        crow = QtWidgets.QHBoxLayout()
+        crow.addStretch(1)
+        self.click_apply_btn = QtWidgets.QPushButton("Apply")
+        self.click_apply_btn.setObjectName("primary")
+        self.click_apply_btn.clicked.connect(self.apply_click_mode)
+        crow.addWidget(self.click_apply_btn)
+        ccl.addLayout(crow)
+        body.addWidget(click_card)
+
+        note = QtWidgets.QLabel(
+            "Sudo password changes apply to installed sabyOS. On the live USB the live user "
+            "already has password-free admin rights. You can also change these options in a "
+            "terminal:\n"
+            "  sudo sabyos-sudo-password on    sudo sabyos-sudo-password off\n"
+            "  sabyos-click-mode double        sabyos-click-mode single")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        body.addWidget(note)
+
+        self.log = QtWidgets.QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(90)
+        body.addWidget(self.log)
+
+        self.password_radio.toggled.connect(self._selection_changed)
+        self.nopass_radio.toggled.connect(self._selection_changed)
+        self.wine_radio.toggled.connect(self._runner_selection_changed)
+        self.compat_radio.toggled.connect(self._runner_selection_changed)
+        self.double_radio.toggled.connect(self._click_selection_changed)
+        self.single_radio.toggled.connect(self._click_selection_changed)
+        self.current_mode = None
+        self.current_runner = "wine"
+        self.current_click = "double"
+        self.refresh_state()
+        self.refresh_runner()
+        self.refresh_click_mode()
+
+    def _run(self, args, callback):
+        try:
+            proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  timeout=30, text=True)
+            callback(proc.returncode, proc.stdout or "")
+        except Exception as exc:
+            callback(1, str(exc))
+
+    def refresh_state(self):
+        self._run([HELPER, "status"], self._got_state)
+
+    def _got_state(self, code, output):
+        mode = (output or "").strip().splitlines()[-1] if output.strip() else "on"
+        if mode not in ("on", "off"):
+            mode = "on"
+        self.current_mode = mode
+        self.password_radio.blockSignals(True)
+        self.nopass_radio.blockSignals(True)
+        if mode == "off":
+            self.nopass_radio.setChecked(True)
+            self.status_label.setText("Current setting: No sudo password")
+            self.status_label.setObjectName("statusWarn")
+            self.log.setPlainText("sudo and admin apps do not ask for a password.")
+        else:
+            self.password_radio.setChecked(True)
+            self.status_label.setText("Current setting: Ask for my password")
+            self.status_label.setObjectName("statusGood")
+            self.log.setPlainText("sudo and admin apps ask for your password.")
+        self.password_radio.blockSignals(False)
+        self.nopass_radio.blockSignals(False)
+        self.status_label.style().unpolish(self.status_label)
+        self.status_label.style().polish(self.status_label)
+        self.apply_btn.setEnabled(False)
+
+    def selected_mode(self):
+        return "off" if self.nopass_radio.isChecked() else "on"
+
+    def _selection_changed(self):
+        self.apply_btn.setEnabled(not self.busy and self.selected_mode() != self.current_mode)
+
+    def apply_setting(self):
+        if self.busy:
+            return
+        want = self.selected_mode()
+        if want == self.current_mode:
+            return
+        label = "No sudo password" if want == "off" else "Ask for my password"
+        answer = QtWidgets.QMessageBox.question(
+            self, "Change sudo password setting",
+            "Change the setting to \"%s\"?\n\n"
+            "You may need to enter your current password to apply this change." % label,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.refresh_state()
+            return
+        self.busy = True
+        self.apply_btn.setEnabled(False)
+        self.status_label.setText("Applying...")
+        self.append_log("$ pkexec %s %s" % (HELPER, want))
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.finished.connect(self._apply_finished)
+        self.proc.errorOccurred.connect(self._apply_error)
+        self.proc.start("pkexec", [HELPER, want])
+
+    def _apply_finished(self, code, _status):
+        data = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace").strip()
+        if data:
+            self.append_log(data)
+        self.busy = False
+        if code == 0:
+            self.append_log("Setting saved.")
+            self.refresh_state()
+        else:
+            self.append_log("The change was not applied.")
+            self.refresh_state()
+
+    def _apply_error(self, _err):
+        self.busy = False
+        self.append_log("Could not start pkexec.")
+        self.refresh_state()
+
+    def runner_file(self):
+        return os.path.join(os.path.expanduser("~"), ".config", "sabyos", "windows-runner")
+
+    def refresh_runner(self):
+        runner = "wine"
+        try:
+            with open(self.runner_file(), encoding="utf-8") as fh:
+                value = fh.read().strip().lower()
+            if value in ("wine", "compat"):
+                runner = value
+        except OSError:
+            pass
+        self.current_runner = runner
+        self.wine_radio.blockSignals(True)
+        self.compat_radio.blockSignals(True)
+        if runner == "compat":
+            self.compat_radio.setChecked(True)
+            self.runner_status.setText("Current runner: sabyOS Compatibility Layer")
+        else:
+            self.wine_radio.setChecked(True)
+            self.runner_status.setText("Current runner: Standard Wine 11")
+        self.wine_radio.blockSignals(False)
+        self.compat_radio.blockSignals(False)
+        self.runner_apply_btn.setEnabled(False)
+
+    def selected_runner(self):
+        return "compat" if self.compat_radio.isChecked() else "wine"
+
+    def _runner_selection_changed(self):
+        self.runner_apply_btn.setEnabled(self.selected_runner() != self.current_runner)
+
+    def apply_runner(self):
+        want = self.selected_runner()
+        try:
+            os.makedirs(os.path.dirname(self.runner_file()), exist_ok=True)
+            with open(self.runner_file(), "w", encoding="utf-8") as fh:
+                fh.write(want + "\n")
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, "sabyOS Settings",
+                                          "Could not save the runner setting: %s" % exc)
+            return
+        self.append_log("Windows app runner saved: %s" % (
+            "sabyOS Compatibility Layer" if want == "compat" else "Standard Wine 11"))
+        self.refresh_runner()
+
+    def refresh_click_mode(self):
+        mode = "double"
+        try:
+            proc = subprocess.run([CLICK_HELPER, "status"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, timeout=10)
+            value = (proc.stdout or "").strip().lower()
+            if value in ("single", "double"):
+                mode = value
+        except Exception:
+            pass
+        self.current_click = mode
+        self.double_radio.blockSignals(True)
+        self.single_radio.blockSignals(True)
+        if mode == "single":
+            self.single_radio.setChecked(True)
+            self.click_status.setText("Current mode: One click to open")
+        else:
+            self.double_radio.setChecked(True)
+            self.click_status.setText("Current mode: Two clicks to open")
+        self.double_radio.blockSignals(False)
+        self.single_radio.blockSignals(False)
+        self.click_apply_btn.setEnabled(False)
+
+    def selected_click(self):
+        return "single" if self.single_radio.isChecked() else "double"
+
+    def _click_selection_changed(self):
+        self.click_apply_btn.setEnabled(self.selected_click() != self.current_click)
+
+    def apply_click_mode(self):
+        want = self.selected_click()
+        try:
+            proc = subprocess.run([CLICK_HELPER, want], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=15)
+            output = (proc.stdout or "").strip()
+            if proc.returncode != 0:
+                raise RuntimeError(output or "Could not change the click mode")
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "sabyOS Settings",
+                                          "Could not change the click mode: %s" % exc)
+            return
+        self.append_log(output)
+        self.refresh_click_mode()
+
+    def append_log(self, text):
+        text = (text or "").strip()
+        if text:
+            self.log.appendPlainText(text)
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Settings")
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = SettingsWindow()
+    window.show()
+    if "--screenshot" in sys.argv:
+        args = sys.argv
+        idx = args.index("--screenshot")
+        shot = args[idx + 1] if len(args) > idx + 1 else "/tmp/sabyos-settings.png"
+        QtCore.QTimer.singleShot(2500, lambda: (window.grab().save(shot), app.quit()))
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

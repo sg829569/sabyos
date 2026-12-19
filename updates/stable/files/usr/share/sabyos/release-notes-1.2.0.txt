@@ -1,0 +1,34 @@
+sabyOS 1.2.0 "Green Bloom" release notes
+=========================================
+
+New in 1.2.0
+-------------
+- sabyOS Update detects the latest version correctly. It shows "You are on
+  the latest version" when no update is needed. The Install button is disabled
+  and says "Up to date" unless a newer version is available.
+- sabyOS Store now also loads apps from the Debian 12 repositories. Search
+  finds Debian 12 packages, and the Store installs them with one click.
+- New winget command. It searches and installs Windows apps from the official
+  Microsoft winget-pkgs repository with Wine or the sabyOS Compatibility
+  Layer. Examples: winget search 7zip, winget install --id 7zip.7zip --exact
+- New Windows app runner choice in sabyOS Settings and in the "Run Windows
+  App" menu: Standard Wine 11 or the sabyOS Compatibility Layer (a separate
+  modern 64-bit Windows 10 profile). Right-click a Windows app to run it with
+  a different runner one time.
+- New installer check boxes. Tick as many apps and features as you want:
+  Windows apps (Wine), LibreOffice, Steam and gaming tools, developer tools,
+  VLC, and "Ask for sudo password".
+- New sudo password option. The installer lets you keep the password prompt
+  (default) or allow sudo and admin apps without a password. Change it later
+  in System Settings > System Administration > sabyOS Settings.
+- New mouse click option in sabyOS Settings. Desktop icons open with two
+  clicks by default, like Windows, or with one click. You can choose one or
+  two clicks. The Start menu app launcher always opens apps with one click.
+- New sabyOS Screensaver app. Choose Bubbles (like Windows), Mystify, Green
+  Rain, Blank or Off, and set the idle time. Open it from System Settings >
+  Appearance > sabyOS Screensaver or the Start menu.
+- Fixed Steam and Flatpak "open(O_TMPFILE): Permission denied". /tmp,
+  /var/tmp and /dev/shm are world-writable sticky folders again.
+- Faster and lighter system. Daily apt timers, PackageKit and the Discover
+  notifier are disabled, and the desktop lock delay is longer so the chosen
+  screensaver can show first.

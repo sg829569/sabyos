@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Settings
+Name[en_GB]=sabyOS Settings
+Comment=Choose sudo password mode, Windows app runner and desktop click mode
+Comment[en_GB]=Choose sudo password mode, Windows app runner and desktop click mode
+Icon=preferences-system
+Exec=/usr/local/bin/sabyos-settings
+X-KDE-System-Settings-Category=system-administration
+X-KDE-Weight=50
+X-KDE-StartupNotify=true
+Terminal=false

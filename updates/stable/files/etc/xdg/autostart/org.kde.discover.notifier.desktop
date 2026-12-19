@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Disable Discover package notifier
+Comment=sabyOS uses its own Store and Update app instead of the Discover notifier
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+X-GNOME-Autostart-enabled=false

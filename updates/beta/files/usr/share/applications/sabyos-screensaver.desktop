@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Screensaver
+GenericName=Screensaver Settings
+Comment=Choose a screensaver like Windows Bubbles, Mystify, Green Rain or Blank
+Exec=/usr/local/bin/sabyos-screensaver
+Icon=preferences-desktop-screensaver
+Terminal=false
+Categories=Settings;DesktopSettings;System;
+Keywords=screensaver;bubbles;mystify;screen;saver;windows;
+StartupNotify=true

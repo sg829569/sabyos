@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Settings
+GenericName=sabyOS Options
+Comment=Choose sudo password mode, Windows app runner and desktop click mode
+Exec=/usr/local/bin/sabyos-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;System;Security;
+Keywords=sudo;password;admin;settings;sabyos;click;double;single;wine;windows;
+StartupNotify=true
