@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.3.2
+        default: v1.3.3
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.2 Green Bloom live/installable Debian 12 desktop ISO and source. Steam now installs from Valve official Steam website and repository (repo.steampowered.com/steam), not Flatpak, in Steam and Proton Setup, sabyOS Store and the installer gaming option, with official steam_latest.deb fallback. The administrator password window no longer disappears: Update, Store, System Settings and .deb installer ask for the password in their own window and use sudo directly; terminal tools ask in the same terminal; default no-password installs still need no password. Includes all 1.3.1 fixes: pkexec and tools installed and checked, sabyos-check-deps, sabyos-user-mode root/normal, user access; and 1.3.0 features: installer removed after install, Windows drive access, Longhorn-style sounds, Ubuntu font fixes. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.3 Green Bloom live/installable Debian 12 desktop ISO and source. Installer fix: no large 8.4 GB swap partition. The root partition now uses the whole disk, so more space is free for the OS and your files. sabyOS uses zram swap in RAM. Includes 1.3.2: Steam installs from Valve official Steam website and repository (repo.steampowered.com/steam), not Flatpak, with official steam_latest.deb fallback; administrator password prompts no longer disappear in Update, Store, System Settings and .deb installer. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
