@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.3.5
+        default: v1.3.6
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.5 Green Bloom live/installable Debian 12 desktop ISO and source. Fixes: Steam installer installs all support packages (including xdg-desktop-portal-kde), so Steam starts without the missing package prompt and PackageKit error; Task Manager no longer crashes when you click a process. Includes 1.3.4 visible working installer check boxes, 1.3.3 whole-disk root (no 8.4 GB swap), 1.3.2 official Valve Steam (not Flatpak) and fixed sudo password prompts. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.6 Green Bloom live/installable Debian 12 desktop ISO and source. Fixes: Portal and old Steam games get the missing 32-bit OpenGL, Vulkan, SDL2, OpenAL and tcmalloc libraries; new GameMode/MangoHud tuning, vm.max_map_count, user namespaces, KWin screen tearing and one-time gaming self-repair service. Includes 1.3.5 Steam support packages (no PackageKit error), Task Manager click crash fix, 1.3.4 installer check boxes, 1.3.3 no 8.4 GB swap, 1.3.2 official Valve Steam (not Flatpak) and fixed sudo password prompts. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
