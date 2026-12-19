@@ -1,4 +1,4 @@
-/* sabyOS 1.3.3 Calamares stylesheet - Xbox 360 dashboard style.
+/* sabyOS 1.3.4 Calamares stylesheet - Xbox 360 dashboard style.
    Carbon black panels, brushed silver borders, glossy Xbox green buttons,
    rounded corners and the Ubuntu font. */
 
@@ -377,15 +377,15 @@ QTreeView::indicator, QListView::indicator, QCheckBox::indicator {
     height: 22px;
 }
 QTreeView::indicator:unchecked, QListView::indicator:unchecked, QCheckBox::indicator:unchecked {
-    image: url(check-off.png);
+    image: url(/etc/calamares/branding/sabyos/check-off.png);
 }
 QTreeView::indicator:checked, QListView::indicator:checked, QCheckBox::indicator:checked {
-    image: url(check-on.png);
+    image: url(/etc/calamares/branding/sabyos/check-on.png);
 }
 QTreeView::indicator:unchecked:hover, QTreeView::indicator:checked:hover,
 QListView::indicator:unchecked:hover, QListView::indicator:checked:hover,
 QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:checked:hover {
-    image: url(check-on.png);
+    image: url(/etc/calamares/branding/sabyos/check-on.png);
 }
 QTreeView#groupswidget {
     background-color: #0b1510;

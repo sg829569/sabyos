@@ -1,0 +1,14 @@
+sabyOS 1.3.4 "Green Bloom" release notes
+=========================================
+
+Fix
+---
+- Installer check boxes are visible and work again on the "Apps and features"
+  page. Before, the check box images were loaded from a relative path, so the
+  boxes did not show on the dark cards. They now use the full path to the
+  green tick images. Click the box to tick or untick an app, Steam and gaming
+  tools, or the "Ask for sudo password" option.
+- Includes all sabyOS 1.3.3 changes: no large 8.4 GB swap partition; the
+  root partition uses the whole disk. Includes 1.3.2: Steam from Valve's
+  official Steam website and repository (not Flatpak), and in-app sudo
+  password prompts that do not disappear.

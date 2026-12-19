@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.3.3 desktop layout
+ * sabyOS 1.3.4 desktop layout
  * A Windows 11 style desktop: a single full-width bottom panel with
  * centered Start + pinned/running apps, and a system tray + clock on the right.
  */
