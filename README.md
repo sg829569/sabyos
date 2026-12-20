@@ -2,13 +2,14 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.10 "Green Bloom"
+# sabyOS 1.3.11 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
 that fits on a 1 GB USB drive. It starts as a live desktop straight from the
 USB stick and can also install itself to the hard drive. It is built on
-Debian 12 (bookworm) with KDE Plasma 5.27. It also runs in VMware.
+Debian 12 (bookworm) with KDE Plasma 5.27 and LXDE, a very light desktop you
+can choose at the lock screen. It also runs in VMware.
 
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are
@@ -18,11 +19,45 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.10 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.11 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.11
+
+- **Task Manager memory display fixed.** The big memory percentage now
+  matches the **In use** value: in use divided by total usable RAM. **Free**
+  shows total usable RAM minus memory in use, so 4 GB installed RAM shows
+  about 3.8 GB usable and about 3.1 GB free when 764 MB is in use. The Memory
+  page also shows **Cached (reusable)** memory and **Available for new
+  apps** on separate lines. The earlier display showed 27% with 764.5 MB in
+  use and 2.8 GB available because it mixed two different Linux memory
+  numbers. It now shows 20%, 764.5 MB in use and 3.1 GB free. The footer now
+  shows the real sabyOS version.
+- **Wine error 53 fixed (basic 32-bit Windows support).** sabyOS now has a
+  small 32-bit Wine 11 runtime for 32-bit installers and common apps: core
+  Windows system files, command tools, the MSI installer, MSVC runtimes,
+  MSXML, common controls v6, VBScript/JScript and `mscoree`, with the small
+  32-bit X11, font and udev libraries. Apps that need .NET, extra DLLs or
+  32-bit Direct3D graphics may still fail. The error dialog for error 53 now
+  explains that a needed file is missing, shows the first useful line from
+  the Wine log, and says when a system has only 64-bit Wine. Extra arguments
+  after an `.exe`, `.msi`, `.bat` or `.cmd` file are now passed to the app.
+- **Very light LXDE desktop at the lock screen.** The lock screen now has a
+  clickable desktop name. Click it and choose **LXDE (Very Light)** or **KDE
+  Plasma (X11)**, then sign in. LXDE includes lxpanel, Openbox, the PCManFM
+  file manager, LXTerminal, LXRandR and logout. It uses the sabyOS green
+  wallpaper, Ubuntu font and a dark green panel. KDE Plasma stays the
+  default. LXDE is a good choice for old PCs and 4 GB RAM.
+- **Notes for existing 1.3.10 systems.** sabyOS Update delivers the changed
+  overlay files (Task Manager, Wine runner, lock screen theme and LXDE
+  session entry). The new 32-bit Wine runtime files and LXDE desktop packages
+  are part of the 1.3.11 ISO, not the small update feed; use the new ISO for
+  the full LXDE desktop and 32-bit Wine support.
+- **Includes all 1.3.10 changes:** Windows 11 style staged updater, lighter
+  4 GB mode, Windows app fixes, clean apt and sudo output.
 
 ## New in 1.3.10
 
@@ -420,9 +455,16 @@ normal Linux programs. Nothing runs in a web page.
   for fake sabyOS error windows in time with an original fast tune. The
   windows are normal non-modal desktop windows; a small Stop pill, **Esc** or
   the tray icon stops them. No files are changed
-- **Lock screen**: shown after the boot splash at power on, with **Meta + L**, or after 10 minutes idle. The
-  live USB password is `poyo_tesing404`. Installed systems use the password
-  chosen during install
+- **Very light desktop choice**: at the lock screen, click the desktop name
+  (for example **Desktop: KDE Plasma (X11)**) and choose **LXDE (Very Light)**
+  or **KDE Plasma (X11)** before you sign in. LXDE starts with lxpanel,
+  Openbox, PCManFM, LXTerminal, LXRandR and logout. KDE Plasma stays the
+  default. To lock or log out of LXDE, use the logout button on the panel
+  and sign in again to return to the lock screen
+- **Lock screen**: shown after the boot splash at power on, with **Meta + L**, or after 10 minutes idle. On
+  the lock screen you can also choose the desktop. The live USB password is
+  `poyo_tesing404`. Installed systems use the password chosen during
+  install
 
 ### Plug and Play drivers
 - `sabyos-pnp` reads the computer vendor/model (DMI), PCI/USB IDs and ACPI IDs
@@ -450,15 +492,18 @@ normal Linux programs. Nothing runs in a web page.
 ### Windows apps and files
 - Open **`.exe`**, **`.msi`**, **`.bat`** and **`.cmd`** files from the file
   manager or the "Run Windows App" icon. They run with **Wine 11**
-  (WineHQ 11.0.0.0) for **64-bit Windows programs**, with "Wine
-  Configuration" and "Winetricks" included. sabyOS opens them with a correct
-  Windows path and keeps the app exit code
+  (WineHQ 11.0.0.0) for **64-bit Windows programs** and **basic 32-bit Windows
+  programs and installers**, with "Wine Configuration" and "Winetricks"
+  included. sabyOS opens them with a correct Windows path, keeps the app
+  exit code and passes extra arguments to the app
 - **sabyOS Compatibility Layer** uses a separate 64-bit Windows 10 profile.
   sabyOS bundles **DXVK 3.2.1** (zlib license) for Direct3D 8/9/10/11 apps.
   DXVK is copied into the compatibility profile only when Vulkan works; if
   Vulkan is not available, Wine built-in graphics are kept. Failed Windows
   apps show a dialog with the exit code and the log path
-  `~/.local/state/sabyos/wine.log`
+  `~/.local/state/sabyos/wine.log`. Error 53 means Wine could not load a file
+  that the app needs; the dialog shows the first useful log line and the log
+  path
 - Open **`.deb`** packages with the "Install .deb Package" app. It uses apt
   and asks for your password, then installs the package and its dependencies
 - Open **`.AppImage`** files. sabyOS makes them executable and runs them, or
@@ -549,6 +594,12 @@ normal Linux programs. Nothing runs in a web page.
   screen. It applies the staged update, makes a rollback snapshot and
   restarts. On 1.3.8 and 1.3.9, the first update to 1.3.10 uses the old
   direct install, and later updates use the staged flow
+- **What 1.3.11 updates deliver.** The update feed carries changed overlay
+  files, not whole packages. On an existing 1.3.10 system, sabyOS Update
+  installs the Task Manager fix, the new Wine runner, the lock screen
+  desktop selector and the LXDE session entry, but not the new 32-bit Wine
+  runtime files or the LXDE desktop packages. Use the 1.3.11 ISO for the full
+  LXDE desktop and 32-bit Wine support
 - **Rollback.** Before an update changes any file, the old files and
   `/etc/sabyos-release` are saved under `/var/lib/sabyos-updates/backups/`.
   Roll back the last update in the Update app, or use
@@ -581,9 +632,11 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it cannot do (yet)
 
-- 32-bit Windows programs are not supported. The image keeps Wine 11
-  64-bit (plus the small 32-bit startup pieces Wine needs) to stay under the
-  1 GB ISO size
+- Some 32-bit Windows programs still do not run. To stay under the 1 GB ISO
+  size, sabyOS includes a small basic 32-bit Wine 11 runtime (core system
+  files, command tools, MSI installer, MSVC runtimes, MSXML and common
+  controls) with basic 32-bit X11 and font libraries. Apps that need .NET,
+  extra DLLs or 32-bit Direct3D graphics may still fail with error 53
 - Windows kernel drivers (`.sys`) cannot run in Linux. sabyOS maps the
   hardware to native Linux drivers instead
 - Games with kernel anti-cheat (Easy Anti-Cheat, BattlEye) do not run
@@ -606,7 +659,33 @@ normal Linux programs. Nothing runs in a web page.
 
 ## Tested and not tested
 
-Tested for 1.3.10 in the build environment (not a live VM boot):
+Tested for 1.3.11 in the build environment (not a live VM boot):
+
+- Task Manager memory display with a fake 3.8 GB usable VM: the page showed
+  **20%**, **764.5 MB in use**, **3.1 GB free**, **Cached (reusable): 2.3 GB**
+  and **Available for new apps: 2.8 GB**; the helper and labels add up; the
+  footer reads the real version from `/etc/sabyos-release`
+- Wine runner headless: a 64-bit batch file ran and wrote its output, extra
+  arguments after the `.bat` file reached the batch file (`ARG=hello123`), a
+  32-bit `cmd.exe` from the trimmed Wine runtime ran through the runner and
+  wrote `WIN32_RUNNER_OK` with exit code 0, and a broken exe returned 1 with a
+  log
+- LXDE static checks: `startlxde`, `lxpanel`, `openbox`, `pcmanfm`,
+  `lxterminal`, `lxrandr` and `lxsession-logout` exist and are executable;
+  the LXDE session, panel, wallpaper, Ubuntu font and autostart files are in
+  the ISO; Openbox's bare session is hidden; the SDDM theme has the session
+  selector code and both "LXDE (Very Light)" and "KDE Plasma (X11)" entries
+- All sabyOS scripts pass syntax and PyQt5 import checks (`sabyos-check-deps`;
+  only the earlier `/usr/bin/x-www-browser` desktop entry is missing)
+- ISO built at **965,738,496 bytes** (under the 1,000,000,000 byte limit) with
+  SHA-256 `bc840791c6192f5e5ec6833d1265147b47bdb46064dc3ef29e6045a8b747b1dc`,
+  and checked with unsquashfs for version 1.3.11, `SABYOS_DESKTOP="KDE Plasma
+  5.27 and LXDE"`, the Task Manager version helper, release notes 1.3.11, the
+  32-bit Wine files (90 Windows files and 22 unix modules, including `cmd.exe`
+  and the 32-bit loader), the LXDE session files, the SDDM selector, `/lib ->
+  usr/lib`, and no stale `/tmp` test files
+
+Tested earlier for 1.3.10 in the build environment (not a live VM boot):
 
 - Staged updater engine in a temporary root with a `file://` feed: `--stage`
   downloaded only changed files and left the system unchanged; `--check`
@@ -635,11 +714,17 @@ Tested for 1.3.10 in the build environment (not a live VM boot):
   `/etc/hosts`, Firefox single-process prefs, sounds, DXVK DLLs and 755 theme
   folders
 
-Not tested for 1.3.10:
+Not tested for 1.3.11:
 
 - Audio was not listened to; the sounds were decoded and measured only
-- The 1.3.10 ISO was not booted in a live VM; RAM use was not measured on
-  real 4 GB hardware
+- The 1.3.11 ISO was not booted in a live VM and SDDM/LXDE were not started in
+  a real graphical session; the lock screen desktop selector QML was checked
+  by reading the theme files (the SDDM greeter test mode crashed offscreen and
+  qmllint/qmlscene were not available). RAM use was not measured on real 4 GB
+  hardware
+- A real 32-bit Windows installer or app was not launched; basic 32-bit Wine
+  was checked headless only. .NET and 32-bit 3D Windows apps are still not
+  supported
 - A real Windows game or Vulkan app was not launched; DXVK copy, override
   and fallback logic were checked headless
 

@@ -3,7 +3,7 @@
   "channel": "beta",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.3.11 beta: Task Manager memory display fix; includes all 1.3.10 updates.",
+  "notes": "sabyOS 1.3.11 \"Green Bloom\": Task Manager memory display fixed (percent matches In use, Free shows total usable RAM minus memory in use, separate Cached and Available lines, real version in footer). Wine error 53 fixed with a small basic 32-bit Wine 11 runtime (core system files, MSI installer, command tools, MSVC runtimes, MSXML, common controls v6, VBScript/JScript) plus 32-bit X11, font and udev libraries; the error dialog names the missing file and shows the first useful log line, and extra app arguments are passed to the app. New very light LXDE desktop (lxpanel, Openbox, PCManFM, LXTerminal, LXRandR, logout) selectable at the lock screen next to KDE Plasma, with sabyOS wallpaper, Ubuntu font and dark green panel. Includes all 1.3.10 updates. The 1.3.11 ISO has the new 32-bit Wine files and LXDE packages; the update feed delivers the overlay changes only.",
   "files": [
     {
       "path": "etc/apt/apt.conf.d/20packagekit",
@@ -146,7 +146,7 @@
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "fb12c2da968497d2d3b4d5708c648c6a0f45b27978b9fc0fac40b21fed96efd0",
+      "sha256": "431a363f4fb238179ad365215491f392c13b9e2fdd00219712f0d52a65b55f9d",
       "mode": "0644"
     },
     {
@@ -279,6 +279,30 @@
       "path": "etc/xdg/kwinrc",
       "url": "files/etc/xdg/kwinrc",
       "sha256": "819bdaee1f36930473fdc1c0ff16540882f3e2a75ffa8cbd869303ec4e464c05",
+      "mode": "0644"
+    },
+    {
+      "path": "etc/xdg/lxpanel/LXDE/panels/panel",
+      "url": "files/etc/xdg/lxpanel/LXDE/panels/panel",
+      "sha256": "d67bb30e059360c0fec8ac21715451443edc4468f43d587511db897b56e43c13",
+      "mode": "0644"
+    },
+    {
+      "path": "etc/xdg/lxsession/LXDE/autostart",
+      "url": "files/etc/xdg/lxsession/LXDE/autostart",
+      "sha256": "39c42a4027f275746f2fd20ff02fd00d1ae2767a435b1fbcf3d502d921b8e55e",
+      "mode": "0644"
+    },
+    {
+      "path": "etc/xdg/lxsession/LXDE/desktop.conf",
+      "url": "files/etc/xdg/lxsession/LXDE/desktop.conf",
+      "sha256": "769f30aebd8eb49329e6dd87e575611398bb6d84ecbfc19f36e4410a0ca71c14",
+      "mode": "0644"
+    },
+    {
+      "path": "etc/xdg/pcmanfm/LXDE/pcmanfm.conf",
+      "url": "files/etc/xdg/pcmanfm/LXDE/pcmanfm.conf",
+      "sha256": "08521673a37601c8ae3b2f0bbe2b8f8cbe5fe6054eebf693fa07a1cde8ec5bf9",
       "mode": "0644"
     },
     {
@@ -434,7 +458,7 @@
     {
       "path": "usr/local/bin/sabyos-taskmanager",
       "url": "files/usr/local/bin/sabyos-taskmanager",
-      "sha256": "79cd55aacf771cfa1453b97cc4b2ae7a3b7ee31420525a9c0dac903c2cad5721",
+      "sha256": "bac123cd3486270f63a2b0db15739ee60b22c732cfeb2e60ff11cdec774abd56",
       "mode": "0755"
     },
     {
@@ -464,7 +488,7 @@
     {
       "path": "usr/local/bin/sabyos-win-runner",
       "url": "files/usr/local/bin/sabyos-win-runner",
-      "sha256": "f969318165829307621931dddf4a47dcdeaa192c9c3864df9764fd3291840e67",
+      "sha256": "41e3154520cb6aa3c365b98566fa54e3ba9a49ddbfe449c394cbca0e19a80bda",
       "mode": "0755"
     },
     {
@@ -638,7 +662,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.3.11.txt",
       "url": "files/usr/share/sabyos/release-notes-1.3.11.txt",
-      "sha256": "3000f4ab2b1e26e1723fdf8683350f9d9ad8287d1036f2f8d0468c50a3600b0a",
+      "sha256": "91b8d6777d0e41ea91c8d8f85f8e797cdfd6258d64c89c63061eaf3e90878edc",
       "mode": "0644"
     },
     {
@@ -698,7 +722,7 @@
     {
       "path": "usr/share/sddm/themes/sabyos/Main.qml",
       "url": "files/usr/share/sddm/themes/sabyos/Main.qml",
-      "sha256": "6992fd540c98c2a591f430eb027491a56d19766712326156925f363557fcdd61",
+      "sha256": "460ea5505028409ab6d769a4de70e5cd0580cdb83e6ce1332be3c686bc902770",
       "mode": "0644"
     },
     {
@@ -843,6 +867,24 @@
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-warning.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-warning.ogg",
       "sha256": "8ddc30809b03b3d44e943237f66fc7c443e15b6940fe54ccac1fdbaa0826a0cc",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/xsessions/LXDE.desktop",
+      "url": "files/usr/share/xsessions/LXDE.desktop",
+      "sha256": "4c23167612e392d7cccd4002e6becd87c9edaf6b4f3e2f11931dff63c715c745",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/xsessions/openbox.desktop",
+      "url": "files/usr/share/xsessions/openbox.desktop",
+      "sha256": "64d49cf3c267fedbfccc539fdfc852fc077974aafb43304e70ccff2ab09539d9",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/xsessions/plasma.desktop",
+      "url": "files/usr/share/xsessions/plasma.desktop",
+      "sha256": "962b0c247401b9108aa5184604dbb1bca31db5154ee6737bb916d3714c38f401",
       "mode": "0644"
     }
   ]

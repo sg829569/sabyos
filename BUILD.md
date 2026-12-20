@@ -54,19 +54,27 @@ Notes:
 
 - **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
   The `wine-stable` wrapper package provides `/usr/bin/wine*`. Bookworm's
-  WineHQ packages are not WoW64, so the 64-bit loader still needs the 32-bit
-  startup pieces from `wine-stable-i386` to create a prefix. To fit under
-  1 GB, keep only the small import-closure of the 32-bit bootstrap DLLs:
-  `python3 tools/trim-wine32.py /path/to/chroot` copies the 26 needed files
-  (`rundll32.exe`, `wineboot.exe`, `setupapi.dll`, `ole32.dll`, `explorer.exe`,
-  `winemenubuilder.exe` and their imports, about 67 MB) from
-  `i386-windows` and removes the remaining ~540 MB. Then purge
-  `wine-stable-i386` and the unused i386 library packages, keep only
-  `libc6:i386 libgcc-s1:i386 libcrypt1:i386 gcc-12-base:i386`, restore
-  `/opt/wine-stable/bin`, `/opt/wine-stable/share`, the 26 bootstrap DLLs
+  WineHQ packages are not WoW64, so the 64-bit loader needs the 32-bit
+  DLLs and unix modules from `wine-stable-i386` to run 32-bit helpers and
+  programs. To fit under 1 GB, `python3 tools/trim-wine32.py /path/to/chroot`
+  keeps a compact basic 32-bit runtime (about 90 files, 180 MB) from
+  `i386-windows`: the core Windows programs and services, command tools,
+  MSI installer, MSVC runtimes, MSXML, common controls v6, VBScript/JScript
+  and mscoree. It removes about 470 MB (old D3DX9 copies, mshtml, winedbg
+  and other rare files). In `i386-unix` it keeps the core modules, `wine`
+  and `wine-preloader` and removes static `.a` files and optional plugins
+  that need GStreamer, ALSA, PulseAudio, Wayland or camera libraries. Then
+  purge `wine-stable-i386` and the extra i386 library packages; keep
+  `libc6:i386 libgcc-s1:i386 libcrypt1:i386 gcc-12-base:i386`, the existing
+  i386 libraries, and add `libx11-6:i386 libxext6:i386 libudev1:i386` plus
+  `libfreetype6:i386 libfontconfig1:i386` and the X11 extension libraries
+  (`libxrender1:i386 libxrandr2:i386 libxfixes3:i386 libxi6:i386
+  libxcursor1:i386 libxinerama1:i386 libxcomposite1:i386`). Restore
+  `/opt/wine-stable/bin`, `/opt/wine-stable/share`, the kept 32-bit DLLs
   and the `/usr/bin/wine*` symlinks, and mark `wine-stable-amd64` and the
   kept i386 packages as manual (`apt-mark manual`). This gives Wine 11 for
-  64-bit Windows programs; 32-bit Windows programs are not supported.
+  64-bit Windows programs and basic 32-bit Windows programs and installers.
+  .NET apps and 32-bit Direct3D apps may still not run.
   Purge Debian's old `wine`, `wine64`, `libwine` and `winetricks` packages.
   Download the latest `winetricks` script from
   <https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks>

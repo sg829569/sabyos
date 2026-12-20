@@ -58,6 +58,17 @@ QStatusBar { background: #202020; color: #9fb8a9; }
 """
 
 
+def sabyos_version():
+    try:
+        with open("/etc/sabyos-release", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("SABYOS_VERSION="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except Exception:
+        pass
+    return ""
+
+
 def themed_icon(name, fallback=QtWidgets.QStyle.SP_ComputerIcon):
     icon = QtGui.QIcon.fromTheme(name)
     if icon.isNull():
@@ -695,7 +706,8 @@ class MainWindow(QtWidgets.QMainWindow):
             item = QtWidgets.QListWidgetItem(themed_icon(icon_name, fallback), name)
             self.nav.addItem(item)
         side.addWidget(self.nav, 1)
-        brand = QtWidgets.QLabel("sabyOS 1.1  \u2022  Ubuntu font")
+        version = sabyos_version()
+        brand = QtWidgets.QLabel(("sabyOS %s  " % version if version else "sabyOS  ") + "\u2022  Ubuntu font")
         brand.setObjectName("brand")
         brand.setAlignment(Qt.AlignCenter)
         side.addWidget(brand)

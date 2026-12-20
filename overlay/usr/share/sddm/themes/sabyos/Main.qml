@@ -14,6 +14,23 @@ Rectangle {
     property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
     property string errorText: ""
+    property bool sessionMenuOpen: false
+
+    function sessionLabel(index) {
+        if (typeof sessionModel === "undefined" || sessionLabels.count === 0)
+            return "KDE Plasma (X11)";
+        var item = sessionLabels.itemAt(Math.max(0, Math.min(index, sessionLabels.count - 1)));
+        return (item && item.label) ? item.label : "KDE Plasma (X11)";
+    }
+
+    Repeater {
+        id: sessionLabels
+        model: typeof sessionModel !== "undefined" ? sessionModel : 0
+        delegate: Item {
+            visible: false
+            property string label: model.name
+        }
+    }
 
     function tryLogin() {
         errorText = "";
@@ -234,16 +251,67 @@ Rectangle {
             Layout.preferredWidth: 300
             Layout.preferredHeight: 38
             radius: 0
-            color: "#B30B1711"
+            color: sessionMouse.containsMouse ? "#163528" : "#B30B1711"
             border.width: 1
-            border.color: "#213E30"
+            border.color: root.sessionMenuOpen ? "#2BE879" : "#213E30"
 
             Text {
                 anchors.centerIn: parent
-                text: "KDE Plasma (X11)"
+                text: "Desktop: " + root.sessionLabel(root.sessionIndex) + (typeof sessionModel !== "undefined" && sessionModel.count > 1 ? "  \u25be" : "")
                 color: "#B9D9C8"
                 font.family: "Ubuntu"
                 font.pixelSize: 13
+            }
+            MouseArea {
+                id: sessionMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.sessionMenuOpen = !root.sessionMenuOpen
+            }
+        }
+
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 0
+            visible: typeof sessionModel !== "undefined" && sessionModel.count > 1
+            text: "Click the desktop name to change the desktop"
+            color: "#6F9884"
+            font.family: "Ubuntu"
+            font.pixelSize: 11
+        }
+
+        Column {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 6
+            visible: root.sessionMenuOpen && typeof sessionModel !== "undefined" && sessionModel.count > 1
+            Repeater {
+                model: typeof sessionModel !== "undefined" ? sessionModel : 0
+                delegate: Rectangle {
+                    width: 300
+                    height: 34
+                    radius: 0
+                    color: model.index === root.sessionIndex ? "#1F5A3D" : "#0F2119"
+                    border.width: 1
+                    border.color: model.index === root.sessionIndex ? "#2BE879" : "#254836"
+                    Text {
+                        anchors.centerIn: parent
+                        text: model.name
+                        color: "#E6F7EE"
+                        font.family: "Ubuntu"
+                        font.pixelSize: 13
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.sessionIndex = model.index;
+                            if (typeof sessionModel !== "undefined")
+                                sessionModel.lastIndex = model.index;
+                            root.sessionMenuOpen = false;
+                        }
+                    }
+                }
             }
         }
 

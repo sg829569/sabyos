@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=LXDE (Very Light)
+Comment=Very light desktop for old PCs and 4 GB RAM
+Exec=/usr/bin/startlxde
+TryExec=/usr/bin/startlxde
+DesktopNames=LXDE

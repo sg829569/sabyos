@@ -1,18 +1,39 @@
 sabyOS 1.3.11 "Green Bloom" release notes
 =========================================
 
-New in 1.3.11: Task Manager memory display fix
-----------------------------------------------
-- Task Manager now uses memory numbers that agree with each other. The big
-  percentage is based on memory in use divided by total usable RAM. "Free"
-  shows total usable RAM minus memory in use, and "Available for new apps"
-  shows the kernel estimate on its own line.
-- The Memory page now labels "Total usable" RAM and "Cached (reusable)"
-  memory. This makes clear why 4 GB of installed RAM shows about 3.8 GB
-  usable (firmware and kernel reserve a small part), and why cached memory
-  does not mean the RAM is gone.
+New in 1.3.11: Task Manager fix, basic 32-bit Windows apps and LXDE
+-------------------------------------------------------------------
+- Task Manager memory display fixed: the big percentage now matches the
+  "In use" value (memory in use divided by total usable RAM). "Free" shows
+  total usable RAM minus memory in use, so 4 GB installed RAM shows about
+  3.8 GB usable and about 3.1 GB free when 764 MB is in use. The Memory page
+  also shows "Total usable", "Cached (reusable)" and "Available for new
+  apps" on separate lines. The footer now shows the real sabyOS version.
+- Wine error 53 fix: sabyOS now includes basic 32-bit Windows support.
+  Wine 11 has a small 32-bit runtime for 32-bit installers and common apps
+  (core system files, command tools, MSI installer, MSVC runtimes, MSXML
+  and common controls), with the small 32-bit X11 and font libraries.
+  Apps that need .NET, extra DLLs or 32-bit 3D graphics may still not run.
+  The error dialog now explains error 53 as a missing file and shows the
+  first useful line from the Wine log. Extra app arguments are kept.
+- New very light desktop: LXDE is now included (panel, Openbox, PCManFM
+  file manager, LXTerminal, LXRandR and logout). At the sabyOS lock screen,
+  click the desktop name and choose "LXDE (Very Light)" or "KDE Plasma
+  (X11)", then sign in. LXDE uses the sabyOS green wallpaper, Ubuntu font
+  and a dark green panel. It is a good choice for old PCs and 4 GB RAM.
+- Note for existing 1.3.10 systems: sabyOS Update installs the changed
+  overlay files, but the new 32-bit Wine files and LXDE packages are in the
+  1.3.11 ISO. Use the 1.3.11 ISO for the full LXDE desktop and 32-bit Wine
+  support.
+- Includes all 1.3.10 changes: Windows 11 style staged updater, lighter
+  4 GB mode, more Windows app fixes, clean apt and sudo output, new
+  Longhorn-style sounds and the Swap memory setting.
 
-New in 1.3.10-------------------------------------------------------
+sabyOS 1.3.10 "Green Bloom" release notes
+=========================================
+
+New in 1.3.10: small updater screen, more Windows fixes and a lighter system
+---------------------------------------------------------------------------
 - sabyOS Update now works like Windows 11: **Download update** downloads and
   checks the files into /var/lib/sabyos-updates/staged, then **Restart and
   install** restarts the PC. Before the login screen, a small updater
