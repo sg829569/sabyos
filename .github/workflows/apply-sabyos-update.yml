@@ -1,0 +1,38 @@
+name: Apply sabyOS update
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: URL of the sabyos source tar.gz
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply update
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-delay 5 --max-time 600 -o /tmp/sabyos.tar.gz "$URL"
+          rm -rf /tmp/sabyos-new && mkdir -p /tmp/sabyos-new
+          tar -xzf /tmp/sabyos.tar.gz -C /tmp/sabyos-new
+          test -f /tmp/sabyos-new/sabyos/README.md
+          rsync -a --delete --exclude '.git' --exclude '.github' /tmp/sabyos-new/sabyos/ ./
+          git config user.name 'sabyos-bot'
+          git config user.email 'sabyos-bot@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo 'No changes'
+          else
+            git commit -m 'Release sabyOS 1.6.0 Green Bloom: recovery menu and storage app, SSF2 to Community, smaller ISO'
+            git push
+          fi
