@@ -1,0 +1,27 @@
+name: Sync 1.5.0 feed fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download fix archive
+        run: |
+          curl -fL --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 120 -o /tmp/feedfix.tar.xz "https://pomf2.lain.la/f/95p2i3aj.tar.xz"
+          echo "805b0565377bb45a3421a0e0db81612225bb2fb4053e8fc3fdab44c6a9fd321d  /tmp/feedfix.tar.xz" | sha256sum -c -
+      - name: Extract and commit
+        run: |
+          tar -xJf /tmp/feedfix.tar.xz
+          git config user.name "sabyos-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix sabyWine install destination check and update feed" || true
+          git rm -q .github/workflows/sync-fix.yml
+          git commit -m "Remove temporary feed fix workflow"
+          git push
