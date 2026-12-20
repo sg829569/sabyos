@@ -50,7 +50,7 @@ if [ -z "${M_URL:-}" ] || [ -z "${M_SHA256:-}" ] || [ -z "${M_DEST:-}" ]; then
     exit 1
 fi
 case "$M_DEST" in
-    /opt/wine-*|/opt/wine-versions/*) ;;
+    /opt/wine-*|/opt/wine-versions/*|/opt/sabyos-wine) ;;
     *) echo "Bad Wine destination in the version list: $M_DEST" >&2; exit 1 ;;
 esac
 

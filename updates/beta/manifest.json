@@ -932,7 +932,7 @@
     {
       "path": "usr/local/bin/sabyos-wine-install-version",
       "url": "files/usr/local/bin/sabyos-wine-install-version",
-      "sha256": "df4881a7ff9c8fdd798b441002636980f47a1938d3f6141f6568fe8155b79aea",
+      "sha256": "79369cea401eb2e202c687ce20b9f12c4b42a53c8ff5a2040028703ae2f22fbe",
       "mode": "0755"
     },
     {
