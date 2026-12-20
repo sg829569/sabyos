@@ -41,54 +41,19 @@ jobs:
             first="$(head -n 1 "$f")"
             case "$first" in
               *python*)
-                if ! python3 - "$f" <<'PY'
-import sys
-path = sys.argv[1]
-with open(path, 'rb') as fh:
-    data = fh.read()
-if b'\x00' in data:
-    raise SystemExit(0)
-compile(data, path, 'exec')
-PY
-                then echo "Python syntax error: $f"; fail=1; fi ;;
+                if ! python3 -c "import sys; p=sys.argv[1]; d=open(p,'rb').read(); compile(d,p,'exec') if b'\x00' not in d else None" "$f"; then
+                  echo "Python syntax error: $f"
+                  fail=1
+                fi
+                ;;
               *bash*|*/sh*|*' sh'*)
-                if ! bash -n "$f"; then echo "Shell syntax error: $f"; fail=1; fi ;;
+                if ! bash -n "$f"; then echo "Shell syntax error: $f"; fail=1; fi
+                ;;
             esac
           done < <(find overlay -type f -print0)
           exit $fail
       - name: Verify update feed
-        run: |
-          python3 - <<'PY'
-import hashlib, json, os, sys
-bad = 0
-for ch in ('stable', 'beta'):
-    mp = f'updates/{ch}/manifest.json'
-    if not os.path.isfile(mp):
-        print(f'Missing {mp}')
-        bad = 1
-        continue
-    data = json.load(open(mp, encoding='utf-8'))
-    files = {e['path']: e for e in data.get('files', [])}
-    files_dir = f'updates/{ch}/files'
-    for rel, entry in files.items():
-        fp = os.path.join(files_dir, rel)
-        if not os.path.isfile(fp):
-            print(f'Missing {ch} feed file: {rel}')
-            bad = 1
-            continue
-        digest = hashlib.sha256(open(fp, 'rb').read()).hexdigest()
-        if digest != entry.get('sha256'):
-            print(f'Hash mismatch: {ch}/{rel}')
-            bad = 1
-    for base, _dirs, names in os.walk(files_dir):
-        for name in names:
-            rel = os.path.relpath(os.path.join(base, name), files_dir).replace(os.sep, '/')
-            if rel not in files:
-                print(f'Extra {ch} feed file not in manifest: {rel}')
-                bad = 1
-    print(f'{ch}: {len(files)} files checked')
-sys.exit(bad)
-PY
+        run: python3 tools/verify-update-feed.py
       - name: Pack overlay bundle
         run: tar -C overlay --exclude='__pycache__' --exclude='*.pyc' --exclude='.*' -czf sabyos-overlay-bundle.tar.gz .
       - name: Upload overlay bundle
