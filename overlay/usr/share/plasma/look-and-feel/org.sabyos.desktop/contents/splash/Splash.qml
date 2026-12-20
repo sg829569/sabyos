@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.5.0 boot splash
+ * sabyOS 1.5.1 boot splash
  */
 import QtQuick 2.15
 import QtQuick.Window 2.2
@@ -63,7 +63,7 @@ Rectangle {
             anchors.top: logo.bottom
             anchors.topMargin: 86
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "VERSION 1.5.0  ·  GREEN BLOOM"
+            text: "VERSION 1.5.1  ·  GREEN BLOOM"
             color: "#7FC9A2"
             font.family: "Ubuntu"
             font.pixelSize: Math.max(11, Math.round(root.height * 0.013))

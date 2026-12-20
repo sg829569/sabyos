@@ -4,7 +4,7 @@
   "versions": [
     {
       "id": "sabywine",
-      "name": "sabyWine 1.5.0 (sabyOS Wine, based on Wine 11.0)",
+      "name": "sabyWine 1.5.1 (sabyOS Wine, based on Wine 11.0)",
       "kind": "sabywine",
       "dest": "/opt/sabyos-wine",
       "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz",

@@ -1,7 +1,7 @@
-PRETTY_NAME="sabyOS 1.5.0"
+PRETTY_NAME="sabyOS 1.5.1"
 NAME="sabyOS"
-VERSION_ID="1.5.0"
-VERSION="1.5.0 (Green Bloom)"
+VERSION_ID="1.5.1"
+VERSION="1.5.1 (Green Bloom)"
 VERSION_CODENAME=greenbloom
 DEBIAN_CODENAME=bookworm
 ID=sabyos

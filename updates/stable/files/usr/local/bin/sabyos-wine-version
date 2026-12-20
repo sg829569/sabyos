@@ -19,7 +19,7 @@ norm() {
         ""|auto) echo "" ;;
         stable|11|11.0) echo "11.0" ;;
         12|12.0|devel|unstable|12.0-rc2) echo "12.0-rc2" ;;
-        sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0) echo "sabywine" ;;
+        sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0|sabywine-1.5.1) echo "sabywine" ;;
         *) echo "$1" ;;
     esac
 }
@@ -146,7 +146,7 @@ case "$cmd" in
     status)
         case "$choice" in
             "") echo "Wine is not installed" ;;
-            sabywine) echo "sabyWine 1.5.0 (sabyOS Wine)" ;;
+            sabywine) echo "sabyWine 1.5.1 (sabyOS Wine)" ;;
             12.0-rc2) echo "Wine 12 (unstable)" ;;
             11.0) echo "Wine 11 (stable)" ;;
             *) name="$(meta_field "$choice" name 2>/dev/null || true)"; echo "${name:-Wine $choice}" ;;
@@ -203,7 +203,7 @@ case "$cmd" in
         printf '%s\n' "$want" > "$CONF"
         chmod 644 "$CONF"
         case "$want" in
-            sabywine) echo "sabyWine 1.5.0 (sabyOS Wine) is now the default Wine." ;;
+            sabywine) echo "sabyWine 1.5.1 (sabyOS Wine) is now the default Wine." ;;
             11.0) echo "Wine 11 (stable) is now the default Wine." ;;
             12.0-rc2) echo "Wine 12 (unstable) is now the default Wine." ;;
             *) echo "Wine $want is now the default Wine." ;;

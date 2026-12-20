@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.5.0 "Green Bloom"
+# sabyOS 1.5.1 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -26,6 +26,19 @@ normal Linux programs. Nothing runs in a web page.
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.5.1 (hotfix)
+
+- **Fix failed "Validate overrides" GitHub check.** The workflow now checks the
+  real `overlay/` folder, JSON files, script syntax and update feed hashes. It
+  also packs `overlay/` instead of the missing `overrides/` folder.
+- **Fix missing `lxqt-sudo` error.** The Software Sources launcher now uses
+  `pkexec software-properties-qt`. `sabyos-check-deps` reports no missing items.
+- **Remove stray `__pycache__` `.pyc` files** from the overlay and ISO.
+- **Remove stale broken symlinks** from the ISO root filesystem (icon theme,
+  font CMap, ghostscript, AppStream metadata and old man page links).
+- **sabyWine docs and labels updated to 1.5.1.** The 1.5.0 package
+  `sabyos-wine-compat_1.5.0_all.deb` is unchanged.
 
 ## New in 1.5.0
 

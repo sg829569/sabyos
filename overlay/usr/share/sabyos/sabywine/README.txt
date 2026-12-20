@@ -1,4 +1,4 @@
-sabyWine 1.5.0 - sabyOS Wine layer
+sabyWine 1.5.1 - sabyOS Wine layer
 ===================================
 
 sabyWine is the sabyOS build of Wine. It starts from the Wine 11.0

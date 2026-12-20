@@ -1,0 +1,59 @@
+sabyOS 1.5.1 "Green Bloom" hotfix release notes
+
+This is a small hotfix for sabyOS 1.5.0. It fixes errors found after the
+1.5.0 release.
+
+Fixes
+-----
+1. GitHub "Validate overrides" check failed on every push.
+   The old workflow tried to pack a missing "overrides" folder. The workflow
+   now validates the real "overlay/" folder: safe paths, JSON files, shell
+   and Python syntax, and the update feed files and SHA-256 hashes. It packs
+   the layer as "sabyos-overlay-bundle.tar.gz".
+   The publish workflow default tag is now v1.5.1 and the ISO size check
+   stays under 1,000,000,000 bytes.
+
+2. sabyos-check-deps reported one missing desktop command: lxqt-sudo.
+   The Software Sources launcher (software-properties-lxqt.desktop) used
+   lxqt-sudo, but that package is not in sabyOS. The launcher now runs
+   "pkexec software-properties-qt", which is already installed and working.
+   sabyos-check-deps now reports zero missing items.
+
+3. Stray Python cache files.
+   __pycache__ and .pyc files created during tests were inside the overlay
+   and the ISO. They are removed and the update feed skips them.
+
+4. Broken symlinks in the ISO root filesystem.
+   Removed stale dangling links: missing Papirus base icon links, font CMap
+   links to missing poppler data, ghostscript CMap links, AppStream catalog
+   links to cleaned apt lists, old translation man page links, and the old
+   /initrd.img links. The live boot files are in /live, not in /boot.
+
+5. Boot menu text now shows the current version.
+   The 1.5.0 ISO was built with old 1.4.0 GRUB and ISOLINUX menu text in the
+   stage folder, and stale 1.1.0 root config files. 1.5.1 rebuilds the ISO
+   with 1.5.1 boot menus, installer text, login theme, welcome page, OS
+   release files and about strings.
+
+6. Update feed and labels.
+   The stable and beta feeds now show version 1.5.1. sabyWine labels and
+   docs say 1.5.1. The package "sabyos-wine-compat_1.5.0_all.deb" is not
+   changed; the provider package version stays 1.5.0.
+
+What is unchanged
+-----------------
+sabyWine (Wine 11.0 base with sabyOS tuning, Microsoft DirectX-Headers and
+DXC), the combined Windows Compatibility Layer (sabyWine, GE-Proton 11-19,
+UMU-Proton 11.0-2e, umu-launcher 1.4.4, LiberNT NT mode in QEMU), the Store,
+Settings, Firefox private window shortcut, Shift+wheel scrolling, neofetch
+logo, desktop sounds, and the Debian 12 KDE Plasma 5.27 + LXDE base are the
+same as 1.5.0.
+
+Not in this release
+-------------------
+- The Python/PyQt5 desktop apps are not rewritten in C++ or Rust.
+- sabyWine is still a Wine-based layer, not a Wine source fork compiled by us.
+- LiberNT is still a separate NT operating system started in a QEMU VM.
+
+Live session password: poyo_tesing404
+Installed systems: choose your own password.

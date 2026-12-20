@@ -1,4 +1,4 @@
-# Building sabyOS 1.5.0 from source
+# Building sabyOS 1.5.1 from source
 
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
@@ -273,15 +273,15 @@ Plasma", "Live - LXDE Low-end gaming", "Low RAM mode", "Safe graphics" and
 ## 4. Build the ISO
 
 ```bash
-./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.5.0-amd64.iso
-ls -l sabyOS-1.5.0-amd64.iso   # must be < 1,000,000,000 bytes
+./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.5.1-amd64.iso
+ls -l sabyOS-1.5.1-amd64.iso   # must be < 1,000,000,000 bytes
 ```
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
 and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
 UEFI (GRUB). The result is about 900 MB and fits on a 1 GB USB drive.
 
-Write it to a USB stick with `dd if=sabyOS-1.5.0-amd64.iso of=/dev/sdX
+Write it to a USB stick with `dd if=sabyOS-1.5.1-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).
 
 ## 5. Publish a hotfix (no USB flash)

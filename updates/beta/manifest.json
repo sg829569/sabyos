@@ -1,9 +1,9 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "channel": "beta",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.5.0 Green Bloom: fixed PackageKit errors and added GNOME Software, Synaptic and Apper; new original startup and shutdown sounds; Store Extensions and Community tabs plus Wine version installer; Windows Compatibility Layer (sabyWine based on Wine 11.0 with Microsoft DirectX-Headers and DXC, GE-Proton and Proton with umu-launcher, experimental LiberNT NT mode); Super Smash Flash 2 installable from Store Games (Windows AIR via Wine 11 or Linux build); 32/64-bit Windows EXE hotfixes; VMware display autofit fix; standalone sabyOS Settings app; Firefox Private Window shortcut; Shift+wheel side scrolling; green S + Tux neofetch logo; KDE Plasma and LXDE login screen session selection fixed; and all 1.4.0 hotfixes.",
+  "notes": "sabyOS 1.5.1 Green Bloom hotfix: fixed the failing GitHub Validate overrides check (now validates overlay, JSON, script syntax and update feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec for Software Sources (sabyos-check-deps reports zero missing items); removed stray __pycache__ .pyc files from the overlay and ISO; removed stale broken symlinks from the ISO root filesystem; fixed the boot menu, installer and theme version text to 1.5.1; refreshed sabyWine labels and docs to 1.5.1; and includes all 1.5.0 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -20,37 +20,37 @@
     {
       "path": "etc/issue",
       "url": "files/etc/issue",
-      "sha256": "66b27476fbc9ff88d9be86c2005362c98560d55a4fd024f19b836658f52bc569",
+      "sha256": "fc4afb3b47deec1ff8b06f20357de99acfa0feaf70e8cb0ac21d80c21a54d442",
       "mode": "0644"
     },
     {
       "path": "etc/issue.net",
       "url": "files/etc/issue.net",
-      "sha256": "bbc12deb49d3608470e0303e9506a6fb9a1224b9f72f4b57a7dafede3af77410",
+      "sha256": "ea2d8bf6cd944df30a9cf9843b6c114d86fce4803555387db7dcb039467fd05e",
       "mode": "0644"
     },
     {
       "path": "etc/lsb-release",
       "url": "files/etc/lsb-release",
-      "sha256": "f16491b33023004757ca37d0e5525cdecb3843695a5107837757470ca9232579",
+      "sha256": "0f992438b3e99627d507ba8d90acf09cd560af5c9c16d7a8df013594bdf4102d",
       "mode": "0644"
     },
     {
       "path": "etc/motd",
       "url": "files/etc/motd",
-      "sha256": "64375ffdb811e7321ba79998680d6721deafe176328621896151c81c233a0710",
+      "sha256": "bc990668b12fc6f0e7cf76f6e1ebfd571f8fa6e1de69c6c92f53ef3de3aec256",
       "mode": "0644"
     },
     {
       "path": "etc/os-release",
       "url": "files/etc/os-release",
-      "sha256": "318dc33dce961c905cb4752f2f4eb8776ee426c92596fe2e8277b48d374b3bac",
+      "sha256": "9969c274929b46304e69a571dffa22198a6dd668270ab5fe198179b78d913141",
       "mode": "0644"
     },
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "8e43c996a91e123fd762718ee70dda1ec8e50606a656e035ba4b2959fc045a2c",
+      "sha256": "dfdfb56d1667b23ed5d08773594f370c363f0e118c60a4dad186e7a6cbdb342a",
       "mode": "0644"
     },
     {
@@ -68,7 +68,7 @@
     {
       "path": "etc/calamares/branding/sabyos/branding.desc",
       "url": "files/etc/calamares/branding/sabyos/branding.desc",
-      "sha256": "92ecb6a952d0b94eaa58cab07e96cdd39b6a4a0acdcc30d6294426318d08816b",
+      "sha256": "290974f42c62693ef0414bd417202789fa238a00ac940b900a5479c1c98537b9",
       "mode": "0644"
     },
     {
@@ -92,7 +92,7 @@
     {
       "path": "etc/calamares/branding/sabyos/show.qml",
       "url": "files/etc/calamares/branding/sabyos/show.qml",
-      "sha256": "524426b30bc0ea795a9f0fde987e47b2337a955b5d36b75ee2962673fb68a9e1",
+      "sha256": "74484df4f14b1836aa24ac39c07f02072920fd78748c0b3b4e7c59581a46197b",
       "mode": "0644"
     },
     {
@@ -116,7 +116,7 @@
     {
       "path": "etc/calamares/branding/sabyos/stylesheet.qss",
       "url": "files/etc/calamares/branding/sabyos/stylesheet.qss",
-      "sha256": "c34de4c53acf0fd27801401645ba9d770aa9a58f6f98ce4b147028c2625bba54",
+      "sha256": "2d0cab249311c9a94386e5cf02238ee1d2d55550e1ace3a5b93b88b6fa3588dd",
       "mode": "0644"
     },
     {
@@ -356,7 +356,7 @@
     {
       "path": "etc/skel/Desktop/sabyos-installer.desktop",
       "url": "files/etc/skel/Desktop/sabyos-installer.desktop",
-      "sha256": "4c847cf8f3e11be710a9b1d0dbee5ba2fba57fef00a743443a8cce2d7a4c1071",
+      "sha256": "b38b5272a021ea945483c94aa46da21afcfca92cec74dcceff0d019f9a5cf4c6",
       "mode": "0755"
     },
     {
@@ -416,7 +416,7 @@
     {
       "path": "etc/systemd/system/sabyos-update-boot.service",
       "url": "files/etc/systemd/system/sabyos-update-boot.service",
-      "sha256": "8a251ea91fc1c05c88ff06992b017d7131152ae30a695ac1c015eef7f0a868a9",
+      "sha256": "007ae47bcbc6f5766d5ee12de06af962f5ba5dbe5a7bb94d0cdb10c48a5b641e",
       "mode": "0644"
     },
     {
@@ -584,7 +584,7 @@
     {
       "path": "opt/firefox-developer-edition/sabyos.cfg",
       "url": "files/opt/firefox-developer-edition/sabyos.cfg",
-      "sha256": "f61c67a486899b43322f3d54de81660c4d34828ed8c1e8bcf9f7f00876595a69",
+      "sha256": "bd537bdd406079c3e6d591bf61c72d2ba2cb0c77bea056b4faa2e4875b572b27",
       "mode": "0644"
     },
     {
@@ -638,7 +638,7 @@
     {
       "path": "usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
       "url": "files/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
-      "sha256": "c98166b04387aef6eb1fd71473933bc2de3dab69f73e2658c019c622f577a428",
+      "sha256": "821d404d2d5cf168fac2c16a993cc033381e8c9f0e6f76728fa9a6d9edff4edc",
       "mode": "0755"
     },
     {
@@ -710,7 +710,7 @@
     {
       "path": "usr/local/bin/sabyos-desktop-version",
       "url": "files/usr/local/bin/sabyos-desktop-version",
-      "sha256": "69e8b74d376795f4ac90d211f5ad605ecdb90b886221d643f5ea9d48925d613e",
+      "sha256": "863a1ad442033aa5ca69bd9e00c735432fd881f6c4ea5869dfa7d0da284d5c05",
       "mode": "0755"
     },
     {
@@ -800,7 +800,7 @@
     {
       "path": "usr/local/bin/sabyos-settings",
       "url": "files/usr/local/bin/sabyos-settings",
-      "sha256": "e8ab99458ae631eec467923749ce9656d6a763366c51addf5f9171e21a74fc22",
+      "sha256": "bb6fc01e79fb64ef9967f2d337dd77dacb5a1ede50b35ba557cbc1eef8bc86f8",
       "mode": "0755"
     },
     {
@@ -818,7 +818,7 @@
     {
       "path": "usr/local/bin/sabyos-store",
       "url": "files/usr/local/bin/sabyos-store",
-      "sha256": "bc084093c03f618f7e97a0e1da85951f4ed5ebe88fafef654541bcd9f3b7b846",
+      "sha256": "7eccde9e06f2881c00f3fed25874de172267796a23b0214e428108520d3705f9",
       "mode": "0755"
     },
     {
@@ -932,13 +932,13 @@
     {
       "path": "usr/local/bin/sabyos-wine-install-version",
       "url": "files/usr/local/bin/sabyos-wine-install-version",
-      "sha256": "79369cea401eb2e202c687ce20b9f12c4b42a53c8ff5a2040028703ae2f22fbe",
+      "sha256": "85cb813adabf72e5cfd3ff500f512c98cfe88af07ac5a137ce35c26e6aa5751e",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-wine-version",
       "url": "files/usr/local/bin/sabyos-wine-version",
-      "sha256": "8f2317fbcd401d36e0f1b5e246192832ba4ff4920c79cd991a33c12d28adad50",
+      "sha256": "af804d86f5980b607da460ad6b4e4d445afdb50dcaba2662fb6d195ddefdd64d",
       "mode": "0755"
     },
     {
@@ -1058,7 +1058,7 @@
     {
       "path": "usr/share/applications/sabyos-installer.desktop",
       "url": "files/usr/share/applications/sabyos-installer.desktop",
-      "sha256": "cf3d64ecc500d0f76ac01bbe6cc8d47186220225cd96c62c86a61feaa2a489f9",
+      "sha256": "8534e74f718404420a111732071f5e4fd3cbf97b0dbb674c16c6e1b65b549d9c",
       "mode": "0755"
     },
     {
@@ -1125,6 +1125,12 @@
       "path": "usr/share/applications/sabyos-winecfg.desktop",
       "url": "files/usr/share/applications/sabyos-winecfg.desktop",
       "sha256": "dbb8b1fcbb2f9e87363862b70f80a3ec93a3a0c7fe97e2c2781aabb6bea17902",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/applications/software-properties-lxqt.desktop",
+      "url": "files/usr/share/applications/software-properties-lxqt.desktop",
+      "sha256": "5b52a36922b28110b3a3d87d8648ef7aa7b4853685b089fabeab6805e090cd6a",
       "mode": "0644"
     },
     {
@@ -1394,7 +1400,7 @@
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/metadata.json",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/metadata.json",
-      "sha256": "b0bb74a6c204f146598401fba9aae72ac6e70cf99687058cab9b86613e17d90a",
+      "sha256": "c8ac72c8426f5e2e187f045dfb3f645a9e60e782c858a0a938c01187c9d3be8b",
       "mode": "0644"
     },
     {
@@ -1406,7 +1412,7 @@
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/layouts/org.kde.plasma.desktop-layout.js",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/layouts/org.kde.plasma.desktop-layout.js",
-      "sha256": "96cc196e04d568f65642f7e269b0db92c24dcee4ce6784faa142ac79ce1b25b9",
+      "sha256": "80b18ae0c5ba8c9ede55509a25d342f2d2469de8e19f003fbb9f24905610f712",
       "mode": "0644"
     },
     {
@@ -1418,7 +1424,7 @@
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/splash/Splash.qml",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/splash/Splash.qml",
-      "sha256": "d01536f1f84fd82d42082c36bba4530a6c023df66a2f255c1ae865407e1043de",
+      "sha256": "015cb31853de565244557f01c45ba8a2e775978ac9dbfe587dd710365f6a12c4",
       "mode": "0644"
     },
     {
@@ -1566,6 +1572,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/sabyos/release-notes-1.5.1.txt",
+      "url": "files/usr/share/sabyos/release-notes-1.5.1.txt",
+      "sha256": "6114a9038c62691cca96681517f2490cae0fbaf10735b5075181b5d885f46d25",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/sabyos/screensaver_common.py",
       "url": "files/usr/share/sabyos/screensaver_common.py",
       "sha256": "8807887422a75bc0251d17bc8c52f3213b45bfe0fcd2e7f9bd6cd281cbef5afa",
@@ -1574,19 +1586,19 @@
     {
       "path": "usr/share/sabyos/welcome.html",
       "url": "files/usr/share/sabyos/welcome.html",
-      "sha256": "5738ab8f4ed18b64a40bf6029a93667906bcf921a9ee5c5653ae09544f29a31f",
+      "sha256": "45e37779d3daf5b7315403b8f479d7e48f863f860a4064b6bccd14ffd0552b8e",
       "mode": "0644"
     },
     {
       "path": "usr/share/sabyos/win-layer.json",
       "url": "files/usr/share/sabyos/win-layer.json",
-      "sha256": "6edd4a7457f6c83e6636fa2d4fb7bc976e11ceba19a32fdcf25109c5cbd79d4a",
+      "sha256": "1943e1046f2ed481ee02620714e056d5167fe78ba437456095fc0a2f2ee7870a",
       "mode": "0644"
     },
     {
       "path": "usr/share/sabyos/wine-versions.json",
       "url": "files/usr/share/sabyos/wine-versions.json",
-      "sha256": "ac924204cbfbafa7b6deeee9b9e4852d2243111dec717ebac0d078a09b4d45db",
+      "sha256": "b960ae5fa6e5a91f77c82612605e73a0c7991be7980f9ab97945d25bafcf57dc",
       "mode": "0644"
     },
     {
@@ -1700,13 +1712,13 @@
     {
       "path": "usr/share/sabyos/sabywine/README.txt",
       "url": "files/usr/share/sabyos/sabywine/README.txt",
-      "sha256": "36a0c9e56af517ae8597af5c7a36be2f8be7ebb70ded97c0fbfd3058a328eb08",
+      "sha256": "5978e89c07dbc0ae61cc59cf8f3d39e2d9d709472810bef72f5228642ead9122",
       "mode": "0644"
     },
     {
       "path": "usr/share/sddm/themes/sabyos/Main.qml",
       "url": "files/usr/share/sddm/themes/sabyos/Main.qml",
-      "sha256": "5bba46bae67cd0485d769015d2a24549e9a6563e9557f195ed474e00b24a6e38",
+      "sha256": "cdae46ba956cd67e4bbd93438c1c94a78cee12065bb75289bea563d15f28e693",
       "mode": "0644"
     },
     {

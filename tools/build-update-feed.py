@@ -37,16 +37,14 @@ EXCLUDE_PREFIXES = (
 EXCLUDE_PARTS = ("__pycache__",)
 
 NOTES = (
-    "sabyOS 1.5.0 Green Bloom: fixed PackageKit errors and added GNOME Software, "
-    "Synaptic and Apper; new original startup and shutdown sounds; Store Extensions "
-    "and Community tabs plus Wine version installer; Windows Compatibility Layer "
-    "(sabyWine based on Wine 11.0 with Microsoft DirectX-Headers and DXC, GE-Proton "
-    "and Proton with umu-launcher, experimental LiberNT NT mode); Super Smash Flash 2 "
-    "installable from Store Games (Windows AIR via Wine 11 or Linux build); 32/64-bit "
-    "Windows EXE hotfixes; VMware display autofit fix; standalone sabyOS Settings app; "
-    "Firefox Private Window shortcut; Shift+wheel side scrolling; green S + Tux "
-    "neofetch logo; KDE Plasma and LXDE login screen session selection fixed; and all "
-    "1.4.0 hotfixes."
+    "sabyOS 1.5.1 Green Bloom hotfix: fixed the failing GitHub Validate "
+    "overrides check (now validates overlay, JSON, script syntax and update "
+    "feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec "
+    "for Software Sources (sabyos-check-deps reports zero missing items); "
+    "removed stray __pycache__ .pyc files from the overlay and ISO; removed "
+    "stale broken symlinks from the ISO root filesystem; fixed the boot menu, "
+    "installer and theme version text to 1.5.1; refreshed sabyWine labels and "
+    "docs to 1.5.1; and includes all 1.5.0 and earlier features."
 )
 
 
@@ -89,17 +87,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.5.0"
+    version = "1.5.1"
     codename = "Green Bloom"
     released = "2026-12-20"
-    if os.path.isfile(manifest_path):
-        try:
-            old = json.load(open(manifest_path, encoding="utf-8"))
-            version = old.get("version", version)
-            codename = old.get("codename", codename)
-            released = old.get("released", released)
-        except Exception:
-            pass
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)
