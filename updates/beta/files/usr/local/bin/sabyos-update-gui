@@ -161,6 +161,7 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.refresh_proc = None
         self.refresh_handler = None
         self.refresh_timer = None
+        self._shown_result_ts = None
 
         root = QtWidgets.QWidget()
         root.setObjectName("root")
@@ -390,14 +391,27 @@ class UpdateWindow(QtWidgets.QMainWindow):
         if callback:
             callback(code)
 
+    def _button_mode(self):
+        info = self.info or {}
+        pending = info.get("pending") or {}
+        available = bool(info.get("available")) and info.get("status") == "update_available"
+        if pending:
+            return "restart"
+        if available:
+            return "download" if info.get("staged_updater") else "install"
+        return "none"
+
     def set_controls(self, enabled):
-        available = bool(self.info.get("available"))
+        mode = self._button_mode()
         self.check_btn.setEnabled(enabled)
-        self.install_btn.setEnabled(enabled and available)
-        if not self.info.get("ok"):
-            self.install_btn.setText("Install update")
-        else:
-            self.install_btn.setText("Install update" if available else "Up to date")
+        self.install_btn.setEnabled(enabled and mode != "none")
+        labels = {
+            "restart": "Restart and install",
+            "download": "Download update",
+            "install": "Install update",
+            "none": "Up to date",
+        }
+        self.install_btn.setText(labels[mode])
         self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.currentData()))
         self.delete_btn.setEnabled(enabled and bool(self.history))
         self.save_channel_btn.setEnabled(enabled)
@@ -538,11 +552,38 @@ class UpdateWindow(QtWidgets.QMainWindow):
             self.channel_combo.setCurrentIndex(idx)
             self.channel_combo.blockSignals(False)
             self._channel_changed()
+        last_result = data.get("last_result")
+        if isinstance(last_result, dict) and last_result.get("timestamp") != self._shown_result_ts:
+            self._shown_result_ts = last_result.get("timestamp")
+            if last_result.get("ok"):
+                self.append_log("Last restart install: sabyOS %s installed in the updater screen."
+                                % last_result.get("installed", last_result.get("version", "?")))
+            else:
+                self.append_log("Last restart install did not finish: %s"
+                                % (last_result.get("error") or "unknown error"))
+        pending = data.get("pending") or {}
+        staged = bool(data.get("staged_updater"))
         available = bool(data.get("available")) and data.get("status") == "update_available"
-        if available:
+        if pending:
+            pver = pending.get("version", latest)
             self.status_label.setText(
-                "Update sabyOS %s is ready to install (you have %s)." % (latest, installed))
-            text = data.get("notes") or "A new update is available."
+                "sabyOS %s is downloaded and ready to install (you have %s)." % (pver, installed))
+            text = ("Click Restart and install. sabyOS will restart, show the small updater "
+                    "screen before the login screen, install the downloaded update, then "
+                    "restart again. Your old files are saved for rollback.\n\n"
+                    + (data.get("notes") or ""))
+        elif available:
+            if staged:
+                self.status_label.setText(
+                    "Update sabyOS %s is ready to download (you have %s)." % (latest, installed))
+                text = ("Click Download update. When the download finishes, click Restart and "
+                        "install. sabyOS then installs it in a small updater screen before the "
+                        "login screen, like a system update.\n\n"
+                        + (data.get("notes") or "A new update is available."))
+            else:
+                self.status_label.setText(
+                    "Update sabyOS %s is ready to install (you have %s)." % (latest, installed))
+                text = data.get("notes") or "A new update is available."
         else:
             if data.get("status") == "newer_than_channel":
                 self.status_label.setText(
@@ -582,24 +623,67 @@ class UpdateWindow(QtWidgets.QMainWindow):
                             "set channel", self._after_set_channel)
 
     def install_update(self):
-        # Only install when the server version is newer than the installed one.
-        if not self.info.get("available") or self.info.get("status") != "update_available":
+        mode = self._button_mode()
+        if mode == "none":
             self.append_log("No update is needed. You are on the latest version.")
             return
         channel = self.info.get("channel", "stable")
         latest = self.info.get("latest", "new version")
         installed = self.info.get("installed", "?")
+        if mode == "restart":
+            pending = self.info.get("pending") or {}
+            pver = pending.get("version", latest)
+            answer = QtWidgets.QMessageBox.question(
+                self, "Restart and install",
+                "Install sabyOS %s now?\n\n"
+                "sabyOS will restart. Before the login screen, the small updater "
+                "screen installs the downloaded update, then sabyOS restarts again.\n"
+                "The old files are saved so you can roll back." % pver,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            self.run_privileged(["--restart"], "restart and install", self._after_restart)
+            return
+        if mode == "download":
+            answer = QtWidgets.QMessageBox.question(
+                self, "Download sabyOS update",
+                "Download sabyOS %s from the %s channel now?\nYou have sabyOS %s.\n\n"
+                "The update is checked and saved first. It is installed after you "
+                "click Restart and install." % (latest, channel, installed),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            self.run_privileged(["--stage", "--channel", channel],
+                                "download update", self._after_stage_update)
+            return
         answer = QtWidgets.QMessageBox.question(
             self, "Install sabyOS update",
             "Install sabyOS %s from the %s channel now?\nYou have sabyOS %s.\n\n"
-            "The old files are saved so you can roll back."
-            % (latest, channel, installed),
+            "This older updater installs the update directly. The old files are "
+            "saved so you can roll back. After this update, later updates use "
+            "the small updater screen at restart." % (latest, channel, installed),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.Yes)
         if answer != QtWidgets.QMessageBox.Yes:
             return
         self.run_privileged(["--apply", "--channel", channel],
                             "install update", self._after_apply)
+
+    def _after_restart(self, code):
+        if code == 0:
+            self.append_log("Restart requested. The update installs before the login screen.")
+            return
+        self.append_log("Restart was not started.")
+        self.refresh_state()
+
+    def _after_stage_update(self, code):
+        if code == 0:
+            self.append_log("Update downloaded. Click Restart and install to finish.")
+        else:
+            self.append_log("The update was not downloaded.")
+        self.refresh_state()
 
     def _after_apply(self, code):
         if code == 0:

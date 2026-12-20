@@ -68,7 +68,9 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
                apt-daily-upgrade.service packagekit.service packagekit-timer.timer \
                packagekit-offline-update.service unattended-upgrades.service \
-               motd-news.timer motd-news.service; do
+               motd-news.timer motd-news.service \
+               ModemManager.service avahi-daemon.service avahi-daemon.socket \
+               cups-browsed.service NetworkManager-wait-online.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
     done
@@ -241,6 +243,9 @@ autoload=false
 
 [Module-kded_proxies]
 autoload=false
+
+[Module-kded_ktimezoned]
+autoload=false
 EOF
     # A virtual machine does not need the battery/power daemon or Bluetooth.
     if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
@@ -266,7 +271,7 @@ fi
 # sabyOS uses no RAM swap by default. For an optional disk swap file, keep
 # swappiness low so RAM is used first. Lower caches and keep page clusters small.
 sysctl -q -w vm.swappiness=10 2>/dev/null || true
-sysctl -q -w vm.vfs_cache_pressure=100 2>/dev/null || true
+sysctl -q -w vm.vfs_cache_pressure=150 2>/dev/null || true
 sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
 sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true
 sysctl -q -w vm.page-cluster=0 2>/dev/null || true

@@ -92,7 +92,7 @@ if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$READY" ]; then
     # profile. Apps still get the normal prompt when they need those parts.
     setup_overrides="${WINEDLLOVERRIDES:-}"
     setup_overrides="${setup_overrides:+$setup_overrides;}mscoree,mshtml="
-    WINEDLLOVERRIDES="$setup_overrides" timeout 120 "$WINE_CMD" wineboot -u >>"$LOG" 2>&1 || true
+    WINEDLLOVERRIDES="$setup_overrides" timeout 180 "$WINE_CMD" wineboot -u >>"$LOG" 2>&1 || true
     if command -v wineserver >/dev/null 2>&1; then
         timeout 20 wineserver -w >/dev/null 2>&1 || true
     fi
@@ -143,9 +143,11 @@ if [ "$RUNNER" = "compat" ] && \
     fi
     touch "$WINEPREFIX/.sabyos-compat-ready" 2>/dev/null || true
 fi
-if [ "$RUNNER" = "compat" ] && [ -f "$WINEPREFIX/.sabyos-dxvk-ready" ] && \
-   [ -z "${WINEDLLOVERRIDES:-}" ]; then
-    export WINEDLLOVERRIDES="d3d8,d3d9,d3d10core,d3d11,dxgi=n,b"
+if [ "$RUNNER" = "compat" ] && [ -f "$WINEPREFIX/.sabyos-dxvk-ready" ]; then
+    case ",${WINEDLLOVERRIDES:-}," in
+        *,d3d11=*) ;;
+        *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d8,d3d9,d3d10core,d3d11,dxgi=n,b" ;;
+    esac
 fi
 
 # File types that Wine passes to another Windows program need a Windows-style
@@ -161,7 +163,10 @@ case "${1:-}" in
             exit 1
         fi
         WIN_FILE="$("$WINE_CMD" winepath -w "$FILE" 2>/dev/null | tr -d '\r' | head -n 1)"
-        [ -n "$WIN_FILE" ] || WIN_FILE="$FILE"
+        if [ -z "$WIN_FILE" ]; then
+            # Wine could not convert the path. Build a Z: path without it.
+            WIN_FILE="Z:$(printf '%s' "$FILE" | sed 's#/#\\#g')"
+        fi
         case "$MODE" in
             __msi) set -- msiexec /i "$WIN_FILE" ;;
             __bat) set -- cmd /c "$WIN_FILE" ;;
@@ -171,7 +176,7 @@ case "${1:-}" in
 esac
 
 if [ -t 1 ] || [ -t 2 ]; then
-    "$WINE_CMD" "$@" 2>&1 | tee "$LOG"
+    "$WINE_CMD" "$@" 2>&1 | tee -a "$LOG"
     rc=${PIPESTATUS[0]}
 else
     "$WINE_CMD" "$@" >>"$LOG" 2>&1

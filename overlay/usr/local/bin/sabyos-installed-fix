@@ -359,6 +359,18 @@ def ensure_boot_flow():
                 pass
 
 
+def ensure_update_boot_enabled():
+    """Keep the small pre-desktop updater enabled for downloaded updates."""
+    unit = "/etc/systemd/system/sabyos-update-boot.service"
+    wants = "/etc/systemd/system/multi-user.target.wants"
+    link = wants + "/sabyos-update-boot.service"
+    try:
+        if os.path.isfile(unit) and os.path.isdir(wants) and not os.path.lexists(link):
+            os.symlink("/etc/systemd/system/sabyos-update-boot.service", link)
+    except OSError:
+        pass
+
+
 def ensure_apt_packagekit_quiet():
     """Stop apt from calling PackageKit when packagekit.service is masked."""
     hook = "/etc/apt/apt.conf.d/20packagekit"
@@ -439,6 +451,7 @@ def main():
     if not os.path.exists(INSTALLED_MARKER) and os.environ.get("SABYOS_FIX_FORCE") != "1":
         return 0
     ensure_boot_flow()
+    ensure_update_boot_enabled()
     ensure_apt_packagekit_quiet()
     ensure_hostname_hosts()
     # 1. Remove the installer app from an installed drive.

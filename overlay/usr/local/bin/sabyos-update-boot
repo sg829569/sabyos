@@ -1,0 +1,30 @@
+#!/bin/sh
+# sabyOS small updater environment.
+# Runs at boot before the login screen when a downloaded update is waiting.
+# The desktop and user apps are not running. It applies the verified update
+# offline, then restarts sabyOS into the new version.
+ROOT="${SABYOS_ROOT:-}"
+PENDING="$ROOT/var/lib/sabyos-updates/staged/pending.json"
+[ -f "$PENDING" ] || exit 0
+
+say() {
+    if [ -z "$ROOT" ] && command -v plymouth >/dev/null 2>&1; then
+        plymouth display-message --text="$1" >/dev/null 2>&1 || \
+        plymouth message --text="$1" >/dev/null 2>&1 || true
+    fi
+    echo "sabyos-update-boot: $1"
+}
+
+say "Installing sabyOS update..."
+/usr/local/bin/sabyos-update --apply-staged
+rc=$?
+if [ "$rc" -eq 0 ]; then
+    say "Update installed. Restarting sabyOS..."
+    [ "${SABYOS_NO_REBOOT:-0}" = "1" ] && exit 0
+    sync
+    systemctl reboot
+else
+    say "Update did not install. Starting sabyOS normally..."
+    sleep 2
+fi
+exit 0

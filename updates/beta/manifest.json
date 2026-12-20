@@ -1,9 +1,9 @@
 {
-  "version": "1.3.9-beta1",
+  "version": "1.3.10-beta1",
   "channel": "beta",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.3.9 beta: Lighter Plasma on 4 GB RAM; no RAM swap (No swap or 2 GB disk swap in Settings); new original Longhorn-style sounds; Windows app compatibility fixes and bundled DXVK; fixed Update app refresh button; boot splash then SDDM lock screen; clean apt output and sudo hostname warning fixed.",
+  "notes": "sabyOS 1.3.10 beta: Windows 11 style updater (download, then install in a small updater screen at restart); more 4 GB RAM savings; more Windows app fixes; clean apt output and sudo hostname warning fixed; includes 1.3.9 changes.",
   "files": [
     {
       "path": "etc/apt/apt.conf.d/20packagekit",
@@ -14,7 +14,7 @@
     {
       "path": "etc/calamares/branding/sabyos/branding.desc",
       "url": "files/etc/calamares/branding/sabyos/branding.desc",
-      "sha256": "47276f3cbffa87dfc6e62371e89e3c5ab5f27991a98f88fd6480c4e3989084f7",
+      "sha256": "43ba1bf8453d0f2ccad922eaa2c4db89a38068432b167eb4c11d0d71cf62ab89",
       "mode": "0644"
     },
     {
@@ -32,37 +32,37 @@
     {
       "path": "etc/calamares/branding/sabyos/show.qml",
       "url": "files/etc/calamares/branding/sabyos/show.qml",
-      "sha256": "0b6f52074b0e1294aecb89cb3618bad56ef6b8927c2554b127950e9a667c0c99",
+      "sha256": "85269a77af820d2b486e2f5b576b4202082802088d0f00123208038518298e2c",
       "mode": "0644"
     },
     {
       "path": "etc/calamares/branding/sabyos/slide1.png",
       "url": "files/etc/calamares/branding/sabyos/slide1.png",
-      "sha256": "661d1d8676ded63acf29951186f1132e6f2c7cde51ce244f92eb68c84f55e2a8",
+      "sha256": "44402012992a33ee7fe816b6a548ffbfa3d9dce75b651d4f77574a5e3b1ef41f",
       "mode": "0644"
     },
     {
       "path": "etc/calamares/branding/sabyos/slide2.png",
       "url": "files/etc/calamares/branding/sabyos/slide2.png",
-      "sha256": "c7d4f99daadc9b62fce2b1411c8f7bd1bcf18f87ab430307417b91a3fb345bd5",
+      "sha256": "8602d2335060cf0ed7ebc042e65581d3965338b4f69495e38f7f1cf5dee41fe5",
       "mode": "0644"
     },
     {
       "path": "etc/calamares/branding/sabyos/slide3.png",
       "url": "files/etc/calamares/branding/sabyos/slide3.png",
-      "sha256": "6c438182bc626fb65bb6c0b41b995cfc7a3269067fc2887d8325c46882b4fa16",
+      "sha256": "7a902a09d5c3cab21c745be67d98b19e10a001610044f926d7d6cf8b4eb90876",
       "mode": "0644"
     },
     {
       "path": "etc/calamares/branding/sabyos/stylesheet.qss",
       "url": "files/etc/calamares/branding/sabyos/stylesheet.qss",
-      "sha256": "40b536f2ab1da31b5858fae7304f9d8ad222700afa5bc5e480bbccdd393cba73",
+      "sha256": "8fec1fb06d390eded066389d9b6c3ea463f9bb0d08348b6ac7444f11e528ebf3",
       "mode": "0644"
     },
     {
       "path": "etc/calamares/branding/sabyos/welcome.png",
       "url": "files/etc/calamares/branding/sabyos/welcome.png",
-      "sha256": "721d787a4d558e273475bdeb40444c34c0dc175272fe363dc46f6f547d84cd48",
+      "sha256": "c07202bb11e5868893871dc02d6816ef5a80ebdc7a0def59c7d136f75003a450",
       "mode": "0644"
     },
     {
@@ -116,37 +116,37 @@
     {
       "path": "etc/issue",
       "url": "files/etc/issue",
-      "sha256": "7bc64b9aa832ed205c04b0e80a3e39af55a647baf7afb5fe85204227f09cd2e1",
+      "sha256": "d05f869366a6c522de4fa20bed660eeef158fbc5b45e0c05d45e97b77a9e69f8",
       "mode": "0644"
     },
     {
       "path": "etc/issue.net",
       "url": "files/etc/issue.net",
-      "sha256": "23044ef6080ae95e7f839b9fc0cd62a83c4f92b66a6f2138fb9d873ab369a73d",
+      "sha256": "911976eb4ad3841aa4d7e5566511e5c687a29e84cd60eef74ff2103580d8089a",
       "mode": "0644"
     },
     {
       "path": "etc/lsb-release",
       "url": "files/etc/lsb-release",
-      "sha256": "150bb7dc09097235ecf64418312b5596b63d71d333853513bdcea262689874fc",
+      "sha256": "00bc69478e120ef5f834d6313226725e78bfec9d731d4d64c572924977fc6cb3",
       "mode": "0644"
     },
     {
       "path": "etc/motd",
       "url": "files/etc/motd",
-      "sha256": "1fa2de6643ffcaa5a8920e3fda00e1d566877295b70d91c63580f8f11ef9a985",
+      "sha256": "f48ec6451480d422038e23a539f62586f4c884da38382b156e38b497a5411386",
       "mode": "0644"
     },
     {
       "path": "etc/os-release",
       "url": "files/etc/os-release",
-      "sha256": "7bfb80e36f3d27506a9c62b264d80da8bded0b6a51062f79b30defddc429e2a7",
+      "sha256": "a82212fb5e240b01ca9b1f0e4657c53b84cc796da46b8dbfe3f4bc1f0b1f8db8",
       "mode": "0644"
     },
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "0372eeffb80c9eeae1fbe5f46b8615e8729cd51731910f92b92bc98cd3548b40",
+      "sha256": "49ffbdc8d5a5f31c368f27de2101c024125eb1edee4ce145f4c556ea08d06b8c",
       "mode": "0644"
     },
     {
@@ -194,7 +194,7 @@
     {
       "path": "etc/skel/Desktop/sabyos-installer.desktop",
       "url": "files/etc/skel/Desktop/sabyos-installer.desktop",
-      "sha256": "92fba296cba6c992c455e7c99a2e9dc526a2171edb277786bf4e666584a3f352",
+      "sha256": "8e832707f313413b09a3194c85fa816d030fccbf620cd80bc32c815c799636d0",
       "mode": "0755"
     },
     {
@@ -206,7 +206,7 @@
     {
       "path": "etc/sysctl.d/99-sabyos-lowram.conf",
       "url": "files/etc/sysctl.d/99-sabyos-lowram.conf",
-      "sha256": "6850c6e92f8e5c521613eaa9d9839e7c38c898887917d4242895c60c8dd84e1c",
+      "sha256": "2624ac5dbf34750316405fea60801e8b9ae1698695f5e59c74adcefe9b6c5620",
       "mode": "0644"
     },
     {
@@ -222,6 +222,12 @@
       "mode": "0644"
     },
     {
+      "path": "etc/systemd/system/sabyos-update-boot.service",
+      "url": "files/etc/systemd/system/sabyos-update-boot.service",
+      "sha256": "2dde22eaefea067e2b11223c8cbee716154b88b180b1f73de926c04d511de3d4",
+      "mode": "0644"
+    },
+    {
       "path": "etc/systemd/system/sabyos-windows-drive.service",
       "url": "files/etc/systemd/system/sabyos-windows-drive.service",
       "sha256": "8e4b462117178e017141b98b46eeda6648d922632392de496758c3e9d91d5a24",
@@ -230,7 +236,7 @@
     {
       "path": "etc/systemd/system/sddm.service.d/10-plymouth.conf",
       "url": "files/etc/systemd/system/sddm.service.d/10-plymouth.conf",
-      "sha256": "5fd669dda5ceb3118f8fe87ce961d7defd3a14ce4f67094c8752167da3048f07",
+      "sha256": "8064b6da57e65b1d6b6f54f4e46bb0dcf637c910722ca2bd11c4efe245ae35e7",
       "mode": "0644"
     },
     {
@@ -284,7 +290,7 @@
     {
       "path": "opt/firefox-developer-edition/sabyos.cfg",
       "url": "files/opt/firefox-developer-edition/sabyos.cfg",
-      "sha256": "eddc8263eb371b9bb76df742a8a58f519495082bbfaa3d3cd1cb2799a721cf16",
+      "sha256": "1674361ee0d455432e7f290119ca9a314acfa31ddc6b4e4b49028285473e229b",
       "mode": "0644"
     },
     {
@@ -302,7 +308,7 @@
     {
       "path": "usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
       "url": "files/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
-      "sha256": "8b4d9cfe9c39dab85876aed2dcc0e920f510bdf4db031c1a2d001c61870cc6f7",
+      "sha256": "695a12d85b257817290e73248a5c13c3b1c8062587b681129a20ff1291eaae3e",
       "mode": "0755"
     },
     {
@@ -356,13 +362,13 @@
     {
       "path": "usr/local/bin/sabyos-installed-fix",
       "url": "files/usr/local/bin/sabyos-installed-fix",
-      "sha256": "5abedbc90c06c3dee2b701b2d7987814f6323b840cfa2b8865b706b6e1ee9054",
+      "sha256": "8155aafd8e4a4f27a6bb81c24a21cb41f8846b945609cfa6589257e78a344137",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-lowram",
       "url": "files/usr/local/bin/sabyos-lowram",
-      "sha256": "39e0ec084e3826a84a7d4b097aad2fc1072c7990898c8adbe3a146d1dd792f63",
+      "sha256": "b288824632ba746dce22e91b5184a7f4f59c8119beb19d47f42a185963dd7a60",
       "mode": "0755"
     },
     {
@@ -434,13 +440,19 @@
     {
       "path": "usr/local/bin/sabyos-update",
       "url": "files/usr/local/bin/sabyos-update",
-      "sha256": "bb8d6100feae406653ba3f2ae6b20d0a65190a47d557c778200176dde5735fd1",
+      "sha256": "bdb8b237790918d4d4d1a98353edee88ca8fabfcd1da45a013071af9d6a34628",
+      "mode": "0755"
+    },
+    {
+      "path": "usr/local/bin/sabyos-update-boot",
+      "url": "files/usr/local/bin/sabyos-update-boot",
+      "sha256": "6d3c019ffeba5a70791921d19ae491e86c6fd9d124f35fba7dbd86cc56bee433",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-update-gui",
       "url": "files/usr/local/bin/sabyos-update-gui",
-      "sha256": "1a9c2eeacbe0ef6a6f2c7aff7f3d18bde6b54033d6cbd0910017f6365576f078",
+      "sha256": "db8b110bc01a499339437ebc7ccb1ee8ca18465d5b5efe163eaafa30ffe0115f",
       "mode": "0755"
     },
     {
@@ -452,7 +464,7 @@
     {
       "path": "usr/local/bin/sabyos-win-runner",
       "url": "files/usr/local/bin/sabyos-win-runner",
-      "sha256": "63ae1d5775bfb42b9e6e6a7341f7792b57b35df6c38afcea7f6e83e97b2ed651",
+      "sha256": "f969318165829307621931dddf4a47dcdeaa192c9c3864df9764fd3291840e67",
       "mode": "0755"
     },
     {
@@ -494,7 +506,7 @@
     {
       "path": "usr/share/applications/sabyos-installer.desktop",
       "url": "files/usr/share/applications/sabyos-installer.desktop",
-      "sha256": "516782845de19fd9e6dc68b52958bc4818321faab9b4ddff6db51c424d079fdc",
+      "sha256": "bbd669d3d91a82f5ae1d5121166f1eb1cad70bd79817d67ec6dadaab0cc1dd9c",
       "mode": "0755"
     },
     {
@@ -524,19 +536,19 @@
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/layouts/org.kde.plasma.desktop-layout.js",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/layouts/org.kde.plasma.desktop-layout.js",
-      "sha256": "cbbb9afb6631300b5ae2f8093ade7e379496c0240e25231fe227b907a346174a",
+      "sha256": "017340b411055098be3a8716055a1dc34e263f9a861cf161763c2fd2bb182d50",
       "mode": "0644"
     },
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/splash/Splash.qml",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/contents/splash/Splash.qml",
-      "sha256": "45b682bd8a8dfcd69581948212138e20afa180cf9efe23f051685a00efa3a913",
+      "sha256": "146bba8b55321a69f74243867a14ec35731c6b9ae1ca76643ed0ddd37b33e72e",
       "mode": "0644"
     },
     {
       "path": "usr/share/plasma/look-and-feel/org.sabyos.desktop/metadata.json",
       "url": "files/usr/share/plasma/look-and-feel/org.sabyos.desktop/metadata.json",
-      "sha256": "804221718850159a9e2b0e3710da06de9e7fb8847309a29023e09b13b6c73721",
+      "sha256": "915ffb3b37c4a177cfe2f530774d0d01ad6cc33a9e78cec728944c7a224a71fd",
       "mode": "0644"
     },
     {
@@ -618,6 +630,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/sabyos/release-notes-1.3.10.txt",
+      "url": "files/usr/share/sabyos/release-notes-1.3.10.txt",
+      "sha256": "442e02ca2ec580eab6aa0115983337867553950319d5147d5d950d0a7cf19f32",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/sabyos/release-notes-1.3.2.txt",
       "url": "files/usr/share/sabyos/release-notes-1.3.2.txt",
       "sha256": "3b6c19efa66e0cbcf9c52a0e9dc6bcf54e93bf1b0e84a929109eae9724e74e6a",
@@ -674,7 +692,7 @@
     {
       "path": "usr/share/sddm/themes/sabyos/Main.qml",
       "url": "files/usr/share/sddm/themes/sabyos/Main.qml",
-      "sha256": "fb213a68d5fd12d89f56637d3d5b90204ae1306b61e9a2ea4bf41d311aa284f6",
+      "sha256": "80f82502b653ad6ccadf6093bfc59064ed02119ab75151965cb1b0b7918278ff",
       "mode": "0644"
     },
     {
