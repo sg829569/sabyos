@@ -96,15 +96,20 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     systemctl disable sabyos-update-check.timer >/dev/null 2>&1 || true
 
     # Stop and block background package refresh services before they fill the
-    # live RAM overlay (apt lists + PackageKit cache can take 280 MB).
+    # live RAM overlay (apt lists + PackageKit cache can take 280 MB). Do not
+    # mask packagekit.service: Discover, GNOME Software, Apper and Synaptics
+    # start it through D-Bus when the user opens an app store.
     for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
-               apt-daily-upgrade.service packagekit.service packagekit-timer.timer \
-               packagekit-offline-update.service unattended-upgrades.service \
+               apt-daily-upgrade.service unattended-upgrades.service \
                motd-news.timer motd-news.service \
                ModemManager.service avahi-daemon.service avahi-daemon.socket \
                cups-browsed.service NetworkManager-wait-online.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+    done
+    for svc in packagekit.service packagekit-offline-update.service \
+               packagekit-timer.timer; do
+        systemctl stop "$svc" >/dev/null 2>&1 || true
     done
     if grep -qw 'boot=live' /proc/cmdline 2>/dev/null; then
         rm -rf /var/cache/PackageKit /var/lib/PackageKit \

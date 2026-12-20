@@ -13,6 +13,10 @@ import time
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 NOTIFIED_FILE = os.path.expanduser("~/.cache/sabyos/update-notified")
 LOCK_FILE = os.path.expanduser("~/.cache/sabyos/update-notify.lock")
@@ -251,6 +255,8 @@ def main():
     if not force and not shot and not lock.tryLock(100):
         return 0
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Update Notification")
     app.setQuitOnLastWindowClosed(True)
     try:

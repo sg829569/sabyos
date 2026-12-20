@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.4.0 "Green Bloom"
+# sabyOS 1.5.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -26,6 +26,51 @@ normal Linux programs. Nothing runs in a web page.
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.5.0
+
+- **Discover / PackageKit error fixed.** `packagekit.service` is no longer
+  masked. Stock Debian PackageKit hooks are back. Old mask symlinks are removed
+  at boot by `sabyos-installed-fix`.
+- **Startup, login and shutdown sounds updated.** New original 4-note D-major
+  bell, piano and choir motif (fake Longhorn style) in
+  `usr/share/sounds/sabyos-longhorn/`.
+- **More app stores.** GNOME Software with Flatpak, Synaptic, Apper and
+  PackageKit tools are in the ISO. sabyOS Store has sidebar buttons for them.
+- **sabyOS Store 1.5:**
+  - **Extensions tab** installs any live-installer component later: Plasma,
+    LXDE, Wine 11, Wine 12, LibreOffice, Steam and gaming tools, developer
+    tools, VLC, Winetricks, sudo password setting and the Wine version installer.
+  - **Community tab** reads the new
+    [sabyOS Community repo](https://github.com/sg829569/sabyos-community) with
+    index, schema, submit guide, validator and CI checks.
+  - **Wine version installer** selects, downloads, verifies and switches
+    sabyWine 1.5.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0.
+  - **Windows Compatibility Layer:** sabyWine (our modified Wine based on
+    Wine 11.0 with sabyOS tuning, Microsoft DirectX-Headers and DXC),
+    GE-Proton11-19 and Proton (UMU-Proton 11.0-2e) started with the bundled
+    umu-launcher 1.4.4, and experimental LiberNT NT mode in QEMU. sabyWine
+    runs inside the combined layer and as its own layer (~/.wine-sabywine).
+    Commands: `sabyos-win-layer` and `sabyos-windows-app --sabywine|--proton|--engine`.
+- **Windows EXE support hotfixes.** PE header detection picks 32-bit or 64-bit
+  Wine profiles, Windows 10 mode for all profiles, no Mono/Gecko prompt block.
+- **VMware display fixed.** open-vm-tools, vmwgfx and vmware-user are checked
+  at boot; `sabyos-vmware-display` starts auto-fit and clipboard at login in
+  Plasma and LXDE. SDDM theme uses the real screen size.
+- **Super Smash Flash 2 test:** the Windows AIR build opened the game window
+  under Wine 11 in a headless Xvfb test; the Linux build opened Flash Player
+  27 after `trust-ssf2.sh`. The game is not shipped in the ISO.
+- **Super Smash Flash 2 in the Store.** Games tab entries install the Windows
+  AIR build (Wine) or the Linux build (no Wine) from the official downloads.
+- **Standalone sabyOS Settings app**, pinned to the Plasma taskbar and LXDE
+  panel.
+- **Shift + mouse wheel** sideways scrolling in sabyOS Qt apps.
+- **Green S + green Tux neofetch logo** (custom ASCII art, default for the
+  `neofetch` command).
+- **Firefox Private Window shortcut** in the Start menu, taskbar and LXDE panel.
+- **SDDM desktop selection fixed** for KDE Plasma and LXDE.
+- **Community repo folder format** with template, build_index and upload guide.
+- **Not done:** the Python/PyQt5 desktop apps were not rewritten in C++/Rust.
 
 ## New in 1.4.0
 
@@ -617,6 +662,12 @@ normal Linux programs. Nothing runs in a web page.
   **Winetricks** and **PlayOnLinux**, with the `sabyos-wine-compat` provider
   so apt does not pull Debian Wine 8. sabyOS opens files with a correct
   Windows path, keeps the app exit code and passes extra arguments to the app
+- **sabyOS Windows Compatibility Layer** combines sabyWine (our modified
+  Wine 11.0 layer), GE-Proton and Proton (UMU-Proton) with umu-launcher,
+  and experimental LiberNT NT mode (QEMU virtual machine). Install the
+  parts in sabyOS Store > Extensions > Windows Compatibility Layer. Use
+  `sabyos-win-layer run --engine ge-proton -- game.exe` or the new menu
+  actions. sabyWine also runs as its own layer with the sabyWine runner.
 - **sabyOS Compatibility Layer** uses a separate 64-bit Windows 10 profile.
   sabyOS bundles **DXVK 3.2.1** (zlib license) for Direct3D 8/9/10/11 apps.
   DXVK is copied into the compatibility profile only when a real Vulkan

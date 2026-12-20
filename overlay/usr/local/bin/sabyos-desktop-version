@@ -12,6 +12,10 @@ import sys
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 CONF = os.path.expanduser("~/.config/sabyos/desktop-version")
 PID_FILE = os.path.expanduser("~/.cache/sabyos/desktop-version.pid")
@@ -45,7 +49,7 @@ def read_release():
         except OSError:
             pass
     if not version:
-        version = "1.4.0"
+        version = "1.5.0"
     return version, codename
 
 
@@ -119,6 +123,8 @@ def main():
         return 0
 
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Desktop Version")
     app.setQuitOnLastWindowClosed(True)
     version, codename = read_release()

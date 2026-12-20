@@ -1,25 +1,51 @@
 #!/bin/bash
 # sabyOS Windows app runner.
-# Usage: sabyos-win-runner [--runner wine|compat] [--arch win32|win64] -- PROGRAM [ARGS...]
-#        sabyos-win-runner [--runner wine|compat] [--arch win32|win64] -- __exe|__msi|__bat FILE
+# Usage: sabyos-win-runner [--runner wine|sabywine|compat|proton] [--engine ENGINE]
+#                          [--arch win32|win64] -- PROGRAM [ARGS...]
+#        sabyos-win-runner [--runner ...] [--arch ...] -- __exe|__msi|__bat FILE
 #
-# wine    Standard Wine profile (default, ~/.wine; Wine 11 or Wine 12)
-# compat  sabyOS Compatibility Layer: a separate modern 64-bit profile
-#         (~/.wine-sabyos) with Windows 10 mode, DXVK/VKD3D-friendly DLL
-#         overrides and desktop/game tuning.
+# wine      Standard Wine profile (default, ~/.wine; Wine 11 or Wine 12)
+# sabywine  sabyWine own layer: our modified Wine in its own profile
+#           (~/.wine-sabywine) with DXVK support and sabyOS tuning.
+# compat    sabyOS Compatibility Layer: the combined layer (~/.wine-sabyos).
+#           It uses sabyWine when installed, otherwise the selected Wine.
+# proton    GE-Proton / Proton (UMU-Proton) started with umu-launcher.
+# --engine can pick one engine inside the layer: sabywine, wine, ge-proton,
+# proton (UMU-Proton) or libernt (NT virtual machine).
 # --arch win32 uses the Run 32-bit Windows App profile (~/.wine32 for Wine 11,
-# or the shared ~/.wine profile for the combined Wine 12 WoW64 build).
-# The default runner is saved in /etc/sabyos/windows-runner by sabyOS Settings.
+# or the shared profile for combined WoW64 builds).
+# The default runner is saved in ~/.config/sabyos/windows-runner by Settings.
 set -u
 
 RUNNER=""
 ARCH=""
+ENGINE=""
 PRINT_RUNNER=0
 while [ "$#" -ge 1 ]; do
     case "$1" in
         --runner)
             RUNNER="${2:-}"
             shift 2 || shift
+            ;;
+        --engine)
+            ENGINE="${2:-}"
+            shift 2 || shift
+            ;;
+        --sabywine|--saby)
+            RUNNER="sabywine"
+            shift
+            ;;
+        --proton|--ge-proton)
+            RUNNER="proton"
+            shift
+            ;;
+        --compat)
+            RUNNER="compat"
+            shift
+            ;;
+        --wine)
+            RUNNER="wine"
+            shift
             ;;
         --arch)
             ARCH="${2:-}"
@@ -52,7 +78,9 @@ if [ -z "$RUNNER" ]; then
 fi
 case "$RUNNER" in
     wine|standard) RUNNER="wine" ;;
+    sabywine|saby|own|sabyos-wine) RUNNER="sabywine" ;;
     compat|sabyos|layer) RUNNER="compat" ;;
+    proton|ge-proton|umu) RUNNER="proton" ;;
     *) RUNNER="wine" ;;
 esac
 
@@ -61,11 +89,157 @@ if [ "$PRINT_RUNNER" = "1" ]; then
     exit 0
 fi
 if [ "$#" -lt 1 ]; then
-    echo "Usage: sabyos-win-runner [--runner wine|compat] -- PROGRAM [ARGS...]" >&2
+    echo "Usage: sabyos-win-runner [--runner wine|sabywine|compat|proton] [--engine ENGINE] -- PROGRAM [ARGS...]" >&2
     exit 2
 fi
 
-WINE_CMD="$(/usr/local/bin/sabyos-wine-version path 2>/dev/null || true)"
+# Normalize the engine name and pick the default engine for the runner.
+case "$ENGINE" in
+    ""|auto) ENGINE="" ;;
+    saby|own|sabyos-wine|sabywine) ENGINE="sabywine" ;;
+    ge|geproton|ge-proton) ENGINE="ge-proton" ;;
+    umu-proton|valve-proton|proton) ENGINE="proton" ;;
+    wine|standard) ENGINE="wine" ;;
+    libernt|nt) ENGINE="libernt" ;;
+    *) ENGINE="wine" ;;
+esac
+if [ -z "$ENGINE" ]; then
+    case "$RUNNER" in
+        sabywine) ENGINE="sabywine" ;;
+        proton)
+            if [ -x /opt/sabyos-proton/GE-Proton11-19/proton ]; then
+                ENGINE="ge-proton"
+            else
+                ENGINE="proton"
+            fi
+            ;;
+        compat)
+            if [ -x /opt/sabyos-wine/bin/wine ]; then
+                ENGINE="sabywine"
+            else
+                ENGINE="wine"
+            fi
+            ;;
+        *) ENGINE="wine" ;;
+    esac
+fi
+
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
+if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
+    LOG_DIR="${TMPDIR:-/tmp}"
+fi
+LOG="$LOG_DIR/wine.log"
+: >"$LOG" 2>/dev/null || true
+
+show_error() {
+    local title="$1" text="$2"
+    [ "${SABYOS_WINE_NO_DIALOG:-0}" = "1" ] && return 0
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "$title" --error "$text" >/dev/null 2>&1 &
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --error --title "$title" --text "$text" >/dev/null 2>&1 &
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send "$title" "$text" >/dev/null 2>&1 &
+    fi
+}
+
+# LiberNT NT mode: run the program in a LiberNT QEMU virtual machine.
+if [ "$ENGINE" = "libernt" ]; then
+    LIB_FILE=""
+    LIB_ARGS=()
+    if [ "${1:-}" = "__exe" ] || [ "${1:-}" = "__msi" ] || [ "${1:-}" = "__bat" ]; then
+        LIB_FILE="${2:-}"
+        shift 2 || shift
+        LIB_ARGS=("$@")
+    else
+        LIB_FILE="${1:-}"
+        shift || true
+        LIB_ARGS=("$@")
+    fi
+    if [ -z "$LIB_FILE" ] || [ ! -f "$LIB_FILE" ]; then
+        show_error "LiberNT mode" "The file was not found:\n$LIB_FILE"
+        exit 1
+    fi
+    exec /usr/local/bin/sabyos-win-layer vm "$LIB_FILE"
+fi
+
+# GE-Proton and Proton (UMU-Proton): run through umu-launcher.
+if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
+    PROTON_PATH=""
+    if [ "$ENGINE" = "ge-proton" ]; then
+        PROTON_PATH=/opt/sabyos-proton/GE-Proton11-19
+    else
+        PROTON_PATH=/opt/sabyos-proton/UMU-Proton-11.0-2e
+    fi
+    UMU_RUN=/usr/local/bin/umu-run
+    [ -x "$UMU_RUN" ] || UMU_RUN=""
+    if [ ! -x "$PROTON_PATH/proton" ] || [ -z "$UMU_RUN" ]; then
+        show_error "Proton is not installed" "This engine needs GE-Proton or Proton (UMU-Proton) and umu-launcher.\n\nOpen sabyOS Store > Extensions > Windows Compatibility Layer and install the missing parts."
+        echo "The $ENGINE engine is not installed. Open sabyOS Store > Extensions > Windows Compatibility Layer." >&2
+        exit 127
+    fi
+    if [ "${1:-}" = "__exe" ] || [ "${1:-}" = "__msi" ] || [ "${1:-}" = "__bat" ]; then
+        PROTON_MODE="$1"
+        PROTON_FILE="${2:-}"
+        [ "$#" -ge 2 ] && shift 2
+        PROTON_ARGS=("$@")
+    else
+        PROTON_MODE="__exe"
+        PROTON_FILE="${1:-}"
+        shift || true
+        PROTON_ARGS=("$@")
+    fi
+    if [ -z "$PROTON_FILE" ] || [ ! -f "$PROTON_FILE" ]; then
+        show_error "Windows app not found" "The file was not found:\n$PROTON_FILE"
+        exit 1
+    fi
+    if [ "$PROTON_MODE" != "__exe" ]; then
+        echo "Installers (.msi) and batch files (.bat) use the Wine engine. Starting Wine instead of $ENGINE." >>"$LOG" 2>&1 || true
+        echo "Note: .msi and .bat files use the Wine engine instead of $ENGINE." >&2
+        if [ "$RUNNER" = "proton" ]; then
+            RUNNER="compat"
+            ENGINE="sabywine"
+            [ -x /opt/sabyos-wine/bin/wine ] || ENGINE="wine"
+        else
+            ENGINE="wine"
+        fi
+    else
+        export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-proton}"
+        if [ "$RUNNER" = "compat" ]; then
+            export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-sabyos}"
+        fi
+        export PROTONPATH="$PROTON_PATH"
+        export GAMEID="${GAMEID:-umu-default}"
+        export STORE="${STORE:-none}"
+        export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+        echo "=== sabyOS Windows layer: $ENGINE ($PROTON_PATH) ===" >>"$LOG" 2>&1 || true
+        set -- "$PROTON_FILE" ${PROTON_ARGS[@]+"${PROTON_ARGS[@]}"}
+        if [ -t 1 ] || [ -t 2 ]; then
+            "$UMU_RUN" "$@" 2>&1 | tee -a "$LOG"
+            rc=${PIPESTATUS[0]}
+        else
+            "$UMU_RUN" "$@" >>"$LOG" 2>&1
+            rc=$?
+        fi
+        if [ "$rc" -ne 0 ]; then
+            show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nEngine: $ENGINE with umu-launcher\nLog file:\n$LOG"
+        fi
+        exit "$rc"
+    fi
+fi
+
+WINE_CMD=""
+if [ "$ENGINE" = "sabywine" ]; then
+    if [ -x /opt/sabyos-wine/bin/wine ]; then
+        WINE_CMD=/opt/sabyos-wine/bin/wine
+    else
+        show_error "sabyWine is not installed" "Install sabyWine in sabyOS Store > Extensions > Windows Compatibility Layer.\n\nThe combined layer then uses sabyWine as its Wine engine, and sabyWine also works as its own layer."
+        echo "sabyWine is not installed. Install it in sabyOS Store > Extensions > Windows Compatibility Layer." >&2
+        exit 127
+    fi
+else
+    WINE_CMD="$(/usr/local/bin/sabyos-wine-version path 2>/dev/null || true)"
+fi
 if [ -z "$WINE_CMD" ] || [ ! -x "$WINE_CMD" ]; then
     echo "Wine is not installed. Install sabyOS with the Windows apps option ticked, or install Wine 12 in sabyOS Store." >&2
     exit 127
@@ -82,7 +256,7 @@ wine_is_wow64() {
 
 ARCH="${ARCH:-${SABYOS_WINE_ARCH:-${WINEARCH:-auto}}}"
 case "$ARCH" in
-    ""|auto) ARCH="auto" ;;
+    ""|auto) ARCH="win64" ;;
     win32|32|32bit|x86|x86_64-32) ARCH="win32" ;;
     win64|64|64bit|x64|amd64) ARCH="win64" ;;
     *)
@@ -123,6 +297,14 @@ if [ "$RUNNER" = "compat" ]; then
     fi
     export WINEESYNC="${WINEESYNC:-1}"
     export WINEFSYNC="${WINEFSYNC:-1}"
+elif [ "$RUNNER" = "sabywine" ]; then
+    if [ "$ARCH" = "win32" ]; then
+        export WINEPREFIX="${WINEPREFIX:-${SABYOS_SABYWINE32_PREFIX:-$HOME/.wine-sabywine32}}"
+    else
+        export WINEPREFIX="${WINEPREFIX:-${SABYOS_SABYWINE_PREFIX:-$HOME/.wine-sabywine}}"
+    fi
+    export WINEESYNC="${WINEESYNC:-1}"
+    export WINEFSYNC="${WINEFSYNC:-1}"
 else
     if [ "$ARCH" = "win32" ]; then
         export WINEPREFIX="${WINEPREFIX:-$HOME/.wine32}"
@@ -131,6 +313,7 @@ else
     fi
 fi
 export WINEARCH="$ARCH"
+echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX ===" >>"$LOG" 2>&1 || true
 # Keep useful error lines in the log; fixme messages are only noise.
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
 
@@ -188,7 +371,21 @@ fi
 # override is only added when the bundled DXVK DLLs are really copied in and
 # Vulkan works. Older sabyOS builds set native d3d overrides without DXVK,
 # which made DirectX apps fail to start.
-if [ "$RUNNER" = "compat" ] && \
+# Hide the Wine Mono and Gecko installer prompts. Without Wine Mono, .NET
+# apps cannot use the prompt anyway, and many games and Adobe AIR apps hang
+# behind the prompt before they start. Apps that ship their own runtime work.
+case ",${WINEDLLOVERRIDES:-}," in
+    *,mscoree=*) ;;
+    *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=" ;;
+esac
+# Use Windows 10 mode for the standard Wine profile too. Newer games and
+# launchers check the Windows version before they start.
+if [ ! -f "$WINEPREFIX/.sabyos-win10" ]; then
+    "$WINE_CMD" reg add 'HKCU\Software\Wine' /v Version /d win10 /f >>"$LOG" 2>&1 || true
+    touch "$WINEPREFIX/.sabyos-win10" 2>/dev/null || true
+fi
+
+if { [ "$RUNNER" = "compat" ] || [ "$RUNNER" = "sabywine" ]; } && \
    { [ ! -f "$WINEPREFIX/.sabyos-compat-ready" ] || \
      { [ ! -f "$WINEPREFIX/.sabyos-dxvk-ready" ] && [ ! -f "$WINEPREFIX/.sabyos-dxvk-skip" ]; }; }; then
     echo "=== sabyOS Compatibility Layer setup ===" >>"$LOG"
@@ -234,7 +431,7 @@ if [ "$RUNNER" = "compat" ] && \
     fi
     touch "$WINEPREFIX/.sabyos-compat-ready" 2>/dev/null || true
 fi
-if [ "$RUNNER" = "compat" ] && [ -f "$WINEPREFIX/.sabyos-dxvk-ready" ]; then
+if { [ "$RUNNER" = "compat" ] || [ "$RUNNER" = "sabywine" ]; } && [ -f "$WINEPREFIX/.sabyos-dxvk-ready" ]; then
     # Check Vulkan again on every run. A profile created on real hardware must
     # still fall back to WineD3D when it later runs in VMware or another system
     # where Vulkan is absent or software-only.
@@ -245,6 +442,29 @@ if [ "$RUNNER" = "compat" ] && [ -f "$WINEPREFIX/.sabyos-dxvk-ready" ]; then
         esac
     else
         echo "Vulkan is not usable now; using WineD3D instead of DXVK." >>"$LOG" 2>&1 || true
+    fi
+fi
+
+# sabyWine: copy the Microsoft DirectX Shader Compiler DLLs (DXC, LLVM/MIT)
+# into the Windows profile once. Direct3D 12 programs can then use them.
+if [ "$ENGINE" = "sabywine" ] && [ ! -f "$WINEPREFIX/.sabyos-dxc-ready" ]; then
+    DXC_SRC=/opt/sabyos-wine/share/sabyos/ms-oss/dxc
+    if [ -d "$DXC_SRC" ]; then
+        DXC_DLL="$(find "$DXC_SRC" -type f -name dxcompiler.dll 2>/dev/null | head -n 1)"
+        DXIL_DLL="$(find "$DXC_SRC" -type f -name dxil.dll 2>/dev/null | head -n 1)"
+        if [ -n "$DXC_DLL" ] && [ -n "$DXIL_DLL" ]; then
+            mkdir -p "$WINEPREFIX/drive_c/windows/system32"
+            cp -f "$DXC_DLL" "$WINEPREFIX/drive_c/windows/system32/dxcompiler.dll" 2>/dev/null || true
+            cp -f "$DXIL_DLL" "$WINEPREFIX/drive_c/windows/system32/dxil.dll" 2>/dev/null || true
+            if [ "$WINEARCH" != "win32" ]; then
+                mkdir -p "$WINEPREFIX/drive_c/windows/syswow64"
+                cp -f "$DXC_DLL" "$WINEPREFIX/drive_c/windows/syswow64/dxcompiler.dll" 2>/dev/null || true
+                cp -f "$DXIL_DLL" "$WINEPREFIX/drive_c/windows/syswow64/dxil.dll" 2>/dev/null || true
+            fi
+            if [ -f "$WINEPREFIX/drive_c/windows/system32/dxcompiler.dll" ]; then
+                touch "$WINEPREFIX/.sabyos-dxc-ready" 2>/dev/null || true
+            fi
+        fi
     fi
 fi
 

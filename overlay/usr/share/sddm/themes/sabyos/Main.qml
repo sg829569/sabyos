@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.4.0 SDDM login theme
+ * sabyOS 1.5.0 SDDM login theme
  */
 import QtQuick 2.15
 import QtQuick.Window 2.15
@@ -7,19 +7,29 @@ import QtQuick.Layouts 1.15
 
 Rectangle {
     id: root
-    width: 1920
-    height: 1080
+    // Follow the real X11 screen size. The old fixed 1920x1080 size clipped
+    // the login screen on small VMware displays and low resolution monitors.
+    width: Screen.width > 0 ? Screen.width : 1280
+    height: Screen.height > 0 ? Screen.height : 720
     color: "#050A08"
 
     property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
+    // Local selected session. Do not depend on sessionModel.lastIndex: it is
+    // read-only in SDDM, so writing it broke the desktop menu before login.
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
     property string errorText: ""
     property bool sessionMenuOpen: false
 
+    Component.onCompleted: {
+        if (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0)
+            sessionIndex = sessionModel.lastIndex;
+    }
+
     function sessionLabel(index) {
         if (typeof sessionModel === "undefined" || sessionLabels.count === 0)
             return "KDE Plasma (X11)";
-        var item = sessionLabels.itemAt(Math.max(0, Math.min(index, sessionLabels.count - 1)));
+        var pos = Math.max(0, Math.min(index, sessionLabels.count - 1));
+        var item = sessionLabels.itemAt(pos);
         return (item && item.label) ? item.label : "KDE Plasma (X11)";
     }
 
@@ -32,6 +42,13 @@ Rectangle {
         }
     }
 
+    function chooseSession(index) {
+        if (typeof sessionModel !== "undefined" && (index < 0 || index >= sessionModel.count))
+            return;
+        root.sessionIndex = index;
+        root.sessionMenuOpen = false;
+    }
+
     function tryLogin() {
         errorText = "";
         var username = userField.text.trim();
@@ -40,8 +57,11 @@ Rectangle {
             userField.forceActiveFocus();
             return;
         }
+        var idx = root.sessionIndex;
+        if (typeof sessionModel !== "undefined" && (idx < 0 || idx >= sessionModel.count))
+            idx = 0;
         if (typeof sddm !== "undefined") {
-            sddm.login(username, passwordField.text, sessionIndex);
+            sddm.login(username, passwordField.text, idx);
         }
     }
 
@@ -99,7 +119,7 @@ Rectangle {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 26
-            text: "VERSION 1.4.0  ·  GREEN BLOOM"
+            text: "VERSION 1.5.0  ·  GREEN BLOOM"
             color: "#7FC9A2"
             font.family: "Ubuntu"
             font.pixelSize: 12
@@ -291,9 +311,9 @@ Rectangle {
                     width: 300
                     height: 34
                     radius: 0
-                    color: model.index === root.sessionIndex ? "#1F5A3D" : "#0F2119"
+                    color: index === root.sessionIndex ? "#1F5A3D" : "#0F2119"
                     border.width: 1
-                    border.color: model.index === root.sessionIndex ? "#2BE879" : "#254836"
+                    border.color: index === root.sessionIndex ? "#2BE879" : "#254836"
                     Text {
                         anchors.centerIn: parent
                         text: model.name
@@ -304,12 +324,7 @@ Rectangle {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.sessionIndex = model.index;
-                            if (typeof sessionModel !== "undefined")
-                                sessionModel.lastIndex = model.index;
-                            root.sessionMenuOpen = false;
-                        }
+                        onClicked: root.chooseSession(index)
                     }
                 }
             }
@@ -378,7 +393,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 34
-        text: "sabyOS 1.4.0"
+        text: "sabyOS 1.5.0"
         color: "#A6CDB8"
         font.family: "Ubuntu"
         font.pixelSize: 14

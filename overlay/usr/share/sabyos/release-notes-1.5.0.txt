@@ -1,0 +1,106 @@
+sabyOS 1.5.0 "Green Bloom" release notes
+
+This release fixes the reported errors and adds the new app store features.
+
+Fixes
+-----
+- Discover error "Unit packagekit.service is masked." fixed. The old mask
+  symlinks are removed and PackageKit can start again. Apt keeps the stock
+  Debian hook so Discover, GNOME Software, Synaptic and Apper can install
+  and update apps.
+- Fixed the sabyos-wine-compat package file list.   The 1.4.0 package had an
+  empty file list entry that could stop dpkg. The fixed 1.5.0 package is in
+  the ISO and the update. Existing systems are repaired at boot.
+- Fixed the SDDM login theme size. It now uses the real screen width and
+  height instead of a fixed 1920x1080 size.
+- VMware display: the open-vm-tools service, the vmwgfx driver and the
+  vmware-user-suid-wrapper helper are enabled again. The new
+  sabyos-vmware-display helper starts at login in Plasma and LXDE, fits the
+  screen to the VMware window and starts clipboard support.
+
+Startup and shutdown sounds
+---------------------------
+- New startup, login and shutdown sounds with a clear 4-note D-major bell,
+  piano and choir motif in the style of the fake Longhorn startup sounds.
+  All sounds are original and synthesized by tools/make-sounds.py.
+
+App stores
+----------
+- New sabyOS Store 1.5 with:
+  - Extensions tab: install any component that was in the live installer
+    app (KDE Plasma, LXDE, Wine 11, Wine 12, LibreOffice, Steam and gaming
+    tools, developer tools, VLC, Winetricks, sudo password setting).
+  - Community tab: browse and install apps from the sabyOS Community repo
+    at https://github.com/sg829569/sabyos-community. Users can send apps
+    they made or ported from other Linux distributions.
+  - Wine version installer: select Wine 12.0-rc2, 11.23, 11.0 or 10.0,
+    download the official pinned build, check its SHA-256, install it and
+    make it the default Wine.
+  - Sidebar buttons to open GNOME Software, Synaptic and the community repo.
+- GNOME Software with Flatpak support, Synaptic, Apper and PackageKit tools
+  are installed in the ISO. The Flathub remote file is provided.
+- sabyOS Community repository created with index.json, JSON schema,
+  submission guide, validator and GitHub Actions checks.
+
+Windows compatibility layer (sabyWine, GE-Proton, Proton, umu, LiberNT)
+----------------------------------------------------------------------
+- New Windows Compatibility Layer in sabyOS Store > Extensions. All
+  Windows engines are in one place:
+  - sabyWine 1.5.0: our modified Wine. It uses the Wine 11.0 combined
+    32/64-bit runtime with sabyOS tuning, DXVK support and Microsoft
+    open-source tools (DirectX-Headers MIT and DirectX Shader Compiler
+    DXC, LLVM/MIT). sabyWine works inside the combined sabyOS
+    Compatibility Layer and as its own layer with its own profile
+    (~/.wine-sabywine).
+  - GE-Proton11-19 and Proton (UMU-Proton 11.0-2e), started with the
+    included umu-launcher 1.4.4. Each download is pinned with SHA-256.
+  - LiberNT NT mode: experimental. It starts the LiberNT NT operating
+    system (GPL-3.0, ReactOS fork) in a QEMU virtual machine for
+    programs that do not run in Wine yet. It shares ~/LiberNT-Share.
+- New commands: sabyos-win-layer status | install ID... | run
+  [--engine sabywine|wine|ge-proton|proton|libernt] FILE | vm, and
+  sabyos-wine-version use sabywine. The Windows launcher has new menu
+  actions for sabyWine, GE-Proton / Proton and LiberNT.
+- sabyOS Settings has four Windows runners: Standard Wine, sabyWine
+  (own layer), sabyOS Compatibility Layer (combined) and Proton layer.
+
+Windows apps and Super Smash Flash 2
+------------------------------------
+- Super Smash Flash 2 is now installable from sabyOS Store > Games:
+  - "Super Smash Flash 2 (Windows AIR)" downloads the official Windows
+    portable build, checks its SHA-256, installs it to /opt/ssf2-win and adds
+    a Start menu launcher. It uses Wine 11 (installed automatically if missing).
+  - "Super Smash Flash 2 (Linux, no Wine)" downloads the official Linux build,
+    installs it to /opt/ssf2-linux and sets the Flash trusted folder in the
+    launcher so the game opens without manual steps.
+- Login screen desktop selection fixed: the SDDM theme no longer writes the
+  read-only sessionModel.lastIndex. KDE Plasma and LXDE can be selected before
+  login. The unused Openbox session is hidden.
+- Windows .exe files: the launcher now reads the PE header and starts
+  32-bit programs in the 32-bit profile on Wine 11. Wine 12 WoW64 runs both
+  32-bit and 64-bit programs in one profile. Fixed the default Wine profile
+  name (auto is now win64), set Windows 10 mode for all Wine profiles and
+  hid the Wine Mono/Gecko installer prompts that could block games.
+- Super Smash Flash 2 test (not shipped in the ISO): the Windows AIR
+  version opened the "Super Smash Flash 2 Beta" game window with Wine 11
+  in a headless Xvfb test. The Linux version opened the Adobe Flash Player
+  27 window and showed the game intro after running trust-ssf2.sh.
+
+More desktop changes
+--------------------
+- sabyOS Settings is a standalone settings app, pinned to the KDE Plasma
+  taskbar and the LXDE panel. It has its own Start menu entry and icon.
+- Shift + mouse wheel scrolls sideways in sabyOS Qt apps (Store, Settings,
+  Task Manager, Update, Screensaver, Desktop Version and error dialogs).
+- Neofetch shows a custom green "S" logo with a green Tux penguin. Run
+  `neofetch` in a terminal to see it.
+- Firefox Private Window has its own Start menu entry, icon, KDE taskbar
+  shortcut and LXDE panel shortcut.
+- sabyOS Community repo now has an app folder format: apps/<id>/app.json,
+  README.md, files/, screenshots/ and icon.png, with apps/_template, a
+  build_index.py generator and detailed upload steps in README.md.
+
+Still not done
+--------------
+- The sabyOS desktop apps are still Python/PyQt5. The planned move to C++
+  or Rust for lower RAM use is not in 1.5.0.

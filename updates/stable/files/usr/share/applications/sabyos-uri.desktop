@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Link Handler
+Comment=Open sabyos:// links from web pages and other apps
+Exec=/usr/local/bin/sabyos-uri %u
+Icon=sabyos
+Terminal=false
+NoDisplay=true
+Categories=System;
+MimeType=x-scheme-handler/sabyos;

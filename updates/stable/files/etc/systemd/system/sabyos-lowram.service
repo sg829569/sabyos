@@ -1,0 +1,12 @@
+[Unit]
+Description=sabyOS Low RAM mode setup
+After=local-fs.target
+Before=display-manager.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-lowram
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+#!/bin/bash
+# sabyOS audio init. Runs as root at boot before the login screen.
+# It makes sure sound cards start unmuted and at a normal volume, so the OS
+# never boots silent. No error if a machine has no sound card.
+set -u
+command -v alsactl >/dev/null 2>&1 && alsactl init >/dev/null 2>&1 || true
+command -v amixer >/dev/null 2>&1 || { echo "[sabyos] amixer not found"; exit 0; }
+
+for carddir in /sys/class/sound/card[0-9]*; do
+    [ -e "$carddir" ] || continue
+    card="${carddir##*card}"
+    for ctl in Master PCM Speaker Headphone Front Surround Center LFE 'Headphone,0' 'Speaker,0' 'Auto-Mute Mode'; do
+        case "$ctl" in
+            Auto-Mute*) amixer -c "$card" -q sset "$ctl" Disabled 2>/dev/null || true ;;
+            *)
+                amixer -c "$card" -q sset "$ctl" unmute 2>/dev/null || true
+                amixer -c "$card" -q sset "$ctl" 85% 2>/dev/null || true
+                ;;
+        esac
+    done
+    # Unmute every simple mixer control that has a switch.
+    while IFS= read -r ctl; do
+        [ -n "$ctl" ] || continue
+        amixer -c "$card" -q sset "$ctl" unmute 2>/dev/null || true
+    done < <(amixer -c "$card" scontrols 2>/dev/null | sed -n "s/^Simple mixer control '\(.*\)',.*/\1/p")
+    echo "[sabyos] audio card $card: unmuted and set to 85 percent"
+done
+exit 0

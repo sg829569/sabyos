@@ -1,0 +1,14 @@
+[Unit]
+Description=sabyOS extra app stores setup
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/sabyos/app-stores-1.5
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 15
+ExecStart=/usr/local/bin/sabyos-app-stores-ensure
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

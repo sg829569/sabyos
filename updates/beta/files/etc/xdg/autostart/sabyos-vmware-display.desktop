@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS VMware display setup
+Comment=Keep the VMware display at the best size and start automatic screen resize
+Exec=/usr/local/bin/sabyos-vmware-display
+NoDisplay=true
+X-KDE-autostart-after=panel
+X-GNOME-Autostart-enabled=true

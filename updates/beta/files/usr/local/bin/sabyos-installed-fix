@@ -400,23 +400,185 @@ def ensure_update_boot_enabled():
             pass
 
 
-def ensure_apt_packagekit_quiet():
-    """Stop apt from calling PackageKit when packagekit.service is masked."""
+def ensure_packagekit_available():
+    """Unmask PackageKit and restore the Debian apt hook for app stores.
+
+    sabyOS 1.4 masked packagekit.service to save RAM. That made Discover,
+    GNOME Software, Apper and Synaptic fail with "Unit packagekit.service is
+    masked". Remove the old mask links and keep only a stopped service on low
+    RAM PCs; D-Bus starts it again when an app store opens.
+    """
+    for name in ("packagekit.service", "packagekit-offline-update.service"):
+        path = "/etc/systemd/system/" + name
+        try:
+            if os.path.islink(path) and os.path.realpath(path) == "/dev/null":
+                os.unlink(path)
+        except OSError:
+            pass
     hook = "/etc/apt/apt.conf.d/20packagekit"
-    quiet = ("// sabyOS: PackageKit is masked to save RAM on low-memory systems.\n"
-             "// The stock Debian hook printed a UnitMasked error on every apt run.\n")
+    stock = (
+        "// THIS FILE IS USED TO INFORM PACKAGEKIT THAT THE UPDATE-INFO MIGHT HAVE CHANGED\n\n"
+        "// Whenever dpkg is called we might have different updates\n"
+        "// i.e. if an user removes a package that had an update\n"
+        "DPkg::Post-Invoke {\n"
+        "\"/usr/bin/test -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service && "
+        "/usr/bin/test -S /var/run/dbus/system_bus_socket && /usr/bin/gdbus call --system --dest "
+        "org.freedesktop.PackageKit --object-path /org/freedesktop/PackageKit --timeout 4 --method "
+        "org.freedesktop.PackageKit.StateHasChanged cache-update > /dev/null; /bin/echo > /dev/null\";\n"
+        "};\n\n"
+        "// When APT's cache is updated (i.e. apt-cache update)\n"
+        "APT::Update::Post-Invoke-Success {\n"
+        "\"/usr/bin/test -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service && "
+        "/usr/bin/test -S /var/run/dbus/system_bus_socket && /usr/bin/gdbus call --system --dest "
+        "org.freedesktop.PackageKit --object-path /org/freedesktop/PackageKit --timeout 4 --method "
+        "org.freedesktop.PackageKit.StateHasChanged cache-update > /dev/null; /bin/echo > /dev/null\";\n"
+        "};\n")
     try:
-        if not os.path.isfile(hook):
-            return
-        with open(hook, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-        if "org.freedesktop.PackageKit" not in text and "StateHasChanged" not in text:
-            return
-        tmp = hook + ".sabyos-tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(quiet)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, hook)
+        old = ""
+        if os.path.isfile(hook):
+            with open(hook, encoding="utf-8", errors="replace") as fh:
+                old = fh.read()
+        if "sabyOS: PackageKit is masked" in old or not old.strip():
+            tmp = hook + ".sabyos-tmp"
+            os.makedirs(os.path.dirname(hook), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(stock)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, hook)
+    except OSError:
+        pass
+
+
+def ensure_wine_provider_package():
+    """Repair the old blank dpkg file list and install the fixed 1.5.0 provider."""
+    for path in ("/var/lib/dpkg/info/sabyos-wine-compat.list",
+                 "/var/lib/dpkg/info/sabyos-wine-compat.md5sums"):
+        try:
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if "\n\n" in text or text.startswith("\n") or (text and not text.strip()):
+                cleaned = "".join(line for line in text.splitlines(True) if line.strip())
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(cleaned)
+        except OSError:
+            pass
+    provider = "/usr/share/sabyos/packages/sabyos-wine-compat_1.5.0_all.deb"
+    if not os.path.isfile(provider):
+        return
+    try:
+        ver = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Version}", "sabyos-wine-compat"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=15).stdout.strip()
+    except Exception:
+        ver = ""
+    if ver == "1.5.0":
+        return
+    wine_paths = ("/opt/wine-stable/bin/wine", "/opt/wine-devel/bin/wine",
+                  "/opt/wine-versions/10.0/bin/wine", "/opt/wine-versions/11.23/bin/wine",
+                  "/usr/local/bin/sabyos-wine-version")
+    if not any(os.path.exists(p) for p in wine_paths):
+        return
+    try:
+        subprocess.run(["dpkg", "-i", provider], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        pass
+
+
+def ensure_app_stores_service():
+    """Enable the one-time boot job that adds the 1.5 app stores on updates."""
+    try:
+        script = "/usr/local/bin/sabyos-app-stores-ensure"
+        if os.path.isfile(script):
+            os.chmod(script, 0o755)
+        unit = "/etc/systemd/system/sabyos-app-stores.service"
+        link = "/etc/systemd/system/multi-user.target.wants/sabyos-app-stores.service"
+        if os.path.isfile(unit) and os.path.isdir(os.path.dirname(link)) and not os.path.lexists(link):
+            os.symlink("/etc/systemd/system/sabyos-app-stores.service", link)
+    except OSError:
+        pass
+
+
+def ensure_vmware_display():
+    """Keep VMware auto-fit, clipboard and the vmware X driver active."""
+    dmi = ""
+    for path in ("/sys/class/dmi/id/product_name", "/sys/class/dmi/id/sys_vendor",
+                 "/sys/class/dmi/id/board_vendor"):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                dmi += " " + fh.read()
+        except OSError:
+            pass
+    if "vmware" not in dmi.lower():
+        return
+    wrapper = "/usr/bin/vmware-user-suid-wrapper"
+    try:
+        if os.path.isfile(wrapper):
+            st = os.stat(wrapper)
+            if stat.S_IMODE(st.st_mode) != 0o4755:
+                os.chmod(wrapper, 0o4755)
+    except OSError:
+        pass
+    unit = ""
+    for candidate in ("/lib/systemd/system/open-vm-tools.service",
+                      "/usr/lib/systemd/system/open-vm-tools.service"):
+        if os.path.exists(candidate):
+            unit = candidate
+            break
+    link_dir = "/etc/systemd/system/multi-user.target.wants"
+    link = os.path.join(link_dir, "open-vm-tools.service")
+    try:
+        if unit and os.path.isdir(link_dir) and not os.path.lexists(link):
+            os.symlink(unit, link)
+    except OSError:
+        pass
+    autostart = ("[Desktop Entry]\nType=Application\nName=sabyOS VMware display setup\n"
+                 "Exec=/usr/local/bin/sabyos-vmware-display\nNoDisplay=true\n"
+                 "X-GNOME-Autostart-enabled=true\n")
+    try:
+        homes = [os.path.join("/home", n) for n in os.listdir("/home")]
+    except OSError:
+        homes = []
+    for home in homes:
+        if not os.path.isdir(home):
+            continue
+        path = os.path.join(home, ".config", "autostart", "sabyos-vmware-display.desktop")
+        if os.path.exists(path):
+            continue
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(autostart)
+            os.chmod(path, 0o644)
+            st = os.stat(home)
+            os.chown(path, st.st_uid, st.st_gid)
+            os.chown(os.path.dirname(path), st.st_uid, st.st_gid)
+        except OSError:
+            pass
+
+
+def ensure_login_sessions():
+    """Keep only KDE Plasma and LXDE in the SDDM session list."""
+    hidden = "/usr/share/xsessions/openbox.desktop"
+    try:
+        if os.path.isfile(hidden):
+            os.unlink(hidden)
+    except OSError:
+        pass
+    # If the saved SDDM session points to the removed Openbox entry, reset
+    # it to KDE Plasma so the login screen starts with a valid session.
+    state = "/var/lib/sddm/state.conf"
+    try:
+        if os.path.isfile(state):
+            with open(state, encoding="utf-8") as fh:
+                text = fh.read()
+            if "openbox.desktop" in text and os.path.isfile("/usr/share/xsessions/plasma.desktop"):
+                text = text.replace("openbox.desktop", "plasma.desktop")
+                with open(state, "w", encoding="utf-8") as fh:
+                    fh.write(text)
     except OSError:
         pass
 
@@ -581,7 +743,9 @@ def main():
     # Fix the hostname first so sudo never prints "unable to resolve host".
     _safe_call(ensure_hostname_hosts)
     for func in (ensure_boot_flow, ensure_update_boot_enabled,
-                 ensure_apt_packagekit_quiet, ensure_browser_alternatives,
+                 ensure_packagekit_available, ensure_wine_provider_package,
+                 ensure_app_stores_service, ensure_vmware_display,
+                 ensure_login_sessions, ensure_browser_alternatives,
                  ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.

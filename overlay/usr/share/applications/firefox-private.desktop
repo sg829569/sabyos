@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Firefox Private Window
+GenericName=Private Web Browser
+Comment=Open a private Firefox window that does not keep history
+Exec=/opt/firefox-developer-edition/firefox --private-window %u
+Icon=firefox-private
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+Keywords=private;incognito;firefox;browser;secret;
+StartupNotify=true
+StartupWMClass=firefox-developer-edition

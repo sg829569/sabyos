@@ -1,0 +1,12 @@
+[Unit]
+Description=sabyOS audio unmute at boot
+After=local-fs.target sound.target
+Before=display-manager.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-audio-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

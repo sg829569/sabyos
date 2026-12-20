@@ -14,6 +14,10 @@ import sys
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 SOUND_FILE = "/usr/share/sounds/sabyos-longhorn/crazy-error.ogg"
 BEAT_MS = 165
@@ -323,6 +327,8 @@ class CrazyErrorController(QtCore.QObject):
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Crazy Error")
     app.setFont(QtGui.QFont("Ubuntu", 10))
     app.setQuitOnLastWindowClosed(False)

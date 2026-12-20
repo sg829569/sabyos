@@ -1,0 +1,15 @@
+#!/bin/bash
+# Runs at login for each user. Waits for PulseAudio and sets the default sink
+# to unmuted at 80 percent, including when PulseAudio restored a muted state.
+set -u
+command -v pactl >/dev/null 2>&1 || exit 0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pactl info >/dev/null 2>&1 && break
+    sleep 0.5
+done
+pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+pactl set-sink-volume @DEFAULT_SINK@ 80% >/dev/null 2>&1 || true
+for src in $(pactl list short sources 2>/dev/null | awk '{print $2}'); do
+    pactl set-source-mute "$src" 0 >/dev/null 2>&1 || true
+done
+exit 0

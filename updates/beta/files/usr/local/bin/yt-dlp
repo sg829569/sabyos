@@ -1,0 +1,4 @@
+#!/bin/sh
+# Latest yt-dlp installed for sabyOS in /opt/sabyos/yt-dlp.
+export PYTHONPATH="/opt/sabyos/yt-dlp${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m yt_dlp "$@"

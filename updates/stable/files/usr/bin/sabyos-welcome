@@ -1,0 +1,28 @@
+#!/bin/sh
+# Show a compact sabyOS information dialog (uses whichever dialog tool exists).
+VERSION="$(. /etc/sabyos-release 2>/dev/null; printf '%s' "$SABYOS_VERSION")"
+[ -n "$VERSION" ] || VERSION="1.0.0"
+BASE="$(. /etc/sabyos-release 2>/dev/null; printf '%s' "$SABYOS_BASE")"
+[ -n "$BASE" ] || BASE="Debian 12 (bookworm)"
+KERNEL="$(uname -r)"
+TEXT="sabyOS $VERSION (Green Bloom)
+
+Base:      $BASE
+Desktop:   KDE Plasma 5.27
+Theme:     Saby Dark Green
+Kernel:    $KERNEL
+Build:     Dark Green Edition
+
+sabyOS is a Debian 12 based live system with an installable
+Windows 11 inspired desktop.
+"
+
+if [ "${1:-}" = "--text" ] || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    printf '%s' "$TEXT"
+elif command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "About sabyOS" --msgbox "$TEXT"
+elif command -v zenity >/dev/null 2>&1; then
+    zenity --info --title="About sabyOS" --width=460 --text="$TEXT"
+else
+    printf '%s' "$TEXT"
+fi

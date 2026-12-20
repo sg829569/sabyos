@@ -1,0 +1,10 @@
+[General]
+FreeFloating=false
+
+[Plugins]
+browserhistoryEnabled=false
+krunner_webshortcutsEnabled=true
+systemsettingsEnabled=true
+
+[Runner][org.kde.runners.baloo]
+showCategories=false

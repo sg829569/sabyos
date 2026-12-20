@@ -6,6 +6,11 @@
 #        sabyos-store-helper wine12 wine12
 #        sabyos-store-helper flatpak APP-ID
 #        sabyos-store-helper steam steam
+#        sabyos-store-helper extension ITEM
+#        sabyos-store-helper winever-install VERSION
+#        sabyos-store-helper winever-use VERSION
+#        sabyos-store-helper winlayer-install COMPONENT
+#        sabyos-store-helper community-file /tmp/sabyos-community-ID.json
 set -u
 
 if [ "$(id -u)" != "0" ]; then
@@ -40,8 +45,7 @@ ensure_hostname_hosts() {
 }
 
 ensure_contrib_sources() {
-    # Winetricks and PlayOnLinux are Debian contrib packages. Make sure the
-    # Debian sources include contrib so apt can find them.
+    # Winetricks, PlayOnLinux and Apper helpers are in Debian contrib/main.
     changed=0
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
         [ -f "$f" ] || continue
@@ -56,15 +60,24 @@ ensure_contrib_sources() {
 }
 
 ensure_wine_provider() {
-    # Tell apt/dpkg that wine, wine32 and wine64 are already installed by
-    # sabyOS. Without this, PlayOnLinux and Winetricks download Debian Wine 8
-    # and a large i386 Wine stack. The sabyOS package only "Provides" them.
-    if dpkg-query -W -f='${Status}' sabyos-wine-compat 2>/dev/null | grep -q 'install ok installed'; then
+    # Repair the blank line that the old empty sabyos-wine-compat_1.4.0 deb
+    # wrote into its dpkg file list. An empty filename makes every later
+    # dpkg/apt install fail. Then install the fixed 1.5.0 provider package.
+    for f in /var/lib/dpkg/info/sabyos-wine-compat.list \
+             /var/lib/dpkg/info/sabyos-wine-compat.md5sums; do
+        if [ -f "$f" ]; then
+            sed -i '/^[[:space:]]*$/d' "$f" 2>/dev/null || true
+        fi
+    done
+    ver="$(dpkg-query -W -f='${Version}' sabyos-wine-compat 2>/dev/null || true)"
+    state="$(dpkg-query -W -f='${Status}' sabyos-wine-compat 2>/dev/null || true)"
+    if [ "$ver" = "1.5.0" ] && printf '%s' "$state" | grep -q 'install ok installed'; then
         return 0
     fi
-    deb=/usr/share/sabyos/packages/sabyos-wine-compat_1.4.0_all.deb
+    deb=/usr/share/sabyos/packages/sabyos-wine-compat_1.5.0_all.deb
     [ -f "$deb" ] || return 0
-    if [ -x /opt/wine-stable/bin/wine ] || [ -x /opt/wine-devel/bin/wine ] || [ -x /usr/local/bin/wine ]; then
+    if [ -x /opt/wine-stable/bin/wine ] || [ -x /opt/wine-devel/bin/wine ] || \
+       ls /opt/wine-versions/*/bin/wine >/dev/null 2>&1 || [ -x /usr/local/bin/sabyos-wine-version ]; then
         dpkg -i "$deb" >/dev/null 2>&1 || true
     fi
 }
@@ -147,6 +160,290 @@ install_winetricks() {
     exit "$rc"
 }
 
+install_ssf2_windows() {
+    [ "$NAME" = "ssf2" ] || { echo "Bad game item: $NAME" >&2; exit 2; }
+    # The game needs Wine. Install Wine 11 first when it is missing.
+    if [ ! -x /opt/wine-stable/bin/wine ] && [ ! -x /opt/wine-devel/bin/wine ] && \
+       [ ! -x /opt/wine-versions/11.0/bin/wine ]; then
+        echo "Wine is not installed. Installing Wine 11 first..."
+        /usr/local/bin/sabyos-wine-install-version 11.0 || {
+            echo "Could not install Wine 11. Install Wine 11 from Store > Extensions and try again." >&2
+            exit 1
+        }
+    fi
+    if ! command -v unzip >/dev/null 2>&1; then
+        apt-get install -y --no-install-recommends -o APT::Sandbox::User=root unzip || exit 1
+    fi
+    URL="https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaWindows.v.1.4.0.1.portable.zip"
+    SHA="8f527325ce33d8c537b7019b0ac49b7107e6635b23419fd93179f69e16c8cce6"
+    tmp=/var/tmp/ssf2-win.zip
+    extract=/var/tmp/ssf2-win-extract
+    dest=/opt/ssf2-win
+    echo "Downloading Super Smash Flash 2 (Windows AIR, 892 MB)..."
+    curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$tmp" "$URL" || { rm -f "$tmp"; echo "Could not download Super Smash Flash 2." >&2; exit 1; }
+    echo "Checking the download..."
+    printf '%s  %s\n' "$SHA" "$tmp" | sha256sum -c - || { rm -f "$tmp"; echo "The game download is damaged (SHA-256 does not match)." >&2; exit 1; }
+    rm -rf "$extract" "$dest"
+    mkdir -p "$extract" "$dest"
+    unzip -q "$tmp" -d "$extract" || { rm -rf "$extract" "$tmp"; echo "Could not unpack the game." >&2; exit 1; }
+    game_dir="$(dirname "$(find "$extract" -name SSF2.exe -print -quit)")"
+    [ -f "$game_dir/SSF2.exe" ] || { rm -rf "$extract" "$tmp"; echo "SSF2.exe was not found in the download." >&2; exit 1; }
+    cp -a "$game_dir/." "$dest"/
+    rm -rf "$extract" "$tmp"
+    cat > "$dest/run-ssf2" <<'RUN'
+#!/bin/sh
+cd /opt/ssf2-win || exit 1
+exec /usr/local/bin/sabyos-windows-app --wine --arch win64 /opt/ssf2-win/SSF2.exe "$@"
+RUN
+    chmod 755 "$dest/run-ssf2"
+    if [ -f "$dest/icons/SSF2128.png" ]; then
+        install -D -m 644 "$dest/icons/SSF2128.png" /usr/share/icons/hicolor/128x128/apps/sabyos-ssf2.png || true
+        ICON="sabyos-ssf2"
+    else
+        ICON="applications-games"
+    fi
+    cat > /usr/share/applications/sabyos-ssf2.desktop <<DESK
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Super Smash Flash 2
+Comment=Super Smash Flash 2 Beta (Windows AIR version, runs with Wine)
+Exec=/opt/ssf2-win/run-ssf2 %U
+Icon=$ICON
+Terminal=false
+Categories=Game;ActionGame;
+StartupNotify=true
+DESK
+    chmod 644 /usr/share/applications/sabyos-ssf2.desktop
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    echo "Super Smash Flash 2 is installed. Open it from the Start menu."
+}
+
+install_ssf2_linux() {
+    [ "$NAME" = "ssf2-linux" ] || { echo "Bad game item: $NAME" >&2; exit 2; }
+    URL="https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaLinux.v1.4.0.1.tar"
+    SHA="187dd35b521ec4815fd276664d5dcd5eb17157120b6099a98daf3d67ea6548d0"
+    tmp=/var/tmp/ssf2-linux.tar
+    dest=/opt/ssf2-linux
+    echo "Downloading Super Smash Flash 2 (Linux, 908 MB)..."
+    curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$tmp" "$URL" || { rm -f "$tmp"; echo "Could not download Super Smash Flash 2." >&2; exit 1; }
+    echo "Checking the download..."
+    printf '%s  %s\n' "$SHA" "$tmp" | sha256sum -c - || { rm -f "$tmp"; echo "The game download is damaged (SHA-256 does not match)." >&2; exit 1; }
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    tar -xf "$tmp" -C "$dest" || { rm -rf "$dest" "$tmp"; echo "Could not unpack the game." >&2; exit 1; }
+    rm -f "$tmp"
+    [ -f "$dest/data/run" ] || { rm -rf "$dest"; echo "The Linux game files were not found in the download." >&2; exit 1; }
+    chmod 755 "$dest" "$dest/data" "$dest/data/fp64" 2>/dev/null || true
+    [ -f "$dest/data/fp" ] && chmod 755 "$dest/data/fp" 2>/dev/null || true
+    cat > "$dest/run-ssf2" <<'RUN'
+#!/bin/sh
+GAME=/opt/ssf2-linux
+TRUST="$HOME/.macromedia/Flash_Player/#Security/FlashPlayerTrust"
+mkdir -p "$TRUST"
+grep -qxF "$GAME/data" "$TRUST/SSF2.cfg" 2>/dev/null || echo "$GAME/data" >> "$TRUST/SSF2.cfg"
+cd "$GAME" || exit 1
+if [ "$(uname -m)" = "x86_64" ] && [ -x "$GAME/data/fp64" ]; then
+    exec "$GAME/data/fp64" "$GAME/data/run" "$@"
+fi
+exec "$GAME/data/fp" "$GAME/data/run" "$@"
+RUN
+    chmod 755 "$dest/run-ssf2"
+    cat > /usr/share/applications/sabyos-ssf2-linux.desktop <<'DESK'
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Super Smash Flash 2 (Linux)
+Comment=Super Smash Flash 2 Beta for Linux (bundled Flash Player, no Wine)
+Exec=/opt/ssf2-linux/run-ssf2 %U
+Icon=applications-games
+Terminal=false
+Categories=Game;ActionGame;
+StartupNotify=true
+DESK
+    chmod 644 /usr/share/applications/sabyos-ssf2-linux.desktop
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    echo "Super Smash Flash 2 (Linux) is installed. Open it from the Start menu."
+}
+
+install_extension() {
+    EXT="$1"
+    PACKAGES=""
+    case "$EXT" in
+        desktop-plasma) PACKAGES="plasma-desktop" ;;
+        desktop-lxde) PACKAGES="lxde-core lxterminal lxsession-logout lxrandr" ;;
+        office) PACKAGES="libreoffice-writer libreoffice-calc libreoffice-impress" ;;
+        dev) PACKAGES="build-essential git python3-pip python3-venv" ;;
+        media) PACKAGES="vlc" ;;
+        gaming) PACKAGES="gamemode mangohud" ;;
+        wine11)
+            exec /usr/local/bin/sabyos-wine-install-version 11.0
+            ;;
+        wine12)
+            exec /usr/local/bin/sabyos-wine12-install
+            ;;
+        sudo-password-on)
+            exec /usr/local/bin/sabyos-sudo-password on
+            ;;
+        sudo-password-off)
+            exec /usr/local/bin/sabyos-sudo-password off
+            ;;
+        *)
+            echo "Bad extension item: $EXT" >&2
+            exit 2
+            ;;
+    esac
+    ensure_wine_provider
+    sources_changed=0
+    if ensure_contrib_sources; then
+        sources_changed=1
+    fi
+    ensure_apt_lists "$sources_changed" || exit $?
+    echo "Installing sabyOS extension: $EXT..."
+    apt-get install -y --no-install-recommends \
+        -o APT::Sandbox::User=root \
+        -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold \
+        $PACKAGES
+    rc=$?
+    if [ "$rc" = 0 ] && [ "$EXT" = "gaming" ]; then
+        echo "Installing Steam from Valve's official repository..."
+        /usr/local/bin/sabyos-steam-install || rc=$?
+    fi
+    if [ "$rc" = 0 ]; then
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        fi
+        if is_live; then
+            clean_live_caches
+        fi
+    fi
+    exit "$rc"
+}
+
+install_community_file() {
+    ENTRY="$1"
+    case "$ENTRY" in
+        /tmp/sabyos-community-*.json) ;;
+        *) echo "Bad community app file: $ENTRY" >&2; exit 2 ;;
+    esac
+    [ -f "$ENTRY" ] || { echo "Community app file not found: $ENTRY" >&2; exit 2; }
+    eval "$(python3 - "$ENTRY" <<'PY'
+import json
+import re
+import shlex
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        e = json.load(fh)
+except Exception as exc:
+    raise SystemExit("Bad community app file: %s" % exc)
+kind = str(e.get("kind", "")).strip().lower()
+if kind not in ("deb", "appimage"):
+    raise SystemExit("Bad community app kind: must be deb or appimage")
+appid = str(e.get("id", "")).strip().lower()
+if not re.match(r"^[a-z0-9][a-z0-9._+-]{1,80}$", appid):
+    raise SystemExit("Bad community app id: %r" % appid)
+name = " ".join(str(e.get("name", appid)).split())[:120] or appid
+url = str(e.get("ref", "")).strip()
+if not url.startswith("https://") or any(c.isspace() for c in url):
+    raise SystemExit("Community app URL must use https://")
+sha = str(e.get("sha256", "")).strip().lower()
+if not re.match(r"^[0-9a-f]{64}$", sha):
+    raise SystemExit("Community app needs a valid SHA-256 value")
+icon = str(e.get("icon") or "application-x-executable").strip()[:60]
+if not re.match(r"^[A-Za-z0-9._+-]+$", icon):
+    icon = "application-x-executable"
+for key, val in (("C_KIND", kind), ("C_ID", appid), ("C_NAME", name),
+                 ("C_URL", url), ("C_SHA", sha), ("C_ICON", icon)):
+    print("%s=%s" % (key, shlex.quote(val)))
+PY
+)" || exit 2
+
+    ensure_hostname_hosts
+    ensure_wine_provider
+    ensure_contrib_sources >/dev/null 2>&1 || true
+    ensure_apt_lists 1 || exit $?
+
+    if [ "$C_KIND" = "deb" ]; then
+        tmp="/var/tmp/sabyos-community-${C_ID}.deb"
+        echo "Downloading $C_NAME..."
+        if ! curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$tmp" "$C_URL"; then
+            rm -f "$tmp"
+            echo "Could not download $C_NAME." >&2
+            exit 1
+        fi
+        echo "Checking the download..."
+        if ! printf '%s  %s\n' "$C_SHA" "$tmp" | sha256sum -c -; then
+            rm -f "$tmp"
+            echo "The $C_NAME download is damaged (SHA-256 does not match)." >&2
+            exit 1
+        fi
+        echo "Installing $C_NAME..."
+        apt-get install -y -o APT::Sandbox::User=root \
+            -o Dpkg::Options::=--force-confdef \
+            -o Dpkg::Options::=--force-confold "$tmp"
+        rc=$?
+        rm -f "$tmp"
+        if [ "$rc" = 0 ]; then
+            mkdir -p /var/lib/sabyos/community
+            date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+        fi
+    else
+        dir=/opt/sabyos-community
+        mkdir -p "$dir" || exit 1
+        tmp="$dir/.${C_ID}.download"
+        echo "Downloading $C_NAME..."
+        if ! curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$tmp" "$C_URL"; then
+            rm -f "$tmp"
+            echo "Could not download $C_NAME." >&2
+            exit 1
+        fi
+        echo "Checking the download..."
+        if ! printf '%s  %s\n' "$C_SHA" "$tmp" | sha256sum -c -; then
+            rm -f "$tmp"
+            echo "The $C_NAME download is damaged (SHA-256 does not match)." >&2
+            exit 1
+        fi
+        install -m 755 "$tmp" "$dir/${C_ID}.AppImage" || { rm -f "$tmp"; exit 1; }
+        rm -f "$tmp"
+        cat > "$dir/${C_ID}.run" <<RUN
+#!/bin/sh
+if [ -e /dev/fuse ] && command -v fusermount >/dev/null 2>&1 || command -v fusermount3 >/dev/null 2>&1; then
+    exec "$dir/${C_ID}.AppImage" "\$@"
+fi
+exec "$dir/${C_ID}.AppImage" --appimage-extract-and-run "\$@"
+RUN
+        chmod 755 "$dir/${C_ID}.run"
+        desktop="/usr/share/applications/sabyos-community-${C_ID}.desktop"
+        cat > "$desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=${C_NAME}
+Comment=Community app from the sabyOS Community repo
+Exec=${dir}/${C_ID}.run %U
+Icon=${C_ICON}
+Terminal=false
+Categories=Utility;
+DESK
+        chmod 644 "$desktop"
+        mkdir -p /var/lib/sabyos/community
+        date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+        rc=0
+    fi
+    if [ "$rc" = 0 ]; then
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        fi
+        if is_live; then
+            clean_live_caches
+        fi
+    fi
+    exit "$rc"
+}
+
 case "$KIND" in
     apt)
         case "$NAME" in
@@ -190,6 +487,35 @@ case "$KIND" in
         ;;
     steam)
         ;;
+    extension)
+        case "$NAME" in
+            desktop-plasma|desktop-lxde|office|gaming|dev|media|wine11|wine12|sudo-password-on|sudo-password-off) ;;
+            *) echo "Bad extension item: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
+    winever-install|winever-use)
+        case "$NAME" in
+            ""|*[!A-Za-z0-9._-]*)
+                echo "Bad Wine version: $NAME" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    winlayer-install)
+        case "$NAME" in
+            sabywine|ge-proton|proton|umu|libernt|ms-dxheaders|ms-dxc) ;;
+            *) echo "Bad Windows layer component: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
+    ssf2|ssf2-linux)
+        [ "$NAME" = "$KIND" ] || { echo "Bad game item: $NAME" >&2; exit 2; }
+        ;;
+    community-file)
+        case "$NAME" in
+            /tmp/sabyos-community-*.json) ;;
+            *) echo "Bad community app file: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
     *)
         echo "Unknown app type: $KIND" >&2
         exit 2
@@ -207,6 +533,29 @@ done
 ensure_hostname_hosts
 
 case "$KIND" in
+    ssf2)
+        install_ssf2_windows
+        exit 0
+        ;;
+    ssf2-linux)
+        install_ssf2_linux
+        exit 0
+        ;;
+    extension)
+        install_extension "$NAME"
+        ;;
+    winever-install)
+        exec /usr/local/bin/sabyos-wine-install-version "$NAME"
+        ;;
+    winever-use)
+        exec /usr/local/bin/sabyos-wine-version use "$NAME"
+        ;;
+    winlayer-install)
+        exec /usr/local/bin/sabyos-win-layer install "$NAME"
+        ;;
+    community-file)
+        install_community_file "$NAME"
+        ;;
     apt|lxde)
         ensure_wine_provider
         sources_changed=0

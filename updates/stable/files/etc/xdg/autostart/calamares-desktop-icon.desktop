@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Disable Debian default desktop icon
+Comment=sabyOS uses its own desktop icons
+Exec=/bin/true
+Hidden=true
+NoDisplay=true

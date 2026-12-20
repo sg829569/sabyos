@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=sabyOS
+Description=sabyOS Windows-style boot screen: logo and spinning dots
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/sabyos
+ScriptFile=/usr/share/plymouth/themes/sabyos/sabyos.script

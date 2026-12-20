@@ -1,0 +1,57 @@
+#!/bin/bash
+# sabyOS VMware display helper.
+# Runs in the desktop session (KDE Plasma and LXDE) and keeps the VMware
+# display at the best mode for the VMware window. It loads vmwgfx, starts the
+# open-vm-tools user agent for automatic screen resize and clipboard, and
+# selects the preferred mode with xrandr when the desktop starts.
+set -u
+
+is_vmware() {
+    if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q -v vmware 2>/dev/null; then
+        return 0
+    fi
+    for f in /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/board_vendor; do
+        [ -r "$f" ] || continue
+        grep -qi 'vmware' "$f" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+is_vmware || exit 0
+
+# Make sure the kernel graphics driver is loaded. On some VMware guests the
+# module is not loaded by udev before the display manager starts.
+modprobe vmwgfx >/dev/null 2>&1 || true
+
+# The guest service enables time sync, shared folders and clean shutdown.
+systemctl is-active --quiet open-vm-tools.service 2>/dev/null || \
+    systemctl start --no-block open-vm-tools.service >/dev/null 2>&1 || true
+
+# Fix a too-small display in the current X session. Wait a moment so the
+# window manager has finished setting up the session first.
+sleep 2
+if [ -n "${DISPLAY:-}" ] && command -v xrandr >/dev/null 2>&1; then
+    output="$(xrandr --query 2>/dev/null | awk '/ connected/{print $1; exit}')"
+    if [ -n "$output" ]; then
+        mode="$(xrandr --query 2>/dev/null | awk -v out="$output" '
+            $0 ~ "^" out " connected" {
+                for (i = 1; i <= NF; i++) {
+                    if ($i == "+" || $i == "*") {
+                        print $(i + 1)
+                        exit
+                    }
+                }
+            }')"
+        if [ -n "$mode" ]; then
+            xrandr --output "$output" --mode "$mode" >/dev/null 2>&1 || true
+        fi
+        xrandr --auto >/dev/null 2>&1 || true
+    fi
+fi
+
+# Start the VMware user agent if the desktop did not autostart it. This
+# process handles automatic screen resize while the desktop is running.
+if [ -x /usr/bin/vmware-user-suid-wrapper ] && ! pgrep -u "$(id -u)" -f 'vmware-user' >/dev/null 2>&1; then
+    nohup /usr/bin/vmware-user-suid-wrapper >/dev/null 2>&1 &
+fi
+exit 0

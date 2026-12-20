@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Unmute Sound
+Comment=Keep the sound output unmuted after login
+Exec=/usr/local/bin/sabyos-audio-user
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel
+OnlyShowIn=KDE;

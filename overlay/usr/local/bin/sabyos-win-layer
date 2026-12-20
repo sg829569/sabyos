@@ -1,0 +1,473 @@
+#!/bin/bash
+# sabyOS Windows Compatibility Layer manager.
+#
+# Usage:
+#   sabyos-win-layer status              show the layer, runner and engines
+#   sabyos-win-layer list                list layer components
+#   sabyos-win-layer engines             list engine ids
+#   sabyos-win-layer path ID             print the folder of a component
+#   sudo sabyos-win-layer install ID...  install components (sabywine, ge-proton,
+#                                        proton, umu, libernt, ms-dxheaders, ms-dxc)
+#   sabyos-win-layer use RUNNER          save runner: wine, sabywine, compat, proton
+#   sabyos-win-layer run [--engine E] FILE [ARGS...]
+#   sabyos-win-layer vm [FILE...]        start the LiberNT NT virtual machine
+#
+# Engines: sabywine (own Wine layer), wine (selected Wine), compat (combined
+# layer, sabyWine first), ge-proton, proton (UMU-Proton), libernt (QEMU VM).
+set -u
+
+MANIFEST=/usr/share/sabyos/win-layer.json
+PROTON_DIR=/opt/sabyos-proton
+LIBERNT_DIR=/opt/sabyos-libernt
+WINE_LAYER_DIR=/opt/sabyos-wine
+
+msg() { echo "$*"; }
+err() { echo "$*" >&2; }
+
+is_root() { [ "$(id -u)" = "0" ]; }
+
+have_manifest() { [ -r "$MANIFEST" ]; }
+
+# Print shell-quoted manifest fields for one component.
+meta() {
+    have_manifest || return 1
+    python3 - "$MANIFEST" "$1" <<'PY'
+import json, shlex, sys
+path, want = sys.argv[1], sys.argv[2]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+for item in data.get("components", []):
+    if str(item.get("id", "")) == want:
+        for key, var in (("id", "C_ID"), ("kind", "C_KIND"), ("name", "C_NAME"),
+                         ("dest", "C_DEST"), ("url", "C_URL"), ("sha256", "C_SHA256"),
+                         ("size", "C_SIZE"), ("source", "C_SOURCE"), ("note", "C_NOTE")):
+            print("%s=%s" % (var, shlex.quote(str(item.get(key, "")))))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+component_ids() {
+    have_manifest || return 1
+    python3 - "$MANIFEST" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+for item in data.get("components", []):
+    cid = str(item.get("id", ""))
+    if cid:
+        print(cid)
+PY
+}
+
+installed_component() {
+    local id="$1"
+    case "$id" in
+        sabywine)
+            [ -x "$WINE_LAYER_DIR/bin/wine" ] && return 0
+            return 1
+            ;;
+        umu)
+            [ -f /usr/lib/sabyos/umu/umu-run ] || [ -x /usr/local/bin/umu-run ]
+            return $?
+            ;;
+        ge-proton)
+            [ -x "$PROTON_DIR/GE-Proton11-19/proton" ]
+            return $?
+            ;;
+        proton)
+            [ -x "$PROTON_DIR/UMU-Proton-11.0-2e/proton" ]
+            return $?
+            ;;
+        libernt)
+            [ -f "$LIBERNT_DIR/image" ] && [ -f "$(cat "$LIBERNT_DIR/image" 2>/dev/null)" ]
+            return $?
+            ;;
+        ms-dxheaders)
+            [ -d "$WINE_LAYER_DIR/share/sabyos/ms-oss/DirectX-Headers" ]
+            return $?
+            ;;
+        ms-dxc)
+            [ -d "$WINE_LAYER_DIR/share/sabyos/ms-oss/dxc" ]
+            return $?
+            ;;
+    esac
+    local dest=""
+    eval "$(meta "$id" 2>/dev/null || true)"
+    dest="${C_DEST:-}"
+    [ -n "$dest" ] && [ -e "$dest" ]
+}
+
+list_components() {
+    local id
+    for id in $(component_ids); do
+        eval "$(meta "$id" 2>/dev/null || true)"
+        if installed_component "$id"; then inst="installed"; else inst="not installed"; fi
+        printf '%s|%s|%s|%s\n' "$id" "${C_NAME:-$id}" "$inst" "${C_SIZE:-}"
+    done
+}
+
+engine_installed() {
+    case "${1:-}" in
+        sabywine) installed_component sabywine ;;
+        wine) /usr/local/bin/sabyos-wine-version path >/dev/null 2>&1 ;;
+        ge-proton) installed_component ge-proton ;;
+        proton) installed_component proton ;;
+        libernt) installed_component libernt ;;
+        umu) installed_component umu ;;
+        compat) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+active_runner() {
+    local value=""
+    if [ -r "$HOME/.config/sabyos/windows-runner" ]; then
+        value="$(tr -d '[:space:]' < "$HOME/.config/sabyos/windows-runner")"
+    elif [ -r /etc/sabyos/windows-runner ]; then
+        value="$(tr -d '[:space:]' < /etc/sabyos/windows-runner)"
+    fi
+    case "$value" in
+        sabywine|compat|proton) echo "$value" ;;
+        *) echo "wine" ;;
+    esac
+}
+
+cmd_status() {
+    local runner id inst
+    runner="$(active_runner)"
+    msg "sabyOS Windows Compatibility Layer"
+    msg "Runner: $runner"
+    case "$runner" in
+        compat)
+            if [ "$(id -u)" = "0" ]; then
+                if installed_component sabywine; then msg "Layer Wine engine: sabyWine (own Wine layer)"; else msg "Layer Wine engine: selected Wine"; fi
+            else
+                if installed_component sabywine; then msg "Layer Wine engine: sabyWine (own Wine layer)"; else msg "Layer Wine engine: selected Wine"; fi
+            fi
+            ;;
+        sabywine) msg "Layer Wine engine: sabyWine (own layer, ~/.wine-sabywine)" ;;
+        proton) msg "Layer engine: GE-Proton / Proton with umu-launcher" ;;
+        *) msg "Layer Wine engine: standard selected Wine" ;;
+    esac
+    msg "Engines:"
+    for id in sabywine wine compat ge-proton proton libernt; do
+        if engine_installed "$id"; then inst="ready"; else inst="not installed"; fi
+        printf '  %-10s %s\n' "$id" "$inst"
+    done
+    msg "umu-launcher: $(installed_component umu && echo included || echo missing)"
+    msg "Microsoft DirectX tools: $(installed_component ms-dxheaders && echo DirectX-Headers || echo no DirectX-Headers), $(installed_component ms-dxc && echo DXC || echo no DXC)"
+}
+
+install_runtime_packages() {
+    # $1 is an extra package list (for LiberNT, qemu-system-x86).
+    local pkgs="${1:-}"
+    [ -n "$pkgs" ] || return 0
+    if command -v apt-get >/dev/null 2>&1; then
+        msg "Installing extra packages for this component: $pkgs"
+        apt-get install -y --no-install-recommends \
+            -o APT::Sandbox::User=root \
+            -o Dpkg::Options::=--force-confdef \
+            -o Dpkg::Options::=--force-confold \
+            $pkgs
+        return $?
+    fi
+    return 0
+}
+
+extract_archive() {
+    # extract_archive ARCHIVE DEST NEWDIR
+    local archive="$1" dest="$2" target="$3"
+    case "$archive" in
+        *.zip)
+            python3 - "$archive" "$target" <<'PY'
+import os, sys, zipfile
+archive, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+with zipfile.ZipFile(archive) as zf:
+    for info in zf.infolist():
+        name = info.filename
+        if name.startswith("/") or ".." in name.split("/"):
+            raise SystemExit("Unsafe path in archive: %s" % name)
+        path = os.path.realpath(os.path.join(dest, name))
+        if not (path == dest or path.startswith(dest + os.sep)):
+            raise SystemExit("Unsafe path in archive: %s" % name)
+        if info.is_dir():
+            os.makedirs(path, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with zf.open(info) as src, open(path, "wb") as out:
+            while True:
+                chunk = src.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        mode = (info.external_attr >> 16) & 0o777
+        if mode:
+            os.chmod(path, mode | 0o600)
+PY
+            ;;
+        *.tar.gz|*.tgz)
+            mkdir -p "$target"
+            tar -xzf "$archive" -C "$target" --no-same-owner || return 1
+            ;;
+        *.tar.xz)
+            mkdir -p "$target"
+            tar -xJf "$archive" -C "$target" --no-same-owner || return 1
+            ;;
+        *)
+            err "Unknown archive type: $archive"
+            return 1
+            ;;
+    esac
+}
+
+install_component() {
+    local id="$1"
+    is_root || { err "This needs administrator rights. Run it with sudo."; return 1; }
+    eval "$(meta "$id")" || { err "Unknown layer component: $id"; return 2; }
+    if installed_component "$id" && [ "${SABYOS_REINSTALL:-0}" != "1" ]; then
+        msg "$C_NAME is already installed in $C_DEST."
+        return 0
+    fi
+    case "$C_KIND" in
+        wine)
+            exec /usr/local/bin/sabyos-wine-install-version "$C_ID"
+            ;;
+        bundled)
+            msg "$C_NAME is included in sabyOS. No download is needed."
+            return 0
+            ;;
+    esac
+
+    local stage="/var/tmp/sabyos-winlayer.$$"
+    local archive="$stage/download"
+    local unpack="$stage/unpack"
+    mkdir -p "$stage" "$unpack" || return 1
+    # shellcheck disable=SC2064
+    trap "rm -rf '$stage'" RETURN
+
+    msg "Downloading $C_NAME (${C_SIZE:-})..."
+    msg "Source: $C_SOURCE"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 3 --connect-timeout 20 --max-time 3600 -o "$archive" "$C_URL" || {
+            err "Could not download $C_NAME. Check your Internet connection."
+            return 1
+        }
+    elif command -v wget >/dev/null 2>&1; then
+        wget -O "$archive" "$C_URL" || { err "Could not download $C_NAME."; return 1; }
+    else
+        err "curl and wget are not installed. Run: sudo apt install curl"
+        return 1
+    fi
+
+    msg "Checking the download..."
+    local actual
+    actual="$(sha256sum "$archive" 2>/dev/null | awk '{print $1}')"
+    if [ "$actual" != "$C_SHA256" ]; then
+        err "The $C_NAME download is damaged or changed (SHA-256 does not match)."
+        err "Expected: $C_SHA256"
+        err "Got:      ${actual:-missing}"
+        return 1
+    fi
+
+    case "$C_KIND" in
+        proton)
+            msg "Unpacking $C_NAME..."
+            extract_archive "$archive" "$unpack" "$unpack" || { err "Could not unpack $C_NAME."; return 1; }
+            local found
+            found="$(find "$unpack" -maxdepth 3 -type f -name proton -printf '%h\n' 2>/dev/null | head -n 1)"
+            if [ -z "$found" ] || [ ! -d "$found/files" ]; then
+                err "The Proton archive did not contain a Proton folder."
+                return 1
+            fi
+            mkdir -p "$(dirname "$C_DEST")"
+            rm -rf "$C_DEST.new"
+            mv "$found" "$C_DEST.new" || return 1
+            rm -rf "$C_DEST"
+            mv "$C_DEST.new" "$C_DEST" || return 1
+            chmod 755 "$C_DEST" 2>/dev/null || true
+            msg "$C_NAME is installed in $C_DEST."
+            ;;
+        libernt)
+            msg "Unpacking $C_NAME..."
+            extract_archive "$archive" "$unpack" "$unpack" || { err "Could not unpack $C_NAME."; return 1; }
+            local image
+            image="$(find "$unpack" -type f \( -iname '*.vhd' -o -iname '*.vhdx' -o -iname '*.img' -o -iname '*.iso' \) -printf '%s\t%p\n' 2>/dev/null | sort -rn | head -n 1 | cut -f2-)"
+            if [ -z "$image" ] || [ ! -f "$image" ]; then
+                err "The LiberNT archive did not contain a disk image."
+                return 1
+            fi
+            mkdir -p "$C_DEST"
+            local ext="${image##*.}"
+            local target="$C_DEST/libernt.$ext"
+            rm -f "$C_DEST"/libernt.vhd "$C_DEST"/libernt.vhdx "$C_DEST"/libernt.img "$C_DEST"/libernt.iso
+            mv "$image" "$target" || return 1
+            case "$ext" in
+                vhd) echo vpc > "$C_DEST/image-format" ;;
+                vhdx) echo vhdx > "$C_DEST/image-format" ;;
+                *) echo raw > "$C_DEST/image-format" ;;
+            esac
+            printf '%s\n' "$target" > "$C_DEST/image"
+            mkdir -p "$HOME/LiberNT-Share" 2>/dev/null || true
+            if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
+                install_runtime_packages "qemu-system-x86" || {
+                    err "QEMU could not be installed. Install it with: sudo apt install qemu-system-x86"
+                }
+            fi
+            msg "$C_NAME is installed. Start it with: sabyos-win-layer vm"
+            ;;
+        microsoft)
+            msg "Installing $C_NAME..."
+            mkdir -p "$C_DEST.new"
+            case "$archive" in
+                *.tar.gz|*.tgz)
+                    tar -xzf "$archive" -C "$C_DEST.new" --strip-components=1 --no-same-owner || {
+                        err "Could not unpack $C_NAME."
+                        rm -rf "$C_DEST.new"
+                        return 1
+                    }
+                    ;;
+                *.zip)
+                    extract_archive "$archive" "$C_DEST.new" "$C_DEST.new" || {
+                        err "Could not unpack $C_NAME."
+                        rm -rf "$C_DEST.new"
+                        return 1
+                    }
+                    ;;
+                *)
+                    err "Unknown archive type for $C_NAME"
+                    rm -rf "$C_DEST.new"
+                    return 1
+                    ;;
+            esac
+            rm -rf "$C_DEST"
+            mkdir -p "$(dirname "$C_DEST")"
+            mv "$C_DEST.new" "$C_DEST" || return 1
+            chmod 755 "$C_DEST" 2>/dev/null || true
+            msg "$C_NAME is installed in $C_DEST."
+            ;;
+        *)
+            err "Unknown component kind: $C_KIND"
+            return 2
+            ;;
+    esac
+    return 0
+}
+
+cmd_run() {
+    local engine=""
+    while [ "$#" -ge 1 ]; do
+        case "$1" in
+            --engine)
+                engine="${2:-}"
+                shift 2 || shift
+                ;;
+            --)
+                shift
+                break
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+    local file="${1:-}"
+    [ -n "$file" ] || { err "Usage: sabyos-win-layer run [--engine ENGINE] FILE [ARGS...]"; return 2; }
+    shift
+    [ -f "$file" ] || { err "The file was not found: $file"; return 1; }
+    local args=(--compat)
+    if [ -n "$engine" ]; then
+        args+=(--engine "$engine")
+    fi
+    exec /usr/local/bin/sabyos-windows-app "${args[@]}" -- "$file" "$@"
+}
+
+cmd_use() {
+    local want="${1:-}"
+    case "$want" in
+        wine|sabywine|compat|proton) ;;
+        *)
+            err "Usage: sabyos-win-layer use wine|sabywine|compat|proton"
+            return 2
+            ;;
+    esac
+    mkdir -p "$HOME/.config/sabyos" || return 1
+    printf '%s\n' "$want" > "$HOME/.config/sabyos/windows-runner" || return 1
+    case "$want" in
+        wine) msg "Default Windows runner: Standard Wine" ;;
+        sabywine) msg "Default Windows runner: sabyWine (own layer)" ;;
+        compat) msg "Default Windows runner: sabyOS Compatibility Layer" ;;
+        proton) msg "Default Windows runner: GE-Proton / Proton (umu-launcher)" ;;
+    esac
+}
+
+cmd_vm() {
+    local image="" fmt="raw" qemu=""
+    if [ -f "$LIBERNT_DIR/image" ]; then
+        image="$(cat "$LIBERNT_DIR/image" 2>/dev/null)"
+    fi
+    if [ -z "$image" ] || [ ! -f "$image" ]; then
+        err "LiberNT is not installed. Install it in sabyOS Store > Extensions > Windows Compatibility Layer."
+        return 1
+    fi
+    qemu="$(command -v qemu-system-x86_64 || true)"
+    if [ -z "$qemu" ]; then
+        err "QEMU is not installed. Run: sudo apt install qemu-system-x86"
+        return 127
+    fi
+    fmt="$(cat "$LIBERNT_DIR/image-format" 2>/dev/null || echo raw)"
+    local share="${SABYOS_LIBERNT_SHARE:-$HOME/LiberNT-Share}"
+    mkdir -p "$share" 2>/dev/null || true
+    if [ "$#" -ge 1 ]; then
+        for f in "$@"; do
+            [ -f "$f" ] && cp -f "$f" "$share/" 2>/dev/null || true
+        done
+    fi
+    local accel=()
+    if [ -w /dev/kvm ]; then
+        accel=(-enable-kvm -cpu host)
+    else
+        accel=(-cpu max)
+        err "KVM is not available. LiberNT runs slowly without KVM."
+    fi
+    exec "$qemu" "${accel[@]}" \
+        -m "${SABYOS_LIBERNT_RAM:-4096}" -smp 2 -vga std -usb -device usb-tablet \
+        -drive "file=$image,format=$fmt,if=ide" \
+        -netdev user,id=n0 -device e1000,netdev=n0 \
+        -drive "file=fat:rw:$share,format=raw,if=ide" \
+        -boot c
+}
+
+cmd="${1:-status}"
+[ "$#" -ge 1 ] && shift
+case "$cmd" in
+    status) cmd_status ;;
+    list|components) list_components ;;
+    engines) printf '%s\n' sabywine wine compat ge-proton proton libernt ;;
+    path)
+        eval "$(meta "${1:-}" 2>/dev/null || true)"
+        if [ -n "${C_DEST:-}" ]; then echo "$C_DEST"; else err "Unknown layer component: ${1:-}"; exit 1; fi
+        ;;
+    installed)
+        if installed_component "${1:-}"; then echo "${1:-} is installed."; else echo "${1:-} is not installed."; exit 1; fi
+        ;;
+    install)
+        [ "$#" -ge 1 ] || { err "Usage: sabyos-win-layer install ID..."; exit 2; }
+        rc=0
+        for id in "$@"; do
+            install_component "$id" || rc=$?
+        done
+        exit "$rc"
+        ;;
+    use) cmd_use "${1:-}" ;;
+    run) cmd_run "$@" ;;
+    vm) cmd_vm "$@" ;;
+    *)
+        err "Usage: sabyos-win-layer status | list | engines | path ID | installed ID | install ID... | use RUNNER | run [--engine E] FILE [ARGS...] | vm [FILE...]"
+        exit 2
+        ;;
+esac

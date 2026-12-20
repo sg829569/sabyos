@@ -1,17 +1,31 @@
 #!/bin/bash
 # sabyOS Windows app launcher.
 # Opens a Windows .exe, .msi, .bat or .cmd program with the chosen runner:
-#   sabyos-windows-app [--wine|--compat] [--32bit] [FILE]
+#   sabyos-windows-app [--wine|--sabywine|--compat|--proton|--ge-proton]
+#                      [--engine ENGINE] [--32bit] [FILE]
 # Without a flag it uses the default runner saved in sabyOS Settings.
+# --sabywine uses the sabyWine own layer; --compat uses the combined sabyOS
+# Compatibility Layer; --proton / --ge-proton use Proton with umu-launcher.
+# --engine picks sabywine, wine, ge-proton, proton (UMU-Proton) or libernt.
 # --32bit opens the program with the Run 32-bit Windows App profile.
+# For .exe files the launcher reads the PE header and picks the right
+# 32-bit or 64-bit profile automatically (Wine 12 runs both in one profile).
 set -u
 
 RUNNER=""
 ARCH=""
+ENGINE=""
 while [ "$#" -ge 1 ]; do
     case "$1" in
         --wine) RUNNER="wine"; shift ;;
+        --sabywine|--saby) RUNNER="sabywine"; shift ;;
         --compat) RUNNER="compat"; shift ;;
+        --proton) RUNNER="proton"; shift ;;
+        --ge-proton) RUNNER="proton"; ENGINE="ge-proton"; shift ;;
+        --engine)
+            ENGINE="${2:-}"
+            shift 2 || shift
+            ;;
         --32bit|--win32|--32-bit) ARCH="win32"; shift ;;
         --arch)
             ARCH="${2:-}"
@@ -26,7 +40,7 @@ FILE="${1:-}"
 if [ -z "$FILE" ]; then
     TITLE="Run Windows App"
     [ "$ARCH" = "win32" ] && TITLE="Run 32-bit Windows App"
-    FILE="$(kdialog --title "$TITLE" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
+    FILE="$(kdialog --title "$TITLE" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd *.com)")" || exit 0
 fi
 # Some file managers pass a file:// URL. Convert it to a normal path.
 if [ "${FILE#file://}" != "$FILE" ]; then
@@ -38,9 +52,42 @@ if [ ! -f "$FILE" ]; then
     exit 1
 fi
 
+# Read the PE header machine type so a 32-bit .exe starts in the 32-bit
+# profile on Wine 11 (Wine 12 WoW64 uses one combined 64-bit profile).
+if [ -z "$ARCH" ] && [ "${FILE,,}" != *.msi ]; then
+    PE_ARCH="$(python3 - "$FILE" <<'PY' 2>/dev/null || true
+import struct
+import sys
+try:
+    with open(sys.argv[1], "rb") as fh:
+        head = fh.read(0x40)
+        if len(head) < 0x40 or head[:2] != b"MZ":
+            raise SystemExit(0)
+        off = struct.unpack_from("<I", head, 0x3c)[0]
+        fh.seek(off)
+        sig = fh.read(6)
+        if len(sig) < 6 or sig[:4] != b"PE\\0\\0":
+            raise SystemExit(0)
+        machine = struct.unpack_from("<H", sig, 4)[0]
+    if machine == 0x14c:
+        print("win32")
+    elif machine in (0x8664, 0xaa64):
+        print("win64")
+except Exception:
+    pass
+PY
+)"
+    case "$PE_ARCH" in
+        win32|win64) ARCH="$PE_ARCH" ;;
+    esac
+fi
+
 RUNNER_ARGS=()
 if [ -n "$RUNNER" ]; then
     RUNNER_ARGS=(--runner "$RUNNER")
+fi
+if [ -n "$ENGINE" ]; then
+    RUNNER_ARGS+=(--engine "$ENGINE")
 fi
 if [ -n "$ARCH" ]; then
     RUNNER_ARGS+=(--arch "$ARCH")

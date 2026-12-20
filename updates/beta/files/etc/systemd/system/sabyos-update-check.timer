@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for sabyOS updates every day
+
+[Timer]
+OnBootSec=3min
+OnCalendar=daily
+Persistent=true
+Unit=sabyos-update-check.service
+
+[Install]
+WantedBy=timers.target

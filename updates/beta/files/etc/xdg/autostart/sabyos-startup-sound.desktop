@@ -1,9 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=sabyOS Startup Sound
-Comment=Play the Longhorn-style sabyOS start sound
+Name=sabyOS startup sound
+Comment=Play the sabyOS Longhorn-style startup sound
 Exec=/usr/local/bin/sabyos-startup-sound
-Icon=audio-speakers
-Terminal=false
 NoDisplay=true
-OnlyShowIn=KDE;
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel

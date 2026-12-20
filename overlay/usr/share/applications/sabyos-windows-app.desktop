@@ -3,17 +3,26 @@ Type=Application
 Version=1.0
 Name=Run Windows App
 GenericName=Windows program runner
-Comment=Open a Windows .exe or .msi program with Wine or the sabyOS Compatibility Layer
+Comment=Open a Windows .exe or .msi program with sabyWine, Wine, the sabyOS Compatibility Layer or Proton
 Exec=/usr/local/bin/sabyos-windows-app %f
 Icon=bottles_wine
 Terminal=false
 Categories=System;Utility;
 MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msdos-program;application/x-msi;application/x-ms-shortcut;application/x-bat;
-Keywords=windows;exe;msi;wine;program;compat;compatibility;
-Actions=Wine;Compat;
+Keywords=windows;exe;msi;wine;sabywine;proton;compat;compatibility;libernt;
+Actions=Wine;SabyWine;Compat;Proton;LiberNT;
 [Desktop Action Wine]
 Name=Run with standard Wine
 Exec=/usr/local/bin/sabyos-windows-app --wine %f
+[Desktop Action SabyWine]
+Name=Run with sabyWine (own layer)
+Exec=/usr/local/bin/sabyos-windows-app --sabywine %f
 [Desktop Action Compat]
 Name=Run with sabyOS Compatibility Layer
 Exec=/usr/local/bin/sabyos-windows-app --compat %f
+[Desktop Action Proton]
+Name=Run with GE-Proton / Proton (umu-launcher)
+Exec=/usr/local/bin/sabyos-windows-app --proton %f
+[Desktop Action LiberNT]
+Name=Run in LiberNT NT mode (virtual machine)
+Exec=/usr/local/bin/sabyos-windows-app --engine libernt %f

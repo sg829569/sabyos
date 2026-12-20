@@ -1,0 +1,21 @@
+#!/bin/sh
+# sabyOS neofetch wrapper.
+# Shows the green sabyOS "S" and green Tux art by default.
+# Any neofetch --ascii / --source / --ascii_distro option still works.
+REAL=/usr/bin/neofetch
+ART=/usr/share/sabyos/neofetch/sabyos-ascii.txt
+has_art=0
+for arg in "$@"; do
+    case "$arg" in
+        --source|--source=*|--ascii|--ascii=*|--ascii_distro|--ascii_distro=*|--off|--kitty|--sixel|--chafa|--w3m|--caca|--iterm2|--jp2a|--pot|--pixterm|--termpix|--tycat)
+            has_art=1
+            ;;
+        --help|-h|--version|-v|--print_config)
+            exec "$REAL" "$@"
+            ;;
+    esac
+done
+if [ "$has_art" = 0 ] && [ -f "$ART" ]; then
+    exec "$REAL" --ascii "$ART" "$@"
+fi
+exec "$REAL" "$@"

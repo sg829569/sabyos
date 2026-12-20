@@ -1,0 +1,13 @@
+[Unit]
+Description=sabyOS Plug and Play (detect platform and load Linux drivers)
+After=local-fs.target systemd-udev-trigger.service
+Before=display-manager.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-pnp boot
+RemainAfterExit=yes
+TimeoutStartSec=20
+
+[Install]
+WantedBy=multi-user.target

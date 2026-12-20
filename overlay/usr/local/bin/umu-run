@@ -1,0 +1,16 @@
+#!/bin/bash
+# sabyOS umu-launcher wrapper: runs GE-Proton and Proton outside Steam.
+# Usage: umu-run [ARGS...]
+# Set PROTONPATH to a GE-Proton or Proton folder, for example:
+#   PROTONPATH=/opt/sabyos-proton/GE-Proton11-19 umu-run game.exe
+set -u
+UMU=/usr/lib/sabyos/umu/umu-run
+if [ ! -f "$UMU" ]; then
+    echo "umu-launcher is not installed. Run: sudo sabyos-win-layer install umu" >&2
+    exit 127
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Python 3 is needed for umu-launcher." >&2
+    exit 127
+fi
+exec python3 "$UMU" "$@"

@@ -1,19 +1,22 @@
 #!/bin/bash
 # Play a sabyOS Longhorn-style sound.
-# Usage: sabyos-play-sound [startup|logon|logoff|notify|positive|warning|error|list]
+# Usage: sabyos-play-sound [startup|shutdown|logon|logoff|notify|positive|warning|error|list]
 set -u
 DIR=/usr/share/sounds/sabyos-longhorn
 name="${1:-startup}"
 case "$name" in
     list)
-        echo "startup logon logoff notify positive warning error"
+        echo "startup shutdown logon logoff notify positive warning error"
         exit 0
+        ;;
+    shutdown)
+        file="$DIR/longhorn-shutdown.ogg"
         ;;
     startup|logon|logoff|notify|positive|warning|error)
         file="$DIR/longhorn-$name.ogg"
         ;;
     *)
-        echo "Usage: sabyos-play-sound [startup|logon|logoff|notify|positive|warning|error|list]" >&2
+        echo "Usage: sabyos-play-sound [startup|shutdown|logon|logoff|notify|positive|warning|error|list]" >&2
         exit 2
         ;;
 esac

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lock Screen
+Comment=Lock the desktop
+Exec=/usr/local/bin/sabyos-lock
+Icon=system-lock-screen
+Terminal=false
+Categories=System;
+StartupNotify=false
+X-KDE-Shortcuts=Meta+L

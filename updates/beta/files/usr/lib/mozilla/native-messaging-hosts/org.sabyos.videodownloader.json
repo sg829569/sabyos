@@ -1,0 +1,9 @@
+{
+  "name": "org.sabyos.videodownloader",
+  "description": "sabyOS video downloader helper (yt-dlp)",
+  "path": "/usr/local/bin/sabyos-video-downloader-host",
+  "type": "stdio",
+  "allowed_extensions": [
+    "sabyos-video-downloader@sabyos.org"
+  ]
+}

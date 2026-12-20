@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "source": "Kron4ek/Wine-Builds amd64-wow64 builds",
+  "versions": [
+    {
+      "id": "sabywine",
+      "name": "sabyWine 1.5.0 (sabyOS Wine, based on Wine 11.0)",
+      "kind": "sabywine",
+      "dest": "/opt/sabyos-wine",
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz",
+      "sha256": "39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314",
+      "size": "70 MB download / 700 MB disk",
+      "note": "Our modified Wine. Wine 11.0 with sabyOS tuning, DXVK support, Microsoft DirectX open-source tools (DirectX-Headers, DXC) and optional LiberNT NT mode. Runs in the combined layer and as its own layer."
+    },
+    {
+      "id": "12.0-rc2",
+      "name": "Wine 12.0-rc2 (unstable, newest)",
+      "kind": "development",
+      "dest": "/opt/wine-devel",
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/12.0-rc2/wine-12.0-rc2-amd64-wow64.tar.xz",
+      "sha256": "f4b0b25f0814bbef17e272bca8bb689629540927802cfaef94675b9395233421",
+      "size": "94 MB download / 650 MB disk",
+      "note": "Combined 32-bit and 64-bit Wine 12 for newer Windows apps and games."
+    },
+    {
+      "id": "11.23",
+      "name": "Wine 11.23 (development)",
+      "kind": "development",
+      "dest": "/opt/wine-versions/11.23",
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz",
+      "sha256": "9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d",
+      "size": "94 MB download / 650 MB disk",
+      "note": "Newer Wine 11 development build with combined 32-bit and 64-bit support."
+    },
+    {
+      "id": "11.0",
+      "name": "Wine 11.0 (stable)",
+      "kind": "stable",
+      "dest": "/opt/wine-stable",
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz",
+      "sha256": "39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314",
+      "size": "70 MB download / 650 MB disk",
+      "note": "Stable Wine 11 fallback with combined 32-bit and 64-bit support."
+    },
+    {
+      "id": "10.0",
+      "name": "Wine 10.0 (older stable)",
+      "kind": "stable",
+      "dest": "/opt/wine-versions/10.0",
+      "url": "https://github.com/Kron4ek/Wine-Builds/releases/download/10.0/wine-10.0-amd64-wow64.tar.xz",
+      "sha256": "aeebbbf239e548f0136f1cd72a2e109dd9a572a8f703da3c09fa40d74d5c255f",
+      "size": "62 MB download / 650 MB disk",
+      "note": "Older stable Wine 10 build for apps and games that prefer it."
+    }
+  ]
+}

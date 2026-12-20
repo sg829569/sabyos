@@ -14,6 +14,10 @@ sys.path.insert(0, "/usr/share/sabyos")
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 from screensaver_common import SAVERS, load_config, save_config, ScreensaverWindow
 
@@ -226,6 +230,8 @@ class ScreensaverSettings(QtWidgets.QMainWindow):
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Screensaver")
     app.setFont(QtGui.QFont("Ubuntu", 10))
     # Full screensaver mode used by the light background daemon.

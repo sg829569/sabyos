@@ -1,0 +1,19 @@
+#!/bin/sh
+# sabyOS URI handler. It lets web pages (for example the Firefox start page)
+# open sabyOS programs with a sabyos:// link instead of downloading a file.
+set -u
+uri="${1:-}"
+case "$uri" in
+    sabyos://install*|sabyos:install*) exec /usr/local/bin/sabyos-installer ;;
+    sabyos://store*|sabyos:store*)     exec /usr/local/bin/sabyos-store ;;
+    sabyos://lock*|sabyos:lock*)       exec /usr/local/bin/sabyos-lock ;;
+    sabyos://settings*|sabyos:settings*)
+        if command -v systemsettings5 >/dev/null 2>&1; then exec systemsettings5; fi
+        exec systemsettings ;;
+    sabyos://update*|sabyos:update*)   exec /usr/local/bin/sabyos-update-gui ;;
+    *)
+        command -v kdialog >/dev/null 2>&1 && \
+            kdialog --error "Unknown sabyOS link: $uri" >/dev/null 2>&1
+        exit 1
+        ;;
+esac

@@ -15,6 +15,10 @@ import sys
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 UPDATE = "/usr/local/bin/sabyos-update"
 
@@ -753,6 +757,8 @@ class UpdateWindow(QtWidgets.QMainWindow):
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Update")
     app.setFont(QtGui.QFont("Ubuntu", 10))
     window = UpdateWindow()

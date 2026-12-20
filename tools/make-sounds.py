@@ -151,51 +151,65 @@ C5, Cs5, D5, E5, F5, Fs5, G5, A5, B5, C6, D6, E6 = (
 
 
 def write_system_sounds(out):
-    # Startup (about 6.5 s, like a full welcome chime): deep D pad, swelling
-    # choir, a rising D-major piano/glass/bell motif and a shimmering resolve.
-    write_wav(os.path.join(out, "startup.wav"), 5.35,
-              [(D4, 0.18, 2.7, 0.31, "piano", -0.22, 2.7),
-               (A4, 0.52, 2.6, 0.25, "glass", 0.24, 2.9),
-               (D5, 0.86, 2.6, 0.24, "bell", -0.12, 3.0),
-               (Fs5, 1.22, 2.6, 0.22, "glass", 0.28, 3.2),
-               (A5, 1.60, 2.5, 0.19, "bell", -0.24, 3.5),
-               (B5, 2.00, 2.4, 0.15, "glass", 0.18, 3.7),
-               (D6, 2.40, 2.3, 0.125, "bell", -0.10, 4.0),
-               (A5, 2.86, 2.3, 0.105, "glass", 0.20, 4.1),
-               (Fs5, 3.34, 2.1, 0.080, "bell", -0.20, 4.0),
-               (D6, 3.80, 2.0, 0.065, "glass", 0.12, 4.4)],
-              [(D2, 0.0, 5.35, 0.17, 0.0, 1.1, "pad"),
-               (A2, 0.05, 5.30, 0.125, -0.16, 1.0, "pad"),
-               (D3, 0.22, 5.05, 0.145, 0.26, 1.0, "choir"),
-               (A3, 0.52, 4.80, 0.125, -0.26, 0.95, "choir"),
-               (Fs4, 1.65, 3.70, 0.065, 0.16, 0.9, "choir"),
-               (A4, 2.45, 3.00, 0.050, -0.16, 0.9, "choir"),
-               (E5, 3.15, 2.30, 0.032, 0.20, 1.0, "pad")], tail=1.15, peak=0.60)
-    # Logon (about 3.8 s): bright A-major five-note rise with a soft choir bed.
-    write_wav(os.path.join(out, "logon.wav"), 2.95,
-              [(Cs5, 0.08, 1.9, 0.285, "piano", -0.20, 2.7),
-               (E5, 0.28, 1.9, 0.245, "glass", 0.24, 2.9),
-               (A5, 0.50, 2.0, 0.26, "bell", -0.12, 3.1),
-               (Cs5 * 2, 0.76, 2.0, 0.225, "glass", 0.22, 3.3),
-               (E5 * 2, 1.04, 2.0, 0.19, "bell", -0.16, 3.6),
-               (A5 * 2, 1.34, 1.9, 0.16, "glass", 0.18, 3.9),
-               (B5 * 2, 1.66, 1.8, 0.11, "bell", -0.10, 4.1),
-               (A5 * 2, 1.98, 1.7, 0.075, "glass", 0.10, 4.3)],
-              [(A2, 0.0, 2.95, 0.145, 0.0, 1.1, "pad"),
-               (E3, 0.12, 2.95, 0.115, 0.20, 1.0, "choir"),
-               (A3, 0.28, 2.75, 0.105, -0.22, 0.95, "choir"),
-               (Cs5 / 2, 0.62, 2.35, 0.065, 0.15, 0.9, "choir")], tail=0.85, peak=0.36)
-    # Logoff (about 3.75 s): gentle falling D-major glass and piano motif.
-    write_wav(os.path.join(out, "logoff.wav"), 2.95,
-              [(A5, 0.05, 1.55, 0.22, "glass", 0.20, 3.5),
-               (Fs5, 0.34, 1.75, 0.25, "bell", -0.20, 3.2),
-               (D5, 0.66, 1.90, 0.27, "piano", 0.16, 2.8),
-               (A4, 1.00, 1.85, 0.28, "glass", -0.12, 2.7),
-               (Fs4, 1.36, 1.70, 0.22, "bell", 0.14, 2.7),
-               (D4, 1.72, 1.60, 0.18, "piano", -0.05, 2.6)],
-              [(D2, 0.0, 2.95, 0.15, 0.0, 1.1, "pad"),
-               (A2, 0.18, 2.85, 0.095, 0.18, 1.0, "choir"),
-               (D3, 0.42, 2.60, 0.095, -0.18, 0.95, "choir")], tail=0.80, peak=0.36)
+    # Startup (about 7 s): fake Longhorn style. A clear four-note D-major
+    # bell motif (A4-D5-F#5-A5) over a slowly swelling choir and warm low
+    # strings, layered piano and glass bells, and a long hall tail. The notes
+    # are fewer and more distinct than the old 1.4 arpeggio.
+    write_wav(os.path.join(out, "startup.wav"), 5.90,
+              [(A4, 0.24, 4.2, 0.34, "piano", -0.16, 2.4),
+               (A4, 0.24, 4.0, 0.13, "glass", 0.16, 2.8),
+               (D5, 0.82, 4.0, 0.35, "bell", 0.10, 2.5),
+               (D5, 0.82, 3.8, 0.16, "glass", -0.18, 2.8),
+               (Fs5, 1.42, 4.0, 0.33, "piano", -0.10, 2.6),
+               (Fs5, 1.42, 3.8, 0.17, "glass", 0.22, 2.9),
+               (A5, 2.04, 3.9, 0.34, "bell", 0.06, 2.6),
+               (A5, 2.04, 3.7, 0.18, "glass", -0.20, 2.9),
+               (D6, 2.82, 3.2, 0.20, "glass", 0.16, 3.2),
+               (E6, 3.34, 3.0, 0.14, "bell", -0.12, 3.5),
+               (Fs5 * 2, 3.92, 2.8, 0.095, "glass", 0.12, 3.7),
+               (A5, 4.44, 2.6, 0.080, "piano", -0.08, 3.3),
+               (D6, 4.96, 2.4, 0.060, "glass", 0.10, 3.8)],
+              [(D2, 0.0, 5.90, 0.19, 0.0, 1.1, "pad"),
+               (A2, 0.05, 5.85, 0.14, -0.16, 1.0, "pad"),
+               (D3, 0.12, 5.70, 0.15, 0.24, 1.0, "choir"),
+               (Fs3, 0.35, 5.55, 0.12, -0.24, 0.95, "choir"),
+               (A3, 0.68, 5.30, 0.115, 0.18, 0.95, "choir"),
+               (E4, 1.55, 4.20, 0.070, -0.14, 0.9, "choir"),
+               (A4, 2.35, 3.45, 0.052, 0.14, 0.9, "choir"),
+               (D5, 3.10, 2.80, 0.040, -0.10, 1.0, "pad")], tail=1.35, peak=0.62)
+    # Logon (about 4.5 s): short warm rising D-major four-note greeting.
+    write_wav(os.path.join(out, "logon.wav"), 3.35,
+              [(D4, 0.06, 2.5, 0.26, "piano", -0.15, 2.6),
+               (Fs4, 0.32, 2.5, 0.24, "glass", 0.15, 2.8),
+               (A4, 0.60, 2.5, 0.24, "bell", -0.08, 2.9),
+               (D5, 0.90, 2.4, 0.22, "glass", 0.10, 3.0),
+               (Fs5, 1.22, 2.3, 0.16, "piano", -0.10, 3.0),
+               (A5, 1.54, 2.2, 0.11, "bell", 0.08, 3.3),
+               (D6, 1.88, 2.0, 0.065, "glass", 0.0, 3.7)],
+              [(D2, 0.0, 3.35, 0.15, 0.0, 1.15, "pad"),
+               (A2, 0.05, 3.30, 0.11, -0.18, 1.0, "pad"),
+               (D3, 0.12, 3.20, 0.12, 0.22, 1.0, "choir"),
+               (A3, 0.38, 2.90, 0.095, -0.20, 0.95, "choir"),
+               (Fs4, 0.95, 2.40, 0.065, 0.14, 0.9, "choir")], tail=1.10, peak=0.40)
+    # Shutdown / logoff (about 6 s): the startup motif in reverse. Falling
+    # A5-F#5-D5-A4-D4 bells and piano with a soft fading choir.
+    write_wav(os.path.join(out, "logoff.wav"), 4.55,
+              [(A5, 0.12, 3.6, 0.30, "glass", 0.14, 2.9),
+               (A5, 0.12, 3.4, 0.16, "bell", -0.12, 2.5),
+               (Fs5, 0.60, 3.6, 0.32, "piano", -0.14, 2.6),
+               (Fs5, 0.60, 3.4, 0.16, "glass", 0.16, 2.8),
+               (D5, 1.10, 3.5, 0.34, "bell", 0.10, 2.7),
+               (D5, 1.10, 3.3, 0.17, "piano", -0.12, 2.5),
+               (A4, 1.64, 3.4, 0.32, "glass", -0.08, 2.8),
+               (A4, 1.64, 3.2, 0.15, "bell", 0.16, 2.7),
+               (Fs4, 2.22, 3.2, 0.22, "piano", 0.10, 2.7),
+               (D4, 2.86, 3.0, 0.20, "piano", -0.06, 2.5),
+               (D4, 2.86, 2.8, 0.09, "glass", 0.10, 3.0)],
+              [(D2, 0.0, 4.55, 0.17, 0.0, 1.1, "pad"),
+               (A2, 0.06, 4.45, 0.12, -0.16, 1.0, "pad"),
+               (D3, 0.16, 4.30, 0.12, 0.22, 1.0, "choir"),
+               (Fs3, 0.48, 3.95, 0.095, -0.20, 0.95, "choir"),
+               (A3, 0.92, 3.50, 0.090, 0.16, 0.95, "choir")], tail=1.45, peak=0.42)
     # Notification (about 2.1 s): three soft sparkling glass notes.
     write_wav(os.path.join(out, "notify.wav"), 1.42,
               [(E5, 0.02, 0.95, 0.30, "glass", -0.15, 4.1),

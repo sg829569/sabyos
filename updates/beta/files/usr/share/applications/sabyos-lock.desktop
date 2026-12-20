@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lock Screen
+GenericName=Screen Lock
+Comment=Lock the desktop and show the sabyOS lock screen
+Exec=/usr/local/bin/sabyos-lock
+Icon=system-lock-screen
+Terminal=false
+Categories=System;
+Keywords=lock;screen;away;win+l;password;
+StartupNotify=false
+X-KDE-Shortcuts=Meta+L

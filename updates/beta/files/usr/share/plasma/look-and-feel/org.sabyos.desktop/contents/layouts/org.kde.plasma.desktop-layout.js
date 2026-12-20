@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.4.0 desktop layout
+ * sabyOS 1.5.0 desktop layout
  * A Windows 11 style desktop: a single full-width bottom panel with
  * centered Start + pinned/running apps, and a system tray + clock on the right.
  */
@@ -24,6 +24,7 @@ kickoff.writeConfig("favoritesPortedToKAstats", false)
 kickoff.writeConfig("favoritesDisplay", 0)
 kickoff.writeConfig("favorites", [
     "applications:firefox-developer-edition.desktop",
+    "applications:firefox-private.desktop",
     "applications:sabyos-store.desktop",
     "applications:org.kde.dolphin.desktop",
     "applications:org.kde.konsole.desktop",
@@ -39,12 +40,14 @@ var tasks = panel.addWidget("org.kde.plasma.icontasks")
 tasks.currentConfigGroup = ["Configuration", "General"]
 tasks.writeConfig("launchers", [
     "applications:firefox-developer-edition.desktop",
+    "applications:firefox-private.desktop",
     "applications:org.kde.dolphin.desktop",
     "applications:org.kde.konsole.desktop",
     "applications:sabyos-store.desktop",
     "applications:systemsettings.desktop",
     "applications:sabyos-taskmanager.desktop",
-    "applications:sabyos-windows-app.desktop"
+    "applications:sabyos-windows-app.desktop",
+    "applications:sabyos-settings.desktop"
 ])
 tasks.writeConfig("showToolTips", true)
 tasks.writeConfig("highlightWindows", true)

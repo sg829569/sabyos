@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "sabyOS"
+      }
+    ],
+    "Description": "sabyOS 1.0.0 classic green wallpaper",
+    "Id": "sabyOS",
+    "License": "User-supplied wallpaper",
+    "Name": "sabyOS Classic Green"
+  }
+}

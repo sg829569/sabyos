@@ -1,0 +1,12 @@
+/* sabyOS: Ubuntu font everywhere and sharp edges for GTK apps. */
+* {
+    font-family: "Ubuntu", sans-serif;
+    border-radius: 0 !important;
+    -gtk-outline-radius: 0 !important;
+}
+window, window.background, dialog, popover, popover.background,
+menu, menuitem, button, entry, spinbutton, combobox, notebook,
+headerbar, toolbar, frame, card, list, treeview, scrolledwindow,
+check, radio, switch, slider, progressbar {
+    border-radius: 0 !important;
+}

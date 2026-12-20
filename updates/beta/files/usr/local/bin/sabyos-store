@@ -7,18 +7,25 @@ one-click install with a progress log, an Installed view, and buttons for the
 sabyOS Update app and Discover for the full Flathub catalog. Install work is
 done by sabyos-store-helper through sabyos-admin-run (sudo or pkexec).
 """
+import json
 import lzma
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
 try:
     from PyQt5 import QtCore, QtGui, QtWidgets
     from PyQt5.QtCore import Qt
+    try:
+        from sabyos_shift_wheel import install_shift_wheel
+    except Exception:
+        install_shift_wheel = None
 except ImportError:
     os.execvp("plasma-discover", ["plasma-discover"] + sys.argv[1:])
 
@@ -44,6 +51,11 @@ def _sudo_nopasswd():
 UPDATE_APP = "/usr/local/bin/sabyos-update-gui"
 REPO_CACHE = os.path.join(os.path.expanduser("~"), ".cache", "sabyos-store")
 REPO_MAX_AGE = 7 * 24 * 3600
+COMMUNITY_INDEX_URL = "https://raw.githubusercontent.com/sg829569/sabyos-community/main/index.json"
+COMMUNITY_REPO_URL = "https://github.com/sg829569/sabyos-community"
+COMMUNITY_FALLBACK = "/usr/share/sabyos/community-index.json"
+WINE_MANIFEST = "/usr/share/sabyos/wine-versions.json"
+WIN_LAYER_MANIFEST = "/usr/share/sabyos/win-layer.json"
 # Debian 12 (bookworm) binary package lists. Any package here can be installed
 # with apt on sabyOS, so the Store can show the full Debian 12 repository.
 DEBIAN_COMPONENTS = (
@@ -201,6 +213,140 @@ class RepoLoader(QtCore.QThread):
         except Exception as exc:
             self.loaded.emit([], str(exc))
 
+
+def normalize_community_app(entry, index, errors):
+    """Turn one sabyOS Community index entry into a Store app dict."""
+    if not isinstance(entry, dict):
+        errors.append("entry %d is not an object" % (index + 1))
+        return None
+    appid = str(entry.get("id") or "").strip().lower()
+    name = " ".join(str(entry.get("name") or "").split())
+    desc = " ".join(str(entry.get("description") or "").split())
+    kind = str(entry.get("kind") or "").strip().lower()
+    ref = str(entry.get("ref") or "").strip()
+    author = " ".join(str(entry.get("author") or "Community").split())[:60] or "Community"
+    if not re.match(r"^[a-z0-9][a-z0-9._+-]{1,80}$", appid):
+        errors.append("entry %d has a bad id" % (index + 1))
+        return None
+    if not name or not desc:
+        errors.append("%s needs a name and description" % appid)
+        return None
+    if kind == "apt":
+        if not re.match(r"^[a-z0-9][a-z0-9+.-]+$", ref):
+            errors.append("%s has a bad Debian package name" % appid)
+            return None
+        store_kind, store_id = "apt", ref
+    elif kind == "flatpak":
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$", ref):
+            errors.append("%s has a bad Flatpak app id" % appid)
+            return None
+        store_kind, store_id = "flatpak", ref
+    elif kind in ("deb", "appimage"):
+        if not ref.startswith("https://") or any(c.isspace() for c in ref):
+            errors.append("%s needs an https:// download URL" % appid)
+            return None
+        sha = str(entry.get("sha256") or "").strip().lower()
+        if not re.match(r"^[0-9a-f]{64}$", sha):
+            errors.append("%s needs a SHA-256 value" % appid)
+            return None
+        store_kind, store_id = "community-" + kind, appid
+    else:
+        errors.append("%s has an unsupported kind %r" % (appid, kind))
+        return None
+    cat = str(entry.get("category") or "Apps").title()
+    if cat not in ("Apps", "Games", "Creativity", "Developer", "System"):
+        cat = "Apps"
+    icon = str(entry.get("icon") or "package-x-generic")
+    if not re.match(r"^[A-Za-z0-9._+-]+$", icon):
+        icon = "package-x-generic"
+    app = {
+        "id": store_id, "kind": store_kind, "name": name, "cat": cat,
+        "icon": icon, "size": str(entry.get("size") or "Community app"),
+        "featured": False, "community": True,
+        "source": "Community \u2022 " + author,
+        "desc": desc, "author": author,
+        "homepage": str(entry.get("homepage") or ""),
+    }
+    if store_kind in ("community-deb", "community-appimage"):
+        app["raw_entry"] = dict(entry)
+        app["raw_entry"]["kind"] = kind
+        app["raw_entry"]["id"] = appid
+    return app
+
+
+def parse_community_payload(data):
+    if not isinstance(data, dict) or not isinstance(data.get("apps"), list):
+        raise ValueError("the community index has no apps list")
+    apps = []
+    errors = []
+    seen = set()
+    for index, entry in enumerate(data["apps"]):
+        app = normalize_community_app(entry, index, errors)
+        if app is None or app["id"] in seen:
+            continue
+        seen.add(app["id"])
+        apps.append(app)
+    return apps, errors
+
+
+def load_community_repo():
+    """Load the sabyOS Community index (download, cache or bundled copy)."""
+    os.makedirs(REPO_CACHE, exist_ok=True)
+    cache = os.path.join(REPO_CACHE, "community.json")
+    errors = []
+    local = os.environ.get("SABYOS_COMMUNITY_FILE")
+    urls = [local] if local else [COMMUNITY_INDEX_URL]
+    for url in urls:
+        try:
+            if url.startswith("file:") or not url.startswith(("http://", "https://")):
+                with open(url, encoding="utf-8") as fh:
+                    raw = fh.read()
+            else:
+                req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/3.0"})
+                with urllib.request.urlopen(req, timeout=20) as response:
+                    raw = response.read().decode("utf-8", "replace")
+            data = json.loads(raw)
+            apps, bad = parse_community_payload(data)
+            if not local:
+                try:
+                    tmp = cache + ".part"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        fh.write(raw)
+                    os.replace(tmp, cache)
+                except OSError:
+                    pass
+            msg = ("Skipped %d invalid community entries." % len(bad)) if bad else ""
+            return apps, msg
+        except Exception as exc:
+            errors.append(str(exc))
+    if os.path.isfile(cache):
+        try:
+            with open(cache, encoding="utf-8") as fh:
+                apps, _bad = parse_community_payload(json.load(fh))
+            return apps, "Using the saved community copy (" + errors[-1] + ")"
+        except Exception:
+            pass
+    if os.path.isfile(COMMUNITY_FALLBACK):
+        try:
+            with open(COMMUNITY_FALLBACK, encoding="utf-8") as fh:
+                apps, _bad = parse_community_payload(json.load(fh))
+            return apps, errors[-1] if errors else ""
+        except Exception:
+            pass
+    raise RuntimeError(errors[-1] if errors else "The community index is not available.")
+
+
+class CommunityLoader(QtCore.QThread):
+    loaded = QtCore.pyqtSignal(list, str)
+
+    def run(self):
+        try:
+            apps, note = load_community_repo()
+            self.loaded.emit(apps, note)
+        except Exception as exc:
+            self.loaded.emit([], str(exc))
+
+
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
 QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
@@ -331,6 +477,14 @@ CATALOG = [
      "cat": "Apps", "icon": "bottles", "size": "~400 MB",
      "desc": "Run Windows apps and games with Wine in easy bottles (Flathub)."},
     # Games.
+    {"id": "ssf2", "kind": "ssf2", "name": "Super Smash Flash 2 (Windows AIR)",
+     "cat": "Games", "icon": "sabyos-ssf2", "size": "892 MB download / about 1.5 GB disk",
+     "featured": True, "source": "Official Super Smash Flash 2 site",
+     "desc": "Super Smash Flash 2 Beta 1.4.0.1 for Windows (Adobe AIR). Installs to /opt/ssf2-win and adds a Start menu launcher that runs it with Wine. Needs Internet and Wine 11 (installed for you if missing)."},
+    {"id": "ssf2-linux", "kind": "ssf2-linux", "name": "Super Smash Flash 2 (Linux, no Wine)",
+     "cat": "Games", "icon": "sabyos-ssf2", "size": "908 MB download / about 1.4 GB disk",
+     "featured": False, "source": "Official Super Smash Flash 2 site",
+     "desc": "Super Smash Flash 2 Beta 1.4.0.1 for Linux with the bundled Flash Player 64. Needs no Wine. Installs to /opt/ssf2-linux, sets the Flash trusted folder and adds a Start menu launcher."},
     {"id": "supertuxkart", "kind": "apt", "name": "SuperTuxKart", "cat": "Games",
      "icon": "supertuxkart", "size": "500 MB",
      "desc": "Free kart racing game with many characters and tracks."},
@@ -403,10 +557,83 @@ CATALOG = [
     {"id": "com.github.tchx84.Flatseal", "kind": "flatpak", "name": "Flatseal",
      "cat": "System", "icon": "flatseal", "size": "~20 MB",
      "desc": "Manage permissions for Flatpak apps."},
+    # Other Linux app stores. The ISO ships them so users have a fallback
+    # when one store does not offer an app.
+    {"id": "gnome-software", "kind": "apt", "name": "GNOME Software", "cat": "System",
+     "icon": "org.gnome.Software", "size": "25 MB", "featured": False,
+     "source": "Debian 12 / GNOME app store",
+     "desc": "GNOME app store with Flathub and Debian packages. A second store to use if Discover does not have an app."},
+    {"id": "synaptic", "kind": "apt", "name": "Synaptic Package Manager", "cat": "System",
+     "icon": "synaptic", "size": "8 MB", "featured": False,
+     "source": "Debian 12 / package manager",
+     "desc": "Fast GTK package manager for every Debian 12 package, with search and install queues."},
+    {"id": "apper", "kind": "apt", "name": "Apper Software Manager", "cat": "System",
+     "icon": "org.kde.apper", "size": "15 MB", "featured": False,
+     "source": "Debian 12 / KDE PackageKit store",
+     "desc": "KDE package manager that uses PackageKit for updates and new apps."},
+]
+
+# Everything that was a tick box in the sabyOS installer (Apps and features)
+# can be installed again from the Extensions tab of sabyOS Store.
+EXTENSIONS = [
+    {"id": "desktop-plasma", "kind": "extension", "name": "KDE Plasma desktop",
+     "cat": "Extensions", "icon": "preferences-desktop", "size": "About 350 MB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Full KDE Plasma desktop (5.27) with the sabyOS theme. Install it if you chose the LXDE desktop only."},
+    {"id": "lxde-core", "kind": "lxde", "name": "LXDE desktop (Low-end gaming)",
+     "cat": "Extensions", "icon": "preferences-desktop", "size": "About 60 MB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Very light desktop for low-end gaming and old PCs: lxpanel, Openbox, PCManFM, LXTerminal, LXRandR and logout."},
+    {"id": "wine11", "kind": "extension", "name": "Wine 11 + compatibility layer",
+     "cat": "Extensions", "icon": "wine", "size": "70 MB download / 650 MB disk",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Stable Wine 11 for Windows .exe and .msi apps, plus the sabyOS Compatibility Layer and Run 32-bit Windows App launcher. Needs Internet."},
+    {"id": "wine12", "kind": "wine12", "name": "Wine 12 (unstable, 32/64-bit)",
+     "cat": "Extensions", "icon": "wine", "size": "94 MB download / 650 MB disk",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Combined 32-bit and 64-bit Wine 12 (12.0-rc2) for newer Windows apps and games. Needs Internet and an installed disk."},
+    {"id": "office", "kind": "extension", "name": "LibreOffice office suite",
+     "cat": "Extensions", "icon": "libreoffice-startcenter", "size": "About 600 MB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "LibreOffice Writer, Calc and Impress for documents, sheets and slides. Needs Internet."},
+    {"id": "gaming", "kind": "extension", "name": "Steam and gaming tools",
+     "cat": "Extensions", "icon": "steam", "size": "About 1 GB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Steam from Valve's official site, plus GameMode and MangoHud. Needs Internet."},
+    {"id": "dev", "kind": "extension", "name": "Developer tools",
+     "cat": "Extensions", "icon": "applications-development", "size": "About 350 MB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Git, C/C++ build tools, Python pip and Python virtual environments. Needs Internet."},
+    {"id": "media", "kind": "extension", "name": "VLC media player",
+     "cat": "Extensions", "icon": "vlc", "size": "About 100 MB",
+     "featured": False, "source": "sabyOS installer component",
+     "desc": "Play almost every video and music file. Needs Internet."},
+    {"id": "winetricks", "kind": "winetricks", "name": "Winetricks",
+     "cat": "Extensions", "icon": "wine", "size": "About 30 MB",
+     "featured": False, "source": "sabyOS installer helper",
+     "desc": "Install Windows libraries, fonts and components in Wine from one helper. Needs Internet."},
+    {"id": "sudo-password-on", "kind": "extension", "name": "Ask for sudo password (recommended)",
+     "cat": "Extensions", "icon": "dialog-password", "size": "Setting",
+     "featured": False, "source": "sabyOS installer setting",
+     "desc": "Ask for your password for sudo, pkexec and admin apps. This is the safe default."},
+    {"id": "sudo-password-off", "kind": "extension", "name": "Allow admin apps without a password",
+     "cat": "Extensions", "icon": "dialog-password", "size": "Setting",
+     "featured": False, "source": "sabyOS installer setting",
+     "desc": "Allow members of the sudo group to use sudo and admin apps without typing a password."},
+    {"id": "wine-versions", "kind": "wine-manager", "name": "Wine version installer",
+     "cat": "Extensions", "icon": "wine", "size": "70-100 MB per version",
+     "featured": False, "source": "sabyOS Wine manager", "button_label": "Open",
+     "desc": "Select and install the Wine version you want: sabyWine 1.5.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0. Each version needs Internet and about 650 MB disk space."},
+    {"id": "winlayer", "kind": "winlayer", "name": "Windows Compatibility Layer",
+     "cat": "Extensions", "icon": "wine", "size": "0.5-1.6 GB per engine",
+     "featured": False, "source": "sabyOS Windows layer", "button_label": "Open",
+     "desc": "All Windows engines in one layer: sabyWine (our modified Wine), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode. sabyWine runs in the combined layer and as its own layer."},
 ]
 
 NAV = [
     ("Featured", "starred"),
+    ("Extensions", "preferences-desktop"),
+    ("Community", "system-users"),
     ("Debian 12 repo", "system-software-install"),
     ("Apps", "applications-internet"),
     ("Games", "applications-games"),
@@ -488,9 +715,10 @@ class AppCard(QtWidgets.QFrame):
 
         bottom = QtWidgets.QHBoxLayout()
         bottom.addStretch(1)
-        self.button = QtWidgets.QPushButton("Installed" if installed else "Install")
+        button_text = app.get("button_label") or ("Installed" if installed else "Install")
+        self.button = QtWidgets.QPushButton(button_text)
         self.button.setObjectName("installedBtn" if installed else "primary")
-        self.button.setEnabled(not installed)
+        self.button.setEnabled(not installed or bool(app.get("button_label")))
         self.button.setMinimumWidth(110)
         # Set the colors on the button itself: this also works with the Breeze
         # style, where a window-level stylesheet can leave QPushButton text
@@ -536,6 +764,13 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.debian_apps = []
         self.repo_error = ""
         self.repo_thread = None
+        self.community_apps = []
+        self.community_error = ""
+        self.community_loaded = False
+        self.community_thread = None
+        self.wine_dialog = None
+        self.win_layer_dialog = None
+        self._temp_entry = None
 
         root = QtWidgets.QWidget()
         root.setObjectName("root")
@@ -583,8 +818,8 @@ class StoreWindow(QtWidgets.QMainWindow):
         side.addWidget(self.nav, 1)
 
         note = QtWidgets.QLabel(
-            "Featured apps, the full Debian 12 repository\n"
-            "and Flathub apps install with one click.")
+            "Featured apps, installer extensions, the\n"
+            "community repo, Debian 12 and Flathub.")
         note.setObjectName("sideNote")
         note.setWordWrap(True)
         note.setContentsMargins(16, 4, 12, 4)
@@ -603,6 +838,18 @@ class StoreWindow(QtWidgets.QMainWindow):
         disc_btn.setToolTip("Open KDE Discover for the full Flathub and Debian catalogue")
         disc_btn.clicked.connect(self.open_discover)
         wl.addWidget(disc_btn)
+        gsw_btn = QtWidgets.QPushButton("Open GNOME Software")
+        gsw_btn.setToolTip("Open GNOME Software as another Flathub and Debian app store")
+        gsw_btn.clicked.connect(self.open_gnome_software)
+        wl.addWidget(gsw_btn)
+        syn_btn = QtWidgets.QPushButton("Open Synaptic")
+        syn_btn.setToolTip("Open the Synaptic package manager for every Debian package")
+        syn_btn.clicked.connect(self.open_synaptic)
+        wl.addWidget(syn_btn)
+        comm_btn = QtWidgets.QPushButton("Community repo")
+        comm_btn.setToolTip("Open the sabyOS Community repo on GitHub to send an app or port")
+        comm_btn.clicked.connect(self.open_community_repo)
+        wl.addWidget(comm_btn)
         side.addWidget(wrap)
         outer.addWidget(sidebar)
 
@@ -642,7 +889,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         hs.setWordWrap(True)
         htext.addWidget(hs)
         hl.addLayout(htext, 1)
-        badge = QtWidgets.QLabel("sabyOS 1.4  •  Debian 12 repo + Flathub")
+        badge = QtWidgets.QLabel("sabyOS 1.5  •  Debian + Flathub + Community")
         badge.setObjectName("heroBadge")
         badge.setAlignment(Qt.AlignTop)
         hl.addWidget(badge)
@@ -669,6 +916,7 @@ class StoreWindow(QtWidgets.QMainWindow):
             "sabyOS Store  •  %d featured apps  •  loading Debian 12 repo..." % len(CATALOG))
         self.select_category(0)
         self.start_repo_load(False)
+        self.start_community_load()
 
     def start_repo_load(self, force=False):
         if self.repo_thread is not None and self.repo_thread.isRunning():
@@ -694,6 +942,20 @@ class StoreWindow(QtWidgets.QMainWindow):
         if self.current_cat == "Debian 12 repo" or self.search.text().strip():
             self.build_grid()
 
+    def start_community_load(self):
+        if self.community_thread is not None and self.community_thread.isRunning():
+            return
+        self.community_thread = CommunityLoader(self)
+        self.community_thread.loaded.connect(self._community_loaded)
+        self.community_thread.start()
+
+    def _community_loaded(self, apps, note):
+        self.community_apps = apps or []
+        self.community_error = note or ""
+        self.community_loaded = True
+        if self.current_cat == "Community" or self.search.text().strip():
+            self.build_grid()
+
     def open_update(self):
         QtCore.QProcess.startDetached(UPDATE_APP, [])
         self.status.showMessage("Opening sabyOS Update...")
@@ -702,25 +964,69 @@ class StoreWindow(QtWidgets.QMainWindow):
         QtCore.QProcess.startDetached("plasma-discover", [])
         self.status.showMessage("Opening KDE Discover...")
 
+    def open_gnome_software(self):
+        QtCore.QProcess.startDetached("gnome-software", [])
+        self.status.showMessage("Opening GNOME Software...")
+
+    def open_synaptic(self):
+        if os.path.isfile("/usr/bin/synaptic-pkexec"):
+            QtCore.QProcess.startDetached("synaptic-pkexec", [])
+        else:
+            QtCore.QProcess.startDetached("synaptic", [])
+        self.status.showMessage("Opening Synaptic Package Manager...")
+
+    def open_community_repo(self):
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(COMMUNITY_REPO_URL))
+        self.status.showMessage("Opening the sabyOS Community repo on GitHub...")
+
     def refresh_installed(self):
         self.packages, self.flatpaks = installed_set()
         self.build_grid()
         self.start_repo_load(True)
 
     def is_installed(self, app):
-        if app["kind"] == "steam":
+        kind = app["kind"]
+        if kind == "steam":
             return "steam-launcher" in self.packages or "steam" in self.packages
-        if app["kind"] == "lxde":
+        if kind == "lxde":
             return (os.path.isfile("/usr/bin/startlxde") and
                     os.path.isfile("/usr/bin/lxpanel"))
-        if app["kind"] == "wine12":
-            wine = "/opt/wine-devel/bin/wine"
-            return os.path.isfile(wine) and os.access(wine, os.X_OK)
-        if app["kind"] == "winetricks":
+        if kind == "wine12":
+            return any(os.path.isfile(p) and os.access(p, os.X_OK) for p in
+                       ("/opt/wine-devel/bin/wine", "/opt/wine-versions/12.0-rc2/bin/wine"))
+        if kind == "winetricks":
             script = "/usr/local/bin/winetricks"
             return ((os.path.isfile(script) and os.access(script, os.X_OK)) or
                     "winetricks" in self.packages)
-        return app["id"] in (self.packages if app["kind"] == "apt" else self.flatpaks)
+        if kind in ("wine-manager", "winlayer"):
+            return False
+        if kind == "ssf2":
+            return os.path.isfile("/opt/ssf2-win/run-ssf2")
+        if kind == "ssf2-linux":
+            return os.path.isfile("/opt/ssf2-linux/run-ssf2")
+        if kind == "extension":
+            ident = app["id"]
+            if ident == "desktop-plasma":
+                return os.path.isfile("/usr/bin/startplasma-x11") or "plasma-desktop" in self.packages
+            if ident == "office":
+                return os.path.isfile("/usr/bin/libreoffice") or "libreoffice-writer" in self.packages
+            if ident == "gaming":
+                return "steam-launcher" in self.packages or "steam" in self.packages
+            if ident == "dev":
+                return os.path.isfile("/usr/bin/gcc") and os.path.isfile("/usr/bin/git")
+            if ident == "media":
+                return os.path.isfile("/usr/bin/vlc") or "vlc" in self.packages
+            if ident == "wine11":
+                return any(os.path.isfile(p) and os.access(p, os.X_OK) for p in
+                           ("/opt/wine-stable/bin/wine", "/opt/wine-versions/11.0/bin/wine"))
+            if ident == "sudo-password-on":
+                return not os.path.exists("/etc/sudoers.d/90-sabyos-nopasswd")
+            if ident == "sudo-password-off":
+                return os.path.exists("/etc/sudoers.d/90-sabyos-nopasswd")
+            return False
+        if kind in ("community-deb", "community-appimage"):
+            return os.path.isfile("/var/lib/sabyos/community/%s.installed" % app["id"])
+        return app["id"] in (self.packages if kind == "apt" else self.flatpaks)
 
     def select_category(self, row):
         if row < 0:
@@ -732,7 +1038,9 @@ class StoreWindow(QtWidgets.QMainWindow):
     def _matches(self, app, query):
         if not query:
             return True
-        return query in (app["name"] + " " + app["desc"] + " " + app["cat"]).lower()
+        text = " ".join((app.get("name", ""), app.get("desc", ""), app.get("cat", ""),
+                         app.get("source", ""), app.get("author", ""))).lower()
+        return query in text
 
     def build_grid(self):
         while self.grid.count():
@@ -744,42 +1052,84 @@ class StoreWindow(QtWidgets.QMainWindow):
         query = self.search.text().strip().lower()
         cat = self.current_cat
         apps = []
-        curated_ids = {app["id"] for app in CATALOG}
-        for app in CATALOG:
-            if cat == "Featured" and not app.get("featured"):
-                continue
-            if cat == "Debian 12 repo":
-                continue
-            if cat not in ("Featured", "Installed") and app["cat"] != cat:
-                continue
-            if cat == "Installed" and not self.is_installed(app):
-                continue
-            if not self._matches(app, query):
-                continue
+        seen = set()
+
+        def add_app(app):
+            if app["id"] in seen or not self._matches(app, query):
+                return
+            seen.add(app["id"])
             apps.append(app)
-        # Search the full Debian 12 repository when searching or browsing its view.
-        if self.debian_apps and (query or cat == "Debian 12 repo"
-                                 or cat in ("Apps", "Games", "Creativity", "Developer", "System") or cat == "Installed"):
-            for app in self.debian_apps:
-                if app["id"] in curated_ids:
+
+        if cat == "Extensions":
+            for app in EXTENSIONS:
+                add_app(app)
+        elif cat == "Community":
+            for app in self.community_apps:
+                add_app(app)
+        else:
+            curated_ids = {app["id"] for app in CATALOG} | {app["id"] for app in EXTENSIONS}
+            for app in CATALOG:
+                if cat == "Featured" and not app.get("featured"):
                     continue
-                if cat == "Installed":
-                    if not query or not self.is_installed(app) or not self._matches(app, query):
+                if cat == "Debian 12 repo":
+                    continue
+                if cat not in ("Featured", "Installed") and app["cat"] != cat:
+                    continue
+                if cat == "Installed" and not self.is_installed(app):
+                    continue
+                add_app(app)
+            if query:
+                for app in EXTENSIONS + self.community_apps:
+                    add_app(app)
+            # Search the full Debian 12 repository when searching or browsing its view.
+            if self.debian_apps and (query or cat == "Debian 12 repo"
+                                     or cat in ("Apps", "Games", "Creativity", "Developer", "System")
+                                     or cat == "Installed"):
+                for app in self.debian_apps:
+                    if app["id"] in curated_ids or app["id"] in seen:
                         continue
-                elif query:
-                    if not self._matches(app, query):
-                        continue
-                else:
-                    if cat == "Debian 12 repo":
-                        if len(apps) >= 120:
+                    if cat == "Installed":
+                        if not query or not self.is_installed(app) or not self._matches(app, query):
+                            continue
+                    elif query:
+                        if not self._matches(app, query):
+                            continue
+                    else:
+                        if cat == "Debian 12 repo":
+                            if len(apps) >= 120:
+                                break
+                        elif app["cat"] != cat:
+                            continue
+                        elif len(apps) >= 120:
                             break
-                    elif app["cat"] != cat:
-                        continue
-                    elif len(apps) >= 120:
+                    seen.add(app["id"])
+                    apps.append(app)
+                    if len(apps) >= 240 and query:
                         break
-                apps.append(app)
-                if len(apps) >= 240 and query:
-                    break
+        if cat == "Community" and not self.community_apps:
+            if not self.community_loaded:
+                msg = "Loading the sabyOS Community repo..."
+            elif self.community_error:
+                msg = ("No community apps could be loaded. %s\n\n"
+                       "Open the sabyOS Community repo on GitHub to send an app you "
+                       "made or ported from another Linux distribution." % self.community_error)
+            else:
+                msg = ("No community apps yet.\n\n"
+                       "Open the sabyOS Community repo on GitHub to send an app you "
+                       "made or ported from another Linux distribution. Accepted apps "
+                       "appear here after the community index is updated.")
+            box = QtWidgets.QWidget()
+            bl = QtWidgets.QVBoxLayout(box)
+            bl.setContentsMargins(0, 10, 0, 0)
+            empty = QtWidgets.QLabel(msg)
+            empty.setObjectName("muted")
+            empty.setWordWrap(True)
+            bl.addWidget(empty)
+            repo_btn = QtWidgets.QPushButton("Open community repo on GitHub")
+            repo_btn.clicked.connect(self.open_community_repo)
+            bl.addWidget(repo_btn, 0, Qt.AlignLeft)
+            self.grid.addWidget(box, 0, 0, 1, 3)
+            return
         if cat == "Debian 12 repo" and not self.debian_apps:
             msg = ("Loading the Debian 12 package list..." if self.repo_thread and self.repo_thread.isRunning()
                    else "The Debian 12 package list could not load. %s" % self.repo_error)
@@ -788,10 +1138,15 @@ class StoreWindow(QtWidgets.QMainWindow):
             self.grid.addWidget(empty, 0, 0)
             return
         if not apps:
-            empty = QtWidgets.QLabel(
-                "No apps match this view." if not query else
-                "No apps match \"%s\" in the curated list or the Debian 12 repository.\n"
-                "Check the spelling or press Refresh to reload the repository." % self.search.text())
+            if query:
+                msg = ("No apps match \"%s\" in the curated list, extensions, community repo or "
+                       "the Debian 12 repository.\nCheck the spelling or press Refresh to reload."
+                       % self.search.text())
+            elif cat == "Extensions":
+                msg = "No extensions match this view."
+            else:
+                msg = "No apps match this view."
+            empty = QtWidgets.QLabel(msg)
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             self.grid.addWidget(empty, 0, 0)
@@ -812,23 +1167,48 @@ class StoreWindow(QtWidgets.QMainWindow):
         for col in range(columns):
             self.grid.setColumnStretch(col, 1)
 
+    def _wine_dialog_closed(self, *_args):
+        self.wine_dialog = None
+
+    def _win_layer_dialog_closed(self, *_args):
+        self.win_layer_dialog = None
+
     def install_app(self, app):
         if self.busy:
             return
+        if app.get("kind") == "wine-manager":
+            if self.wine_dialog is None:
+                self.wine_dialog = WineManagerDialog(self)
+                self.wine_dialog.finished.connect(self._wine_dialog_closed)
+            self.wine_dialog.reload()
+            self.wine_dialog.show()
+            self.wine_dialog.raise_()
+            self.wine_dialog.activateWindow()
+            return
+        if app.get("kind") == "winlayer":
+            if self.win_layer_dialog is None:
+                self.win_layer_dialog = WinLayerDialog(self)
+                self.win_layer_dialog.finished.connect(self._win_layer_dialog_closed)
+            self.win_layer_dialog.reload()
+            self.win_layer_dialog.show()
+            self.win_layer_dialog.raise_()
+            self.win_layer_dialog.activateWindow()
+            return
         source_label = app.get("source") or ("Flathub" if app["kind"] == "flatpak" else "Debian curated")
+        is_winever = app["kind"] in ("winever-install", "winever-use", "winlayer-install")
+        verb = "Use" if app["kind"] == "winever-use" else "Install"
+        extra = "" if app["kind"] == "winever-use" else " and Internet"
         answer = QtWidgets.QMessageBox.question(
-            self, "Install " + app["name"],
-            "Install %s now?\n\nSource: %s\n%s\n\nThis needs administrator rights and Internet."
-            % (app["name"], source_label, app["desc"]),
+            self, verb + " " + app["name"],
+            "%s %s now?\n\nSource: %s\n%s\n\nThis needs administrator rights%s."
+            % (verb, app["name"], source_label, app["desc"], extra),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.Yes)
         if answer != QtWidgets.QMessageBox.Yes:
             return
         sudo = _sudo_nopasswd()
         stdin_data = None
-        if sudo:
-            cmd = [sudo, "-n", STORE_HELPER, app["kind"], app["id"]]
-        else:
+        if not sudo:
             sudo = _sudo_path()
             if not sudo:
                 QtWidgets.QMessageBox.warning(
@@ -841,20 +1221,39 @@ class StoreWindow(QtWidgets.QMainWindow):
                 user = os.environ.get("USER", "your user")
             password, ok = QtWidgets.QInputDialog.getText(
                 self, "Administrator password",
-                "Enter the password for %s\nto install %s:" % (user, app["name"]),
+                "Enter the password for %s\nto %s %s:" % (user, verb.lower(), app["name"]),
                 QtWidgets.QLineEdit.Password)
             if not ok or not password:
                 return
-            cmd = [sudo, "-S", "-p", "", STORE_HELPER, app["kind"], app["id"]]
             stdin_data = password + "\n"
+        helper_kind = app["kind"]
+        helper_arg = app["id"]
+        if app["kind"] in ("community-deb", "community-appimage"):
+            try:
+                fd, path = tempfile.mkstemp(prefix="sabyos-community-", suffix=".json", dir="/tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(app["raw_entry"], fh)
+                os.chmod(path, 0o644)
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(
+                    self, "Community app", "Could not prepare the community app file: %s" % exc)
+                return
+            self._temp_entry = path
+            helper_kind = "community-file"
+            helper_arg = path
+        if stdin_data is None:
+            cmd = [sudo, "-n", STORE_HELPER, helper_kind, helper_arg]
+        else:
+            cmd = [sudo, "-S", "-p", "", STORE_HELPER, helper_kind, helper_arg]
         self.busy = True
         for card in self.cards:
             if card.app is app:
-                card.set_busy("Installing...")
+                card.set_busy("Installing..." if not is_winever else "Switching...")
             else:
                 card.button.setEnabled(False)
         self.progress = QtWidgets.QProgressDialog(
-            "Installing %s...\nThis can take a few minutes." % app["name"], "", 0, 0, self)
+            ("Installing %s..." if not is_winever else "Using %s...") % app["name"]
+            + "\nThis can take a few minutes.", "", 0, 0, self)
         self.progress.setWindowTitle("sabyOS Store")
         self.progress.setCancelButton(None)
         self.progress.setWindowModality(Qt.WindowModal)
@@ -891,34 +1290,375 @@ class StoreWindow(QtWidgets.QMainWindow):
     def _finish_install(self, code, output):
         self.busy = False
         app = self.active_app
+        if self._temp_entry:
+            try:
+                os.unlink(self._temp_entry)
+            except OSError:
+                pass
+            self._temp_entry = None
         self.packages, self.flatpaks = installed_set()
         self.cards = []
         self.build_grid()
+        if self.wine_dialog is not None:
+            self.wine_dialog.reload()
+        if self.win_layer_dialog is not None:
+            self.win_layer_dialog.reload()
         tail = "\n".join((output or "").strip().splitlines()[-12:])
+        is_winever = app["kind"] in ("winever-install", "winever-use")
+        is_layer = app["kind"] == "winlayer-install"
         if code == 0:
-            self.status.showMessage("%s installed." % app["name"])
-            QtWidgets.QMessageBox.information(
-                self, "Installed", "%s is installed.\n\nYou can open it from the Start menu."
-                % app["name"])
+            self.status.showMessage("%s ready." % app["name"])
+            if is_layer:
+                QtWidgets.QMessageBox.information(
+                    self, "Windows Compatibility Layer",
+                    "%s is ready.\n\n%s" % (app["name"], tail[-800:]))
+            elif is_winever:
+                QtWidgets.QMessageBox.information(
+                    self, "Wine version",
+                    "%s is ready.\n\n%s" % (app["name"], tail[-800:]))
+            else:
+                QtWidgets.QMessageBox.information(
+                    self, "Installed", "%s is installed.\n\nYou can open it from the Start menu."
+                    % app["name"])
         else:
             self.status.showMessage("Install failed for %s." % app["name"])
             QtWidgets.QMessageBox.warning(
                 self, "Install failed",
-                "Could not install %s.\n\n%s\n\nCheck your Internet connection and try again."
+                "Could not finish %s.\n\n%s\n\nCheck your Internet connection and try again."
                 % (app["name"], tail[-1500:]))
+
+
+class WineManagerDialog(QtWidgets.QDialog):
+    """Wine version installer: select, install and switch Wine versions."""
+
+    FALLBACK = [
+        {"id": "12.0-rc2", "name": "Wine 12.0-rc2 (unstable, newest)",
+         "dest": "/opt/wine-devel", "size": "94 MB download / 650 MB disk",
+         "note": "Combined 32-bit and 64-bit Wine 12."},
+        {"id": "11.23", "name": "Wine 11.23 (development)",
+         "dest": "/opt/wine-versions/11.23", "size": "94 MB download / 650 MB disk",
+         "note": "Newer Wine 11 development build."},
+        {"id": "11.0", "name": "Wine 11.0 (stable)",
+         "dest": "/opt/wine-stable", "size": "70 MB download / 650 MB disk",
+         "note": "Stable Wine 11 fallback."},
+        {"id": "10.0", "name": "Wine 10.0 (older stable)",
+         "dest": "/opt/wine-versions/10.0", "size": "62 MB download / 650 MB disk",
+         "note": "Older stable Wine 10 build."},
+    ]
+
+    def __init__(self, store):
+        super().__init__(store)
+        self.store = store
+        self.setWindowTitle("Wine version installer")
+        self.resize(660, 520)
+        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        title = QtWidgets.QLabel("Wine version installer")
+        title.setObjectName("sectionTitle")
+        layout.addWidget(title)
+        info = QtWidgets.QLabel(
+            "Select the Wine version you want. Install and use downloads the "
+            "official Kron4ek amd64-wow64 build, checks its SHA-256 and makes it "
+            "the default Wine. Each version needs Internet and about 650 MB disk.")
+        info.setObjectName("muted")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.host = QtWidgets.QWidget()
+        self.host.setStyleSheet("background: transparent;")
+        self.rows = QtWidgets.QVBoxLayout(self.host)
+        self.rows.setContentsMargins(0, 0, 6, 4)
+        self.rows.setSpacing(10)
+        self.rows.setAlignment(Qt.AlignTop)
+        scroll.setWidget(self.host)
+        layout.addWidget(scroll, 1)
+        close_row = QtWidgets.QHBoxLayout()
+        close_row.addStretch(1)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        close_row.addWidget(close_btn)
+        layout.addLayout(close_row)
+        self.reload()
+
+    def _versions(self):
+        try:
+            with open(WINE_MANIFEST, encoding="utf-8") as fh:
+                data = json.load(fh)
+            versions = [v for v in data.get("versions", []) if isinstance(v, dict) and v.get("id")]
+            if versions:
+                return versions
+        except Exception:
+            pass
+        return self.FALLBACK
+
+    def _installed(self, version):
+        vid = str(version.get("id", ""))
+        dest = str(version.get("dest", ""))
+        paths = []
+        if dest:
+            paths.append(dest)
+        if vid == "12.0-rc2":
+            paths += ["/opt/wine-devel", "/opt/wine-versions/12.0-rc2"]
+        elif vid == "11.0":
+            paths += ["/opt/wine-stable", "/opt/wine-versions/11.0"]
+        else:
+            paths.append("/opt/wine-versions/" + vid)
+        for base in paths:
+            wine = os.path.join(base, "bin", "wine")
+            if os.path.isfile(wine) and os.access(wine, os.X_OK):
+                return True
+        return False
+
+    def _active(self):
+        try:
+            out = subprocess.run(["/usr/local/bin/sabyos-wine-version", "status-id"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 text=True, timeout=8).stdout.strip()
+        except Exception:
+            out = ""
+        return {"12": "12.0-rc2", "stable": "11.0", "11": "11.0"}.get(out, out)
+
+    def reload(self):
+        while self.rows.count():
+            item = self.rows.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        active = self._active()
+        for version in self._versions():
+            vid = str(version.get("id", ""))
+            installed = self._installed(version)
+            is_active = (vid == active)
+            frame = QtWidgets.QFrame()
+            frame.setObjectName("card")
+            row = QtWidgets.QHBoxLayout(frame)
+            row.setContentsMargins(14, 12, 14, 12)
+            row.setSpacing(12)
+            text_col = QtWidgets.QVBoxLayout()
+            text_col.setSpacing(4)
+            name = QtWidgets.QLabel(str(version.get("name") or vid))
+            name.setObjectName("appName")
+            name.setWordWrap(True)
+            text_col.addWidget(name)
+            meta = QtWidgets.QLabel("Version %s  \u2022  %s" % (
+                vid, str(version.get("size") or "")))
+            meta.setObjectName("appMeta")
+            text_col.addWidget(meta)
+            note = QtWidgets.QLabel(str(version.get("note") or ""))
+            note.setObjectName("appDesc")
+            note.setWordWrap(True)
+            text_col.addWidget(note)
+            status = QtWidgets.QLabel(
+                "Installed \u2022 Active" if is_active else ("Installed" if installed else "Not installed"))
+            status.setObjectName("appMeta")
+            text_col.addWidget(status)
+            row.addLayout(text_col, 1)
+            btn_col = QtWidgets.QVBoxLayout()
+            btn_col.setSpacing(6)
+            if not installed:
+                btn = QtWidgets.QPushButton("Install and use")
+                btn.setObjectName("primary")
+                btn.clicked.connect(lambda _=False, v=version: self._act(v, "winever-install"))
+                btn_col.addWidget(btn)
+            elif not is_active:
+                btn = QtWidgets.QPushButton("Use this version")
+                btn.setObjectName("primary")
+                btn.clicked.connect(lambda _=False, v=version: self._act(v, "winever-use"))
+                btn_col.addWidget(btn)
+            else:
+                active_label = QtWidgets.QLabel("Active Wine")
+                active_label.setObjectName("heroBadge")
+                btn_col.addWidget(active_label)
+            row.addLayout(btn_col)
+            self.rows.addWidget(frame)
+
+    def _act(self, version, kind):
+        vid = str(version.get("id", ""))
+        name = str(version.get("name") or vid)
+        if kind == "winever-install":
+            desc = ("Install %s from Kron4ek/Wine-Builds, check its SHA-256 and "
+                    "make it the default Wine. Needs Internet and an installed disk." % name)
+        else:
+            desc = "Make %s the default Wine for Windows apps and games." % name
+        self.store.install_app({
+            "id": vid, "kind": kind, "name": name, "cat": "Extensions",
+            "icon": "wine", "size": str(version.get("size") or ""),
+            "source": "Kron4ek Wine builds", "desc": desc,
+        })
+
+
+class WinLayerDialog(QtWidgets.QDialog):
+    """sabyOS Windows Compatibility Layer: sabyWine, GE-Proton, Proton, umu, LiberNT."""
+
+    FALLBACK = [
+        {"id": "sabywine", "name": "sabyWine 1.5.0 (sabyOS Wine, based on Wine 11.0)",
+         "size": "70 MB download / 700 MB disk", "source": "sabyOS Wine layer",
+         "note": "Our modified Wine: Wine 11.0 with sabyOS tuning, Microsoft DirectX tools and optional LiberNT mode."},
+        {"id": "ge-proton", "name": "GE-Proton11-19",
+         "size": "599 MB download / 1.6 GB disk", "source": "GloriousEggroll/proton-ge-custom",
+         "note": "GE-Proton 11-19 for games and launchers, started with umu-launcher."},
+        {"id": "proton", "name": "Proton 11 (UMU-Proton 11.0-2e)",
+         "size": "508 MB download / 1.4 GB disk", "source": "Open-Wine-Components/umu-proton",
+         "note": "Valve Proton 11 with umu-launcher support."},
+        {"id": "umu", "name": "umu-launcher 1.4.4 (included)",
+         "size": "Included in sabyOS", "source": "Open-Wine-Components/umu-launcher",
+         "note": "Runs GE-Proton and Proton outside Steam with Valve's container runtime."},
+        {"id": "libernt", "name": "LiberNT NT mode (amd64 test build)",
+         "size": "242 MB download / 800 MB disk + QEMU", "source": "LiberNT/LiberNT (GPL-3.0)",
+         "note": "Experimental: starts LiberNT in a QEMU virtual machine for apps that do not run in Wine yet."},
+    ]
+
+    def __init__(self, store):
+        super().__init__(store)
+        self.store = store
+        self.setWindowTitle("Windows Compatibility Layer")
+        self.resize(700, 560)
+        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+        title = QtWidgets.QLabel("Windows Compatibility Layer")
+        title.setObjectName("sectionTitle")
+        layout.addWidget(title)
+        info = QtWidgets.QLabel(
+            "All Windows engines in one layer. sabyWine is our modified Wine: it "
+            "runs inside the combined layer and as its own layer. GE-Proton and "
+            "Proton (UMU-Proton) start with umu-launcher. LiberNT NT mode runs "
+            "LiberNT in a QEMU virtual machine. Each download is checked with SHA-256.")
+        info.setObjectName("muted")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.host = QtWidgets.QWidget()
+        self.host.setStyleSheet("background: transparent;")
+        self.rows = QtWidgets.QVBoxLayout(self.host)
+        self.rows.setContentsMargins(0, 0, 6, 4)
+        self.rows.setSpacing(10)
+        self.rows.setAlignment(Qt.AlignTop)
+        scroll.setWidget(self.host)
+        layout.addWidget(scroll, 1)
+        close_row = QtWidgets.QHBoxLayout()
+        close_row.addStretch(1)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        close_row.addWidget(close_btn)
+        layout.addLayout(close_row)
+        self.reload()
+
+    def _components(self):
+        try:
+            with open(WIN_LAYER_MANIFEST, encoding="utf-8") as fh:
+                data = json.load(fh)
+            items = [c for c in data.get("components", [])
+                     if isinstance(c, dict) and c.get("id") and c.get("kind") != "microsoft"]
+            if items:
+                return items
+        except Exception:
+            pass
+        return self.FALLBACK
+
+    def _installed(self, comp):
+        cid = str(comp.get("id", ""))
+        paths = {
+            "sabywine": "/opt/sabyos-wine/bin/wine",
+            "ge-proton": "/opt/sabyos-proton/GE-Proton11-19/proton",
+            "proton": "/opt/sabyos-proton/UMU-Proton-11.0-2e/proton",
+            "umu": "/usr/lib/sabyos/umu/umu-run",
+            "libernt": "/opt/sabyos-libernt/image",
+        }
+        path = paths.get(cid)
+        return bool(path and os.path.exists(path))
+
+    def reload(self):
+        while self.rows.count():
+            item = self.rows.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for comp in self._components():
+            cid = str(comp.get("id", ""))
+            installed = self._installed(comp)
+            frame = QtWidgets.QFrame()
+            frame.setObjectName("card")
+            row = QtWidgets.QHBoxLayout(frame)
+            row.setContentsMargins(14, 12, 14, 12)
+            row.setSpacing(12)
+            text_col = QtWidgets.QVBoxLayout()
+            text_col.setSpacing(4)
+            name = QtWidgets.QLabel(str(comp.get("name") or cid))
+            name.setObjectName("appName")
+            name.setWordWrap(True)
+            text_col.addWidget(name)
+            meta = QtWidgets.QLabel("%s  \u2022  %s" % (
+                cid, str(comp.get("size") or "")))
+            meta.setObjectName("appMeta")
+            text_col.addWidget(meta)
+            note = QtWidgets.QLabel(str(comp.get("note") or ""))
+            note.setObjectName("appDesc")
+            note.setWordWrap(True)
+            text_col.addWidget(note)
+            status = QtWidgets.QLabel("Installed" if installed else "Not installed")
+            status.setObjectName("appMeta")
+            text_col.addWidget(status)
+            row.addLayout(text_col, 1)
+            btn_col = QtWidgets.QVBoxLayout()
+            btn_col.setSpacing(6)
+            if cid == "umu":
+                label = QtWidgets.QLabel("Included")
+                label.setObjectName("heroBadge")
+                btn_col.addWidget(label)
+            elif installed:
+                label = QtWidgets.QLabel("Installed")
+                label.setObjectName("heroBadge")
+                btn_col.addWidget(label)
+            else:
+                btn = QtWidgets.QPushButton("Install")
+                btn.setObjectName("primary")
+                btn.clicked.connect(lambda _=False, c=comp: self._install(c))
+                btn_col.addWidget(btn)
+            row.addLayout(btn_col)
+            self.rows.addWidget(frame)
+
+    def _install(self, comp):
+        cid = str(comp.get("id", ""))
+        name = str(comp.get("name") or cid)
+        desc = str(comp.get("note") or "")
+        self.store.install_app({
+            "id": cid, "kind": "winlayer-install", "name": name,
+            "cat": "Extensions", "icon": "wine",
+            "size": str(comp.get("size") or ""),
+            "source": str(comp.get("source") or "sabyOS Windows layer"),
+            "desc": desc,
+        })
 
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Store")
     app.setFont(QtGui.QFont("Ubuntu", 10))
     window = StoreWindow()
     window.show()
+    if "--tab" in sys.argv:
+        args = sys.argv
+        idx = args.index("--tab")
+        want = args[idx + 1].strip().lower() if len(args) > idx + 1 else ""
+        for row, (label, _icon) in enumerate(NAV):
+            if label.lower() == want:
+                window.nav.setCurrentRow(row)
+                break
     if "--screenshot" in sys.argv:
         args = sys.argv
         idx = args.index("--screenshot")
         shot = args[idx + 1] if len(args) > idx + 1 else "/tmp/store.png"
-        QtCore.QTimer.singleShot(3500, lambda: (window.grab().save(shot), app.quit()))
+        QtCore.QTimer.singleShot(4200, lambda: (window.grab().save(shot), app.quit()))
     return app.exec_()
 
 

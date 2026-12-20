@@ -1,0 +1,14 @@
+{
+  "policies": {
+    "ExtensionSettings": {
+      "sabyos-video-downloader@sabyos.org": {
+        "installation_mode": "force_installed",
+        "install_url": "file:///usr/share/sabyos/firefox-extension/sabyos-video-downloader.xpi"
+      }
+    },
+    "Preferences": {
+      "network.protocol-handler.external.sabyos": true,
+      "network.protocol-handler.warn-external.sabyos": false
+    }
+  }
+}

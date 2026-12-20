@@ -15,7 +15,7 @@ esac
 
 BINDIR="$(/usr/local/bin/sabyos-wine-version dir 2>/dev/null || true)"
 if [ -z "$BINDIR" ] || [ ! -x "$BINDIR/$NAME" ]; then
-    for dir in /opt/wine-stable/bin /opt/wine-devel/bin; do
+    for dir in /opt/wine-stable/bin /opt/wine-devel/bin /opt/wine-versions/*/bin; do
         if [ -x "$dir/$NAME" ]; then
             BINDIR="$dir"
             break

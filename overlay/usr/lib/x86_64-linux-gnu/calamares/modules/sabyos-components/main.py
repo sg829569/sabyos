@@ -242,13 +242,15 @@ def run():
     if "wine" not in selected and "wine12" not in selected:
         libcalamares.utils.debug("sabyOS: removing Wine (not selected)")
         _purge_if_installed(root, WINE_PACKAGES, timeout=600)
+        # Keep the Wine version manager scripts and its version list so the
+        # Store Extensions tab can install Wine 11 or 12 later on this PC.
         for rel in (
-            "opt/wine-stable", "opt/wine-devel", "etc/sabyos/wine-version",
+            "opt/wine-stable", "opt/wine-devel", "opt/wine-versions",
+            "etc/sabyos/wine-version",
             "usr/local/bin/wine", "usr/local/bin/wine64", "usr/local/bin/wine32",
             "usr/local/bin/winecfg", "usr/local/bin/wineboot",
             "usr/local/bin/wineserver", "usr/local/bin/winepath",
-            "usr/local/bin/winetricks", "usr/local/bin/sabyos-wine-exec",
-            "usr/local/bin/sabyos-wine-version", "usr/local/bin/sabyos-wine12-install",
+            "usr/local/bin/winetricks",
         ):
             _remove(root, rel)
         for pattern in (
@@ -370,7 +372,7 @@ def run():
     # message of the day and preselect the new user on the SDDM login screen.
     _write(
         root, "etc/motd",
-        "   Welcome to sabyOS 1.4.0 (Green Bloom)\n\n"
+        "   Welcome to sabyOS 1.5.0 (Green Bloom)\n\n"
         "   Update channel: sabyos-update --set-channel stable|beta\n"
         "   Updates:        sabyos-update --check / --apply / --rollback\n\n"
     )
@@ -412,6 +414,10 @@ def run():
         ("usr/bin/flatpak", ["flatpak"]),
         ("usr/bin/apt-get", ["apt"]),
         ("usr/bin/dolphin", ["dolphin"]),
+        ("usr/bin/gnome-software", ["gnome-software", "gnome-software-plugin-flatpak"]),
+        ("usr/bin/synaptic-pkexec", ["synaptic"]),
+        ("usr/bin/apper", ["apper"]),
+        ("usr/bin/pkcon", ["packagekit-tools", "packagekit"]),
     )
     missing_pkgs = []
     for rel, pkgs in required_tools:

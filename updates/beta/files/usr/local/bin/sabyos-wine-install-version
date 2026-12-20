@@ -1,0 +1,189 @@
+#!/bin/bash
+# Install any Wine version listed in /usr/share/sabyos/wine-versions.json.
+# Usage: sudo sabyos-wine-install-version VERSION [--reinstall]
+# Examples: sudo sabyos-wine-install-version 12.0-rc2
+#           sudo sabyos-wine-install-version 11.0
+#           sudo sabyos-wine-install-version 10.0
+# The versions are Kron4ek amd64-wow64 builds with combined 32-bit and
+# 64-bit support. They need Internet and an installed sabyOS disk.
+set -u
+
+if [ "$(id -u)" != "0" ]; then
+    echo "This needs administrator rights. Run it with sudo." >&2
+    exit 1
+fi
+
+WANT=""
+REINSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --reinstall) REINSTALL=1 ;;
+        -*) echo "Unknown option: $arg" >&2; exit 2 ;;
+        *) [ -z "$WANT" ] && WANT="$arg" ;;
+    esac
+done
+case "$WANT" in
+    stable|11|11.0) WANT="11.0" ;;
+    12|12.0|devel|unstable|12.0-rc2) WANT="12.0-rc2" ;;
+    sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0) WANT="sabywine" ;;
+esac
+if ! printf '%s' "$WANT" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+    echo "Usage: sabyos-wine-install-version VERSION [--reinstall]" >&2
+    echo "Run 'sabyos-wine-version list' to see the available versions." >&2
+    exit 2
+fi
+
+if [ ! -e /etc/sabyos/installed ] && [ "${SABYOS_WINE_ALLOW_LIVE:-0}" != "1" ]; then
+    echo "Wine needs about 650 MB of disk space. Install sabyOS to the disk first, then install Wine versions from sabyOS Store or this command."
+    exit 1
+fi
+
+META="$(/usr/local/bin/sabyos-wine-version meta "$WANT" 2>/dev/null || true)"
+if [ -z "$META" ]; then
+    echo "Wine version '$WANT' is not in the version list." >&2
+    echo "Available versions: sabyos-wine-version list" >&2
+    exit 1
+fi
+eval "$META"
+if [ -z "${M_URL:-}" ] || [ -z "${M_SHA256:-}" ] || [ -z "${M_DEST:-}" ]; then
+    echo "The Wine version list entry for $WANT is incomplete." >&2
+    exit 1
+fi
+case "$M_DEST" in
+    /opt/wine-*|/opt/wine-versions/*) ;;
+    *) echo "Bad Wine destination in the version list: $M_DEST" >&2; exit 1 ;;
+esac
+
+if [ "$REINSTALL" != "1" ] && [ -x "$M_DEST/bin/wine" ]; then
+    echo "$M_NAME is already installed in $M_DEST."
+    /usr/local/bin/sabyos-wine-version use "$M_ID" || exit 1
+    exit 0
+fi
+
+STAGE="/var/tmp/sabyos-wine-install.$$"
+ARCHIVE="$STAGE/wine.tar.xz"
+mkdir -p "$STAGE" || exit 1
+cleanup() {
+    rm -rf "$STAGE"
+}
+trap cleanup EXIT
+
+echo "Downloading $M_NAME (${M_SIZE:-about 100 MB})..."
+echo "Source: Kron4ek/Wine-Builds amd64-wow64"
+if command -v curl >/dev/null 2>&1; then
+    curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$ARCHIVE" "$M_URL" || {
+        echo "Could not download $M_NAME. Check your Internet connection." >&2
+        exit 1
+    }
+elif command -v wget >/dev/null 2>&1; then
+    wget -O "$ARCHIVE" "$M_URL" || {
+        echo "Could not download $M_NAME. Check your Internet connection." >&2
+        exit 1
+    }
+else
+    echo "curl and wget are not installed. Run: sudo apt install curl" >&2
+    exit 1
+fi
+
+echo "Checking the download..."
+actual="$(sha256sum "$ARCHIVE" 2>/dev/null | awk '{print $1}')"
+if [ "$actual" != "$M_SHA256" ]; then
+    echo "The $M_NAME download is damaged or changed (SHA-256 does not match)." >&2
+    echo "Expected: $M_SHA256" >&2
+    echo "Got:      ${actual:-missing}" >&2
+    exit 1
+fi
+
+echo "Unpacking $M_NAME..."
+mkdir -p "$STAGE/extract"
+# Python lzma+tarfile extracts the archive. It does not need the xz command.
+if ! python3 - "$ARCHIVE" "$STAGE/extract" <<'PY'
+import os
+import sys
+import tarfile
+
+archive, dest = sys.argv[1], sys.argv[2]
+dest = os.path.realpath(dest)
+with tarfile.open(archive, "r:xz") as tf:
+    for member in tf.getmembers():
+        name = member.name.lstrip("./")
+        target = os.path.realpath(os.path.join(dest, name))
+        if not (target == dest or target.startswith(dest + os.sep)):
+            raise SystemExit("Unsafe path in Wine archive: %s" % member.name)
+        if member.issym() or member.islnk():
+            link = member.linkname
+            if os.path.isabs(link):
+                raise SystemExit("Absolute link in Wine archive: %s" % member.name)
+            link_target = os.path.realpath(os.path.join(os.path.dirname(target), link))
+            if not (link_target == dest or link_target.startswith(dest + os.sep)):
+                raise SystemExit("Unsafe link in Wine archive: %s" % member.name)
+    tf.extractall(dest)
+# Restore execute bits when the filesystem ignores tarfile chmod.
+with tarfile.open(archive, "r:xz") as tf:
+    for member in tf.getmembers():
+        name = member.name.lstrip("./")
+        target = os.path.join(dest, name)
+        if not member.isdir() and not member.isreg():
+            continue
+        mode = member.mode & 0o777
+        if member.isdir():
+            mode |= 0o700
+        elif mode & 0o111:
+            mode |= 0o100
+        try:
+            os.chmod(target, mode)
+        except OSError:
+            pass
+PY
+then
+    echo "Could not unpack the Wine archive." >&2
+    exit 1
+fi
+SRC="$(find "$STAGE/extract" -mindepth 1 -maxdepth 1 -type d -name 'wine-*' | head -n 1)"
+if [ -z "$SRC" ] || [ ! -x "$SRC/bin/wine" ]; then
+    echo "The Wine archive did not contain a Wine program." >&2
+    exit 1
+fi
+
+mkdir -p "$(dirname "$M_DEST")" /opt/wine-versions
+rm -rf "$M_DEST.new"
+mv "$SRC" "$M_DEST.new" || {
+    echo "Could not copy Wine to $M_DEST." >&2
+    exit 1
+}
+rm -rf "$M_DEST"
+mv "$M_DEST.new" "$M_DEST" || exit 1
+chmod 755 "$M_DEST" "$M_DEST/bin" 2>/dev/null || true
+
+# sabyWine: add the sabyOS Wine layer files and the Microsoft open-source
+# DirectX tools on top of the Wine 11.0 base.
+if [ "${M_KIND:-}" = "sabywine" ] || [ "$M_ID" = "sabywine" ]; then
+    mkdir -p "$M_DEST/share/sabyos/sabywine"
+    [ -f /usr/share/sabyos/sabywine/README.txt ] && \
+        cp -f /usr/share/sabyos/sabywine/README.txt "$M_DEST/share/sabyos/sabywine/README.txt" 2>/dev/null || true
+    printf '%s\n' "sabyWine 1.5.0 (sabyOS Wine, Wine 11.0 base)" > "$M_DEST/share/sabyos/sabywine-version"
+    echo "sabyWine: Wine 11.0 base installed. Adding sabyOS tuning and Microsoft DirectX tools..."
+    if [ -x /usr/local/bin/sabyos-win-layer ]; then
+        /usr/local/bin/sabyos-win-layer install ms-dxheaders || \
+            echo "Warning: Microsoft DirectX-Headers could not be installed now. You can add it later from Store > Extensions > Windows Compatibility Layer." >&2
+        /usr/local/bin/sabyos-win-layer install ms-dxc || \
+            echo "Warning: Microsoft DXC could not be installed now. You can add it later from Store > Extensions > Windows Compatibility Layer." >&2
+    fi
+fi
+
+# Make dpkg and apt know that wine/wine32/wine64 are provided by sabyOS.
+for f in /var/lib/dpkg/info/sabyos-wine-compat.list /var/lib/dpkg/info/sabyos-wine-compat.md5sums; do
+    [ -f "$f" ] && sed -i '/^[[:space:]]*$/d' "$f" 2>/dev/null || true
+done
+provider=/usr/share/sabyos/packages/sabyos-wine-compat_1.5.0_all.deb
+if [ -f "$provider" ]; then
+    ver="$(dpkg-query -W -f='${Version}' sabyos-wine-compat 2>/dev/null || true)"
+    if [ "$ver" != "1.5.0" ]; then
+        dpkg -i "$provider" >/dev/null 2>&1 || true
+    fi
+fi
+
+/usr/local/bin/sabyos-wine-version use "$M_ID" || exit 1
+echo "$M_NAME is installed in $M_DEST and is now the default Wine."
+"$M_DEST/bin/wine" --version 2>/dev/null || true
+exit 0

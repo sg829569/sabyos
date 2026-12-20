@@ -1,0 +1,28 @@
+#!/bin/sh
+# Install extra app stores on systems updated from 1.4.x to 1.5.0.
+# Runs once from sabyos-app-stores.service at boot. Fresh 1.5.0 installs
+# already have these packages, so this script exits in less than one second.
+MARKER=/var/lib/sabyos/app-stores-1.5
+LOG=/var/log/sabyos/app-stores.log
+[ -e "$MARKER" ] && exit 0
+mkdir -p /var/lib/sabyos /var/log/sabyos
+missing=0
+for b in /usr/bin/gnome-software /usr/bin/synaptic-pkexec /usr/bin/pkcon /usr/bin/apper; do
+    [ -x "$b" ] || missing=1
+done
+if [ "$missing" = "0" ] && [ -f /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service ]; then
+    touch "$MARKER"
+    exit 0
+fi
+{
+    echo "sabyOS: installing app stores (GNOME Software, Synaptic, Apper, PackageKit)..."
+    export DEBIAN_FRONTEND=noninteractive
+    export LC_ALL=C
+    rm -f /etc/systemd/system/packagekit.service /etc/systemd/system/packagekit-offline-update.service
+    apt-get update -o APT::Sandbox::User=root || exit 1
+    apt-get install -y --no-install-recommends -o APT::Sandbox::User=root \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        gnome-software gnome-software-plugin-flatpak synaptic apper packagekit-tools packagekit || exit 1
+    systemctl daemon-reload 2>/dev/null || true
+    touch "$MARKER"
+} >>"$LOG" 2>&1

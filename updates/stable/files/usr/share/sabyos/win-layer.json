@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "version": "1.5.0",
+  "components": [
+    {
+      "id": "sabywine",
+      "kind": "wine",
+      "name": "sabyWine 1.5.0 (sabyOS Wine, based on Wine 11.0)",
+      "dest": "/opt/sabyos-wine",
+      "size": "70 MB download / 700 MB disk",
+      "source": "sabyOS Wine layer on Wine 11.0 + Microsoft DirectX open-source tools",
+      "note": "Our modified Wine. It adds sabyOS tuning, DXVK support, Microsoft DirectX-Headers and DirectX Shader Compiler, and an optional LiberNT mode. It works inside the combined sabyOS Compatibility Layer and as its own layer with its own profile."
+    },
+    {
+      "id": "ge-proton",
+      "kind": "proton",
+      "name": "GE-Proton11-19",
+      "dest": "/opt/sabyos-proton/GE-Proton11-19",
+      "url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-19/GE-Proton11-19-x86_64.tar.gz",
+      "sha256": "84f8a906b3bf0597489050ddc709f205ba13668debeb412e26c921675b877f9f",
+      "size": "599 MB download / 1.6 GB disk",
+      "source": "GloriousEggroll/proton-ge-custom",
+      "note": "GE-Proton 11-19 for games and launchers. sabyOS starts it with umu-launcher. The first start also downloads Valve's Steam Linux Runtime container."
+    },
+    {
+      "id": "proton",
+      "kind": "proton",
+      "name": "Proton 11 (UMU-Proton 11.0-2e)",
+      "dest": "/opt/sabyos-proton/UMU-Proton-11.0-2e",
+      "url": "https://github.com/Open-Wine-Components/umu-proton/releases/download/UMU-Proton-11.0-2e/UMU-Proton-11.0-2e-x86_64.tar.gz",
+      "sha256": "6c5c2fdcef91c5c2a604625ce75008e5a3bada1a5a3317db6dbff2f33211aa9a",
+      "size": "508 MB download / 1.4 GB disk",
+      "source": "Open-Wine-Components/umu-proton (Valve Proton 11 with UMU support)",
+      "note": "Valve Proton 11 with umu-launcher support. Use it when a game does not start with GE-Proton. The first start also downloads Valve's Steam Linux Runtime container."
+    },
+    {
+      "id": "umu",
+      "kind": "bundled",
+      "name": "umu-launcher 1.4.4 (included)",
+      "dest": "/usr/lib/sabyos/umu/umu-run",
+      "size": "420 KB (included in sabyOS)",
+      "source": "Open-Wine-Components/umu-launcher (GPL-3.0)",
+      "note": "Runs GE-Proton and Proton outside Steam with Valve's container runtime. It is already included in sabyOS."
+    },
+    {
+      "id": "libernt",
+      "kind": "libernt",
+      "name": "LiberNT NT mode (amd64 test build)",
+      "dest": "/opt/sabyos-libernt",
+      "url": "https://github.com/LiberNT/LiberNT/releases/download/nt10.0-043-2555-g8e478a22a1e/LiberNT-vhd-clang-amd64-Debug-target0xA00-8e478a22a1e.zip",
+      "sha256": "d27c0f48f0e1e29c5970984e057b9914fed850fa0c7d91787ea7549b7f95fa8f",
+      "size": "242 MB download / 800 MB disk + QEMU",
+      "source": "LiberNT/LiberNT (GPL-3.0, ReactOS fork)",
+      "note": "Experimental NT mode. It starts the LiberNT operating system in a QEMU virtual machine for programs that do not run in Wine yet. LiberNT is a complete NT system, not a Linux library. It needs KVM for good speed. Share files through ~/LiberNT-Share."
+    },
+    {
+      "id": "ms-dxheaders",
+      "kind": "microsoft",
+      "name": "Microsoft DirectX-Headers (MIT)",
+      "dest": "/opt/sabyos-wine/share/sabyos/ms-oss/DirectX-Headers",
+      "url": "https://github.com/microsoft/DirectX-Headers/archive/refs/tags/v1.619.5.tar.gz",
+      "sha256": "24a0b7d8079a2dbbc90753c0d8bc812040d052acce2302e69a97c5d873b313b8",
+      "size": "0.5 MB",
+      "source": "microsoft/DirectX-Headers (MIT)",
+      "note": "Official Direct3D 12 headers from Microsoft under the MIT license, installed with sabyWine."
+    },
+    {
+      "id": "ms-dxc",
+      "kind": "microsoft",
+      "name": "Microsoft DirectX Shader Compiler (DXC)",
+      "dest": "/opt/sabyos-wine/share/sabyos/ms-oss/dxc",
+      "url": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip",
+      "sha256": "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113",
+      "size": "33 MB",
+      "source": "microsoft/DirectXShaderCompiler (LLVM/MIT)",
+      "note": "Microsoft DirectX Shader Compiler, installed with sabyWine. sabyOS copies dxcompiler.dll and dxil.dll into the sabyWine Windows profile for Direct3D 12 programs."
+    }
+  ]
+}

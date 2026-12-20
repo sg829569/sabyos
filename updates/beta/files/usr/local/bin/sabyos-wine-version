@@ -1,90 +1,216 @@
 #!/bin/bash
-# sabyOS Wine version selector.
-# Usage: sabyos-wine-version status      show the selected Wine version
-#        sabyos-wine-version path        print the selected wine binary
-#        sabyos-wine-version dir         print the selected Wine bin directory
-#        sabyos-wine-version use stable  use Wine 11 (stable)
-#        sabyos-wine-version use 12      use Wine 12 (unstable), if installed
+# sabyOS Wine version selector and version list.
+# Usage: sabyos-wine-version status          show the selected Wine version
+#        sabyos-wine-version status-id       show the selected version id
+#        sabyos-wine-version path            print the selected wine binary
+#        sabyos-wine-version dir             print the selected Wine bin directory
+#        sabyos-wine-version list            list versions and installed state
+#        sabyos-wine-version installed ID    exit 0 if ID is installed
+#        sabyos-wine-version meta ID         print manifest fields (shell quoted)
+#        sabyos-wine-version use ID          make ID the default Wine
+# IDs: 12.0-rc2 (aliases 12, devel), 11.23, 11.0 (aliases 11, stable), 10.0
 set -u
 
 CONF=/etc/sabyos/wine-version
-STABLE_DIR=/opt/wine-stable/bin
-DEVEL_DIR=/opt/wine-devel/bin
+MANIFEST=/usr/share/sabyos/wine-versions.json
+
+norm() {
+    case "${1:-}" in
+        ""|auto) echo "" ;;
+        stable|11|11.0) echo "11.0" ;;
+        12|12.0|devel|unstable|12.0-rc2) echo "12.0-rc2" ;;
+        sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0) echo "sabywine" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+dir_for() {
+    local id
+    id="$(norm "$1")"
+    [ -n "$id" ] || return 1
+    case "$id" in
+        sabywine)
+            for d in /opt/sabyos-wine/bin; do
+                [ -x "$d/wine" ] && { echo "$d"; return 0; }
+            done
+            ;;
+        11.0)
+            for d in /opt/wine-stable/bin /opt/wine-versions/11.0/bin; do
+                [ -x "$d/wine" ] && { echo "$d"; return 0; }
+            done
+            ;;
+        12.0-rc2)
+            for d in /opt/wine-devel/bin /opt/wine-versions/12.0-rc2/bin; do
+                [ -x "$d/wine" ] && { echo "$d"; return 0; }
+            done
+            ;;
+        *)
+            d="/opt/wine-versions/$id/bin"
+            [ -x "$d/wine" ] && { echo "$d"; return 0; }
+            ;;
+    esac
+    return 1
+}
+
+meta_field() {
+    [ -r "$MANIFEST" ] || return 1
+    python3 - "$MANIFEST" "$(norm "$1")" "$2" <<'PY'
+import json, sys
+path, want, field = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+for item in data.get("versions", []):
+    if str(item.get("id", "")) == want:
+        sys.stdout.write(str(item.get(field, "")))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+meta_shell() {
+    [ -r "$MANIFEST" ] || return 1
+    python3 - "$MANIFEST" "$(norm "$1")" <<'PY'
+import json, shlex, sys
+path, want = sys.argv[1], sys.argv[2]
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+for item in data.get("versions", []):
+    if str(item.get("id", "")) == want:
+        for key, var in (("id", "M_ID"), ("name", "M_NAME"), ("kind", "M_KIND"),
+                         ("dest", "M_DEST"), ("url", "M_URL"), ("sha256", "M_SHA256"),
+                         ("size", "M_SIZE"), ("note", "M_NOTE")):
+            print("%s=%s" % (var, shlex.quote(str(item.get(key, "")))))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+list_versions() {
+    [ -r "$MANIFEST" ] || { echo "No Wine version list is installed." >&2; return 1; }
+    active="$(read_choice)"
+    python3 - "$MANIFEST" <<'PY' | while IFS='|' read -r id name; do
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+for item in data.get("versions", []):
+    print("%s|%s" % (item.get("id", ""), item.get("name", "")))
+PY
+        [ -n "$id" ] || continue
+        if dir_for "$id" >/dev/null 2>&1; then inst="yes"; else inst="no"; fi
+        if [ "$(norm "$id")" = "$active" ]; then act="yes"; else act="no"; fi
+        printf '%s|%s|%s|%s\n' "$id" "$name" "$inst" "$act"
+    done
+}
 
 read_choice() {
     local value=""
     if [ -r "$CONF" ]; then
         value="$(tr -d '[:space:]' < "$CONF")"
     fi
-    if [ "$value" = "12" ] && [ -x "$DEVEL_DIR/wine" ]; then
-        echo "12"
-    elif [ -x "$STABLE_DIR/wine" ]; then
-        echo "stable"
-    elif [ -x "$DEVEL_DIR/wine" ]; then
-        echo "12"
+    value="$(norm "$value")"
+    if [ -n "$value" ] && dir_for "$value" >/dev/null 2>&1; then
+        echo "$value"
+        return 0
+    fi
+    if dir_for 11.0 >/dev/null 2>&1; then
+        echo "11.0"
+    elif dir_for 12.0-rc2 >/dev/null 2>&1; then
+        echo "12.0-rc2"
+    elif [ -r "$MANIFEST" ]; then
+        local id
+        for id in $(python3 - "$MANIFEST" <<'PY'
+import json, sys
+try:
+    for item in json.load(open(sys.argv[1], encoding="utf-8")).get("versions", []):
+        print(item.get("id", ""))
+except Exception:
+    pass
+PY
+        ); do
+            if dir_for "$id" >/dev/null 2>&1; then echo "$id"; return 0; fi
+        done
     else
         echo ""
     fi
 }
 
 choice="$(read_choice)"
-case "${1:-status}" in
+cmd="${1:-status}"
+case "$cmd" in
     status)
         case "$choice" in
-            12) echo "Wine 12 (unstable)" ;;
-            stable) echo "Wine 11 (stable)" ;;
-            *) echo "Wine is not installed" ;;
+            "") echo "Wine is not installed" ;;
+            sabywine) echo "sabyWine 1.5.0 (sabyOS Wine)" ;;
+            12.0-rc2) echo "Wine 12 (unstable)" ;;
+            11.0) echo "Wine 11 (stable)" ;;
+            *) name="$(meta_field "$choice" name 2>/dev/null || true)"; echo "${name:-Wine $choice}" ;;
         esac
+        ;;
+    status-id)
+        echo "$choice"
         ;;
     path)
-        case "$choice" in
-            12) echo "$DEVEL_DIR/wine" ;;
-            stable) echo "$STABLE_DIR/wine" ;;
-            *) exit 1 ;;
-        esac
+        d="$(dir_for "$choice" 2>/dev/null || true)"
+        [ -n "$d" ] || exit 1
+        echo "$d/wine"
         ;;
     dir)
-        case "$choice" in
-            12) echo "$DEVEL_DIR" ;;
-            stable) echo "$STABLE_DIR" ;;
-            *) exit 1 ;;
-        esac
+        d="$(dir_for "$choice" 2>/dev/null || true)"
+        [ -n "$d" ] || exit 1
+        echo "$d"
+        ;;
+    list)
+        list_versions
+        ;;
+    installed)
+        if dir_for "${2:-}" >/dev/null 2>&1; then
+            echo "$(norm "${2:-}") is installed in $(dir_for "${2:-}")."
+            exit 0
+        fi
+        echo "Wine $(norm "${2:-}") is not installed." >&2
+        exit 1
+        ;;
+    meta)
+        meta_shell "${2:-}"
         ;;
     use)
-        want="${2:-}"
+        want="$(norm "${2:-}")"
         if [ "$(id -u)" != "0" ]; then
             echo "This needs administrator rights. Run it with sudo." >&2
             exit 1
         fi
         case "$want" in
-            stable|11)
-                if [ ! -x "$STABLE_DIR/wine" ]; then
-                    echo "Wine 11 (stable) is not installed." >&2
-                    exit 1
-                fi
-                mkdir -p /etc/sabyos
-                printf 'stable\n' > "$CONF"
-                chmod 644 "$CONF"
-                echo "Wine 11 (stable) is now the default Wine."
-                ;;
-            12|devel|unstable)
-                if [ ! -x "$DEVEL_DIR/wine" ]; then
-                    echo "Wine 12 is not installed. Run: sudo sabyos-wine12-install" >&2
-                    exit 1
-                fi
-                mkdir -p /etc/sabyos
-                printf '12\n' > "$CONF"
-                chmod 644 "$CONF"
-                echo "Wine 12 (unstable) is now the default Wine."
-                ;;
-            *)
-                echo "Usage: sabyos-wine-version use stable|12" >&2
+            ""|*[!A-Za-z0-9._-]*)
+                echo "Usage: sabyos-wine-version use sabywine|12.0-rc2|11.23|11.0|10.0" >&2
                 exit 2
                 ;;
         esac
+        if ! dir_for "$want" >/dev/null 2>&1; then
+            case "$want" in
+                11.0) echo "Wine 11 (stable) is not installed. Run: sudo sabyos-wine-install-version 11.0" >&2 ;;
+                12.0-rc2) echo "Wine 12 is not installed. Run: sudo sabyos-wine-install-version 12.0-rc2" >&2 ;;
+                *) echo "Wine $want is not installed. Run: sudo sabyos-wine-install-version $want" >&2 ;;
+            esac
+            exit 1
+        fi
+        mkdir -p /etc/sabyos
+        printf '%s\n' "$want" > "$CONF"
+        chmod 644 "$CONF"
+        case "$want" in
+            sabywine) echo "sabyWine 1.5.0 (sabyOS Wine) is now the default Wine." ;;
+            11.0) echo "Wine 11 (stable) is now the default Wine." ;;
+            12.0-rc2) echo "Wine 12 (unstable) is now the default Wine." ;;
+            *) echo "Wine $want is now the default Wine." ;;
+        esac
         ;;
     *)
-        echo "Usage: sabyos-wine-version status | path | dir | use stable|12" >&2
+        echo "Usage: sabyos-wine-version status | status-id | path | dir | list | installed ID | meta ID | use ID" >&2
         exit 2
         ;;
 esac

@@ -56,6 +56,12 @@ Plugin {
             id=lxterminal.desktop
         }
         Button {
+            id=firefox-private.desktop
+        }
+        Button {
+            id=sabyos-settings.desktop
+        }
+        Button {
             id=sabyos-update.desktop
         }
     }

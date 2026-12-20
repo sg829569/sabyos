@@ -14,6 +14,10 @@ import sys
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
+try:
+    from sabyos_shift_wheel import install_shift_wheel
+except Exception:
+    install_shift_wheel = None
 
 HELPER = "/usr/local/bin/sabyos-sudo-password"
 CLICK_HELPER = "/usr/local/bin/sabyos-click-mode"
@@ -206,27 +210,53 @@ class SettingsWindow(QtWidgets.QMainWindow):
         rcl.addWidget(self.runner_status)
         self.wine_radio = QtWidgets.QRadioButton(
             "Standard Wine (clean profile in ~/.wine)")
+        self.sabywine_radio = QtWidgets.QRadioButton(
+            "sabyWine - our modified Wine, own layer (profile in ~/.wine-sabywine)")
         self.compat_radio = QtWidgets.QRadioButton(
-            "sabyOS Compatibility Layer (modern 64-bit profile in ~/.wine-sabyos)")
+            "sabyOS Compatibility Layer - combined layer (profile in ~/.wine-sabyos)")
+        self.proton_radio = QtWidgets.QRadioButton(
+            "Proton layer - GE-Proton / Proton with umu-launcher (profile in ~/.wine-proton)")
         self.wine_radio.setToolTip("Use the normal Wine prefix for Windows apps and installers.")
+        self.sabywine_radio.setToolTip(
+            "sabyWine: our modified Wine with DXVK support, Microsoft DirectX tools and sabyOS tuning in its own profile.")
         self.compat_radio.setToolTip(
-            "Separate Windows 10 profile with extra graphics and DLL tuning for modern apps and games.")
+            "Combined layer: sabyWine when installed, plus GE-Proton, Proton and LiberNT engines.")
+        self.proton_radio.setToolTip(
+            "Start Windows programs with GE-Proton or Proton (UMU-Proton) using umu-launcher.")
         rcl.addWidget(self.wine_radio)
         self.wine_hint = QtWidgets.QLabel(
             "Standard Wine setup. It uses Wine 11 (stable) or Wine 12 (unstable) if you installed it from sabyOS Store or the installer.")
         self.wine_hint.setObjectName("muted")
         self.wine_hint.setWordWrap(True)
         rcl.addWidget(self.wine_hint)
+        rcl.addWidget(self.sabywine_radio)
+        self.sabywine_hint = QtWidgets.QLabel(
+            "sabyWine is our modified Wine (Wine 11.0 base + sabyOS tuning + Microsoft "
+            "DirectX-Headers and DXC). It works here as its own layer and as the Wine "
+            "engine inside the combined sabyOS Compatibility Layer. Install it in "
+            "Store > Extensions > Windows Compatibility Layer.")
+        self.sabywine_hint.setObjectName("muted")
+        self.sabywine_hint.setWordWrap(True)
+        rcl.addWidget(self.sabywine_hint)
         rcl.addWidget(self.compat_radio)
         self.compat_hint = QtWidgets.QLabel(
-            "A separate modern Windows 10 profile with speed tuning. When Vulkan works, "
-            "sabyOS also adds its bundled DXVK graphics layer to this profile; without "
-            "a real Vulkan device (for example in some VMware setups) it skips DXVK and "
-            "uses WineD3D graphics instead. Use it for modern Windows apps and "
-            "games. winget install also has --runner wine or --runner compat.")
+            "Combined layer for modern apps and games. It uses sabyWine when installed "
+            "and falls back to the selected Wine. When Vulkan works, sabyOS adds its "
+            "bundled DXVK graphics layer; without a real Vulkan device (for example in "
+            "some VMware setups) it uses WineD3D instead. GE-Proton, Proton (UMU-Proton) "
+            "with umu-launcher and LiberNT NT mode are part of this layer "
+            "(sabyos-win-layer run --engine ge-proton -- app.exe).")
         self.compat_hint.setObjectName("muted")
         self.compat_hint.setWordWrap(True)
         rcl.addWidget(self.compat_hint)
+        rcl.addWidget(self.proton_radio)
+        self.proton_hint = QtWidgets.QLabel(
+            "Uses GE-Proton (or Proton / UMU-Proton when GE-Proton is missing) through "
+            "umu-launcher. Install them in Store > Extensions > Windows Compatibility Layer. "
+            ".msi and .bat files use the Wine engine instead.")
+        self.proton_hint.setObjectName("muted")
+        self.proton_hint.setWordWrap(True)
+        rcl.addWidget(self.proton_hint)
         rrow = QtWidgets.QHBoxLayout()
         rrow.addStretch(1)
         self.runner_apply_btn = QtWidgets.QPushButton("Apply")
@@ -366,7 +396,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
             "Show a small sabyOS version badge at the bottom right of the desktop.")
         vcl.addWidget(self.version_check)
         version_hint = QtWidgets.QLabel(
-            "Shows sabyOS 1.4.0 and Green Bloom at the bottom right of the desktop in "
+            "Shows sabyOS 1.5.0 and Green Bloom at the bottom right of the desktop in "
             "both KDE Plasma and LXDE. The badge stays behind app windows and does not "
             "take clicks. Turn it on or off at any time for this user account.")
         version_hint.setObjectName("muted")
@@ -402,7 +432,9 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.password_radio.toggled.connect(self._selection_changed)
         self.nopass_radio.toggled.connect(self._selection_changed)
         self.wine_radio.toggled.connect(self._runner_selection_changed)
+        self.sabywine_radio.toggled.connect(self._runner_selection_changed)
         self.compat_radio.toggled.connect(self._runner_selection_changed)
+        self.proton_radio.toggled.connect(self._runner_selection_changed)
         self.double_radio.toggled.connect(self._click_selection_changed)
         self.single_radio.toggled.connect(self._click_selection_changed)
         self.swap_none_radio.toggled.connect(self._swap_selection_changed)
@@ -544,13 +576,15 @@ class SettingsWindow(QtWidgets.QMainWindow):
         try:
             with open(self.runner_file(), encoding="utf-8") as fh:
                 value = fh.read().strip().lower()
-            if value in ("wine", "compat"):
+            if value in ("wine", "sabywine", "compat", "proton"):
                 runner = value
         except OSError:
             pass
         self.current_runner = runner
         self.wine_radio.blockSignals(True)
+        self.sabywine_radio.blockSignals(True)
         self.compat_radio.blockSignals(True)
+        self.proton_radio.blockSignals(True)
         wine_label = "Standard Wine"
         try:
             proc = subprocess.run([WINE_VER_HELPER, "status"], stdout=subprocess.PIPE,
@@ -563,15 +597,29 @@ class SettingsWindow(QtWidgets.QMainWindow):
         if runner == "compat":
             self.compat_radio.setChecked(True)
             self.runner_status.setText("Current runner: sabyOS Compatibility Layer")
+        elif runner == "sabywine":
+            self.sabywine_radio.setChecked(True)
+            self.runner_status.setText("Current runner: sabyWine (own layer)")
+        elif runner == "proton":
+            self.proton_radio.setChecked(True)
+            self.runner_status.setText("Current runner: GE-Proton / Proton (umu-launcher)")
         else:
             self.wine_radio.setChecked(True)
             self.runner_status.setText("Current runner: " + wine_label)
         self.wine_radio.blockSignals(False)
+        self.sabywine_radio.blockSignals(False)
         self.compat_radio.blockSignals(False)
+        self.proton_radio.blockSignals(False)
         self.runner_apply_btn.setEnabled(False)
 
     def selected_runner(self):
-        return "compat" if self.compat_radio.isChecked() else "wine"
+        if self.sabywine_radio.isChecked():
+            return "sabywine"
+        if self.compat_radio.isChecked():
+            return "compat"
+        if self.proton_radio.isChecked():
+            return "proton"
+        return "wine"
 
     def _runner_selection_changed(self):
         self.runner_apply_btn.setEnabled(self.selected_runner() != self.current_runner)
@@ -586,8 +634,11 @@ class SettingsWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "sabyOS Settings",
                                           "Could not save the runner setting: %s" % exc)
             return
-        self.append_log("Windows app runner saved: %s" % (
-            "sabyOS Compatibility Layer" if want == "compat" else "Standard Wine"))
+        self.append_log("Windows app runner saved: %s" % {
+            "compat": "sabyOS Compatibility Layer",
+            "sabywine": "sabyWine (own layer)",
+            "proton": "GE-Proton / Proton (umu-launcher)",
+        }.get(want, "Standard Wine"))
         self.refresh_runner()
 
     def refresh_click_mode(self):
@@ -941,6 +992,8 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
 def main():
     app = QtWidgets.QApplication(sys.argv)
+    if install_shift_wheel is not None:
+        install_shift_wheel(app)
     app.setApplicationName("sabyOS Settings")
     app.setFont(QtGui.QFont("Ubuntu", 10))
     window = SettingsWindow()
