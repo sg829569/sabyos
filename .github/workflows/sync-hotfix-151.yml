@@ -38,14 +38,12 @@ jobs:
           rsync -a /tmp/hotfix/tools/ tools/
           cp -f /tmp/hotfix/README.md README.md
           cp -f /tmp/hotfix/BUILD.md BUILD.md
-          cp -f /tmp/hotfix/.github/workflows/validate-overrides.yml .github/workflows/validate-overrides.yml
-          cp -f /tmp/hotfix/.github/workflows/publish-iso.yml .github/workflows/publish-iso.yml
       - name: Commit hotfix and remove sync workflow
         run: |
           git config user.name "sabyOS Bot"
           git config user.email "sabyos-bot@users.noreply.github.com"
           git rm -q .github/workflows/sync-hotfix-151.yml || true
           git add -A
-          if git diff --cached --quiet; then echo "No changes"; else git commit -m "sabyOS 1.5.1 hotfix: fix CI validation, lxqt-sudo launcher, boot menus, clean overlay and rootfs"; fi
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "sabyOS 1.5.1 hotfix: fix lxqt-sudo launcher, boot menus, clean overlay, feeds and docs"; fi
           git push
           git log -1 --oneline
