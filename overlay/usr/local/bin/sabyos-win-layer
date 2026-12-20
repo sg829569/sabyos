@@ -189,7 +189,7 @@ import os, sys, zipfile
 archive, dest = sys.argv[1], os.path.realpath(sys.argv[2])
 with zipfile.ZipFile(archive) as zf:
     for info in zf.infolist():
-        name = info.filename
+        name = info.filename.replace("\\", "/")
         if name.startswith("/") or ".." in name.split("/"):
             raise SystemExit("Unsafe path in archive: %s" % name)
         path = os.path.realpath(os.path.join(dest, name))
@@ -244,7 +244,13 @@ install_component() {
     esac
 
     local stage="/var/tmp/sabyos-winlayer.$$"
-    local archive="$stage/download"
+    local ext=""
+    case "$C_URL" in
+        *.zip) ext=".zip" ;;
+        *.tar.gz|*.tgz) ext=".tar.gz" ;;
+        *.tar.xz) ext=".tar.xz" ;;
+    esac
+    local archive="$stage/download$ext"
     local unpack="$stage/unpack"
     mkdir -p "$stage" "$unpack" || return 1
     # shellcheck disable=SC2064

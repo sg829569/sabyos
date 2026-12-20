@@ -902,7 +902,7 @@
     {
       "path": "usr/local/bin/sabyos-win-layer",
       "url": "files/usr/local/bin/sabyos-win-layer",
-      "sha256": "482142c28e16b38f16ff38ae8fd2e9e365eaadc6c2f5952fe9f9c1fb74d41cc1",
+      "sha256": "dfe90a2ae2622ec56aae527de1d6af64dc45f4c59f795e026535df5b0f02c17a",
       "mode": "0755"
     },
     {
