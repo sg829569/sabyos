@@ -1,5 +1,3 @@
 #!/bin/bash
-export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
-export WINEARCH="${WINEARCH:-win64}"
-export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
-exec /opt/wine-stable/bin/wine "$@"
+# sabyOS wine wrapper: use Wine 12 if selected, otherwise Wine 11.
+exec /usr/local/bin/sabyos-wine-exec wine "$@"

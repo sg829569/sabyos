@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Run 32-bit Windows App
+GenericName=32-bit Windows program runner
+Comment=Open a 32-bit Windows .exe, .msi or .bat program. Uses the combined 32/64-bit Wine 12 profile when installed, or a 32-bit Wine 11 profile.
+Exec=/usr/local/bin/sabyos-windows-app --32bit %f
+Icon=bottles_wine
+Terminal=false
+Categories=System;Utility;
+Keywords=windows;32bit;32-bit;exe;msi;wine;program;compat;compatibility;
+Actions=Wine;Compat;
+[Desktop Action Wine]
+Name=Run 32-bit app with standard Wine
+Exec=/usr/local/bin/sabyos-windows-app --32bit --wine %f
+[Desktop Action Compat]
+Name=Run 32-bit app with sabyOS Compatibility Layer
+Exec=/usr/local/bin/sabyos-windows-app --32bit --compat %f

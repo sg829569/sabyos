@@ -181,7 +181,7 @@ def make_welcome():
     text(d, (252, 82), "sabyOS", font("bold", 94), WHITE)
     text(d, (256, 200), "XBOX 360 STYLE INSTALLER", font("bold", 24), GREEN_LIGHT)
     d.line([(256, 245), (w - 52, 245)], fill=(214, 222, 219, 170), width=2)
-    text(d, (256, 264), "Install sabyOS 1.3.11  \u2022  Fast, small and green",
+    text(d, (256, 264), "Install sabyOS 1.4.0  \u2022  Fast, small and green",
          font("regular", 21), (205, 226, 214))
 
     # Feature chips.
@@ -212,9 +212,9 @@ def make_welcome():
         text(d, (x, 438), num, font("bold", 24), GREEN)
         text(d, (x + 52, 440), title, font("bold", 16), WHITE)
         text(d, (x + 52, 468), sub, font("regular", 13), SILVER_DIM)
-    text(d, (52, 562), "Ubuntu font  \u2022  Debian 12 base  \u2022  KDE Plasma 5.27",
+    text(d, (52, 562), "Ubuntu font  \u2022  Debian 12 base  \u2022  KDE Plasma + LXDE",
          font("regular", 15), SILVER_DIM)
-    text(d, (w - 52, 562), "sabyOS 1.3.11", font("bold", 15), GREEN, "ra")
+    text(d, (w - 52, 562), "sabyOS 1.4.0", font("bold", 15), GREEN, "ra")
     return img.convert("RGB")
 
 
@@ -243,19 +243,19 @@ def make_slide(number):
             "Runs on very low RAM",
             "The installer starts with only 800 MB of RAM (under 1 GB minus 200 MB).",
             ["800 MB memory is enough to install",
-             "light desktop mode starts at boot and no RAM swap is used",
+             "KDE Plasma or LXDE for low-end gaming on 8 GB or less",
              "Pick only the apps you need to keep disk use small"],
         ),
         3: (
             "Store, updates and rollback",
-            "Everything you need after install is already in sabyOS 1.3.11.",
+            "Everything you need after install is already in sabyOS 1.4.0.",
             ["sabyOS Store with the Green Bloom look",
              "Stable and beta update channels",
              "One-click rollback to the version before an update"],
         ),
     }
     title, lead, bullets = slides[number]
-    text(d, (204, 86), "sabyOS 1.3.11", font("bold", 22), GREEN_LIGHT)
+    text(d, (204, 86), "sabyOS 1.4.0", font("bold", 22), GREEN_LIGHT)
     text(d, (204, 120), "GREEN BLOOM", font("bold", 14), SILVER_DIM)
 
     # Text block starts below the orb.

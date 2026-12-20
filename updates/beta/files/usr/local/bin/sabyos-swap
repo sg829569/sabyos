@@ -2,11 +2,14 @@
 """sabyOS swap manager: no swap or a swap file on disk. No zram in RAM.
 
 Modes:
-  none   no swap at all (default). No zram and no swap file.
+  none   no swap at all. No zram and no swap file.
   file   a 2 GB /swapfile on the installed disk (storage only, not RAM).
          Not available on the live USB because the live overlay is in RAM.
 
+On installed systems with 4 GB RAM or less, the default is "file" (a 2 GB
+disk swap file created at boot). On larger systems the default is "none".
 The setting is saved in /etc/sabyos/swap.conf and changed in sabyOS Settings.
+
 Usage: sabyos-swap status
        sabyos-swap set none|file
        sabyos-swap apply          (at boot, from sabyos-lowram)
@@ -27,11 +30,39 @@ ZRAM_DROPIN = ROOT + "/etc/systemd/system/zramswap.service.d/disable.conf"
 ZRAM_WANT = ROOT + "/etc/systemd/system/multi-user.target.wants/zramswap.service"
 FSTAB_LINE = "/swapfile none swap sw 0 0"
 DEFAULT_SIZE_MB = 2048
+LOW_RAM_KB = 4194304
 ZRAM_RULE = """# sabyOS: zram uses RAM for swap. This build uses disk swap or no swap.
 # The condition is false, so zramswap.service never starts.
 [Unit]
 ConditionPathExists=/etc/sabyos/zram-enabled
 """
+
+
+def total_ram_kb():
+    forced = os.environ.get("SABYOS_SWAP_TEST_MEM_KB")
+    if forced:
+        try:
+            return int(forced)
+        except ValueError:
+            return 0
+    try:
+        with open(ROOT + "/proc/meminfo", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def default_mode():
+    """Disk swap file is the default on installed systems with <= 4 GB RAM."""
+    if not os.path.exists(INSTALLED_MARKER):
+        return "none"
+    mem_kb = total_ram_kb()
+    if 0 < mem_kb <= LOW_RAM_KB:
+        return "file"
+    return "none"
 
 
 def read_conf():
@@ -50,8 +81,11 @@ def read_conf():
 
 
 def read_mode():
-    mode = read_conf().get("SABYOS_SWAP_MODE", "none").strip().lower()
-    return mode if mode in ("none", "file") else "none"
+    key = "SABYOS_SWAP_MODE"
+    if key in read_conf():
+        mode = read_conf().get(key, "none").strip().lower()
+        return mode if mode in ("none", "file") else "none"
+    return default_mode()
 
 
 def read_size_mb():
@@ -69,13 +103,18 @@ def size_label(size_mb):
     return "%d MB" % size_mb
 
 
-def write_conf(mode):
+def write_conf(mode, user_choice=None):
+    current = read_conf()
+    if user_choice is None:
+        user_choice = current.get("SABYOS_SWAP_CHOICE", "default").strip().lower() == "user"
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
     text = (
         "# sabyOS swap settings. Change in sabyOS Settings > Swap memory.\n"
         "# none = no swap; file = swap file on disk only (no zram in RAM).\n"
         'SABYOS_SWAP_MODE="%s"\n'
-        'SABYOS_SWAP_SIZE_MB="%d"\n' % (mode, read_size_mb())
+        'SABYOS_SWAP_SIZE_MB="%d"\n'
+        'SABYOS_SWAP_CHOICE="%s"\n'
+        % (mode, read_size_mb(), "user" if user_choice else "default")
     )
     tmp = CONF + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -196,16 +235,13 @@ def write_fstab(enable):
 
 
 def tune_swappiness():
-    if ROOT:
-        return
-    if DRY_RUN:
-        print("[dry-run] sysctl -w vm.swappiness=10")
+    if ROOT or DRY_RUN:
         return
     subprocess.call(["sysctl", "-q", "-w", "vm.swappiness=10"],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def apply_mode(mode, quiet=False):
+def apply_mode(mode, quiet=False, user_choice=None):
     if mode not in ("none", "file"):
         print("Unknown swap mode: %s (use none or file)" % mode, file=sys.stderr)
         return 1
@@ -256,7 +292,7 @@ def apply_mode(mode, quiet=False):
         if not write_fstab(True):
             return 1
         disable_zram()
-        write_conf("file")
+        write_conf("file", user_choice=user_choice)
         tune_swappiness()
         if not quiet:
             print("Swap is now a %s file on disk: /swapfile. "
@@ -275,7 +311,7 @@ def apply_mode(mode, quiet=False):
     if not write_fstab(False):
         return 1
     disable_zram()
-    write_conf("none")
+    write_conf("none", user_choice=user_choice)
     tune_swappiness()
     if not quiet:
         print("Swap is off. sabyOS uses no RAM swap and no disk swap.")
@@ -321,7 +357,7 @@ def main():
             return 2
         if not require_root():
             return 1
-        return apply_mode(args[1].strip().lower())
+        return apply_mode(args[1].strip().lower(), user_choice=True)
     print("Usage: sabyos-swap status | set none|file | apply", file=sys.stderr)
     return 2
 

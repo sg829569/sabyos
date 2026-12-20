@@ -531,6 +531,30 @@ def _resolve_entries(manifest, url):
     return entries
 
 
+def _clear_available_notice():
+    """The installed version changed; remove the old update notification."""
+    try:
+        os.unlink(state_root() + "/available.json")
+    except OSError:
+        pass
+
+
+def _run_installed_fix():
+    """Apply boot-time repairs now, without waiting for a reboot."""
+    if root_dir() or not installed_system() or os.geteuid() != 0:
+        return
+    fix = "/usr/local/bin/sabyos-installed-fix"
+    if not os.path.isfile(fix):
+        return
+    env = dict(os.environ)
+    env["SABYOS_FIX_FORCE"] = "1"
+    try:
+        subprocess.run([fix], env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        pass
+
+
 def _set_release_version(remote, codename):
     release = root_dir() + "/etc/sabyos-release"
     lines = []
@@ -552,6 +576,7 @@ def _set_release_version(remote, codename):
             if line.startswith("SABYOS_CODENAME="):
                 lines[i] = 'SABYOS_CODENAME="%s"' % codename
     _atomic_write(release, "\n".join(lines) + "\n", 0o644)
+    _clear_available_notice()
 
 
 def _safe_unlink(path):
@@ -746,6 +771,7 @@ def do_apply(channel_override=None):
             "timestamp": meta["timestamp"],
         })
         save_history(history)
+        _run_installed_fix()
         print("sabyOS %s is installed. Reboot to be sure every change is active." % remote)
         print("To undo this update later: sabyos-update --rollback")
         return 0
@@ -979,6 +1005,7 @@ def do_apply_staged():
                         "to_version": remote, "channel": channel,
                         "timestamp": meta["timestamp"]})
         save_history(history)
+        _run_installed_fix()
         _clear_staged()
         result.update({"ok": True, "installed": remote})
         _write_last_result(result)

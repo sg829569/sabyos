@@ -1,0 +1,127 @@
+#!/bin/bash
+# Install the Wine 12 development build (12.0-rc2, amd64-wow64) for sabyOS.
+# The build runs 32-bit and 64-bit Windows programs without i386 libraries.
+# It is about 100 MB to download and about 650 MB on disk. Needs Internet.
+# Wine 11 stays installed as a fallback. Run with sudo:
+#   sudo sabyos-wine12-install
+set -u
+
+if [ "$(id -u)" != "0" ]; then
+    echo "This needs administrator rights. Run it with sudo." >&2
+    exit 1
+fi
+
+if [ ! -e /etc/sabyos/installed ] && [ "${SABYOS_WINE12_ALLOW_LIVE:-0}" != "1" ]; then
+    echo "Wine 12 needs about 650 MB of disk space. Install sabyOS to the disk first, then install Wine 12 from sabyOS Store or this command."
+    exit 1
+fi
+
+WINE12_VERSION="12.0-rc2"
+WINE12_URL="https://github.com/Kron4ek/Wine-Builds/releases/download/12.0-rc2/wine-12.0-rc2-amd64-wow64.tar.xz"
+WINE12_SHA256="f4b0b25f0814bbef17e272bca8bb689629540927802cfaef94675b9395233421"
+DEST=/opt/wine-devel
+STAGE="/var/tmp/sabyos-wine12.$$"
+ARCHIVE="$STAGE/wine12.tar.xz"
+mkdir -p "$STAGE" || exit 1
+cleanup() {
+    rm -rf "$STAGE"
+}
+trap cleanup EXIT
+
+echo "Downloading Wine $WINE12_VERSION (unstable, amd64 wow64)..."
+echo "This is about 100 MB. Wine 11 stays installed as a fallback."
+if command -v curl >/dev/null 2>&1; then
+    curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$ARCHIVE" "$WINE12_URL" || {
+        echo "Could not download Wine 12. Check your Internet connection." >&2
+        exit 1
+    }
+elif command -v wget >/dev/null 2>&1; then
+    wget -O "$ARCHIVE" "$WINE12_URL" || {
+        echo "Could not download Wine 12. Check your Internet connection." >&2
+        exit 1
+    }
+else
+    echo "curl and wget are not installed. Run: sudo apt install curl" >&2
+    exit 1
+fi
+
+echo "Checking the download..."
+actual="$(sha256sum "$ARCHIVE" 2>/dev/null | awk '{print $1}')"
+if [ "$actual" != "$WINE12_SHA256" ]; then
+    echo "The Wine 12 download is damaged or changed (SHA-256 does not match)." >&2
+    echo "Expected: $WINE12_SHA256" >&2
+    echo "Got:      ${actual:-missing}" >&2
+    exit 1
+fi
+
+echo "Unpacking Wine $WINE12_VERSION..."
+mkdir -p "$STAGE/extract"
+# Python lzma+tarfile extracts the .tar.xz archive. The Debian sabyOS image
+# does not always have the xz command line tool installed, and Python 3
+# already has lzma built in.
+if ! python3 - "$ARCHIVE" "$STAGE/extract" <<'PY'
+import os
+import sys
+import tarfile
+
+archive, dest = sys.argv[1], sys.argv[2]
+dest = os.path.realpath(dest)
+with tarfile.open(archive, "r:xz") as tf:
+    for member in tf.getmembers():
+        name = member.name.lstrip("./")
+        target = os.path.realpath(os.path.join(dest, name))
+        if not (target == dest or target.startswith(dest + os.sep)):
+            raise SystemExit("Unsafe path in Wine archive: %s" % member.name)
+        if member.issym() or member.islnk():
+            link = member.linkname
+            if os.path.isabs(link):
+                raise SystemExit("Absolute link in Wine archive: %s" % member.name)
+            link_target = os.path.realpath(os.path.join(os.path.dirname(target), link))
+            if not (link_target == dest or link_target.startswith(dest + os.sep)):
+                raise SystemExit("Unsafe link in Wine archive: %s" % member.name)
+    tf.extractall(dest)
+# Make sure the execute bits from the archive are set. Some container and
+# user-namespace filesystems ignore the chmod that tarfile does itself.
+with tarfile.open(archive, "r:xz") as tf:
+    for member in tf.getmembers():
+        name = member.name.lstrip("./")
+        target = os.path.join(dest, name)
+        if not member.isdir() and not member.isreg():
+            continue
+        mode = member.mode & 0o777
+        if member.isdir():
+            mode |= 0o700
+        elif mode & 0o111:
+            mode |= 0o100
+        try:
+            os.chmod(target, mode)
+        except OSError:
+            pass
+PY
+then
+    echo "Could not unpack the Wine 12 archive." >&2
+    exit 1
+fi
+SRC="$(find "$STAGE/extract" -mindepth 1 -maxdepth 1 -type d -name 'wine-*' | head -n 1)"
+if [ -z "$SRC" ] || [ ! -x "$SRC/bin/wine" ]; then
+    echo "The Wine 12 archive did not contain a Wine program." >&2
+    exit 1
+fi
+
+rm -rf "$DEST.new"
+mv "$SRC" "$DEST.new" || {
+    echo "Could not copy Wine 12 to $DEST." >&2
+    exit 1
+}
+rm -rf "$DEST"
+mv "$DEST.new" "$DEST" || exit 1
+chmod 755 "$DEST" "$DEST/bin" 2>/dev/null || true
+
+# Make the installed program visible to scripts and menus.
+mkdir -p /usr/local/bin
+/usr/local/bin/sabyos-wine-version use 12 || exit 1
+
+echo "Wine 12 is installed in $DEST and is now the default Wine."
+echo "Wine 11 is still installed. To switch back: sudo sabyos-wine-version use stable"
+"$DEST/bin/wine" --version 2>/dev/null || true
+exit 0

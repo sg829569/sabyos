@@ -292,6 +292,22 @@ CATALOG = [
     {"id": "p7zip-full", "kind": "apt", "name": "7-Zip", "cat": "System",
      "icon": "package-x-generic", "size": "10 MB", "featured": True,
      "desc": "Open and create 7z, zip, rar and many other archives."},
+    {"id": "lxde-core", "kind": "lxde", "name": "LXDE (Low-end gaming desktop)",
+     "cat": "System", "icon": "computer", "size": "About 40 MB", "featured": True,
+     "source": "Debian 12 repository",
+     "desc": "Very light desktop for low-end gaming on 8 GB, 4 GB or less RAM, tuned to use less RAM. Adds lxpanel, Openbox, PCManFM, LXTerminal, LXRandR, logout and Super+L lock to the lock screen. Needs Internet."},
+    {"id": "wine12", "kind": "wine12", "name": "Wine 12 (unstable, 32/64-bit)",
+     "cat": "System", "icon": "wine", "size": "100 MB download / 650 MB disk",
+     "featured": True, "source": "Wine 12.0-rc2 community build",
+     "desc": "Combined 32-bit and 64-bit Wine 12 (new WoW64) for newer Windows apps and games. Needs Internet and an installed sabyOS disk. Wine 11 stays installed as a fallback."},
+    {"id": "winetricks", "kind": "winetricks", "name": "Winetricks",
+     "cat": "Games", "icon": "applications-games", "size": "Small (about 5 MB)",
+     "featured": True, "source": "Winetricks + Debian helper tools",
+     "desc": "Install Windows libraries, fonts and components in Wine from one helper. Uses the sabyOS Wine setup and does not install Debian Wine 8. Needs Internet for downloads."},
+    {"id": "playonlinux", "kind": "apt", "name": "PlayOnLinux",
+     "cat": "Games", "icon": "playonlinux", "size": "About 120 MB",
+     "featured": True, "source": "Debian 12 (contrib)",
+     "desc": "Graphical front end for managing Wine versions and Windows apps. Uses the Wine already installed by sabyOS instead of downloading Debian Wine 8."},
     # Apps / internet.
     {"id": "thunderbird", "kind": "apt", "name": "Thunderbird", "cat": "Apps",
      "icon": "thunderbird", "size": "180 MB",
@@ -626,7 +642,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         hs.setWordWrap(True)
         htext.addWidget(hs)
         hl.addLayout(htext, 1)
-        badge = QtWidgets.QLabel("sabyOS 1.2  •  Debian 12 repo + Flathub")
+        badge = QtWidgets.QLabel("sabyOS 1.4  •  Debian 12 repo + Flathub")
         badge.setObjectName("heroBadge")
         badge.setAlignment(Qt.AlignTop)
         hl.addWidget(badge)
@@ -694,6 +710,16 @@ class StoreWindow(QtWidgets.QMainWindow):
     def is_installed(self, app):
         if app["kind"] == "steam":
             return "steam-launcher" in self.packages or "steam" in self.packages
+        if app["kind"] == "lxde":
+            return (os.path.isfile("/usr/bin/startlxde") and
+                    os.path.isfile("/usr/bin/lxpanel"))
+        if app["kind"] == "wine12":
+            wine = "/opt/wine-devel/bin/wine"
+            return os.path.isfile(wine) and os.access(wine, os.X_OK)
+        if app["kind"] == "winetricks":
+            script = "/usr/local/bin/winetricks"
+            return ((os.path.isfile(script) and os.access(script, os.X_OK)) or
+                    "winetricks" in self.packages)
         return app["id"] in (self.packages if app["kind"] == "apt" else self.flatpaks)
 
     def select_category(self, row):

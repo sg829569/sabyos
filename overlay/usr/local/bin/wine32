@@ -1,0 +1,21 @@
+#!/bin/bash
+# sabyOS wine32: run a 32-bit Windows program.
+# Wine 12 (amd64-wow64) is a combined 64/32-bit build and uses the shared
+# ~/.wine profile. Wine 11 uses a separate 32-bit profile in ~/.wine32.
+set -u
+WINE_CMD="$(/usr/local/bin/sabyos-wine-version path 2>/dev/null || true)"
+if [ -z "$WINE_CMD" ] || [ ! -x "$WINE_CMD" ]; then
+    echo "Wine is not installed. Install Wine 12 in sabyOS Store or use the Run 32-bit Windows App launcher." >&2
+    exit 127
+fi
+WINE_ROOT="${WINE_CMD%/bin/wine}"
+if [ ! -d "$WINE_ROOT/lib/wine/i386-unix" ] || \
+   [ -z "$(ls -A "$WINE_ROOT/lib/wine/i386-unix" 2>/dev/null)" ]; then
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+    export WINEARCH="win64"
+else
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine32}"
+    export WINEARCH="win32"
+fi
+export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+exec "$WINE_CMD" "$@"

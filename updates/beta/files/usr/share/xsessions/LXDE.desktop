@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=LXDE (Very Light)
-Comment=Very light desktop for old PCs and 4 GB RAM
+Name=LXDE (Low-end gaming)
+Comment=Very light desktop for low-end gaming on 8 GB, 4 GB or less RAM
 Exec=/usr/bin/startlxde
 TryExec=/usr/bin/startlxde
 DesktopNames=LXDE

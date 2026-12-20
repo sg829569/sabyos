@@ -1,0 +1,273 @@
+#!/usr/bin/python3
+"""Windows 11 style sabyOS update notification.
+
+Reads the update result JSON (login check cache or the boot check result) and
+shows a top-right toast in KDE Plasma and LXDE. "Open sabyOS Update" starts
+the update app; "Later" closes the toast. Each new version is shown once per
+user. Works without a notification daemon, so it works in LXDE too.
+"""
+import json
+import os
+import sys
+import time
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+NOTIFIED_FILE = os.path.expanduser("~/.cache/sabyos/update-notified")
+LOCK_FILE = os.path.expanduser("~/.cache/sabyos/update-notify.lock")
+DEFAULT_USER_CACHE = os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+    "sabyos", "update-check.json")
+BOOT_RESULT = "/var/lib/sabyos-updates/available.json"
+UPDATE_APP = "/usr/local/bin/sabyos-update-gui"
+
+
+def current_version():
+    try:
+        with open("/etc/sabyos-release", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("SABYOS_VERSION="):
+                    return line.split("=", 1)[1].strip().strip('"\'')
+    except OSError:
+        pass
+    return ""
+
+
+def notified_version():
+    try:
+        with open(NOTIFIED_FILE, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def mark_notified(version):
+    try:
+        os.makedirs(os.path.dirname(NOTIFIED_FILE), exist_ok=True)
+        with open(NOTIFIED_FILE, "w", encoding="utf-8") as fh:
+            fh.write(version + "\n")
+    except OSError:
+        pass
+
+
+def load_result(path):
+    for candidate in (path, DEFAULT_USER_CACHE, BOOT_RESULT):
+        if not candidate:
+            continue
+        try:
+            with open(candidate, encoding="utf-8", errors="replace") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("available"):
+            return data
+    return None
+
+
+class UpdateToast(QtWidgets.QWidget):
+    def __init__(self, data):
+        super().__init__()
+        self.data = data
+        self.version = str(data.get("latest") or "")
+        self.setWindowTitle("sabyOS Update")
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
+                            Qt.Tool)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setFixedWidth(390)
+        self.setObjectName("toast")
+        self.setStyleSheet("""
+            QWidget#toast {
+                background-color: #0b1a13;
+                border: 1px solid #2be879;
+                border-radius: 8px;
+            }
+            QLabel { background: transparent; color: #e8f6ee; font-family: "Ubuntu"; }
+            QLabel#toastTitle { color: #f2fff8; font-size: 11.5pt; font-weight: 700; }
+            QLabel#toastMeta { color: #8fb8a3; font-size: 8.5pt; }
+            QLabel#toastBody { color: #cfe8db; font-size: 9.5pt; }
+            QPushButton#openBtn {
+                background-color: #2be879; color: #04110b; border: 1px solid #2be879;
+                border-radius: 4px; padding: 7px 14px; font-weight: 600;
+            }
+            QPushButton#openBtn:hover { background-color: #54f294; }
+            QPushButton#laterBtn {
+                background-color: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+                border-radius: 4px; padding: 7px 14px;
+            }
+            QPushButton#laterBtn:hover { border-color: #2be879; }
+            QPushButton#closeBtn {
+                background: transparent; color: #8fb8a3; border: none;
+                font-size: 14pt; padding: 0px 4px;
+            }
+            QPushButton#closeBtn:hover { color: #ffffff; }
+        """)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 12, 14)
+        outer.setSpacing(8)
+
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(10)
+        icon = QtWidgets.QLabel()
+        icon.setFixedSize(38, 38)
+        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos-update.png")
+        if pix.isNull():
+            pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        if not pix.isNull():
+            icon.setPixmap(pix.scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        top.addWidget(icon)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(0)
+        title = QtWidgets.QLabel("sabyOS Update")
+        title.setObjectName("toastTitle")
+        titles.addWidget(title)
+        meta = QtWidgets.QLabel("System update notification")
+        meta.setObjectName("toastMeta")
+        titles.addWidget(meta)
+        top.addLayout(titles, 1)
+        close_btn = QtWidgets.QPushButton("\u2715")
+        close_btn.setObjectName("closeBtn")
+        close_btn.setFixedSize(24, 24)
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.clicked.connect(self.dismiss)
+        top.addWidget(close_btn, 0, Qt.AlignTop)
+        outer.addLayout(top)
+
+        installed = str(data.get("installed") or current_version() or "")
+        channel = str(data.get("channel") or "stable")
+        codename = str(data.get("codename") or "")
+        line = "sabyOS %s is ready to install" % self.version
+        if codename:
+            line += " (%s)" % codename
+        body = QtWidgets.QLabel(line + ".")
+        body.setObjectName("toastBody")
+        body.setWordWrap(True)
+        outer.addWidget(body)
+        meta2 = QtWidgets.QLabel(
+            "You have %s  ·  %s channel" % (installed or "an older version", channel))
+        meta2.setObjectName("toastMeta")
+        outer.addWidget(meta2)
+
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch(1)
+        later = QtWidgets.QPushButton("Later")
+        later.setObjectName("laterBtn")
+        later.setCursor(Qt.PointingHandCursor)
+        later.clicked.connect(self.dismiss)
+        open_btn = QtWidgets.QPushButton("Open sabyOS Update")
+        open_btn.setObjectName("openBtn")
+        open_btn.setCursor(Qt.PointingHandCursor)
+        open_btn.clicked.connect(self.open_update)
+        buttons.addWidget(later)
+        buttons.addWidget(open_btn)
+        outer.addLayout(buttons)
+
+        self._closing = False
+        self._position()
+        self._fade = QtCore.QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(180)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.start()
+        QtCore.QTimer.singleShot(30000, self.dismiss)
+
+    def _position(self):
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return
+        geo = screen.availableGeometry()
+        self.adjustSize()
+        x = geo.right() - self.width() - 16 + 1
+        y = geo.top() + 16
+        self.move(max(geo.left(), x), max(geo.top(), y))
+
+    def _finish(self):
+        mark_notified(self.version)
+        self.close()
+
+    def dismiss(self):
+        if self._closing:
+            return
+        self._closing = True
+        self._finish()
+
+    def open_update(self):
+        if self._closing:
+            return
+        self._closing = True
+        mark_notified(self.version)
+        if os.path.isfile(UPDATE_APP):
+            QtCore.QProcess.startDetached(UPDATE_APP, [])
+        else:
+            QtCore.QProcess.startDetached("/usr/local/bin/sabyos-update", ["--check"])
+        self.close()
+
+
+def fallback_notify(data):
+    version = str(data.get("latest") or "")
+    text = "sabyOS %s is available. Open sabyOS Update to install it." % version
+    for prog in ("notify-send", "kdialog"):
+        try:
+            if prog == "notify-send":
+                QtCore.QProcess.startDetached("notify-send", ["-a", "sabyOS Update", "sabyOS Update", text])
+            else:
+                QtCore.QProcess.startDetached("kdialog", ["--title", "sabyOS Update", "--passivepopup", text, "15"])
+            return
+        except Exception:
+            pass
+
+
+def main():
+    args = sys.argv[1:]
+    path = ""
+    force = "--force" in args
+    shot = ""
+    if "--file" in args:
+        idx = args.index("--file")
+        if idx + 1 < len(args):
+            path = args[idx + 1]
+    if "--screenshot" in args:
+        idx = args.index("--screenshot")
+        if idx + 1 < len(args):
+            shot = args[idx + 1]
+    data = load_result(path)
+    if not data:
+        return 0
+    latest = str(data.get("latest") or "")
+    installed = str(data.get("installed") or "")
+    current = current_version()
+    if not force and not shot:
+        if current and latest and current == latest:
+            return 0
+        if latest and notified_version() == latest:
+            return 0
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or
+            os.environ.get("QT_QPA_PLATFORM")):
+        return 0
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+    lock = QtCore.QLockFile(LOCK_FILE)
+    lock.setStaleLockTime(0)
+    if not force and not shot and not lock.tryLock(100):
+        return 0
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Update Notification")
+    app.setQuitOnLastWindowClosed(True)
+    try:
+        toast = UpdateToast(data)
+        toast.show()
+    except Exception:
+        fallback_notify(data)
+        return 0
+    if shot:
+        def grab():
+            toast.grab().save(shot)
+            app.quit()
+        QtCore.QTimer.singleShot(500, grab)
+    else:
+        mark_notified(latest)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

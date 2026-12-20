@@ -1,0 +1,8 @@
+[Unit]
+Description=sabyOS update check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-update-autocheck run daily

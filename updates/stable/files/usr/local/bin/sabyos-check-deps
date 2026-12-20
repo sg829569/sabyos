@@ -15,6 +15,7 @@ import sys
 REQUIRED_COMMANDS = [
     "bash", "python3", "sudo", "pkexec", "konsole", "kdialog", "flatpak",
     "apt-get", "dpkg", "dpkg-query", "curl", "dolphin", "plasma-discover", "xdg-open",
+    "x-www-browser",
 ]
 REQUIRED_FILES = [
     "/usr/local/bin/sabyos-admin-run",

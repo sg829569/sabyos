@@ -1,0 +1,33 @@
+#!/bin/bash
+# Run a Wine tool from the selected Wine version.
+# Usage: sabyos-wine-exec wine|winecfg|wineboot|wineserver|winepath|wine64 [ARGS...]
+set -u
+
+NAME="${1:-}"
+[ "$#" -ge 1 ] && shift
+case "$NAME" in
+    wine|winecfg|wineboot|wineserver|winepath|wine64) ;;
+    *)
+        echo "sabyos-wine-exec: unknown Wine tool: $NAME" >&2
+        exit 2
+        ;;
+esac
+
+BINDIR="$(/usr/local/bin/sabyos-wine-version dir 2>/dev/null || true)"
+if [ -z "$BINDIR" ] || [ ! -x "$BINDIR/$NAME" ]; then
+    for dir in /opt/wine-stable/bin /opt/wine-devel/bin; do
+        if [ -x "$dir/$NAME" ]; then
+            BINDIR="$dir"
+            break
+        fi
+    done
+fi
+if [ -z "${BINDIR:-}" ] || [ ! -x "$BINDIR/$NAME" ]; then
+    echo "Wine is not installed. Install sabyOS with the Windows apps option, or install Wine 12 in sabyOS Store." >&2
+    exit 127
+fi
+
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export WINEARCH="${WINEARCH:-win64}"
+export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+exec "$BINDIR/$NAME" "$@"

@@ -332,6 +332,44 @@ def save_state(info, key="state"):
             pass
 
 
+def is_live_mode(info=None):
+    if info is not None and info.get("live"):
+        return True
+    if os.path.exists("/run/live"):
+        return True
+    return "boot=live" in read_text("/proc/cmdline")
+
+
+def clean_live_apt_cache():
+    """Free RAM on live boot after temporary driver packages are installed."""
+    run(["apt-get", "clean"], timeout=120,
+        env={"DEBIAN_FRONTEND": "noninteractive"})
+    for base in ("/var/cache/apt/archives", "/var/lib/apt/lists",
+                 "/var/cache/PackageKit", "/var/lib/PackageKit"):
+        if not os.path.isdir(base):
+            continue
+        try:
+            for name in os.listdir(base):
+                if name in ("lock", "partial"):
+                    continue
+                path = os.path.join(base, name)
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    for folder in ("/var/cache/apt/archives/partial", "/var/lib/apt/lists/partial"):
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            pass
+    log("live mode: cleaned apt caches to keep RAM free")
+
+
 def install_packages(packages, info=None):
     if not packages:
         return []
@@ -356,6 +394,8 @@ def install_packages(packages, info=None):
         log("apt: " + line)
     installed = installed_packages()
     failed = [p for p in packages if p not in installed]
+    if is_live_mode(info):
+        clean_live_apt_cache()
     if info is not None:
         info["missing"] = failed
         save_state(info)

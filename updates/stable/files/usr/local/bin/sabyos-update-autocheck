@@ -1,0 +1,303 @@
+#!/usr/bin/python3
+"""sabyOS automatic update checks.
+
+  sabyos-update-autocheck status
+  sabyos-update-autocheck set login=on|off boot=on|off
+  sabyos-update-autocheck run boot|login|daily
+
+Settings are saved in /etc/sabyos/update.conf (SABYOS_CHECK_ON_LOGIN and
+SABYOS_CHECK_ON_BOOT). The boot service and the login autostart call this
+script. When an update is available, the login call shows a desktop toast.
+"""
+import datetime
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+
+UPDATE = "/usr/local/bin/sabyos-update"
+NOTIFY = "/usr/local/bin/sabyos-update-notify"
+CONF_REL = "/etc/sabyos/update.conf"
+STATE_REL = "/var/lib/sabyos-updates"
+AVAILABLE_REL = STATE_REL + "/available.json"
+INSTALLED_REL = "/etc/sabyos/installed"
+
+
+def root_dir():
+    return os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def conf_path():
+    return root_dir() + CONF_REL
+
+
+def state_dir():
+    return root_dir() + STATE_REL
+
+
+def available_path():
+    return root_dir() + AVAILABLE_REL
+
+
+def installed():
+    if os.environ.get("SABYOS_AUTOCHECK_ALLOW_LIVE") == "1":
+        return True
+    return os.path.isfile(root_dir() + INSTALLED_REL)
+
+
+def read_raw_conf():
+    path = conf_path()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return "# sabyOS Update settings.\n"
+
+
+def read_settings():
+    values = {}
+    for line in read_raw_conf().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        values[key.strip()] = val.strip().strip('"\'')
+    def flag(key):
+        val = values.get(key, "1").strip().lower()
+        return val not in ("0", "off", "false", "no")
+    return {"login": flag("SABYOS_CHECK_ON_LOGIN"),
+            "boot": flag("SABYOS_CHECK_ON_BOOT")}
+
+
+def write_settings(login=None, boot=None):
+    path = conf_path()
+    lines = read_raw_conf().splitlines()
+    wanted = {}
+    if login is not None:
+        wanted["SABYOS_CHECK_ON_LOGIN"] = "1" if login else "0"
+    if boot is not None:
+        wanted["SABYOS_CHECK_ON_BOOT"] = "1" if boot else "0"
+    out, seen = [], set()
+    for line in lines:
+        stripped = line.strip()
+        matched = False
+        for key, val in wanted.items():
+            if stripped.startswith(key + "="):
+                out.append('%s="%s"' % (key, val))
+                seen.add(key)
+                matched = True
+                break
+        if not matched:
+            out.append(line)
+    for key, val in wanted.items():
+        if key not in seen:
+            out.append('%s="%s"' % (key, val))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".sabyos-update-conf-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out).rstrip("\n") + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def update_command():
+    return [UPDATE, "--check", "--json"]
+
+
+def run_check():
+    try:
+        proc = subprocess.run(update_command(), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, timeout=75)
+    except Exception:
+        return None
+    out = (proc.stdout or "").strip()
+    if not out:
+        return None
+    try:
+        # The last JSON line is the result even if a warning came before it.
+        data = json.loads(out.splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None
+    return data
+
+
+def payload_from_info(info):
+    data = {
+        "available": bool(info.get("available")),
+        "installed": info.get("installed") or "",
+        "latest": info.get("latest") or "",
+        "channel": info.get("channel") or "stable",
+        "codename": info.get("codename") or "",
+        "released": info.get("released") or "",
+        "notes": info.get("notes") or "",
+        "checked_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "checked_epoch": int(datetime.datetime.now().timestamp()),
+    }
+    return data
+
+
+def write_payload(path, data, root_owned=False):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".sabyos-update-state-",
+                                   dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+                fh.write("\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def remove_file(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def run_boot():
+    if not installed():
+        return 0
+    if not read_settings()["boot"]:
+        return 0
+    info = run_check()
+    if not info:
+        return 0
+    data = payload_from_info(info)
+    if data["available"]:
+        write_payload(available_path(), data, root_owned=True)
+    else:
+        remove_file(available_path())
+    return 0
+
+
+def run_daily():
+    if not installed():
+        return 0
+    info = run_check()
+    if not info:
+        return 0
+    data = payload_from_info(info)
+    if data["available"]:
+        write_payload(available_path(), data, root_owned=True)
+    else:
+        remove_file(available_path())
+    return 0
+
+
+def user_cache_path():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "sabyos", "update-check.json")
+
+
+def run_login():
+    if not installed():
+        return 0
+    settings = read_settings()
+    target = ""
+    info = None
+    if settings["login"]:
+        info = run_check()
+        if info:
+            data = payload_from_info(info)
+            write_payload(user_cache_path(), data)
+            if data["available"]:
+                target = user_cache_path()
+        elif settings["boot"] and os.path.isfile(available_path()):
+            target = available_path()
+    elif settings["boot"] and os.path.isfile(available_path()):
+        target = available_path()
+    if not target:
+        return 0
+    if not os.path.isfile(NOTIFY):
+        return 0
+    try:
+        subprocess.Popen([NOTIFY, "--file", target],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+    return 0
+
+
+def parse_bool(text):
+    text = (text or "").strip().lower()
+    if text in ("on", "1", "yes", "true", "enable"):
+        return True
+    if text in ("off", "0", "no", "false", "disable"):
+        return False
+    raise ValueError("Use on or off")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "status":
+        settings = read_settings()
+        print("login=%d" % (1 if settings["login"] else 0))
+        print("boot=%d" % (1 if settings["boot"] else 0))
+        return 0
+    if args[0] == "set":
+        if os.geteuid() != 0 and os.environ.get("SABYOS_AUTOCHECK_ALLOW_NONROOT") != "1":
+            print("Changing update settings needs administrator rights. Run it with sudo.",
+                  file=sys.stderr)
+            return 1
+        login = None
+        boot = None
+        try:
+            for item in args[1:]:
+                if "=" not in item:
+                    raise ValueError("Use login=on|off boot=on|off")
+                key, val = item.split("=", 1)
+                key = key.strip().lower()
+                if key in ("login", "logon"):
+                    login = parse_bool(val)
+                elif key == "boot":
+                    boot = parse_bool(val)
+                else:
+                    raise ValueError("Unknown setting: %s" % key)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        write_settings(login, boot)
+        settings = read_settings()
+        print("Update checks: sign in %s, boot %s." % (
+            "on" if settings["login"] else "off",
+            "on" if settings["boot"] else "off"))
+        return 0
+    if args[0] == "run" and len(args) >= 2:
+        mode = args[1].strip().lower()
+        if mode == "boot":
+            return run_boot()
+        if mode == "login":
+            return run_login()
+        if mode == "daily":
+            return run_daily()
+        print("Unknown run mode: %s" % mode, file=sys.stderr)
+        return 2
+    print("Usage: sabyos-update-autocheck status | set login=on|off boot=on|off | run boot|login|daily",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

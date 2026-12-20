@@ -1,0 +1,110 @@
+#!/bin/bash
+# sabyOS LXDE low-end gaming tune. Runs at LXDE login.
+# On 8 GB RAM or less (or the Low RAM boot entry) it turns off screen blanking
+# during games and animations, and removes PCManFM thumbnail work.
+set -u
+mem_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+low=0
+if [ "${mem_kb:-0}" -lt 8388608 ]; then low=1; fi
+if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
+[ "$low" = "1" ] || exit 0
+
+# Keep the screen on while a game is running. Games in LXDE have no D-Bus
+# screensaver inhibitor, so a blank screen can look like a freeze.
+if command -v xset >/dev/null 2>&1; then
+    xset s off s noblank -dpms >/dev/null 2>&1 || true
+fi
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+mkdir -p "$cfg/gtk-3.0" 2>/dev/null || true
+python3 - "$cfg/gtk-3.0/settings.ini" "$cfg/gtk-2.0/gtkrc" "$cfg/pcmanfm/LXDE/pcmanfm.conf" <<'PY'
+import configparser
+import os
+import sys
+
+gtk3, gtk2, pcman = sys.argv[1:4]
+
+def set_gtk3(path):
+    lines = []
+    if os.path.isfile(path):
+        try:
+            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        except OSError:
+            lines = []
+    out, in_settings, found = [], False, False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if in_settings and not found:
+                out.append("gtk-enable-animations=false")
+                found = True
+            in_settings = s == "[Settings]"
+            out.append(line)
+            continue
+        if in_settings and "=" in s and not s.startswith("#"):
+            key = s.split("=", 1)[0].strip()
+            if key in ("gtk-enable-animations", "gtk-menu-popup-delay"):
+                if key == "gtk-enable-animations":
+                    line = "gtk-enable-animations=false"
+                    found = True
+                out.append(line)
+                continue
+        out.append(line)
+    if in_settings and not found:
+        out.append("gtk-enable-animations=false")
+    if not any(l.strip() == "[Settings]" for l in out):
+        out = ["[Settings]", "gtk-enable-animations=false"]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out).rstrip("\n") + "\n")
+    except OSError:
+        pass
+
+def set_gtk2(path):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = ""
+        if os.path.isfile(path):
+            text = open(path, encoding="utf-8", errors="replace").read()
+        if "gtk-enable-animations" not in text:
+            with open(path, "a", encoding="utf-8") as fh:
+                if text and not text.endswith("\n"):
+                    fh.write("\n")
+                fh.write("gtk-enable-animations = 0\n")
+    except OSError:
+        pass
+
+def set_pcmanfm(path):
+    if not os.path.isfile(path):
+        return
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str
+    try:
+        cp.read(path, encoding="utf-8")
+    except Exception:
+        return
+    if not cp.has_section("ui"):
+        cp.add_section("ui")
+    values = {"show_thumbnails": "0", "show_preview": "0",
+              "big_icon_size": "48", "small_icon_size": "16", "show_hidden": "0"}
+    for key, val in values.items():
+        if not cp.has_option("ui", key):
+            cp.set("ui", key, val)
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            cp.write(fh, space_around_delimiters=False)
+    except OSError:
+        pass
+
+set_gtk3(gtk3)
+set_gtk2(gtk2)
+set_pcmanfm(pcman)
+PY
+
+# Openbox: no iconify animation on low-RAM laptops and VMs.
+rc="$cfg/openbox/lxde-rc.xml"
+if [ -f "$rc" ]; then
+    sed -i 's#<animateIconify>yes</animateIconify>#<animateIconify>no</animateIconify>#' "$rc" 2>/dev/null || true
+fi
+exit 0

@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""Show the sabyOS version on the desktop in KDE Plasma and LXDE.
+
+The badge is a small, frameless, click-through window at the bottom right of
+the desktop. It stays below normal app windows (like a desktop widget) and
+does not take focus or show a taskbar button. It runs only when the user
+turns it on in sabyOS Settings > Desktop version.
+"""
+import os
+import signal
+import sys
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+CONF = os.path.expanduser("~/.config/sabyos/desktop-version")
+PID_FILE = os.path.expanduser("~/.cache/sabyos/desktop-version.pid")
+LOCK_FILE = os.path.expanduser("~/.cache/sabyos/desktop-version.lock")
+
+
+def read_release():
+    version = ""
+    codename = ""
+    try:
+        with open("/etc/sabyos-release", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("SABYOS_VERSION="):
+                    version = line.split("=", 1)[1].strip().strip('"\'')
+                elif line.startswith("SABYOS_CODENAME="):
+                    codename = line.split("=", 1)[1].strip().strip('"\'')
+    except OSError:
+        pass
+    if not version:
+        try:
+            with open("/etc/os-release", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("VERSION_ID="):
+                        version = line.split("=", 1)[1].strip().strip('"\'')
+                    elif line.startswith("PRETTY_NAME=") and not codename:
+                        name = line.split("=", 1)[1].strip().strip('"\'')
+                        parts = name.split()
+                        codename = parts[-1] if parts else ""
+        except OSError:
+            pass
+    if not version:
+        version = "1.4.0"
+    return version, codename
+
+
+def enabled_by_config():
+    try:
+        with open(CONF, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip().lower() in ("on", "1", "yes", "true")
+    except OSError:
+        return False
+
+
+class VersionBadge(QtWidgets.QWidget):
+    def __init__(self, version, codename):
+        super().__init__()
+        flags = (Qt.FramelessWindowHint | Qt.WindowStaysOnBottomHint |
+                 Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.setWindowFlags(flags)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setObjectName("versionBadge")
+        self.setStyleSheet("""
+            QWidget#versionBadge {
+                background-color: #07110c;
+                border: 1px solid #2be879;
+            }
+            QLabel { background: transparent; }
+            QLabel#verTitle {
+                color: #7cf2ae; font-family: "Ubuntu"; font-size: 14pt; font-weight: 700;
+            }
+            QLabel#verSub {
+                color: #a9cdb9; font-family: "Ubuntu"; font-size: 8.5pt;
+            }
+        """)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(16, 9, 16, 9)
+        layout.setSpacing(1)
+        title = QtWidgets.QLabel("sabyOS " + version)
+        title.setObjectName("verTitle")
+        layout.addWidget(title)
+        sub_text = (codename + "  ·  Debian 12") if codename else "Debian 12"
+        sub = QtWidgets.QLabel(sub_text)
+        sub.setObjectName("verSub")
+        layout.addWidget(sub)
+
+    def reposition(self):
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:
+            return
+        geo = screen.availableGeometry()
+        self.adjustSize()
+        margin = 22
+        x = geo.right() - self.width() - margin + 1
+        y = geo.bottom() - self.height() - margin + 1
+        self.move(max(geo.left(), x), max(geo.top(), y))
+
+
+def main():
+    force = "--force" in sys.argv
+    shot = ""
+    if "--screenshot" in sys.argv:
+        idx = sys.argv.index("--screenshot")
+        if idx + 1 < len(sys.argv):
+            shot = sys.argv[idx + 1]
+    if not force and not shot and not enabled_by_config():
+        return 0
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+    lock = QtCore.QLockFile(LOCK_FILE)
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(100):
+        return 0
+
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS Desktop Version")
+    app.setQuitOnLastWindowClosed(True)
+    version, codename = read_release()
+    badge = VersionBadge(version, codename)
+    badge.reposition()
+    badge.show()
+
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()) + "\n")
+    except OSError:
+        pass
+
+    def cleanup():
+        try:
+            if os.path.isfile(PID_FILE):
+                with open(PID_FILE, encoding="utf-8") as fh:
+                    if fh.read().strip() == str(os.getpid()):
+                        os.unlink(PID_FILE)
+        except OSError:
+            pass
+        try:
+            lock.unlock()
+        except Exception:
+            pass
+
+    app.aboutToQuit.connect(cleanup)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: app.quit())
+    timer = QtCore.QTimer()
+    timer.setInterval(3000)
+    timer.timeout.connect(badge.reposition)
+    timer.start()
+
+    if shot:
+        def grab():
+            badge.reposition()
+            badge.grab().save(shot)
+            app.quit()
+        QtCore.QTimer.singleShot(400, grab)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,17 @@
+#!/bin/bash
+# Start the LXDE desktop manager (desktop icons and wallpaper).
+# On PCs with 4 GB RAM or less (or the Low RAM boot entry), skip PCManFM's
+# desktop process and draw a plain solid background instead. This saves RAM
+# for games. Set SABYOS_LXDE_DESKTOP=1 to force desktop icons on low-RAM PCs.
+set -u
+mem_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+low=0
+if [ "${mem_kb:-0}" -lt 5000000 ]; then low=1; fi
+if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
+if [ "$low" = "1" ] && [ "${SABYOS_LXDE_DESKTOP:-0}" != "1" ]; then
+    if command -v xsetroot >/dev/null 2>&1; then
+        xsetroot -solid '#0B1711' >/dev/null 2>&1 || true
+    fi
+    exit 0
+fi
+exec /usr/bin/pcmanfm --desktop --profile LXDE

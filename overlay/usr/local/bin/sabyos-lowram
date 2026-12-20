@@ -44,6 +44,38 @@ else
     echo "[sabyos] Light desktop mode is on. Turning off desktop effects and file indexing."
 fi
 
+# LXDE low-end gaming tuning for existing user profiles: no Openbox iconify
+# animation, no PCManFM thumbnails, and no thumbnail/preview workers.
+for home in /home/*; do
+    [ -d "$home/.config" ] || continue
+    rc="$home/.config/openbox/lxde-rc.xml"
+    if [ -f "$rc" ]; then
+        sed -i 's#<animateIconify>yes</animateIconify>#<animateIconify>no</animateIconify>#' "$rc" 2>/dev/null || true
+    fi
+    pc="$home/.config/pcmanfm/LXDE/pcmanfm.conf"
+    if [ -f "$pc" ]; then
+        python3 - "$pc" <<'PY'
+import configparser, sys
+path = sys.argv[1]
+cp = configparser.ConfigParser(interpolation=None)
+cp.optionxform = str
+try:
+    cp.read(path, encoding="utf-8")
+    if not cp.has_section("ui"):
+        cp.add_section("ui")
+    for key, val in (("show_thumbnails", "0"), ("show_preview", "0"),
+                     ("show_hidden", "0"), ("big_icon_size", "48"),
+                     ("small_icon_size", "16")):
+        if not cp.has_option("ui", key):
+            cp.set("ui", key, val)
+    with open(path, "w", encoding="utf-8") as fh:
+        cp.write(fh, space_around_delimiters=False)
+except Exception:
+    pass
+PY
+    fi
+done
+
 # Stop the Baloo file indexer if it started.
 if command -v balooctl6 >/dev/null 2>&1; then
     balooctl6 disable >/dev/null 2>&1 || true
@@ -268,9 +300,19 @@ if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; the
     fi
 fi
 
-# sabyOS uses no RAM swap by default. For an optional disk swap file, keep
-# swappiness low so RAM is used first. Lower caches and keep page clusters small.
-sysctl -q -w vm.swappiness=10 2>/dev/null || true
+# sabyOS uses no RAM swap by default. When the 2 GB disk swap file is active
+# on a 4 GB PC, allow the kernel to use it a little earlier so a game does not
+# hit the OOM killer. Without a swap file, keep swappiness low so RAM is used
+# first. Lower caches and keep page clusters small.
+swap_active=0
+if [ -r /proc/swaps ] && awk 'NR > 1 && $1 == "/swapfile" { found = 1 } END { exit !found }' /proc/swaps 2>/dev/null; then
+    swap_active=1
+fi
+if [ "$swap_active" = "1" ]; then
+    sysctl -q -w vm.swappiness=30 2>/dev/null || true
+else
+    sysctl -q -w vm.swappiness=10 2>/dev/null || true
+fi
 sysctl -q -w vm.vfs_cache_pressure=150 2>/dev/null || true
 sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
 sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true

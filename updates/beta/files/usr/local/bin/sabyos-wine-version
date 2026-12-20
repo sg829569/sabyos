@@ -1,0 +1,90 @@
+#!/bin/bash
+# sabyOS Wine version selector.
+# Usage: sabyos-wine-version status      show the selected Wine version
+#        sabyos-wine-version path        print the selected wine binary
+#        sabyos-wine-version dir         print the selected Wine bin directory
+#        sabyos-wine-version use stable  use Wine 11 (stable)
+#        sabyos-wine-version use 12      use Wine 12 (unstable), if installed
+set -u
+
+CONF=/etc/sabyos/wine-version
+STABLE_DIR=/opt/wine-stable/bin
+DEVEL_DIR=/opt/wine-devel/bin
+
+read_choice() {
+    local value=""
+    if [ -r "$CONF" ]; then
+        value="$(tr -d '[:space:]' < "$CONF")"
+    fi
+    if [ "$value" = "12" ] && [ -x "$DEVEL_DIR/wine" ]; then
+        echo "12"
+    elif [ -x "$STABLE_DIR/wine" ]; then
+        echo "stable"
+    elif [ -x "$DEVEL_DIR/wine" ]; then
+        echo "12"
+    else
+        echo ""
+    fi
+}
+
+choice="$(read_choice)"
+case "${1:-status}" in
+    status)
+        case "$choice" in
+            12) echo "Wine 12 (unstable)" ;;
+            stable) echo "Wine 11 (stable)" ;;
+            *) echo "Wine is not installed" ;;
+        esac
+        ;;
+    path)
+        case "$choice" in
+            12) echo "$DEVEL_DIR/wine" ;;
+            stable) echo "$STABLE_DIR/wine" ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    dir)
+        case "$choice" in
+            12) echo "$DEVEL_DIR" ;;
+            stable) echo "$STABLE_DIR" ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    use)
+        want="${2:-}"
+        if [ "$(id -u)" != "0" ]; then
+            echo "This needs administrator rights. Run it with sudo." >&2
+            exit 1
+        fi
+        case "$want" in
+            stable|11)
+                if [ ! -x "$STABLE_DIR/wine" ]; then
+                    echo "Wine 11 (stable) is not installed." >&2
+                    exit 1
+                fi
+                mkdir -p /etc/sabyos
+                printf 'stable\n' > "$CONF"
+                chmod 644 "$CONF"
+                echo "Wine 11 (stable) is now the default Wine."
+                ;;
+            12|devel|unstable)
+                if [ ! -x "$DEVEL_DIR/wine" ]; then
+                    echo "Wine 12 is not installed. Run: sudo sabyos-wine12-install" >&2
+                    exit 1
+                fi
+                mkdir -p /etc/sabyos
+                printf '12\n' > "$CONF"
+                chmod 644 "$CONF"
+                echo "Wine 12 (unstable) is now the default Wine."
+                ;;
+            *)
+                echo "Usage: sabyos-wine-version use stable|12" >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        echo "Usage: sabyos-wine-version status | path | dir | use stable|12" >&2
+        exit 2
+        ;;
+esac

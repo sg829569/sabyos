@@ -14,6 +14,7 @@ It is safe to run again: it only changes files when needed.
 import configparser
 import os
 import stat
+import subprocess
 import sys
 
 INSTALLED_MARKER = "/etc/sabyos/installed"
@@ -271,10 +272,36 @@ def fix_kwin(path):
     return _write_preserve(path, "\n".join(out) + "\n", owner, mode)
 
 
+def fix_openbox(home):
+    """Add Super+L lock and turn off iconify animation in LXDE Openbox config."""
+    path = os.path.join(home, ".config", "openbox", "lxde-rc.xml")
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return
+    new_text = text.replace("<animateIconify>yes</animateIconify>",
+                            "<animateIconify>no</animateIconify>")
+    if 'key="W-l"' not in new_text and "<keyboard>" in new_text:
+        binding = """  <keybind key="W-l">
+    <action name="Execute">
+      <command>/usr/local/bin/sabyos-lock</command>
+    </action>
+  </keybind>
+"""
+        new_text = new_text.replace("<keyboard>", "<keyboard>" + chr(10) + binding, 1)
+    if new_text != text:
+        owner, mode = _owner_mode(path)
+        _write_preserve(path, new_text, owner, mode)
+
+
 def fix_user_home(home):
     if not os.path.isdir(home):
         return
     cfg = os.path.join(home, ".config")
+    fix_openbox(home)
     fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"))
     fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
     fix_kwin(os.path.join(cfg, "kwinrc"))
@@ -360,15 +387,17 @@ def ensure_boot_flow():
 
 
 def ensure_update_boot_enabled():
-    """Keep the small pre-desktop updater enabled for downloaded updates."""
-    unit = "/etc/systemd/system/sabyos-update-boot.service"
+    """Keep the pre-desktop updater and boot update check enabled."""
     wants = "/etc/systemd/system/multi-user.target.wants"
-    link = wants + "/sabyos-update-boot.service"
-    try:
-        if os.path.isfile(unit) and os.path.isdir(wants) and not os.path.lexists(link):
-            os.symlink("/etc/systemd/system/sabyos-update-boot.service", link)
-    except OSError:
-        pass
+    for name in ("sabyos-update-boot.service",
+                 "sabyos-update-check-boot.service"):
+        unit = "/etc/systemd/system/" + name
+        link = wants + "/" + name
+        try:
+            if os.path.isfile(unit) and os.path.isdir(wants) and not os.path.lexists(link):
+                os.symlink(unit, link)
+        except OSError:
+            pass
 
 
 def ensure_apt_packagekit_quiet():
@@ -447,13 +476,114 @@ def ensure_hostname_hosts():
         pass
 
 
+def ensure_browser_alternatives():
+    """Register Firefox for x-www-browser and gnome-www-browser."""
+    firefox = "/opt/firefox-developer-edition/firefox"
+    if not (os.path.isfile(firefox) and os.access(firefox, os.X_OK)):
+        return
+    tool = "/usr/bin/update-alternatives"
+    if not os.path.isfile(tool):
+        return
+    for name in ("x-www-browser", "gnome-www-browser"):
+        link = "/usr/bin/" + name
+        try:
+            if os.path.islink(link) and os.path.realpath(link) == os.path.realpath(firefox):
+                continue
+        except OSError:
+            pass
+        try:
+            subprocess.run([tool, "--install", link, name, firefox, "200"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=30)
+        except Exception:
+            pass
+
+
+def ensure_low_ram_swap():
+    """On installed 4 GB or smaller PCs, default to a 2 GB disk swap file.
+
+    A user choice saved by the new Settings app has SABYOS_SWAP_CHOICE="user"
+    and is never changed here. Old default "none" configs are migrated once,
+    so a 4 GB PC has a safety buffer before the OOM killer.
+    """
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    mem_kb = 0
+    try:
+        with open("/proc/meminfo", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    mem_kb = int(line.split()[1])
+                    break
+    except (OSError, ValueError, IndexError):
+        return
+    if mem_kb <= 0 or mem_kb > 4194304:
+        return
+    path = "/etc/sabyos/swap.conf"
+    text = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        pass
+    if 'SABYOS_SWAP_CHOICE="user"' in text:
+        return
+    if 'SABYOS_SWAP_MODE="file"' in text and 'SABYOS_SWAP_CHOICE="default"' in text:
+        mode_ok = True
+    else:
+        mode_ok = False
+    if not mode_ok:
+        new_text = (
+            "# sabyOS swap settings. Change in sabyOS Settings > Swap memory.\n"
+            "# 4 GB PCs get a 2 GB disk swap file by default so games have a safety buffer.\n"
+            'SABYOS_SWAP_MODE="file"\n'
+            'SABYOS_SWAP_SIZE_MB="2048"\n'
+            'SABYOS_SWAP_CHOICE="default"\n'
+        )
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(new_text)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+    # Add the fstab line if it is missing; sabyos-swap apply creates /swapfile at boot.
+    fstab = "/etc/fstab"
+    try:
+        with open(fstab, encoding="utf-8", errors="replace") as fh:
+            fstab_text = fh.read()
+    except OSError:
+        fstab_text = ""
+    if not any(line.split()[:3] == ["/swapfile", "none", "swap"]
+               for line in fstab_text.splitlines() if line.strip()):
+        try:
+            tmp = fstab + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(fstab_text.rstrip("\n") + "\n/swapfile none swap sw 0 0\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, fstab)
+        except OSError:
+            pass
+
+
+def _safe_call(func, *args):
+    try:
+        return func(*args)
+    except Exception:
+        return None
+
+
 def main():
     if not os.path.exists(INSTALLED_MARKER) and os.environ.get("SABYOS_FIX_FORCE") != "1":
         return 0
-    ensure_boot_flow()
-    ensure_update_boot_enabled()
-    ensure_apt_packagekit_quiet()
-    ensure_hostname_hosts()
+    # Fix the hostname first so sudo never prints "unable to resolve host".
+    _safe_call(ensure_hostname_hosts)
+    for func in (ensure_boot_flow, ensure_update_boot_enabled,
+                 ensure_apt_packagekit_quiet, ensure_browser_alternatives,
+                 ensure_low_ram_swap):
+        _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:
         try:
@@ -479,10 +609,9 @@ def main():
     if os.path.isdir("/root/.config"):
         homes.append("/root")
     for home in homes:
-        fix_user_home(home)
+        _safe_call(fix_user_home, home)
     # Make sure normal desktop users keep their admin groups after updates.
     import pwd
-    import subprocess
     for home in homes:
         if not home.startswith("/home/"):
             continue

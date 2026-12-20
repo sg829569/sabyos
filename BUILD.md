@@ -1,4 +1,4 @@
-# Building sabyOS 1.1.0 from source
+# Building sabyOS 1.4.0 from source
 
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
@@ -46,6 +46,8 @@ apt-get install -y --no-install-recommends \
   firmware-brcm80211 firmware-sof-signed firmware-intel-sound \
   alsa-utils usbutils libnotify-bin xdg-utils ffmpeg \
   python3-pyqt5 python3-psutil \
+  lxde-core lxpanel pcmanfm lxsession openbox lxde-common lxde-icon-theme \
+  lxterminal lxrandr lxsession-logout lxmenu-data suckless-tools \
   winehq-stable wine-stable wine-stable-amd64 wine-stable-i386 \
   flatpak zram-tools curl
 ```
@@ -53,6 +55,12 @@ apt-get install -y --no-install-recommends \
 Notes:
 
 - **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
+  Wine 12 (unstable) is not in the ISO because of the 1 GB size limit. The
+  overlay adds `/usr/local/bin/sabyos-wine12-install`, which downloads the
+  pinned Wine 12.0-rc2 amd64-wow64 community build (about 100 MB) from
+  `Kron4ek/Wine-Builds`, checks its SHA-256, unpacks it to `/opt/wine-devel`
+  and selects it. The installer and sabyOS Store call this script on demand;
+  it needs Internet and an installed disk. Wine 11 stays as a fallback.
   The `wine-stable` wrapper package provides `/usr/bin/wine*`. Bookworm's
   WineHQ packages are not WoW64, so the 64-bit loader needs the 32-bit
   DLLs and unix modules from `wine-stable-i386` to run 32-bit helpers and
@@ -78,13 +86,45 @@ Notes:
   Purge Debian's old `wine`, `wine64`, `libwine` and `winetricks` packages.
   Download the latest `winetricks` script from
   <https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks>
-  and install it as `/usr/local/bin/winetricks`.
+  and install it as `/usr/local/bin/winetricks`. The overlay also contains
+  the small local package `usr/share/sabyos/packages/sabyos-wine-compat_1.4.0_all.deb`;
+  it provides `wine`, `wine32` and `wine64`, so sabyOS Store installs
+  Winetricks and PlayOnLinux without apt pulling Debian Wine 8 and an i386
+  stack.
+- **Wine 12 unpacking**: `/usr/local/bin/sabyos-wine12-install` extracts the
+  `.tar.xz` archive with Python's built-in `lzma` and `tarfile` modules and
+  restores the executable bits itself. Do not add a dependency on the `xz`
+  command line tool, because the minimal Debian image does not always have
+  it. The Wine 12 amd64-wow64 build has no `i386-unix` folder; the wine
+  runner treats it as a combined 64/32-bit runtime with the shared `~/.wine`
+  profile and `syswow64` DLLs.
+- **DXVK 32-bit DLLs**: `overlay/usr/share/sabyos/dxvk/x32/` holds the
+  DXVK 3.2.1 x86 DLLs (about 24 MB). The 64-bit DLLs stay at the root of
+  `overlay/usr/share/sabyos/dxvk/`. The Compatibility Layer copies x64 DLLs
+  to `system32` and x32 DLLs to `syswow64`; a Wine 11 `win32` prefix copies
+  the x32 DLLs to `system32`.
 - **yt-dlp**: unpack the latest `yt-dlp` wheel into `/opt/sabyos/yt-dlp` and
   put the wrapper at `/usr/local/bin/yt-dlp` (provided in `overlay/`).
 - **Firefox Developer Edition** is not in Debian. Download the Linux x64
   tarball from Mozilla and unpack it to `/opt/firefox-developer-edition`.
-  The overlay adds the launcher, icon and default preferences. Purge
-  `firefox-esr` if it was installed by the desktop task.
+  The overlay adds the launcher, icon, locked single-process preferences
+  (`sabyos.cfg` with `lockPref` and `distribution/policies.json`) and the
+  live-only disk-cache lock. Purge `firefox-esr` if it was installed by the
+  desktop task.
+- **Browser alternative**: after unpacking Firefox, run
+  `update-alternatives --install /usr/bin/x-www-browser x-www-browser
+  /opt/firefox-developer-edition/firefox 200` and the same for
+  `gnome-www-browser`. `sabyos-installed-fix` also does this on installed
+  systems.
+- **LXDE (Low-end gaming)**: `lxde-core` and its components are in the live
+  image. `suckless-tools` provides `slock` for Super+L in LXDE; keep
+  `/usr/bin/slock` setuid root. The installer lets the user keep KDE Plasma,
+  LXDE, or both, and removes the desktop packages that are not selected.
+  The overlay adds `sabyos-lxde-tune` and `sabyos-lxde-desktop`; on 5 GB RAM
+  or less they skip the PCManFM desktop process, turn off Openbox iconify
+  animation, thumbnails, panel background image and screen blanking, and
+  use swappiness 30 when the disk swap file is active. The initrd must be
+  rebuilt after changing `/etc/sabyos` or the overlay.
 - The config in `overlay/etc/xdg/mimeapps.list` and
   `overlay/usr/share/applications/` registers `.exe`, `.msi`, `.bat`, `.cmd`,
   `.deb`, `.AppImage` and the `sabyos://` URI handler.
@@ -186,9 +226,18 @@ Enable the sabyOS services inside the chroot:
 systemctl enable sabyos-lowram.service sabyos-windows-drive.service \
                  sabyos-audio-init.service sabyos-pnp.service \
                  sabyos-pnp-online.service zramswap.service \
-                 open-vm-tools.service
+                 sabyos-update-check-boot.service open-vm-tools.service
 systemctl enable --now sabyos-update-check.timer   # in a booted system
 ```
+The overlay also adds `sabyos-update-autocheck`, `sabyos-update-notify`,
+the login autostart entry `etc/xdg/autostart/sabyos-update-login.desktop`,
+the desktop version badge `sabyos-desktop-version`, and
+`etc/sabyos/update.conf` with both automatic checks enabled.
+The boot unit and login entry check for updates on installed systems; the
+live USB skips the check. The settings are in **sabyOS Settings > Updates
+and notifications** and **Desktop version**. The Store helper and the
+Wine 12 installer are in `overlay/usr/local/bin/`; the local Wine provider
+package is under `overlay/usr/share/sabyos/packages/`.
 
 Also set `/etc/initramfs-tools/initramfs.conf` to `COMPRESS=gzip` and run
 `update-initramfs -u -k $(uname -r)` inside the chroot. The gzip initrd boots
@@ -198,10 +247,10 @@ on more machines than the default XZ initrd. The Plymouth theme in
 
 **Permissions:** before packing, run `sudo tools/fix-permissions.sh
 /path/to/chroot`. It makes folders 755, restores the setuid root bit (4755)
-on `sudo`, `pkexec`, `su`, `passwd`, `mount`, `fusermount3` and the other
-helpers, and makes `sudoers`/polkit files 440. Without this, `sudo` fails with
-"must be owned by uid 0 and have the setuid bit set" and Calamares cannot
-start.
+on `sudo`, `pkexec`, `su`, `passwd`, `mount`, `fusermount3`, `slock` and the
+other helpers, and makes `sudoers`/polkit files 440. It also marks `wine32`
+and `winetricks` executable. Without this, `sudo` fails with "must be owned
+by uid 0 and have the setuid bit set" and Calamares cannot start.
 
 ## 3. Stage the ISO files
 
@@ -217,22 +266,22 @@ cp /path/to/chroot/boot/initrd.img-* /path/to/stage/live/initrd.img
 The UEFI boot image (`boot/grub/efi.img`, 8 MB FAT image containing
 `EFI/BOOT/BOOTX64.EFI`) is built with `grub-mkimage` using the `linux`
 module. `iso/EFI/BOOT/grub.cfg` chains to `/boot/grub/grub.cfg`.
-`boot/grub/grub.cfg` and `isolinux/isolinux.cfg` have the "Low RAM mode",
-"Safe graphics" and "Boot from local drive" entries. Both menus wait 3
-seconds.
+`boot/grub/grub.cfg` and `isolinux/isolinux.cfg` have the "Live - KDE
+Plasma", "Live - LXDE Low-end gaming", "Low RAM mode", "Safe graphics" and
+"Boot from local drive" entries. Both menus wait 3 seconds.
 
 ## 4. Build the ISO
 
 ```bash
-./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.1.0-amd64.iso
-ls -l sabyOS-1.1.0-amd64.iso   # must be < 1,000,000,000 bytes
+./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.4.0-amd64.iso
+ls -l sabyOS-1.4.0-amd64.iso   # must be < 1,000,000,000 bytes
 ```
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
 and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
 UEFI (GRUB). The result is about 900 MB and fits on a 1 GB USB drive.
 
-Write it to a USB stick with `dd if=sabyOS-1.1.0-amd64.iso of=/dev/sdX
+Write it to a USB stick with `dd if=sabyOS-1.4.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).
 
 ## 5. Publish a hotfix (no USB flash)

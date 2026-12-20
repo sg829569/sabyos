@@ -2,14 +2,16 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.11 "Green Bloom"
+# sabyOS 1.4.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
 that fits on a 1 GB USB drive. It starts as a live desktop straight from the
 USB stick and can also install itself to the hard drive. It is built on
-Debian 12 (bookworm) with KDE Plasma 5.27 and LXDE, a very light desktop you
-can choose at the lock screen. It also runs in VMware.
+Debian 12 (bookworm) with KDE Plasma 5.27 and LXDE, a very light desktop for
+low-end gaming on 8 GB, 4 GB or less RAM. You can pick either desktop at live
+boot, at the lock screen, and in the installer (both, or only one). It also
+runs in VMware.
 
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are
@@ -24,6 +26,107 @@ normal Linux programs. Nothing runs in a web page.
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.4.0
+
+- **KDE Plasma or LXDE at live boot and install.** The GRUB and BIOS boot
+  menus now have **Live - KDE Plasma** and **Live - LXDE Low-end gaming**
+  entries. The SDDM lock screen preselects the desktop from the boot entry;
+  you can still click the desktop name to switch. The installer **Apps and
+  features** page has two desktop check boxes: **KDE Plasma desktop
+  (5.27, default)** and **LXDE desktop (Low-end gaming: 8 GB, 4 GB or less
+  RAM)**. Both are ticked by default. Tick one to install only that desktop;
+  the installer removes the other desktop packages. If neither is ticked,
+  both stay installed. LXDE includes `lxde-core`, lxpanel, Openbox, PCManFM,
+  LXTerminal, LXRandR and logout, plus `slock` for **Super+L** screen lock.
+- **LXDE install from sabyOS Store.** The Store has a one-click **LXDE
+  (Low-end gaming desktop)** item. The LXDE session entry now uses
+  `TryExec=/usr/bin/startlxde`, so SDDM hides LXDE when its files are not
+  installed (for example on an older updated system).
+- **Wine 12 (unstable) with combined 32-bit and 64-bit support.** Tick
+  **Wine 12 (unstable, needs Internet)** in the installer or install **Wine
+  12 (unstable, 32/64-bit)** from the Store. It downloads the pinned Wine
+  12.0-rc2 development build (amd64-wow64, about 100 MB; about 650 MB on
+  disk) to `/opt/wine-devel` and selects it. Wine 12 runs 32-bit and 64-bit
+  programs in the shared 64-bit `~/.wine` profile with its `syswow64`
+  folder. Wine 11 stays installed as a fallback; its 32-bit launcher uses a
+  separate `~/.wine32` profile. Switch with `sudo sabyos-wine-version use
+  stable` or `use 12`. Wine 12 needs Internet and an installed sabyOS disk;
+  it is refused on the live USB so it does not fill the RAM overlay.
+- **Run 32-bit Windows App.** New launcher in the applications menu and new
+  `wine32` command; the Run Windows App dialog also has a 32-bit mode. The
+  Compatibility Layer now includes 32-bit DXVK DLLs and copies them to
+  `syswow64`, so 32-bit and 64-bit Direct3D apps both get DXVK when Vulkan
+  works.
+- **Winetricks and PlayOnLinux in sabyOS Store fixed.** The Store has new
+  one-click cards for **Winetricks** and **PlayOnLinux**. A small local
+  `sabyos-wine-compat` package provides the `wine`, `wine32` and `wine64`
+  names, so apt no longer pulls Debian Wine 8 and an i386 stack. The Store
+  helper enables contrib sources, installs PlayOnLinux without unneeded
+  Wine recommends, fetches the current Winetricks script, and fixes the
+  computer name in `/etc/hosts` before apt runs so sudo does not warn
+  "unable to resolve host".
+- **LXDE low-end tuning for 4 GB VMs (Bongo Cat crash fix).** On LXDE with
+  5 GB RAM or less (or the Low RAM boot entry), the desktop skips the
+  PCManFM desktop process and uses a solid green root background, turns off
+  Openbox iconify animation, panel background image, PCManFM thumbnails and
+  screen blanking, and uses swappiness 30 with the active disk swap file.
+  Set `SABYOS_LXDE_DESKTOP=1` to force desktop icons. Existing LXDE configs
+  are repaired at boot.
+- **Desktop version badge in both desktops.** **sabyOS Settings > Desktop
+  version** has "Show the sabyOS version on the desktop (KDE Plasma and
+  LXDE)". It shows `sabyOS 1.4.0` and `Green Bloom - Debian 12` at the
+  bottom right of the desktop, behind windows and without taking clicks.
+  The setting is per user and off by default.
+- **Update checks at sign-in and boot, with Windows 11 style
+  notifications.** **sabyOS Settings > Updates and notifications** has
+  "Search for updates when I sign in" and "Search for updates when the
+  computer starts (boot)", both on by default. When an update is found, a
+  dark green toast appears at the top right with the new version, your
+  version and channel, **Later** and **Open sabyOS Update**. It works in
+  KDE Plasma and LXDE without a notification daemon and shows once per
+  version for each user. The live USB does not check for updates.
+- **Updated Firefox welcome page and hostname fix.** The welcome page
+  describes 1.4.0: desktop choice, Wine 12, the Store, Settings, update
+  checks and 4 GB tips. The installed-system repair fixes `/etc/hosts`
+  first and runs each repair step safely.
+- **Firefox single-process lock fixed for existing profiles.** `sabyos.cfg`
+  now uses `lockPref` for `fission.autostart=false`,
+  `dom.ipc.processCount=1`, `dom.ipc.processCount.webIsolated=1` and the
+  related process prefs. A locked `distribution/policies.json` applies the
+  same values. Old `prefs.js` and `user.js` values can no longer override
+  them, so Firefox no longer starts large extra content processes.
+- **`/usr/bin/x-www-browser` fixed.** Firefox Developer Edition is registered
+  for `x-www-browser` and `gnome-www-browser` with `update-alternatives`, both
+  in the ISO and by `sabyos-installed-fix` on existing systems. Links from
+  LXDE, GTK apps and Wine open Firefox. `sabyos-check-deps` checks this now.
+- **Disk swap default for 4 GB PCs.** Installed systems with 4 GB RAM or less
+  now get a 2 GB `/swapfile` on disk by default. It is created at boot, uses
+  disk space and no RAM until needed, and gives games a safety buffer before
+  the OOM killer. Larger PCs keep no swap. A choice saved in sabyOS Settings
+  is marked `user` and is never changed.
+- **Live USB RAM use lower.** Live boot locks Firefox disk cache off
+  (`browser.cache.disk.enable=false`) and cleans apt and PackageKit caches.
+  `sabyos-pnp` and sabyOS Store clean apt archives and lists after every live
+  install. Temporary drivers and apps no longer fill the RAM overlay silently.
+- **DXVK fallback for VMware and software Vulkan.** The Compatibility Layer
+  checks Vulkan on every run and rejects software-only renderers (llvmpipe,
+  lavapipe, SwiftShader). If no real Vulkan device is usable, it skips DXVK
+  and uses WineD3D graphics instead.
+- **Dual-boot NTFS safety.** `sabyos-find-windows` no longer uses `force` for
+  read/write mounts and never mounts the kernel `ntfs3` driver read/write. A
+  hibernated, Fast Startup or dirty Windows volume stays read-only.
+  `GRUB_DISABLE_OS_PROBER=false` is enforced in `/etc/default/grub` and
+  `/etc/default/grub.d/sabyos-os-prober.cfg`.
+- **Includes all 1.3.11 changes:** Task Manager memory display, basic 32-bit
+  Wine 11 runtime, and the LXDE desktop.
+
+### Notes for existing systems
+- sabyOS Update delivers the changed overlay files, including the new
+  scripts, update check unit and login entry, desktop version badge, welcome
+  page, 32-bit DXVK DLLs and the `sabyos-wine-compat` provider package. LXDE
+  desktop packages and Wine 12 are not in the small update feed: install
+  LXDE from sabyOS Store or use the 1.4.0 ISO. Wine 12 always needs Internet.
 
 ## New in 1.3.11
 
@@ -438,29 +541,38 @@ normal Linux programs. Nothing runs in a web page.
   **Ctrl + Shift + Esc**, to see running programs and memory use and close
   stuck apps
 - **Low RAM mode**: turns on by itself when the PC has less than 8 GB of RAM
-  (there is also a "Low RAM mode" entry in the boot menu). The installer
-  check and low-memory tuning allow a PC with 800 MB of RAM. On 4 GB
-  machines (5 GB or less) low RAM mode turns off the KWin compositor and
+  (there is also a "Low RAM mode - LXDE" entry in the boot menu). The
+  installer check and low-memory tuning allow a PC with 800 MB of RAM. On
+  4 GB machines (5 GB or less) low RAM mode turns off the KWin compositor and
   heavy effects, stops the Klipper clipboard history, global-menu bridge,
   backup and accessibility helpers, Baloo indexing and, in a VM, the power
   daemon and Bluetooth. Under 5 GB it also stops daily update timers, apt
   timers, PackageKit, unattended-upgrades, motd-news, ModemManager, Avahi,
   cups-browsed and NetworkManager-wait-online, and turns off the KDE time
-  zone watcher; the Update app still works on demand. There is no swap in RAM
+  zone watcher; the Update app still works on demand. There is no zram swap
+  in RAM
 - **Swap memory setting**: in **sabyOS Settings > Swap memory** choose **No
-  swap** (default: no zram and no disk swap, RAM stays free) or **Swap file
-  on disk** (2 GB on the installed disk only). The live USB always uses no
-  swap
+  swap** or **Swap file on disk** (2 GB on the installed disk only). Installed
+  PCs with 4 GB RAM or less use the disk swap file by default; larger PCs use
+  no swap. The live USB always uses no swap
 - **Crazy Error**: a joke app in the Start menu. Click **Start Crazy Error**
   for fake sabyOS error windows in time with an original fast tune. The
   windows are normal non-modal desktop windows; a small Stop pill, **Esc** or
   the tray icon stops them. No files are changed
-- **Very light desktop choice**: at the lock screen, click the desktop name
-  (for example **Desktop: KDE Plasma (X11)**) and choose **LXDE (Very Light)**
-  or **KDE Plasma (X11)** before you sign in. LXDE starts with lxpanel,
+- **Very light desktop choice (Low-end gaming)**: choose **Live - KDE Plasma**
+  or **Live - LXDE Low-end gaming** in the boot menu, then sign in. At the
+  lock screen, click the desktop name (for example **Desktop: KDE Plasma
+  (X11)**) and choose **LXDE (Low-end gaming)** or **KDE Plasma (X11)** before
+  you sign in. LXDE is for 8 GB, 4 GB or less RAM and starts with lxpanel,
   Openbox, PCManFM, LXTerminal, LXRandR and logout. KDE Plasma stays the
-  default. To lock or log out of LXDE, use the logout button on the panel
-  and sign in again to return to the lock screen
+  default. **Super+L** locks the screen in LXDE with `slock`; the logout
+  button on the panel returns to the lock screen. On LXDE with 5 GB RAM or
+  less, PCManFM desktop icons are skipped for a solid green background and
+  animations, thumbnails and screen blanking are off
+- **Desktop version badge**: turn on **Show the sabyOS version on the
+  desktop** in **sabyOS Settings > Desktop version** to show `sabyOS 1.4.0`
+  at the bottom right in KDE Plasma or LXDE. The badge stays behind windows
+  and does not take clicks
 - **Lock screen**: shown after the boot splash at power on, with **Meta + L**, or after 10 minutes idle. On
   the lock screen you can also choose the desktop. The live USB password is
   `poyo_tesing404`. Installed systems use the password chosen during
@@ -490,20 +602,30 @@ normal Linux programs. Nothing runs in a web page.
   firmware. These drivers are included or installed on demand by `sabyos-pnp`
 
 ### Windows apps and files
+- Use **Run 32-bit Windows App** in the applications menu, the `wine32`
+  command, or 32-bit mode in the Run Windows App dialog for 32-bit
+  programs. Wine 12 runs 32-bit and 64-bit apps together in `~/.wine`;
+  Wine 11 uses a separate 32-bit `~/.wine32` profile
 - Open **`.exe`**, **`.msi`**, **`.bat`** and **`.cmd`** files from the file
   manager or the "Run Windows App" icon. They run with **Wine 11**
-  (WineHQ 11.0.0.0) for **64-bit Windows programs** and **basic 32-bit Windows
-  programs and installers**, with "Wine Configuration" and "Winetricks"
-  included. sabyOS opens them with a correct Windows path, keeps the app
-  exit code and passes extra arguments to the app
+  (WineHQ 11.0.0.0, stable) for **64-bit Windows programs** and **basic 32-bit
+  Windows programs and installers**, with "Wine Configuration" and
+  "Winetricks" included. You can also install **Wine 12 (unstable)** from the
+  installer or sabyOS Store (pinned 12.0-rc2 amd64-wow64 build; needs
+  Internet and an installed disk); it runs 32-bit and 64-bit apps together
+  in the shared `~/.wine` profile. sabyOS Store also has one-click cards for
+  **Winetricks** and **PlayOnLinux**, with the `sabyos-wine-compat` provider
+  so apt does not pull Debian Wine 8. sabyOS opens files with a correct
+  Windows path, keeps the app exit code and passes extra arguments to the app
 - **sabyOS Compatibility Layer** uses a separate 64-bit Windows 10 profile.
   sabyOS bundles **DXVK 3.2.1** (zlib license) for Direct3D 8/9/10/11 apps.
-  DXVK is copied into the compatibility profile only when Vulkan works; if
-  Vulkan is not available, Wine built-in graphics are kept. Failed Windows
-  apps show a dialog with the exit code and the log path
-  `~/.local/state/sabyos/wine.log`. Error 53 means Wine could not load a file
-  that the app needs; the dialog shows the first useful log line and the log
-  path
+  DXVK is copied into the compatibility profile only when a real Vulkan
+  device works; software-only Vulkan (llvmpipe/lavapipe, common in VMware) is
+  rejected and WineD3D graphics are used instead. The Vulkan check runs again
+  on every launch. Failed Windows apps show a dialog with the exit code and
+  the log path `~/.local/state/sabyos/wine.log`. Error 53 means Wine could
+  not load a file that the app needs; the dialog shows the first useful log
+  line and the log path
 - Open **`.deb`** packages with the "Install .deb Package" app. It uses apt
   and asks for your password, then installs the package and its dependencies
 - Open **`.AppImage`** files. sabyOS makes them executable and runs them, or
@@ -541,10 +663,12 @@ normal Linux programs. Nothing runs in a web page.
 
 ### Windows drive and dual-boot
 - **Live desktop**: at boot sabyOS looks for NTFS drives that contain a
-  Windows install. It mounts them **read-only** under
-  `/media/sabyos/Windows` and puts a **Windows C: Drive** icon on the desktop.
-  Open it with Dolphin to copy your files out of Windows before installing.
-  sabyOS never writes to the Windows drive in live mode
+  Windows install and mounts them under `/media/sabyos/Windows` with a
+  **Windows C: Drive** icon on the desktop. sabyOS never forces read/write on
+  NTFS. If Windows is hibernated, uses Fast Startup or the volume is dirty,
+  the drive stays **read-only** (and the kernel `ntfs3` driver is used
+  read-only only). Open it with Dolphin to copy your files out of Windows
+  before installing. Live mode does not write to the Windows drive
 - **Install next to Windows**: the installer has "Install alongside" and
   "Manual partitioning". Windows stays on the disk and GRUB shows a menu with
   both **sabyOS** and **Windows** at boot. `os-prober`, `ntfs-3g`, GRUB and
@@ -594,12 +718,21 @@ normal Linux programs. Nothing runs in a web page.
   screen. It applies the staged update, makes a rollback snapshot and
   restarts. On 1.3.8 and 1.3.9, the first update to 1.3.10 uses the old
   direct install, and later updates use the staged flow
-- **What 1.3.11 updates deliver.** The update feed carries changed overlay
-  files, not whole packages. On an existing 1.3.10 system, sabyOS Update
-  installs the Task Manager fix, the new Wine runner, the lock screen
-  desktop selector and the LXDE session entry, but not the new 32-bit Wine
-  runtime files or the LXDE desktop packages. Use the 1.3.11 ISO for the full
-  LXDE desktop and 32-bit Wine support
+- **Update checks at sign-in and boot.** In **sabyOS Settings > Updates and
+  notifications**, turn on **Search for updates when I sign in** and/or
+  **Search for updates when the computer starts (boot)**; both are on by
+  default. A boot service, a login autostart entry and the daily timer run
+  the check. When an update is found, a Windows 11 style dark green toast
+  appears at the top right with **Later** and **Open sabyOS Update**; it
+  shows once per version per user. Terminal: `sabyos-update-autocheck
+  status`, `sudo sabyos-update-autocheck set login=on boot=off`,
+  `sabyos-update-autocheck run boot`. The live USB skips update checks
+- **What 1.4.0 updates deliver.** The update feed carries changed overlay
+  files, including the new scripts, update check boot unit and login entry,
+  desktop version badge, updated welcome page, 32-bit DXVK DLLs and the
+  `sabyos-wine-compat` provider package, but not whole desktop packages.
+  Install LXDE from sabyOS Store or use the 1.4.0 ISO for the complete LXDE
+  desktop; Wine 12 is always downloaded on demand
 - **Rollback.** Before an update changes any file, the old files and
   `/etc/sabyos-release` are saved under `/var/lib/sabyos-updates/backups/`.
   Roll back the last update in the Update app, or use
@@ -635,8 +768,10 @@ normal Linux programs. Nothing runs in a web page.
 - Some 32-bit Windows programs still do not run. To stay under the 1 GB ISO
   size, sabyOS includes a small basic 32-bit Wine 11 runtime (core system
   files, command tools, MSI installer, MSVC runtimes, MSXML and common
-  controls) with basic 32-bit X11 and font libraries. Apps that need .NET,
-  extra DLLs or 32-bit Direct3D graphics may still fail with error 53
+  controls) with basic 32-bit X11 and font libraries. Wine 12 (needs
+  Internet and an installed disk) adds a combined 32-bit and 64-bit runtime
+  and 32-bit DXVK DLLs, but apps that need .NET or missing DLLs may still
+  fail with error 53
 - Windows kernel drivers (`.sys`) cannot run in Linux. sabyOS maps the
   hardware to native Linux drivers instead
 - Games with kernel anti-cheat (Easy Anti-Cheat, BattlEye) do not run
@@ -659,31 +794,67 @@ normal Linux programs. Nothing runs in a web page.
 
 ## Tested and not tested
 
-Tested for 1.3.11 in the build environment (not a live VM boot):
+Tested for 1.4.0 in the build environment (not a live VM boot):
 
-- Task Manager memory display with a fake 3.8 GB usable VM: the page showed
-  **20%**, **764.5 MB in use**, **3.1 GB free**, **Cached (reusable): 2.3 GB**
-  and **Available for new apps: 2.8 GB**; the helper and labels add up; the
-  footer reads the real version from `/etc/sabyos-release`
-- Wine runner headless: a 64-bit batch file ran and wrote its output, extra
-  arguments after the `.bat` file reached the batch file (`ARG=hello123`), a
-  32-bit `cmd.exe` from the trimmed Wine runtime ran through the runner and
-  wrote `WIN32_RUNNER_OK` with exit code 0, and a broken exe returned 1 with a
-  log
-- LXDE static checks: `startlxde`, `lxpanel`, `openbox`, `pcmanfm`,
-  `lxterminal`, `lxrandr` and `lxsession-logout` exist and are executable;
-  the LXDE session, panel, wallpaper, Ubuntu font and autostart files are in
-  the ISO; Openbox's bare session is hidden; the SDDM theme has the session
-  selector code and both "LXDE (Very Light)" and "KDE Plasma (X11)" entries
-- All sabyOS scripts pass syntax and PyQt5 import checks (`sabyos-check-deps`;
-  only the earlier `/usr/bin/x-www-browser` desktop entry is missing)
-- ISO built at **965,738,496 bytes** (under the 1,000,000,000 byte limit) with
-  SHA-256 `bc840791c6192f5e5ec6833d1265147b47bdb46064dc3ef29e6045a8b747b1dc`,
-  and checked with unsquashfs for version 1.3.11, `SABYOS_DESKTOP="KDE Plasma
-  5.27 and LXDE"`, the Task Manager version helper, release notes 1.3.11, the
-  32-bit Wine files (90 Windows files and 22 unix modules, including `cmd.exe`
-  and the 32-bit loader), the LXDE session files, the SDDM selector, `/lib ->
-  usr/lib`, and no stale `/tmp` test files
+- sabyOS Settings with PyQt5 offscreen: the window opens with the new
+  **Desktop version** and **Updates and notifications** cards. The update
+  card shows **Current setting: sign in and boot** with both check boxes
+  ticked; the desktop version card shows **Current setting: Hidden** with
+  the box clear; both Apply buttons are present. The screen was viewed as an
+  offscreen image only, not on a real Plasma or LXDE desktop
+- Desktop version badge offscreen: a 172x56 opaque dark green badge with a
+  green border and the text **sabyOS 1.4.0** and **Green Bloom - Debian 12**;
+  all pixels are opaque and the window uses click-through and stay-behind
+  flags. Default is off
+- Update notification offscreen: a 390x155 dark green toast with the title
+  **sabyOS Update**, the text **sabyOS 1.4.0 is ready to install (Green
+  Bloom).**, **You have 1.3.11 - stable channel**, and the **Later** and
+  **Open sabyOS Update** buttons
+- Automatic update check with a temporary root and a `file://` manifest:
+  status showed `login=1`, `boot=1`; `set login=off boot=on` wrote
+  `SABYOS_CHECK_ON_LOGIN="0"` and `SABYOS_CHECK_ON_BOOT="1"`; `run boot`
+  wrote `/var/lib/sabyos-updates/available.json` with `available=true`,
+  `latest=1.4.0`, `installed=1.3.11`, `channel=stable`; with boot off it did
+  not write the file; with login off it did not write the user cache; with
+  login on it wrote `~/.cache/sabyos/update-check.json` with the same update
+- Swap dry run in a temporary root: 4 GB detected default was a 2048 MB
+  `file` swap + `/etc/fstab` entry; 8 GB default was `none`; a saved user
+  choice stayed `SABYOS_SWAP_CHOICE="user"` for both `none` and `file` after
+  the boot apply path was fixed
+- installed-fix helper functions in an isolated harness: the computer name
+  was added as `127.0.1.1 <hostname>` when missing, a second run changed
+  nothing, an old `127.0.1.1` entry was replaced, existing aliases were
+  kept; the Openbox fix added the Super+L `sabyos-lock` binding, set
+  `animateIconify` to `no`, and kept valid XML
+- Wine 12 installer in the chroot: downloaded the 93.9 MiB archive, checked
+  its SHA-256, unpacked it with Python lzma/tarfile without an `xz` command
+  (the minimal image has no `xz`), and set modes so `/opt/wine-devel` and
+  `bin/wine` are 755 and executable. `wine --version` and `wine32 --version`
+  both printed `wine-12.0-rc2`; the layout has 1114 `i386-windows` files and
+  294 `x86_64-unix` files and no `i386-unix`; `wineboot -u` created a
+  combined prefix with `system32` and `syswow64` (896 entries). Wine 12 was
+  removed after the test; Wine 11 fallback still reports `wine-11.0`
+- Store dependency simulation: with the `sabyos-wine-compat` provider
+  installed, `apt-get -s install --no-install-recommends playonlinux` pulls
+  only `playonlinux` (no Wine or i386 stack); the Winetricks simulation
+  pulls only Winetricks and its small helper tools. The real Store install
+  was not run end to end
+- `sabyos-check-deps` in the chroot passes all checks, including
+  `x-www-browser` and PyQt5 imports; all changed shell scripts pass
+  `bash -n`/`sh -n`, all changed Python files pass `py_compile`, and the
+  JSON/XML/desktop files parse
+- ISO built at **974,127,104 bytes** (under the 1,000,000,000 byte limit)
+  with SHA-256 `d91041b21aa77595b107c4371e5b7051cf3f60059aeba5b814162cd47bdece79`.
+  unsquashfs checks showed version 1.4.0, both desktop entries in GRUB and
+  ISOLINUX, release notes 1.4.0, `SABYOS_CHECK_ON_LOGIN="1"` and
+  `SABYOS_CHECK_ON_BOOT="1"`, the new scripts (desktop version, update
+  check and toast, LXDE tuning, Wine 12 installer, `wine32`, 32-bit launcher
+  and Store helper), the 32-bit DXVK DLLs, the `sabyos-wine-compat` deb, the
+  update check boot unit with its wants symlink and the login autostart
+  entry, `slock` mode 4755, `x-www-browser` and `gnome-www-browser` pointing
+  to Firefox, `/lib -> usr/lib`, and no `/etc/sabyos/installed`, `/swapfile`,
+  `/opt/wine-devel`, old `/etc/sabyos/swap.conf`, old 1.3.9/1.3.10 notes,
+  test files or apt lists
 
 Tested earlier for 1.3.10 in the build environment (not a live VM boot):
 
@@ -714,19 +885,25 @@ Tested earlier for 1.3.10 in the build environment (not a live VM boot):
   `/etc/hosts`, Firefox single-process prefs, sounds, DXVK DLLs and 755 theme
   folders
 
-Not tested for 1.3.11:
+Not tested for 1.4.0:
 
-- Audio was not listened to; the sounds were decoded and measured only
-- The 1.3.11 ISO was not booted in a live VM and SDDM/LXDE were not started in
-  a real graphical session; the lock screen desktop selector QML was checked
-  by reading the theme files (the SDDM greeter test mode crashed offscreen and
-  qmllint/qmlscene were not available). RAM use was not measured on real 4 GB
-  hardware
-- A real 32-bit Windows installer or app was not launched; basic 32-bit Wine
-  was checked headless only. .NET and 32-bit 3D Windows apps are still not
-  supported
-- A real Windows game or Vulkan app was not launched; DXVK copy, override
-  and fallback logic were checked headless
+- The 1.4.0 ISO was not booted in a live VM, and Plasma/LXDE were not
+  started in a real graphical session. The desktop version badge and update
+  toast were viewed only as offscreen images, not on the real desktops, and
+  the boot unit and login entry were tested by running the check helper
+  directly, not by booting systemd or signing in
+- Bongo Cat and other Windows apps were not run on a real 4 GB VM; the LXDE
+  low-RAM tuning and swappiness change were checked statically and through
+  the helper code, and RAM use was not measured
+- No real 32-bit Windows GUI app or game was launched. Wine 12 was checked
+  by version, layout and a combined `wineboot` prefix; the Run 32-bit
+  Windows App dialog and DXVK 32-bit copy were not tried with a real app or
+  Vulkan game
+- Winetricks and PlayOnLinux were not installed end to end from sabyOS
+  Store; only the apt dependency simulation and helper code were checked
+- The hostname and Openbox fixes were checked as isolated functions, not by
+  running the complete installed-system repair at boot
+- Audio was not listened to; the sounds are unchanged from 1.3.11
 
 Tested in a virtual machine (QEMU/KVM) with an older 1.1.0 build:
 

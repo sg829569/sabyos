@@ -1,0 +1,114 @@
+#!/bin/sh
+
+. /lib/live/config.sh
+
+## live-config(7) - System Configuration Components
+## sabyOS live boot setup:
+##  1. Pick the live desktop from the kernel command line
+##     (sabyos.desktop=lxde or sabyos.desktop=plasma) and preselect it on SDDM.
+##  2. Disable the Firefox disk cache so the live RAM overlay is not filled.
+##  3. Clean apt and PackageKit caches so temporary live driver installs do not
+##     leave large files in RAM.
+
+#set -e
+
+SABYOS_DESKTOP_TOPIC="sabyos-live"
+
+Cmdline ()
+{
+    for _PARAMETER in ${LIVE_CONFIG_CMDLINE}
+    do
+        case "${_PARAMETER}" in
+            sabyos.desktop=*)
+                SABYOS_DESKTOP_CHOICE="${_PARAMETER#sabyos.desktop=}"
+                ;;
+        esac
+    done
+}
+
+Init ()
+{
+    if component_was_executed "${SABYOS_DESKTOP_TOPIC}"
+    then
+        exit 0
+    fi
+
+    echo -n " sabyos-live"
+}
+
+Config ()
+{
+    _CMDLINE="${SABYOS_CMDLINE:-$(cat /proc/cmdline 2>/dev/null)}"
+    for _PARAMETER in ${_CMDLINE}
+    do
+        case "${_PARAMETER}" in
+            sabyos.desktop=*)
+                SABYOS_DESKTOP_CHOICE="${_PARAMETER#sabyos.desktop=}"
+                ;;
+        esac
+    done
+
+    _SESSION=""
+    case "${SABYOS_DESKTOP_CHOICE:-}" in
+        lxde|LXDE)
+            if [ -x /usr/bin/startlxde ]
+            then
+                _SESSION="LXDE.desktop"
+            fi
+            ;;
+        plasma|kde|KDE)
+            if [ -x /usr/bin/startplasma-x11 ]
+            then
+                _SESSION="plasma.desktop"
+            fi
+            ;;
+    esac
+    if [ -z "${_SESSION}" ]
+    then
+        if [ -x /usr/bin/startplasma-x11 ]
+        then
+            _SESSION="plasma.desktop"
+        elif [ -x /usr/bin/startlxde ]
+        then
+            _SESSION="LXDE.desktop"
+        fi
+    fi
+
+    mkdir -p /var/lib/sddm
+    if [ -n "${_SESSION}" ]
+    then
+        printf '[Last]\nSession=%s\nUser=user\n' "${_SESSION}" > /var/lib/sddm/state.conf
+        chmod 644 /var/lib/sddm/state.conf 2>/dev/null || true
+    fi
+
+    # Live USB: keep the Firefox cache in RAM only (no disk cache files on the
+    # live overlay). This file exists only in the live boot, not on disk installs.
+    if [ -d /opt/firefox-developer-edition ]
+    then
+        mkdir -p /opt/firefox-developer-edition/defaults/pref
+        cat > /opt/firefox-developer-edition/defaults/pref/99-sabyos-live.js <<'EOF'
+// sabyOS live boot: do not write Firefox disk cache to the live RAM overlay.
+lockPref("browser.cache.disk.enable", false);
+lockPref("browser.cache.disk.capacity", 0);
+EOF
+        chmod 644 /opt/firefox-developer-edition/defaults/pref/99-sabyos-live.js 2>/dev/null || true
+    fi
+
+    # Live USB: package lists and .deb files live in RAM. Remove them after boot
+    # and after sabyos-pnp / Store installs to keep the overlay small.
+    DEBIAN_FRONTEND=noninteractive apt-get clean >/dev/null 2>&1 || true
+    rm -rf /var/cache/apt/archives/*.deb \
+           /var/cache/apt/archives/partial/* \
+           /var/lib/apt/lists/* \
+           /var/cache/PackageKit /var/lib/PackageKit \
+           2>/dev/null || true
+    mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+    chmod 755 /var/cache/apt/archives /var/lib/apt/lists 2>/dev/null || true
+
+    mkdir -p /var/lib/live/config
+    touch /var/lib/live/config/sabyos-live
+}
+
+Cmdline
+Init
+Config

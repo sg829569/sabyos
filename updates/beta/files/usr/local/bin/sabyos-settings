@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""sabyOS Settings: sudo password, Windows runner and click mode options.
+"""sabyOS Settings: sudo password, Windows runner, swap, desktop, updates.
 
 Opens from System Settings > System Administration > sabyOS Settings,
 from the Start menu, or with: sabyos-settings
@@ -8,6 +8,7 @@ The click mode uses /usr/local/bin/sabyos-click-mode for the current user.
 """
 import os
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -17,6 +18,20 @@ from PyQt5.QtCore import Qt
 HELPER = "/usr/local/bin/sabyos-sudo-password"
 CLICK_HELPER = "/usr/local/bin/sabyos-click-mode"
 SWAP_HELPER = "/usr/local/bin/sabyos-swap"
+WINE_VER_HELPER = "/usr/local/bin/sabyos-wine-version"
+AUTOCHECK_HELPER = "/usr/local/bin/sabyos-update-autocheck"
+VERSION_HELPER = "/usr/local/bin/sabyos-desktop-version"
+VERSION_AUTOSTART = """[Desktop Entry]
+Type=Application
+Name=sabyOS Desktop Version
+Comment=Show the sabyOS version on the desktop
+Exec=/usr/local/bin/sabyos-desktop-version
+Icon=sabyos-welcome
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;
+"""
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
@@ -115,7 +130,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
         title = QtWidgets.QLabel("sabyOS Settings")
         title.setObjectName("title")
         titles.addWidget(title)
-        sub = QtWidgets.QLabel("Sudo password, Windows apps, swap memory and desktop clicks")
+        sub = QtWidgets.QLabel("Sudo password, Windows apps, swap, desktop version, updates and clicks")
         sub.setObjectName("subtitle")
         titles.addWidget(sub)
         hl.addLayout(titles, 1)
@@ -186,19 +201,19 @@ class SettingsWindow(QtWidgets.QMainWindow):
         rt = QtWidgets.QLabel("Run Windows apps with")
         rt.setObjectName("cardTitle")
         rcl.addWidget(rt)
-        self.runner_status = QtWidgets.QLabel("Current runner: Standard Wine 11")
+        self.runner_status = QtWidgets.QLabel("Current runner: Standard Wine")
         self.runner_status.setObjectName("statusGood")
         rcl.addWidget(self.runner_status)
         self.wine_radio = QtWidgets.QRadioButton(
-            "Standard Wine 11 (clean profile in ~/.wine)")
+            "Standard Wine (clean profile in ~/.wine)")
         self.compat_radio = QtWidgets.QRadioButton(
             "sabyOS Compatibility Layer (modern 64-bit profile in ~/.wine-sabyos)")
-        self.wine_radio.setToolTip("Use the normal Wine 11 prefix for Windows apps and installers.")
+        self.wine_radio.setToolTip("Use the normal Wine prefix for Windows apps and installers.")
         self.compat_radio.setToolTip(
             "Separate Windows 10 profile with extra graphics and DLL tuning for modern apps and games.")
         rcl.addWidget(self.wine_radio)
         self.wine_hint = QtWidgets.QLabel(
-            "Original Wine 11 setup. Best for apps and installers that already work in Wine.")
+            "Standard Wine setup. It uses Wine 11 (stable) or Wine 12 (unstable) if you installed it from sabyOS Store or the installer.")
         self.wine_hint.setObjectName("muted")
         self.wine_hint.setWordWrap(True)
         rcl.addWidget(self.wine_hint)
@@ -206,7 +221,8 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.compat_hint = QtWidgets.QLabel(
             "A separate modern Windows 10 profile with speed tuning. When Vulkan works, "
             "sabyOS also adds its bundled DXVK graphics layer to this profile; without "
-            "Vulkan it keeps the built-in Wine graphics. Use it for modern Windows apps and "
+            "a real Vulkan device (for example in some VMware setups) it skips DXVK and "
+            "uses WineD3D graphics instead. Use it for modern Windows apps and "
             "games. winget install also has --runner wine or --runner compat.")
         self.compat_hint.setObjectName("muted")
         self.compat_hint.setWordWrap(True)
@@ -244,9 +260,10 @@ class SettingsWindow(QtWidgets.QMainWindow):
         scl.addWidget(self.swap_none_radio)
         scl.addWidget(self.swap_file_radio)
         swap_hint = QtWidgets.QLabel(
-            "sabyOS no longer uses zram swap in RAM. A disk swap file can help heavy "
-            "games on a 4 GB PC, but it needs free disk space. The live USB runs from RAM, "
-            "so disk swap is only available after sabyOS is installed.")
+            "sabyOS does not use zram swap in RAM. Installed PCs with 4 GB RAM or less "
+            "use a 2 GB disk swap file by default so games have a safety buffer. It needs "
+            "free disk space. The live USB runs from RAM, so disk swap is only available "
+            "after sabyOS is installed.")
         swap_hint.setObjectName("muted")
         swap_hint.setWordWrap(True)
         scl.addWidget(swap_hint)
@@ -292,6 +309,78 @@ class SettingsWindow(QtWidgets.QMainWindow):
         ccl.addLayout(crow)
         body.addWidget(click_card)
 
+        # Automatic update checks card.
+        update_card = QtWidgets.QFrame()
+        update_card.setObjectName("card")
+        ucl = QtWidgets.QVBoxLayout(update_card)
+        ucl.setContentsMargins(18, 16, 18, 16)
+        ucl.setSpacing(8)
+        ult = QtWidgets.QLabel("Updates and notifications")
+        ult.setObjectName("cardTitle")
+        ucl.addWidget(ult)
+        self.update_status = QtWidgets.QLabel("Current setting: Sign in on, boot on")
+        self.update_status.setObjectName("statusGood")
+        self.update_status.setWordWrap(True)
+        ucl.addWidget(self.update_status)
+        self.update_login_check = QtWidgets.QCheckBox(
+            "Search for updates when I sign in")
+        self.update_boot_check = QtWidgets.QCheckBox(
+            "Search for updates when the computer starts (boot)")
+        self.update_login_check.setToolTip(
+            "Check the update channel after sign in. A notification opens when an update is found.")
+        self.update_boot_check.setToolTip(
+            "Check the update channel in the background when the PC starts.")
+        ucl.addWidget(self.update_login_check)
+        ucl.addWidget(self.update_boot_check)
+        update_hint = QtWidgets.QLabel(
+            "When an update is found, sabyOS shows a notification at the top right "
+            "(like Windows 11). Click Open sabyOS Update to download and install it. "
+            "The live USB does not check for updates.")
+        update_hint.setObjectName("muted")
+        update_hint.setWordWrap(True)
+        ucl.addWidget(update_hint)
+        urow = QtWidgets.QHBoxLayout()
+        urow.addStretch(1)
+        self.update_apply_btn = QtWidgets.QPushButton("Apply")
+        self.update_apply_btn.setObjectName("primary")
+        self.update_apply_btn.clicked.connect(self.apply_update_setting)
+        urow.addWidget(self.update_apply_btn)
+        ucl.addLayout(urow)
+        body.addWidget(update_card)
+
+        # Desktop version widget card.
+        version_card = QtWidgets.QFrame()
+        version_card.setObjectName("card")
+        vcl = QtWidgets.QVBoxLayout(version_card)
+        vcl.setContentsMargins(18, 16, 18, 16)
+        vcl.setSpacing(8)
+        vlt = QtWidgets.QLabel("Desktop version")
+        vlt.setObjectName("cardTitle")
+        vcl.addWidget(vlt)
+        self.version_status = QtWidgets.QLabel("Current setting: Hidden")
+        self.version_status.setObjectName("statusGood")
+        vcl.addWidget(self.version_status)
+        self.version_check = QtWidgets.QCheckBox(
+            "Show the sabyOS version on the desktop (KDE Plasma and LXDE)")
+        self.version_check.setToolTip(
+            "Show a small sabyOS version badge at the bottom right of the desktop.")
+        vcl.addWidget(self.version_check)
+        version_hint = QtWidgets.QLabel(
+            "Shows sabyOS 1.4.0 and Green Bloom at the bottom right of the desktop in "
+            "both KDE Plasma and LXDE. The badge stays behind app windows and does not "
+            "take clicks. Turn it on or off at any time for this user account.")
+        version_hint.setObjectName("muted")
+        version_hint.setWordWrap(True)
+        vcl.addWidget(version_hint)
+        vrow = QtWidgets.QHBoxLayout()
+        vrow.addStretch(1)
+        self.version_apply_btn = QtWidgets.QPushButton("Apply")
+        self.version_apply_btn.setObjectName("primary")
+        self.version_apply_btn.clicked.connect(self.apply_version_badge)
+        vrow.addWidget(self.version_apply_btn)
+        vcl.addLayout(vrow)
+        body.addWidget(version_card)
+
         note = QtWidgets.QLabel(
             "Sudo password changes apply to installed sabyOS. On the live USB the live user "
             "already has password-free admin rights. You can also change these options in a "
@@ -299,6 +388,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
             "  sudo sabyos-sudo-password on    sudo sabyos-sudo-password off\n"
             "  sabyos-swap status              sudo sabyos-swap set none\n"
             "  sudo sabyos-swap set file\n"
+            "  sabyos-update-autocheck status  sudo sabyos-update-autocheck set login=on boot=on\n"
             "  sabyos-click-mode double        sabyos-click-mode single")
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -317,14 +407,22 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.single_radio.toggled.connect(self._click_selection_changed)
         self.swap_none_radio.toggled.connect(self._swap_selection_changed)
         self.swap_file_radio.toggled.connect(self._swap_selection_changed)
+        self.update_login_check.toggled.connect(self._update_selection_changed)
+        self.update_boot_check.toggled.connect(self._update_selection_changed)
+        self.version_check.toggled.connect(self._version_selection_changed)
         self.current_mode = None
         self.current_runner = "wine"
         self.current_click = "double"
         self.current_swap = "none"
+        self.current_update_login = True
+        self.current_update_boot = True
+        self.current_version_badge = False
         self.refresh_state()
         self.refresh_runner()
         self.refresh_click_mode()
         self.refresh_swap()
+        self.refresh_update_setting()
+        self.refresh_version_badge()
 
     def _run(self, args, callback):
         try:
@@ -453,12 +551,21 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.current_runner = runner
         self.wine_radio.blockSignals(True)
         self.compat_radio.blockSignals(True)
+        wine_label = "Standard Wine"
+        try:
+            proc = subprocess.run([WINE_VER_HELPER, "status"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, timeout=10)
+            value = (proc.stdout or "").strip()
+            if value:
+                wine_label = "Standard " + value
+        except Exception:
+            pass
         if runner == "compat":
             self.compat_radio.setChecked(True)
             self.runner_status.setText("Current runner: sabyOS Compatibility Layer")
         else:
             self.wine_radio.setChecked(True)
-            self.runner_status.setText("Current runner: Standard Wine 11")
+            self.runner_status.setText("Current runner: " + wine_label)
         self.wine_radio.blockSignals(False)
         self.compat_radio.blockSignals(False)
         self.runner_apply_btn.setEnabled(False)
@@ -480,7 +587,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
                                           "Could not save the runner setting: %s" % exc)
             return
         self.append_log("Windows app runner saved: %s" % (
-            "sabyOS Compatibility Layer" if want == "compat" else "Standard Wine 11"))
+            "sabyOS Compatibility Layer" if want == "compat" else "Standard Wine"))
         self.refresh_runner()
 
     def refresh_click_mode(self):
@@ -639,6 +746,192 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.busy = False
         self.append_log("Could not start the swap helper. Run sabyos-check-deps to check the system.")
         self.refresh_swap()
+
+    def refresh_update_setting(self):
+        self._run([AUTOCHECK_HELPER, "status"], self._got_update_status)
+
+    def _got_update_status(self, code, output):
+        login, boot = True, True
+        for line in (output or "").splitlines():
+            line = line.strip().lower()
+            if line.startswith("login="):
+                login = line.split("=", 1)[1] in ("1", "on", "true", "yes")
+            elif line.startswith("boot="):
+                boot = line.split("=", 1)[1] in ("1", "on", "true", "yes")
+        self.current_update_login = login
+        self.current_update_boot = boot
+        self.update_login_check.blockSignals(True)
+        self.update_boot_check.blockSignals(True)
+        self.update_login_check.setChecked(login)
+        self.update_boot_check.setChecked(boot)
+        self.update_login_check.blockSignals(False)
+        self.update_boot_check.blockSignals(False)
+        parts = []
+        if login:
+            parts.append("sign in")
+        if boot:
+            parts.append("boot")
+        state = " and ".join(parts) if parts else "Off"
+        self.update_status.setText("Current setting: " + state)
+        self.update_apply_btn.setEnabled(False)
+
+    def _update_selection_changed(self):
+        changed = (self.update_login_check.isChecked() != self.current_update_login or
+                   self.update_boot_check.isChecked() != self.current_update_boot)
+        self.update_apply_btn.setEnabled(not self.busy and changed)
+
+    def apply_update_setting(self):
+        if self.busy:
+            return
+        want_login = self.update_login_check.isChecked()
+        want_boot = self.update_boot_check.isChecked()
+        if (want_login == self.current_update_login and
+                want_boot == self.current_update_boot):
+            return
+        parts = []
+        if want_login:
+            parts.append("when I sign in")
+        if want_boot:
+            parts.append("when the computer starts")
+        label = " and ".join(parts) if parts else "Off"
+        answer = QtWidgets.QMessageBox.question(
+            self, "Change update check setting",
+            "Search for sabyOS updates %s?\n\n"
+            "A notification opens when an update is found." % label,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.refresh_update_setting()
+            return
+        args = [AUTOCHECK_HELPER, "set",
+                "login=" + ("on" if want_login else "off"),
+                "boot=" + ("on" if want_boot else "off")]
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if sudo:
+            cmd = [sudo, "-n"] + args
+        else:
+            sudo = _sudo_path()
+            if not sudo:
+                self.append_log("sudo is not installed. Run: sabyos-user-mode root")
+                self.refresh_update_setting()
+                return
+            try:
+                import pwd
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto change update checks:" % user,
+                QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                self.append_log("Cancelled. The update setting was not changed.")
+                self.refresh_update_setting()
+                return
+            cmd = [sudo, "-S", "-p", ""] + args
+            stdin_data = password + "\n"
+        self.busy = True
+        self.update_apply_btn.setEnabled(False)
+        self.update_status.setText("Applying update check setting...")
+        self.append_log("$ " + " ".join(args))
+        self.update_proc = QtCore.QProcess(self)
+        self.update_proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.update_proc.finished.connect(self._update_finished)
+        self.update_proc.errorOccurred.connect(self._update_error)
+        self.update_proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.update_proc.waitForStarted(2000):
+                self.update_proc.write(stdin_data.encode("utf-8"))
+                self.update_proc.closeWriteChannel()
+
+    def _update_finished(self, code, _status):
+        data = bytes(self.update_proc.readAllStandardOutput()).decode(
+            "utf-8", "replace").strip()
+        if data:
+            self.append_log(data)
+        self.busy = False
+        if code == 0:
+            self.append_log("Update check setting saved.")
+        else:
+            self.append_log("The update check setting was not changed.")
+        self.refresh_update_setting()
+
+    def _update_error(self, _err):
+        self.busy = False
+        self.append_log("Could not start the update helper. Run sabyos-check-deps to check the system.")
+        self.refresh_update_setting()
+
+    def version_config_path(self):
+        return os.path.join(os.path.expanduser("~"), ".config", "sabyos", "desktop-version")
+
+    def version_autostart_path(self):
+        return os.path.join(os.path.expanduser("~"), ".config", "autostart",
+                            "sabyos-desktop-version.desktop")
+
+    def refresh_version_badge(self):
+        on = False
+        try:
+            with open(self.version_config_path(), encoding="utf-8") as fh:
+                on = fh.read().strip().lower() in ("on", "1", "yes", "true")
+        except OSError:
+            pass
+        self.current_version_badge = on
+        self.version_check.blockSignals(True)
+        self.version_check.setChecked(on)
+        self.version_check.blockSignals(False)
+        self.version_status.setText(
+            "Current setting: " + ("Shown on the desktop" if on else "Hidden"))
+        self.version_apply_btn.setEnabled(False)
+
+    def _version_selection_changed(self):
+        self.version_apply_btn.setEnabled(
+            not self.busy and self.version_check.isChecked() != self.current_version_badge)
+
+    def apply_version_badge(self):
+        if self.busy:
+            return
+        want = self.version_check.isChecked()
+        if want == self.current_version_badge:
+            return
+        try:
+            conf = self.version_config_path()
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            with open(conf, "w", encoding="utf-8") as fh:
+                fh.write("on\n" if want else "off\n")
+            auto = self.version_autostart_path()
+            if want:
+                os.makedirs(os.path.dirname(auto), exist_ok=True)
+                with open(auto, "w", encoding="utf-8") as fh:
+                    fh.write(VERSION_AUTOSTART)
+                os.chmod(auto, 0o644)
+                if os.path.isfile(VERSION_HELPER):
+                    QtCore.QProcess.startDetached(VERSION_HELPER, [])
+            else:
+                try:
+                    os.unlink(auto)
+                except FileNotFoundError:
+                    pass
+                pidfile = os.path.join(os.path.expanduser("~"), ".cache", "sabyos",
+                                       "desktop-version.pid")
+                try:
+                    with open(pidfile, encoding="utf-8") as fh:
+                        pid = int(fh.read().strip())
+                    with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                        cmdline = fh.read().decode("utf-8", "replace")
+                    if "sabyos-desktop-version" in cmdline:
+                        os.kill(pid, signal.SIGTERM)
+                    os.unlink(pidfile)
+                except (OSError, ValueError):
+                    pass
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "sabyOS Settings",
+                "Could not change the desktop version badge: %s" % exc)
+            self.refresh_version_badge()
+            return
+        self.append_log("Desktop version badge: " + ("On" if want else "Off"))
+        self.refresh_version_badge()
 
     def append_log(self, text):
         text = (text or "").strip()

@@ -1,6 +1,9 @@
 #!/bin/sh
 # sabyOS Store installer helper. Runs as root through sudo (or sabyos-admin-run).
 # Usage: sabyos-store-helper apt PACKAGE
+#        sabyos-store-helper lxde lxde-core
+#        sabyos-store-helper winetricks winetricks
+#        sabyos-store-helper wine12 wine12
 #        sabyos-store-helper flatpak APP-ID
 #        sabyos-store-helper steam steam
 set -u
@@ -12,6 +15,137 @@ fi
 
 KIND="${1:-}"
 NAME="${2:-}"
+APT_PACKAGES=""
+
+ensure_hostname_hosts() {
+    # Repair the "sudo: unable to resolve host" warning when the update has
+    # not run the boot fix yet.
+    [ -r /etc/hostname ] || return 0
+    host="$(head -n 1 /etc/hostname 2>/dev/null | tr -d '[:space:]' | tr -cd 'A-Za-z0-9._-')"
+    [ -n "$host" ] || return 0
+    [ "$host" = "localhost" ] && return 0
+    [ -f /etc/hosts ] || printf '127.0.0.1\tlocalhost\n' > /etc/hosts 2>/dev/null || return 0
+    if awk -v h="$host" 'BEGIN { h = tolower(h) }
+        !/^[[:space:]]*#/ { for (i = 2; i <= NF; i++) if (tolower($i) == h) found = 1 }
+        END { exit !found }' /etc/hosts 2>/dev/null; then
+        return 0
+    fi
+    if grep -qE '^[[:space:]]*127\.0\.1\.1[[:space:]]' /etc/hosts 2>/dev/null; then
+        sed -i -E "0,/^[[:space:]]*127\.0\.1\.1[[:space:]].*/s//127.0.1.1\t${host}/" /etc/hosts 2>/dev/null || true
+    elif grep -qE '^[[:space:]]*127\.0\.0\.1[[:space:]]' /etc/hosts 2>/dev/null; then
+        sed -i -E "0,/^[[:space:]]*127\.0\.0\.1[[:space:]].*/s//&\n127.0.1.1\t${host}/" /etc/hosts 2>/dev/null || true
+    else
+        printf '127.0.1.1\t%s\n' "$host" >> /etc/hosts 2>/dev/null || true
+    fi
+}
+
+ensure_contrib_sources() {
+    # Winetricks and PlayOnLinux are Debian contrib packages. Make sure the
+    # Debian sources include contrib so apt can find them.
+    changed=0
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [ -f "$f" ] || continue
+        if grep -Eq '^[[:space:]]*deb[[:space:]]+.*deb\.debian\.org/debian[^ ]*[[:space:]]+bookworm(-security|-updates)?[[:space:]]+.*main' "$f" 2>/dev/null && \
+           ! grep -Eq '^[[:space:]]*deb[[:space:]]+.*deb\.debian\.org/debian[^ ]*[[:space:]]+bookworm(-security|-updates)?[[:space:]]+.*contrib' "$f" 2>/dev/null; then
+            if sed -i -E '/^[[:space:]]*deb[[:space:]]+.*deb\.debian\.org\/debian[^ ]*[[:space:]]+bookworm(-security|-updates)?[[:space:]]+/ { /contrib/! s/([[:space:]]+main)([[:space:]]|$)/\1 contrib non-free non-free-firmware\2/ }' "$f" 2>/dev/null; then
+                changed=1
+            fi
+        fi
+    done
+    [ "$changed" = "1" ]
+}
+
+ensure_wine_provider() {
+    # Tell apt/dpkg that wine, wine32 and wine64 are already installed by
+    # sabyOS. Without this, PlayOnLinux and Winetricks download Debian Wine 8
+    # and a large i386 Wine stack. The sabyOS package only "Provides" them.
+    if dpkg-query -W -f='${Status}' sabyos-wine-compat 2>/dev/null | grep -q 'install ok installed'; then
+        return 0
+    fi
+    deb=/usr/share/sabyos/packages/sabyos-wine-compat_1.4.0_all.deb
+    [ -f "$deb" ] || return 0
+    if [ -x /opt/wine-stable/bin/wine ] || [ -x /opt/wine-devel/bin/wine ] || [ -x /usr/local/bin/wine ]; then
+        dpkg -i "$deb" >/dev/null 2>&1 || true
+    fi
+}
+
+is_live() {
+    if grep -qw 'boot=live' /proc/cmdline 2>/dev/null; then
+        return 0
+    fi
+    [ -d /run/live ] && return 0
+    return 1
+}
+
+clean_live_caches() {
+    # Live USB: apt archives and lists are stored in RAM. Remove them after
+    # every install so the live overlay does not grow by hundreds of MB.
+    apt-get clean >/dev/null 2>&1 || true
+    rm -rf /var/cache/apt/archives/*.deb \
+           /var/cache/apt/archives/partial/* \
+           /var/lib/apt/lists/* \
+           /var/cache/PackageKit /var/lib/PackageKit \
+           2>/dev/null || true
+    mkdir -p /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+}
+
+ensure_apt_lists() {
+    force="${1:-0}"
+    lists_ok=0
+    if [ "$force" != "1" ] && ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then
+        if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages' -mtime +1 -print -quit 2>/dev/null)" ]; then
+            lists_ok=1
+        fi
+    fi
+    if [ "$lists_ok" != "1" ]; then
+        echo "Updating Debian package lists..."
+        apt-get update -o APT::Sandbox::User=root || return $?
+    fi
+    return 0
+}
+
+install_winetricks() {
+    if [ "$NAME" != "winetricks" ]; then
+        echo "Bad Winetricks item: $NAME" >&2
+        exit 2
+    fi
+    ensure_wine_provider
+    sources_changed=0
+    if ensure_contrib_sources; then
+        sources_changed=1
+    fi
+    ensure_apt_lists "$sources_changed" || exit $?
+    echo "Installing Winetricks helpers..."
+    apt-get install -y --no-install-recommends \
+        -o APT::Sandbox::User=root \
+        -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold \
+        cabextract unzip p7zip-full xz-utils curl wget xdg-utils
+    rc=$?
+    if [ "$rc" = 0 ] && [ ! -x /usr/local/bin/winetricks ]; then
+        tmp="$(mktemp /tmp/winetricks.XXXXXX 2>/dev/null || echo /tmp/winetricks.new)"
+        if curl -fsSL --retry 1 --max-time 90 -o "$tmp" \
+            https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks && \
+           [ -s "$tmp" ]; then
+            install -m 755 "$tmp" /usr/local/bin/winetricks || rc=$?
+        else
+            echo "Falling back to the Debian Winetricks package..."
+            apt-get install -y --no-install-recommends \
+                -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                winetricks || rc=$?
+        fi
+        rm -f "$tmp"
+    fi
+    if [ "$rc" = 0 ] && [ -x /usr/local/bin/winetricks ]; then
+        /usr/local/bin/winetricks --version 2>/dev/null | head -n 1 || true
+    fi
+    if [ "$rc" = 0 ] && is_live; then
+        clean_live_caches
+    fi
+    exit "$rc"
+}
 
 case "$KIND" in
     apt)
@@ -21,6 +155,30 @@ case "$KIND" in
                 exit 2
                 ;;
         esac
+        if [ "$NAME" = "winetricks" ]; then
+            KIND="winetricks"
+        else
+            APT_PACKAGES="$NAME"
+        fi
+        ;;
+    lxde)
+        if [ "$NAME" != "lxde-core" ]; then
+            echo "Bad LXDE item: $NAME" >&2
+            exit 2
+        fi
+        APT_PACKAGES="lxde-core lxterminal lxsession-logout lxrandr"
+        ;;
+    winetricks)
+        if [ "$NAME" != "winetricks" ]; then
+            echo "Bad Winetricks item: $NAME" >&2
+            exit 2
+        fi
+        ;;
+    wine12)
+        if [ "$NAME" != "wine12" ]; then
+            echo "Bad Wine 12 item: $NAME" >&2
+            exit 2
+        fi
         ;;
     flatpak)
         case "$NAME" in
@@ -46,22 +204,55 @@ export LC_ALL=C
 for d in /tmp /var/tmp /dev/shm; do
     [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
 done
+ensure_hostname_hosts
 
 case "$KIND" in
-    apt)
-        # Refresh package lists only when they are missing or older than one day.
-        lists_ok=0
-        if ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then
-            if [ -z "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages' -mtime +1 -print -quit 2>/dev/null)" ]; then
-                lists_ok=1
+    apt|lxde)
+        ensure_wine_provider
+        sources_changed=0
+        if ensure_contrib_sources; then
+            sources_changed=1
+        fi
+        ensure_apt_lists "$sources_changed" || exit $?
+        if [ "$KIND" = "lxde" ]; then
+            echo "Installing the LXDE (Low-end gaming) desktop..."
+            apt-get install -y --no-install-recommends \
+                -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                $APT_PACKAGES
+            rc=$?
+        elif [ "$NAME" = "playonlinux" ]; then
+            echo "Installing PlayOnLinux (uses the installed sabyOS Wine, not Debian Wine 8)..."
+            apt-get install -y --no-install-recommends \
+                -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                "$NAME"
+            rc=$?
+        else
+            echo "Installing $NAME from the Debian 12 repository..."
+            apt-get install -y -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                "$NAME"
+            rc=$?
+        fi
+        if [ "$rc" = "0" ]; then
+            if command -v update-desktop-database >/dev/null 2>&1; then
+                update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+            fi
+            if is_live; then
+                clean_live_caches
             fi
         fi
-        if [ "$lists_ok" != "1" ]; then
-            echo "Updating Debian package lists..."
-            apt-get update -o APT::Sandbox::User=root || exit $?
-        fi
-        echo "Installing $NAME from the Debian 12 repository..."
-        apt-get install -y -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$NAME"
+        exit "$rc"
+        ;;
+    winetricks)
+        install_winetricks
+        ;;
+    wine12)
+        exec /usr/local/bin/sabyos-wine12-install
         ;;
     steam)
         exec /usr/local/bin/sabyos-steam-install
@@ -80,5 +271,6 @@ case "$KIND" in
         fi
         echo "Installing $NAME from Flathub..."
         flatpak install -y --system flathub "$NAME"
+        exit $?
         ;;
 esac

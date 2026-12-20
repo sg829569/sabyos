@@ -12,7 +12,7 @@ MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-
 Keywords=windows;exe;msi;wine;program;compat;compatibility;
 Actions=Wine;Compat;
 [Desktop Action Wine]
-Name=Run with standard Wine 11
+Name=Run with standard Wine
 Exec=/usr/local/bin/sabyos-windows-app --wine %f
 [Desktop Action Compat]
 Name=Run with sabyOS Compatibility Layer

@@ -1,22 +1,32 @@
 #!/bin/bash
 # sabyOS Windows app launcher.
 # Opens a Windows .exe, .msi, .bat or .cmd program with the chosen runner:
-#   sabyos-windows-app [--wine|--compat] [FILE]
+#   sabyos-windows-app [--wine|--compat] [--32bit] [FILE]
 # Without a flag it uses the default runner saved in sabyOS Settings.
+# --32bit opens the program with the Run 32-bit Windows App profile.
 set -u
 
 RUNNER=""
-while [ "${1:-}" = "--wine" ] || [ "${1:-}" = "--compat" ]; do
+ARCH=""
+while [ "$#" -ge 1 ]; do
     case "$1" in
-        --wine) RUNNER="wine" ;;
-        --compat) RUNNER="compat" ;;
+        --wine) RUNNER="wine"; shift ;;
+        --compat) RUNNER="compat"; shift ;;
+        --32bit|--win32|--32-bit) ARCH="win32"; shift ;;
+        --arch)
+            ARCH="${2:-}"
+            shift 2 || shift
+            ;;
+        --) shift; break ;;
+        *) break ;;
     esac
-    shift
 done
 
 FILE="${1:-}"
 if [ -z "$FILE" ]; then
-    FILE="$(kdialog --title "Run Windows App" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
+    TITLE="Run Windows App"
+    [ "$ARCH" = "win32" ] && TITLE="Run 32-bit Windows App"
+    FILE="$(kdialog --title "$TITLE" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
 fi
 # Some file managers pass a file:// URL. Convert it to a normal path.
 if [ "${FILE#file://}" != "$FILE" ]; then
@@ -31,6 +41,9 @@ fi
 RUNNER_ARGS=()
 if [ -n "$RUNNER" ]; then
     RUNNER_ARGS=(--runner "$RUNNER")
+fi
+if [ -n "$ARCH" ]; then
+    RUNNER_ARGS+=(--arch "$ARCH")
 fi
 
 case "${FILE,,}" in

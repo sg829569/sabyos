@@ -9,15 +9,14 @@ Global {
     height=28
     transparent=0
     tintcolor=#0B1711
-    alpha=210
+    alpha=255
     setdocktype=1
     setpartialstrut=1
     autohide=0
     heightwhenhidden=0
     usefontcolor=1
     fontcolor=#D8EFE2
-    background=1
-    backgroundfile=/usr/share/lxpanel/images/background.png
+    background=0
 }
 
 Plugin {

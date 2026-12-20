@@ -22,7 +22,7 @@ for f in \
     usr/bin/chsh usr/bin/chfn usr/bin/newgrp usr/bin/gpasswd \
     usr/bin/mount usr/bin/umount usr/bin/fusermount3 \
     usr/bin/chage usr/bin/expiry usr/bin/wall usr/bin/sg \
-    usr/bin/vmware-user-suid-wrapper \
+    usr/bin/vmware-user-suid-wrapper usr/bin/slock \
     usr/lib/dbus-1.0/dbus-daemon-launch-helper \
     usr/sbin/unix_chkpwd; do
     [ -f "$ROOT/$f" ] && chmod 4755 "$ROOT/$f"
@@ -37,6 +37,10 @@ chmod 755 "$ROOT/etc/sudoers.d" "$ROOT/etc/polkit-1/rules.d"
 # Scripts and desktop launchers stay executable.
 chmod +x "$ROOT"/usr/local/bin/sabyos-* "$ROOT"/usr/local/bin/winget \
          "$ROOT"/usr/local/bin/yt-dlp "$ROOT"/usr/local/bin/winetricks \
+         "$ROOT"/usr/local/bin/wine "$ROOT"/usr/local/bin/wine64 \
+         "$ROOT"/usr/local/bin/winecfg "$ROOT"/usr/local/bin/wineboot \
+         "$ROOT"/usr/local/bin/wineserver "$ROOT"/usr/local/bin/winepath \
+         "$ROOT"/usr/local/bin/wine32 "$ROOT"/usr/local/bin/winetricks \
          "$ROOT"/usr/bin/sabyos-welcome \
          "$ROOT"/usr/sbin/bootloader-config \
          "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py \

@@ -1,0 +1,54 @@
+{
+  "policies": {
+    "Preferences": {
+      "fission.autostart": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "dom.ipc.processCount": {
+        "Value": 1,
+        "Status": "locked"
+      },
+      "dom.ipc.processCount.webIsolated": {
+        "Value": 1,
+        "Status": "locked"
+      },
+      "browser.tabs.remote.autostart": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "browser.tabs.remote.autostart.2": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "dom.ipc.processCount.file": {
+        "Value": 1,
+        "Status": "locked"
+      },
+      "dom.ipc.processCount.extension": {
+        "Value": 1,
+        "Status": "locked"
+      },
+      "dom.ipc.processPrelaunch.enabled": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "dom.ipc.processPrelaunch.fission.number": {
+        "Value": 0,
+        "Status": "locked"
+      },
+      "browser.tabs.unloadOnLowMemory": {
+        "Value": true,
+        "Status": "default"
+      },
+      "browser.tabs.min_inactive_duration_before_unload": {
+        "Value": 120000,
+        "Status": "default"
+      },
+      "browser.low_commit_space_threshold_mb": {
+        "Value": 512,
+        "Status": "default"
+      }
+    }
+  }
+}
