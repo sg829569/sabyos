@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.3.10
+        default: v1.3.11
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.10 Green Bloom live/installable Debian 12 desktop ISO and source. New: Windows 11 style updater that downloads and checks the update first, then installs it at restart in a small updater environment before the login screen with rollback; more 4 GB RAM savings (fewer background services, single-process Firefox with smaller caches, no RAM swap); more Windows app fixes (bundled DXVK 3.2.1 when Vulkan works, override preservation, path fallback, clear logs); lighter KDE Plasma low-RAM mode; new original Longhorn-style system sounds; Swap memory setting (No swap or 2 GB disk swap only); fixed Update refresh button; boot splash then SDDM lock screen; clean apt output and sudo hostname warning fixed. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.11 Green Bloom live/installable Debian 12 desktop ISO and source. New: Task Manager Memory page fix: percentage, In use, Free, total usable RAM, cached memory and available-for-apps numbers now agree and are clearly labeled. Includes all 1.3.10 changes: Windows 11 style staged updater (download first, install in a small updater screen before login with rollback), lighter 4 GB RAM mode, more Windows app fixes (bundled DXVK 3.2.1 when Vulkan works, override preservation, path fallback), new original Longhorn-style sounds, Swap memory setting, fixed Update refresh button, boot splash then SDDM lock screen, clean apt output and sudo hostname warning fixed. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
