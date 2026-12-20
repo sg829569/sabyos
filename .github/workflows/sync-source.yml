@@ -1,0 +1,42 @@
+name: Sync 1.5.0 source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download source archive
+        run: |
+          ok=0
+          for url in "https://pomf2.lain.la/f/jz847jqf.tar.xz" "https://tmpfiles.org/dl/wdA7sADWSC7H/sabyos-src-150.tar.xz"; do
+            echo "Trying $url"
+            if curl -fL --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 600 -o /tmp/source.tar.xz "$url"; then
+              if echo "6e512dc3eaaf90830e8a5d41dd67e3a8f46d9ca2b3f139cad8ac462694ad0ab5  /tmp/source.tar.xz" | sha256sum -c -; then
+                ok=1
+                break
+              fi
+            fi
+          done
+          test "$ok" = "1"
+      - name: Extract source
+        run: |
+          rm -rf updates/stable/files updates/beta/files
+          tar -xJf /tmp/source.tar.xz
+          git status --short | head -60
+      - name: Commit and push
+        run: |
+          git config user.name "sabyos-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No source changes"; else git commit -m "sabyOS 1.5.0 Green Bloom source, update feed and Windows compatibility layer"; fi
+          git rm -q .github/workflows/sync-source.yml 2>/dev/null || true
+          git commit -m "Remove temporary source sync workflow" || true
+          git push
