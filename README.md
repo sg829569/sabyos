@@ -51,6 +51,18 @@ normal Linux programs. Nothing runs in a web page.
   Wine and Firefox are kept. The ISO stays under 1,000,000,000 bytes.
 - **Version text and update feeds updated to 1.6.0.** sabyWine labels say
   1.6.0; `sabyos-wine-compat_1.5.0_all.deb` is unchanged.
+- **Boot fix (same-day ISO update).** The first 1.6.0 ISO showed a black
+  screen with only a cursor after the boot menu. The image folders were
+  packed with mode 700 and no setuid bits, so the `sddm` user and the live
+  user could not start the login screen or a shell. `build-iso.sh` now runs
+  `tools/fix-permissions.sh` before packing; **download the ISO again**. The
+  same update fixes the SDDM desktop preselection (the state file now uses
+  the full session path `/usr/share/xsessions/...`), the Storage Space disk
+  list on Debian 12 (`lsblk` has no `PARTN` column there; `sfdisk` has no
+  `lastlba` field, so the app now reads the disk size from sysfs to find the
+  free space for **Expand**), and the KDE Plasma login on 8 GB or less RAM: `sabyos-lowram` wrote its config files
+  as root, so Plasma showed "kded5rc is not writable" at login. It now gives
+  those files back to the home folder owner.
 
 ## New in 1.5.1 (hotfix)
 

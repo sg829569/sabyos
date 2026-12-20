@@ -43,7 +43,15 @@ NOTES = (
     "Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release "
     "ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon "
     "cache, Breeze_Snow icon theme, caches, logs and temp files); version text "
-    "and feeds updated to 1.6.0; and includes all 1.5.1 and earlier features."
+    "and feeds updated to 1.6.0; boot fix (same-day ISO update): the first "
+    "1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 "
+    "and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM "
+    "preselects the desktop from the boot entry (full session path), Storage "
+    "Space reads the disk list and the free space for Expand on Debian 12 "
+    "(lsblk without the PARTN column, disk size from sysfs instead of the "
+    "missing sfdisk lastlba field), and low-RAM boot no longer leaves "
+    "root-owned KDE config files in the "
+    "user's home folder; and includes all 1.5.1 and earlier features."
 )
 
 

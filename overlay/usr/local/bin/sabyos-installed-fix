@@ -611,15 +611,32 @@ def ensure_login_sessions():
         pass
     # If the saved SDDM session points to the removed Openbox entry, reset
     # it to KDE Plasma so the login screen starts with a valid session.
+    # SDDM 0.19 needs the full path (/usr/share/xsessions/plasma.desktop);
+    # older sabyOS versions wrote only the file name, so fix that too.
     state = "/var/lib/sddm/state.conf"
     try:
         if os.path.isfile(state):
             with open(state, encoding="utf-8") as fh:
-                text = fh.read()
-            if "openbox.desktop" in text and os.path.isfile("/usr/share/xsessions/plasma.desktop"):
-                text = text.replace("openbox.desktop", "plasma.desktop")
+                lines = fh.read().splitlines(True)
+            changed = False
+            fixed = []
+            for line in lines:
+                new_line = line
+                if line.startswith("Session="):
+                    value = line[len("Session="):].strip()
+                    if value == "openbox.desktop" and os.path.isfile(
+                            "/usr/share/xsessions/plasma.desktop"):
+                        value = "plasma.desktop"
+                    if value and not value.startswith("/") and os.path.isfile(
+                            "/usr/share/xsessions/" + value):
+                        value = "/usr/share/xsessions/" + value
+                    new_line = "Session=%s\n" % value
+                    if new_line != line:
+                        changed = True
+                fixed.append(new_line)
+            if changed:
                 with open(state, "w", encoding="utf-8") as fh:
-                    fh.write(text)
+                    fh.writelines(fixed)
     except OSError:
         pass
 

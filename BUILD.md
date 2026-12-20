@@ -245,12 +245,15 @@ on more machines than the default XZ initrd. The Plymouth theme in
 `overlay/usr/share/plymouth/themes/sabyos/` is copied into the initrd, so run
 `update-initramfs` again after changing it.
 
-**Permissions:** before packing, run `sudo tools/fix-permissions.sh
-/path/to/chroot`. It makes folders 755, restores the setuid root bit (4755)
-on `sudo`, `pkexec`, `su`, `passwd`, `mount`, `fusermount3`, `slock` and the
-other helpers, and makes `sudoers`/polkit files 440. It also marks `wine32`
-and `winetricks` executable. Without this, `sudo` fails with "must be owned
-by uid 0 and have the setuid bit set" and Calamares cannot start.
+**Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
+/path/to/chroot` automatically before packing (run it by hand if you pack
+the squashfs yourself). It makes folders 755, restores the setuid root bit
+(4755) on `sudo`, `pkexec`, `su`, `passwd`, `mount`, `fusermount3`, `slock`
+and the other helpers, and makes `sudoers`/polkit files 440. It also marks
+`wine32` and `winetricks` executable. Without this, folders stay at mode
+700, `sudo` fails with "must be owned by uid 0 and have the setuid bit
+set", Calamares cannot start, and the live ISO stops at a black screen with
+only a cursor (sddm and the live user cannot start the session).
 
 ## 3. Stage the ISO files
 

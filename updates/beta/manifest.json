@@ -3,7 +3,7 @@
   "channel": "beta",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; and includes all 1.5.1 and earlier features.",
+  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; and includes all 1.5.1 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -590,7 +590,7 @@
     {
       "path": "lib/live/config/0090-sabyos-live",
       "url": "files/lib/live/config/0090-sabyos-live",
-      "sha256": "e2c2dc0ad6cba636cb8629b107f1264b1798fe2afe8031e601bdc33c8f8574af",
+      "sha256": "6e1b51d657878a1b899af944fb5e032e7275da69776b12b8dadec0abda1c9fe2",
       "mode": "0755"
     },
     {
@@ -650,7 +650,7 @@
     {
       "path": "usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
       "url": "files/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
-      "sha256": "41fcd0de385d6b4454237b6b391fa6cbe516c2dc28fedc29678fe6909509eaf3",
+      "sha256": "4d85af0ccd0e6bc2589597f84c2d86b0df339ec54485811a51f8813838735b3b",
       "mode": "0755"
     },
     {
@@ -752,7 +752,7 @@
     {
       "path": "usr/local/bin/sabyos-installed-fix",
       "url": "files/usr/local/bin/sabyos-installed-fix",
-      "sha256": "8d3add1b459b1948761b92a84a2bd753250c8f6a5eccadd6721b642ae09e0b4c",
+      "sha256": "7c8648cd4b4bd877c7e7d8263bef88c05ace64474711261b626df91f6992ebee",
       "mode": "0755"
     },
     {
@@ -770,7 +770,7 @@
     {
       "path": "usr/local/bin/sabyos-lowram",
       "url": "files/usr/local/bin/sabyos-lowram",
-      "sha256": "293d38dac26459cc9e6cbb70a77198900b9707f54cd98e0f55b30af297509c25",
+      "sha256": "f366bfb52570741e249fb871ec6ad4ae86beaef4a92b1e9ef8f42833fa558795",
       "mode": "0755"
     },
     {
@@ -842,7 +842,7 @@
     {
       "path": "usr/local/bin/sabyos-storage",
       "url": "files/usr/local/bin/sabyos-storage",
-      "sha256": "d88d017dbd8f320582320d6f656e2ebeaf8241f29c3021d419a50ebd4c8bb182",
+      "sha256": "ea72f339216645db98de14537e07cf91074d0e679ed8f711f4de6f18a22259da",
       "mode": "0755"
     },
     {
@@ -1616,7 +1616,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "d417a7ef1e7b69a650e50906ef77144fd078e777dd9d0c3f3daf5fe6bba4da2b",
+      "sha256": "79527539665e922284d3b069231192fb4a9e1efeff7f56258220a9f9eda5f080",
       "mode": "0644"
     },
     {

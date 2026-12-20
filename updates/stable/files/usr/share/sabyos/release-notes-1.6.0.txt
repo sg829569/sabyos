@@ -53,6 +53,25 @@ New features and fixes in this release.
    - The package "sabyos-wine-compat_1.5.0_all.deb" is not changed; the
      provider package version stays 1.5.0.
 
+5. Boot fix (same-day ISO update).
+   - The first 1.6.0 ISO stopped at a black screen with only a cursor.
+     The image folders had mode 700 and no setuid bits, so the sddm user
+     and the live user could not start the login screen or a shell.
+   - build-iso.sh now runs tools/fix-permissions.sh before packing. If you
+     downloaded the ISO before this fix, download it again.
+   - The SDDM login screen now preselects the desktop from the boot entry
+     (state.conf uses the full session path /usr/share/xsessions/...).
+   - sabyOS Storage Space now reads the disk list on Debian 12 (the lsblk
+     call no longer asks for the PARTN column, which util-linux 2.38 does
+     not have).
+   - Storage Space also finds the free space after a partition again: the
+     sfdisk JSON output on Debian 12 has no "lastlba" field, so the app
+     reads the disk size from sysfs (or blockdev). Expand works again.
+   - On 8 GB RAM or less, sabyos-lowram wrote its KDE config files as
+     root in the user home folder, so Plasma showed "kded5rc is not
+     writable" at login on the live ISO. It now gives those files back to
+     the owner of the home folder.
+
 What is unchanged
 -----------------
 sabyWine (Wine 11.0 base with sabyOS tuning, Microsoft DirectX-Headers and

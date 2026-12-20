@@ -5,6 +5,22 @@
 # command line has sabyos.lowram=1. This keeps the desktop light for everyone.
 set -u
 
+# Files written here as root in a user home folder must belong to that user,
+# or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
+# "kded5rc is not writable" at login. /etc/skel stays owned by root:
+# user-setup copies it and gives the copy to the new user.
+fix_home_owner () {
+    _home="$1"; shift
+    case "$_home" in
+        /home/*)
+            _owner=$(stat -c '%u:%g' "$_home" 2>/dev/null || true)
+            if [ -n "$_owner" ]; then
+                chown -R "$_owner" "$@" 2>/dev/null || true
+            fi
+            ;;
+    esac
+}
+
 # Repair temp folder permissions on every boot. Some 1.1.0 installs packed
 # /tmp and /var/tmp as 0755, which breaks Flatpak (O_TMPFILE: Permission denied).
 for d in /tmp /var/tmp /dev/shm; do
@@ -57,6 +73,7 @@ for home in /home/*; do
     rc="$home/.config/openbox/lxde-rc.xml"
     if [ -f "$rc" ]; then
         sed -i 's#<animateIconify>yes</animateIconify>#<animateIconify>no</animateIconify>#' "$rc" 2>/dev/null || true
+        fix_home_owner "$home" "$rc"
     fi
     pc="$home/.config/pcmanfm/LXDE/pcmanfm.conf"
     if [ -f "$pc" ]; then
@@ -301,6 +318,7 @@ Hidden=true
 NoDisplay=true
 EOF
     fi
+    fix_home_owner "$home" "$cfg"
 done
 
 if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then

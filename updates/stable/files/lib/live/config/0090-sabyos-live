@@ -92,7 +92,8 @@ Config ()
     mkdir -p /var/lib/sddm
     if [ -n "${_SESSION}" ]
     then
-        printf '[Last]\nSession=%s\nUser=user\n' "${_SESSION}" > /var/lib/sddm/state.conf
+        # SDDM 0.19 compares this value with the full session file path.
+        printf '[Last]\nSession=/usr/share/xsessions/%s\nUser=user\n' "${_SESSION}" > /var/lib/sddm/state.conf
         chmod 644 /var/lib/sddm/state.conf 2>/dev/null || true
     fi
 

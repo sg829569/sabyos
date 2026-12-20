@@ -193,7 +193,10 @@ def run():
         libcalamares.utils.warning(
             "sabyOS: no desktop environment was ticked; keeping KDE Plasma and LXDE")
     desktop_names = ["plasma" if d == "desktop-plasma" else "lxde" for d in desktops]
-    default_session = "LXDE.desktop" if desktop_names == ["lxde"] else "plasma.desktop"
+    # SDDM 0.19 stores and compares the full path of the session file.
+    default_session = ("/usr/share/xsessions/LXDE.desktop"
+                       if desktop_names == ["lxde"]
+                       else "/usr/share/xsessions/plasma.desktop")
     libcalamares.utils.debug("sabyOS desktops: %r (login session: %s)" %
                              (desktop_names, default_session))
 
