@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.5.0
+        default: v1.5.1
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
@@ -42,7 +42,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.5.0 Green Bloom live/installable Debian 12 desktop ISO and source. New: fixed PackageKit errors and added GNOME Software, Synaptic and Apper; new original startup and shutdown sounds; Store 1.5 with Extensions, Community and Wine version installer; Windows Compatibility Layer with sabyWine (our modified Wine based on Wine 11.0 with Microsoft DirectX-Headers and DXC), GE-Proton and Proton (UMU-Proton) with umu-launcher and experimental LiberNT NT mode; Super Smash Flash 2 in Store Games; 32/64-bit Windows EXE hotfixes; VMware display autofit fix; standalone sabyOS Settings app; Firefox Private Window shortcut; Shift+wheel side scrolling; green S + Tux neofetch logo; KDE Plasma and LXDE login screen session selection fixed; and all 1.4.0 hotfixes. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.5.1 Green Bloom hotfix live/installable Debian 12 desktop ISO and source. Fixes: GitHub Validate overrides check now validates the real overlay folder, JSON, script syntax and update feed hashes and packs overlay/ instead of the missing overrides/ folder; fixed missing lxqt-sudo desktop command (Software Sources now uses pkexec, sabyos-check-deps reports zero missing items); removed stray __pycache__ .pyc files from the overlay and ISO; removed stale broken symlinks from the ISO root filesystem; fixed boot menu, installer, login and theme version text to 1.5.1; refreshed sabyWine labels and docs; update feeds now version 1.5.1. Includes all 1.5.0 features: sabyOS Store 1.5 with Extensions, Community and Wine version installer; Windows Compatibility Layer with sabyWine (our modified Wine based on Wine 11.0 with Microsoft DirectX-Headers and DXC), GE-Proton11-19 and UMU-Proton 11.0-2e with umu-launcher 1.4.4 and experimental LiberNT NT mode in QEMU; Super Smash Flash 2 in Store Games; standalone sabyOS Settings app; Firefox Private Window shortcut; Shift+wheel side scrolling; green S + Tux neofetch logo; original startup and shutdown sounds; KDE Plasma and LXDE login session selection fix; VMware display autofit; and all earlier hotfixes. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           else
