@@ -31,6 +31,8 @@ jobs:
           FILE="sabyOS-${TAG#v}-amd64.iso"
           curl -fL --retry 3 --retry-delay 5 -o "$FILE" "$URL"
           ls -l "$FILE"
+          SIZE=$(stat -c %s "$FILE")
+          test "$SIZE" -lt 1000000000
           if [ -n "$SHA" ]; then
             echo "$SHA  $FILE" | sha256sum -c -
           fi
@@ -40,7 +42,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.3.11 Green Bloom live/installable Debian 12 desktop ISO and source. New: Task Manager Memory page fix: percentage, In use, Free, total usable RAM, cached memory and available-for-apps numbers now agree and are clearly labeled. Includes all 1.3.10 changes: Windows 11 style staged updater (download first, install in a small updater screen before login with rollback), lighter 4 GB RAM mode, more Windows app fixes (bundled DXVK 3.2.1 when Vulkan works, override preservation, path fallback), new original Longhorn-style sounds, Swap memory setting, fixed Update refresh button, boot splash then SDDM lock screen, clean apt output and sudo hostname warning fixed. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.3.11 Green Bloom live/installable Debian 12 desktop ISO and source. New: Task Manager Memory page fix (percentage, In use, Free, total usable RAM, cached memory and available-for-apps numbers now agree and are clearly labeled). Wine error 53 fix with basic 32-bit Wine 11 support (small 32-bit runtime for 32-bit installers and common apps, plus 32-bit X11, font and udev libraries) and a clearer error dialog that names the missing file and shows the first useful log line; extra app arguments are kept. New very light LXDE desktop (lxpanel, Openbox, PCManFM, LXTerminal, LXRandR, logout) selectable at the lock screen next to KDE Plasma, with sabyOS wallpaper, Ubuntu font and a dark green panel. The ISO has the new 32-bit Wine files and LXDE packages; the update feed delivers overlay changes only. Includes all 1.3.10 changes: Windows 11 style staged updater, lighter 4 GB mode, more Windows app fixes (bundled DXVK 3.2.1 when Vulkan works, override preservation, path fallback), new original Longhorn-style sounds, Swap memory setting, fixed Update refresh button, boot splash then SDDM lock screen, clean apt output and sudo hostname warning fixed. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
