@@ -9,11 +9,11 @@ on:
       tag:
         description: Release tag to attach the ISO to
         required: false
-        default: v1.4.0
+        default: v1.5.0
       sha256:
         description: Expected SHA-256 of the ISO (optional)
         required: false
-        default: "d91041b21aa77595b107c4371e5b7051cf3f60059aeba5b814162cd47bdece79"
+        default: ""
 
 permissions:
   contents: write
@@ -29,11 +29,7 @@ jobs:
           SHA: ${{ inputs.sha256 }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          if [[ "$URL" == *"temp.sh"* ]]; then
-            curl -fL --retry 3 --retry-delay 5 -X POST -o "$FILE" "$URL"
-          else
-            curl -fL --retry 3 --retry-delay 5 -o "$FILE" "$URL"
-          fi
+          curl -fL --retry 5 --retry-delay 8 --retry-all-errors --connect-timeout 30 --max-time 1800 -o "$FILE" -X GET "$URL"
           ls -l "$FILE"
           SIZE=$(stat -c %s "$FILE")
           test "$SIZE" -lt 1000000000
@@ -46,9 +42,11 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          NOTES="sabyOS 1.4.0 Green Bloom live/installable Debian 12 desktop ISO and source. New: KDE Plasma or LXDE at live boot and install, LXDE low-end tuning for 4 GB VMs, Wine 12 combined 32/64-bit with Run 32-bit Windows App and wine32, fixed Winetricks and PlayOnLinux in sabyOS Store, desktop version badge in both desktops, automatic update checks at sign-in and boot with Windows 11 style notifications, updated Firefox welcome page, and all hotfixes. Live session password: poyo_tesing404. Installed users choose their own password."
+          NOTES="sabyOS 1.5.0 Green Bloom live/installable Debian 12 desktop ISO and source. New: fixed PackageKit errors and added GNOME Software, Synaptic and Apper; new original startup and shutdown sounds; Store 1.5 with Extensions, Community and Wine version installer; Windows Compatibility Layer with sabyWine (our modified Wine based on Wine 11.0 with Microsoft DirectX-Headers and DXC), GE-Proton and Proton (UMU-Proton) with umu-launcher and experimental LiberNT NT mode; Super Smash Flash 2 in Store Games; 32/64-bit Windows EXE hotfixes; VMware display autofit fix; standalone sabyOS Settings app; Firefox Private Window shortcut; Shift+wheel side scrolling; green S + Tux neofetch logo; KDE Plasma and LXDE login screen session selection fixed; and all 1.4.0 hotfixes. Live session password: poyo_tesing404. Installed users choose their own password."
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "sabyOS ${TAG#v} Green Bloom" --notes "$NOTES"
           fi
           gh release upload "$TAG" "$FILE" --clobber --repo "$GITHUB_REPOSITORY"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | {name, size, url}'
