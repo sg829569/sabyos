@@ -23,6 +23,10 @@ Rectangle {
     Component.onCompleted: {
         if (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0)
             sessionIndex = sessionModel.lastIndex;
+        if (userField.text.length > 0)
+            passwordField.forceActiveFocus();
+        else
+            userField.forceActiveFocus();
     }
 
     function sessionLabel(index) {
@@ -416,10 +420,4 @@ Rectangle {
         function onLoginSucceeded() { root.errorText = ""; }
     }
 
-    Component.onCompleted: {
-        if (userField.text.length > 0)
-            passwordField.forceActiveFocus();
-        else
-            userField.forceActiveFocus();
-    }
 }

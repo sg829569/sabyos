@@ -3,7 +3,7 @@
   "channel": "stable",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.5.1 Green Bloom hotfix: fixed the failing GitHub Validate overrides check (now validates overlay, JSON, script syntax and update feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec for Software Sources (sabyos-check-deps reports zero missing items); removed stray __pycache__ .pyc files from the overlay and ISO; removed stale broken symlinks from the ISO root filesystem; fixed the boot menu, installer and theme version text to 1.5.1; refreshed sabyWine labels and docs to 1.5.1; and includes all 1.5.0 and earlier features.",
+  "notes": "sabyOS 1.5.1 Green Bloom hotfix: fixed the failing GitHub Validate overrides check (now validates overlay, JSON, script syntax and update feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec for Software Sources (sabyos-check-deps reports zero missing items); removed stray __pycache__ .pyc files from the overlay and ISO; removed stale broken symlinks from the ISO root filesystem; fixed the SDDM login theme error (Main.qml set Component.onCompleted twice, so SDDM showed 'Property value set multiple times'); fixed the boot menu, installer and theme version text to 1.5.1; refreshed sabyWine labels and docs to 1.5.1; and includes all 1.5.0 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -1718,7 +1718,7 @@
     {
       "path": "usr/share/sddm/themes/sabyos/Main.qml",
       "url": "files/usr/share/sddm/themes/sabyos/Main.qml",
-      "sha256": "cdae46ba956cd67e4bbd93438c1c94a78cee12065bb75289bea563d15f28e693",
+      "sha256": "33983a1616e147664cc42dbc6c8bdfcb8ca6344b06dfe8da6991dec538707412",
       "mode": "0644"
     },
     {

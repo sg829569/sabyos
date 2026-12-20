@@ -35,6 +35,9 @@ normal Linux programs. Nothing runs in a web page.
 - **Fix missing `lxqt-sudo` error.** The Software Sources launcher now uses
   `pkexec software-properties-qt`. `sabyos-check-deps` reports no missing items.
 - **Remove stray `__pycache__` `.pyc` files** from the overlay and ISO.
+- **Fix the SDDM login theme error.** `Main.qml` set `Component.onCompleted`
+  twice, so SDDM showed "Property value set multiple times" instead of the
+  login screen. Both handlers are now one.
 - **Remove stale broken symlinks** from the ISO root filesystem (icon theme,
   font CMap, ghostscript, AppStream metadata and old man page links).
 - **sabyWine docs and labels updated to 1.5.1.** The 1.5.0 package

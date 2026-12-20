@@ -42,7 +42,9 @@ NOTES = (
     "feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec "
     "for Software Sources (sabyos-check-deps reports zero missing items); "
     "removed stray __pycache__ .pyc files from the overlay and ISO; removed "
-    "stale broken symlinks from the ISO root filesystem; fixed the boot menu, "
+    "stale broken symlinks from the ISO root filesystem; fixed the SDDM login "
+    "theme error (Main.qml set Component.onCompleted twice, so SDDM showed "
+    "'Property value set multiple times'); fixed the boot menu, "
     "installer and theme version text to 1.5.1; refreshed sabyWine labels and "
     "docs to 1.5.1; and includes all 1.5.0 and earlier features."
 )
