@@ -1,0 +1,3 @@
+// sabyOS: PackageKit is masked to save RAM on low-memory systems.
+// The stock Debian hook called PackageKit after apt update and printed
+// "Unit packagekit.service is masked" on every apt run. Do not call it here.

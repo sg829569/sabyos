@@ -3,8 +3,14 @@
   "channel": "stable",
   "codename": "Green Bloom",
   "released": "2026-12-20",
-  "notes": "sabyOS 1.3.9: Lighter Plasma on 4 GB RAM; no RAM swap (Settings > Swap memory: No swap or 2 GB disk swap only); clearer, longer original Longhorn-style sounds; cleaner Windows apps with bundled DXVK when Vulkan works; fixed Update app refresh button; boot splash then SDDM lock screen; Firefox RAM tuning.",
+  "notes": "sabyOS 1.3.9: Lighter Plasma on 4 GB RAM; no RAM swap (Settings > Swap memory: No swap or 2 GB disk swap only); clearer, longer original Longhorn-style sounds; cleaner Windows apps with bundled DXVK when Vulkan works; fixed Update app refresh button; boot splash then SDDM lock screen; clean apt output and sudo hostname warning fixed; Firefox RAM tuning.",
   "files": [
+    {
+      "path": "etc/apt/apt.conf.d/20packagekit",
+      "url": "files/etc/apt/apt.conf.d/20packagekit",
+      "sha256": "da3aeb844a82f64bf11f84531091a31d117380c30f7aa089c7a265e306afea59",
+      "mode": "0644"
+    },
     {
       "path": "etc/calamares/branding/sabyos/branding.desc",
       "url": "files/etc/calamares/branding/sabyos/branding.desc",
@@ -350,7 +356,7 @@
     {
       "path": "usr/local/bin/sabyos-installed-fix",
       "url": "files/usr/local/bin/sabyos-installed-fix",
-      "sha256": "c65ec08c52673e7b15720df5ea3b938eefcd9fb9397421fddde5ce87397b9264",
+      "sha256": "5abedbc90c06c3dee2b701b2d7987814f6323b840cfa2b8865b706b6e1ee9054",
       "mode": "0755"
     },
     {
@@ -650,7 +656,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.3.9.txt",
       "url": "files/usr/share/sabyos/release-notes-1.3.9.txt",
-      "sha256": "eadd1a7861c5d9cc697045f4d91d6b31a2e5f82479cebf7fdbf6bd684595e22b",
+      "sha256": "5c5f0bbf1fe46a1a30c58120687a344faff33422b0a7c2485bd57d3df023ca47",
       "mode": "0644"
     },
     {

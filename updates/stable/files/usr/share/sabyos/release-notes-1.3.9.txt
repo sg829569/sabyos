@@ -80,6 +80,16 @@ Update app refresh button fixed
   and an offline or server error shows a clear message and still lets you
   try again.
 
+Clean apt output and hostname warning fixed
+-------------------------------------------
+- apt no longer calls PackageKit after `apt update`, so the message
+  "Unit packagekit.service is masked" is gone. PackageKit stays masked to
+  save RAM.
+- The installed-system repair now adds the current computer name to
+  /etc/hosts (127.0.1.1 <hostname>) when it is missing. This removes the
+  sudo warning "unable to resolve host <name>: No address associated with
+  hostname".
+
 Boot screen, then lock screen
 -----------------------------
 - SDDM now waits for Plymouth to finish before it starts. The boot screen
