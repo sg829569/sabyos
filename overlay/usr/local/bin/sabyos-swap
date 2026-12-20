@@ -1,0 +1,330 @@
+#!/usr/bin/python3
+"""sabyOS swap manager: no swap or a swap file on disk. No zram in RAM.
+
+Modes:
+  none   no swap at all (default). No zram and no swap file.
+  file   a 2 GB /swapfile on the installed disk (storage only, not RAM).
+         Not available on the live USB because the live overlay is in RAM.
+
+The setting is saved in /etc/sabyos/swap.conf and changed in sabyOS Settings.
+Usage: sabyos-swap status
+       sabyos-swap set none|file
+       sabyos-swap apply          (at boot, from sabyos-lowram)
+"""
+import os
+import stat
+import shutil
+import subprocess
+import sys
+
+ROOT = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+DRY_RUN = os.environ.get("SABYOS_SWAP_DRY_RUN") == "1"
+CONF = ROOT + "/etc/sabyos/swap.conf"
+SWAPFILE = ROOT + "/swapfile"
+FSTAB = ROOT + "/etc/fstab"
+INSTALLED_MARKER = ROOT + "/etc/sabyos/installed"
+ZRAM_DROPIN = ROOT + "/etc/systemd/system/zramswap.service.d/disable.conf"
+ZRAM_WANT = ROOT + "/etc/systemd/system/multi-user.target.wants/zramswap.service"
+FSTAB_LINE = "/swapfile none swap sw 0 0"
+DEFAULT_SIZE_MB = 2048
+ZRAM_RULE = """# sabyOS: zram uses RAM for swap. This build uses disk swap or no swap.
+# The condition is false, so zramswap.service never starts.
+[Unit]
+ConditionPathExists=/etc/sabyos/zram-enabled
+"""
+
+
+def read_conf():
+    conf = {}
+    try:
+        with open(CONF, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                conf[key.strip()] = value.strip().strip("\"'")
+    except OSError:
+        pass
+    return conf
+
+
+def read_mode():
+    mode = read_conf().get("SABYOS_SWAP_MODE", "none").strip().lower()
+    return mode if mode in ("none", "file") else "none"
+
+
+def read_size_mb():
+    raw = os.environ.get("SABYOS_SWAP_SIZE_MB") or read_conf().get("SABYOS_SWAP_SIZE_MB")
+    try:
+        size = int(raw)
+    except (TypeError, ValueError):
+        size = DEFAULT_SIZE_MB
+    return max(1, min(16384, size))
+
+
+def size_label(size_mb):
+    if size_mb % 1024 == 0:
+        return "%d GB" % (size_mb // 1024)
+    return "%d MB" % size_mb
+
+
+def write_conf(mode):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    text = (
+        "# sabyOS swap settings. Change in sabyOS Settings > Swap memory.\n"
+        "# none = no swap; file = swap file on disk only (no zram in RAM).\n"
+        'SABYOS_SWAP_MODE="%s"\n'
+        'SABYOS_SWAP_SIZE_MB="%d"\n' % (mode, read_size_mb())
+    )
+    tmp = CONF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONF)
+
+
+def require_root():
+    if os.geteuid() != 0 and not ROOT:
+        print("This needs administrator rights. Run it with sudo or from sabyOS Settings.",
+              file=sys.stderr)
+        return False
+    return True
+
+
+def is_live():
+    if os.environ.get("SABYOS_SWAP_FORCE_LIVE") == "1":
+        return True
+    if ROOT or os.path.exists(INSTALLED_MARKER):
+        return False
+    try:
+        with open("/proc/cmdline", encoding="utf-8", errors="replace") as fh:
+            cmdline = fh.read()
+        if "boot=live" in cmdline:
+            return True
+    except OSError:
+        pass
+    return any(os.path.isdir(p) for p in ("/run/live/medium", "/lib/live/mount/medium"))
+
+
+def run(cmd):
+    printable = " ".join(cmd)
+    if DRY_RUN:
+        print("[dry-run] " + printable)
+        return 0
+    try:
+        return subprocess.call(cmd)
+    except OSError as exc:
+        print("Command failed: %s (%s)" % (printable, exc), file=sys.stderr)
+        return 127
+
+
+def active_swaps():
+    if ROOT:
+        return set()
+    names = set()
+    try:
+        with open("/proc/swaps", encoding="utf-8", errors="replace") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.split()
+                if parts:
+                    names.add(parts[0])
+    except OSError:
+        pass
+    return names
+
+
+def remove_zram_want():
+    try:
+        if os.path.islink(ZRAM_WANT) or os.path.isfile(ZRAM_WANT):
+            os.unlink(ZRAM_WANT)
+    except OSError:
+        pass
+
+
+def disable_zram():
+    """Block zram swap and switch off any zram device that is active now."""
+    try:
+        os.makedirs(os.path.dirname(ZRAM_DROPIN), exist_ok=True)
+        with open(ZRAM_DROPIN, "w", encoding="utf-8") as fh:
+            fh.write(ZRAM_RULE)
+        os.chmod(ZRAM_DROPIN, 0o644)
+    except OSError as exc:
+        print("Could not write the zram block: %s" % exc, file=sys.stderr)
+    remove_zram_want()
+    if ROOT:
+        return
+    for dev in sorted(active_swaps()):
+        if dev.startswith("/dev/zram"):
+            run(["swapoff", dev])
+    if DRY_RUN:
+        print("[dry-run] systemctl stop zramswap.service")
+    else:
+        subprocess.call(["systemctl", "stop", "zramswap.service"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.call(["systemctl", "daemon-reload"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def write_fstab(enable):
+    lines = []
+    try:
+        with open(FSTAB, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    out = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "/swapfile" and parts[2] == "swap":
+            continue
+        out.append(line)
+    if enable:
+        out.append(FSTAB_LINE)
+    try:
+        os.makedirs(os.path.dirname(FSTAB), exist_ok=True)
+        tmp = FSTAB + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, FSTAB)
+    except OSError as exc:
+        print("Could not update /etc/fstab: %s" % exc, file=sys.stderr)
+        return False
+    return True
+
+
+def tune_swappiness():
+    if ROOT:
+        return
+    if DRY_RUN:
+        print("[dry-run] sysctl -w vm.swappiness=10")
+        return
+    subprocess.call(["sysctl", "-q", "-w", "vm.swappiness=10"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def apply_mode(mode, quiet=False):
+    if mode not in ("none", "file"):
+        print("Unknown swap mode: %s (use none or file)" % mode, file=sys.stderr)
+        return 1
+    size_mb = read_size_mb()
+    swaps = active_swaps()
+    if mode == "file":
+        if is_live():
+            print("Disk swap needs an installed system. The live USB runs from RAM, "
+                  "so sabyOS does not create a swap file there.", file=sys.stderr)
+            return 1
+        size_bytes = size_mb * 1024 * 1024
+        if not DRY_RUN and not os.path.exists(SWAPFILE):
+            parent = os.path.dirname(SWAPFILE) or "/"
+            free = shutil.disk_usage(parent).free
+            if free < size_bytes + 256 * 1024 * 1024:
+                print("Not enough free disk space for a %s swap file. "
+                      "Free some space or choose No swap." % size_label(size_mb),
+                      file=sys.stderr)
+                return 1
+        created = False
+        if not os.path.exists(SWAPFILE):
+            if DRY_RUN:
+                with open(SWAPFILE, "wb") as fh:
+                    fh.truncate(size_bytes)
+            else:
+                rc = run(["fallocate", "-l", "%dM" % size_mb, SWAPFILE])
+                if rc != 0 or not os.path.exists(SWAPFILE):
+                    run(["dd", "if=/dev/zero", "of=" + SWAPFILE, "bs=1M",
+                         "count=%d" % size_mb, "status=none"])
+            if not os.path.exists(SWAPFILE):
+                print("Could not create the swap file at /swapfile.", file=sys.stderr)
+                return 1
+            os.chmod(SWAPFILE, stat.S_IRUSR | stat.S_IWUSR)
+            created = True
+        active = "/swapfile" in swaps
+        if not active:
+            rc = run(["mkswap", SWAPFILE])
+            if rc == 0:
+                rc = run(["swapon", SWAPFILE])
+            if rc != 0:
+                print("Could not turn on the swap file at /swapfile.", file=sys.stderr)
+                if created:
+                    try:
+                        os.unlink(SWAPFILE)
+                    except OSError:
+                        pass
+                return 1
+        if not write_fstab(True):
+            return 1
+        disable_zram()
+        write_conf("file")
+        tune_swappiness()
+        if not quiet:
+            print("Swap is now a %s file on disk: /swapfile. "
+                  "No RAM is used for swap." % size_label(size_mb))
+        return 0
+
+    # No swap: switch off and remove our /swapfile and block zram.
+    if "/swapfile" in swaps:
+        run(["swapoff", SWAPFILE])
+    try:
+        if os.path.isfile(SWAPFILE) or os.path.islink(SWAPFILE):
+            os.unlink(SWAPFILE)
+    except OSError as exc:
+        print("Could not remove /swapfile: %s" % exc, file=sys.stderr)
+        return 1
+    if not write_fstab(False):
+        return 1
+    disable_zram()
+    write_conf("none")
+    tune_swappiness()
+    if not quiet:
+        print("Swap is off. sabyOS uses no RAM swap and no disk swap.")
+    return 0
+
+
+def status():
+    mode = read_mode()
+    size_mb = read_size_mb()
+    swaps = active_swaps()
+    live = is_live()
+    if mode == "file":
+        active = ("/swapfile" in swaps) if not ROOT else os.path.isfile(SWAPFILE)
+        if live:
+            state = "not available on live USB"
+        elif active:
+            state = "active"
+        else:
+            state = "not active yet"
+        print("Swap: Disk swap file (%s) - %s" % (size_label(size_mb), state))
+    else:
+        print("Swap: No swap (no zram in RAM, no swap file)")
+    if live:
+        print("Live USB: disk swap is not available.")
+    print(mode)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "status":
+        return status()
+    if args[0] == "apply":
+        mode = read_mode()
+        if mode == "file" and not ROOT and not os.path.exists(INSTALLED_MARKER) and is_live():
+            return 0
+        if os.geteuid() != 0 and not ROOT:
+            return 0
+        return apply_mode(mode, quiet=True)
+    if args[0] == "set":
+        if len(args) < 2:
+            print("Usage: sabyos-swap set none|file", file=sys.stderr)
+            return 2
+        if not require_root():
+            return 1
+        return apply_mode(args[1].strip().lower())
+    print("Usage: sabyos-swap status | set none|file | apply", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

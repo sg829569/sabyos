@@ -297,9 +297,72 @@ def fix_user_home(home):
         pass
 
 
+def ensure_boot_flow():
+    """Keep the boot flow: Plymouth boot screen, then the SDDM lock screen."""
+    # Make SDDM the display manager again if an update or other package
+    # removed the alias.
+    target = "/lib/systemd/system/sddm.service"
+    link = "/etc/systemd/system/display-manager.service"
+    if os.path.isfile("/usr/bin/sddm") and os.path.exists(target):
+        try:
+            if not os.path.islink(link) or os.readlink(link) != target:
+                if os.path.lexists(link):
+                    os.unlink(link)
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(target, link)
+        except OSError:
+            pass
+    # Keep the sabyOS theme selected for the boot splash.
+    conf = "/etc/plymouth/plymouthd.conf"
+    try:
+        text = ""
+        if os.path.isfile(conf):
+            with open(conf, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        if "Theme=sabyos" not in text:
+            lines = text.splitlines()
+            out = []
+            found = False
+            in_daemon = False
+            for line in lines:
+                if line.strip().startswith("["):
+                    if in_daemon and not found:
+                        out.append("Theme=sabyos")
+                        found = True
+                    in_daemon = line.strip() == "[Daemon]"
+                    out.append(line)
+                    continue
+                if in_daemon and line.strip().startswith("Theme="):
+                    out.append("Theme=sabyos")
+                    found = True
+                    continue
+                out.append(line)
+            if not found:
+                if not any(l.strip() == "[Daemon]" for l in out):
+                    out.append("[Daemon]")
+                out.append("Theme=sabyos")
+            tmp = conf + ".sabyos-fix.tmp"
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(out) + "\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, conf)
+    except OSError:
+        pass
+    # Older builds had 700 theme folders; SDDM and Plymouth cannot read them.
+    for path in ("/usr/share/sddm/themes/sabyos",
+                 "/usr/share/plymouth/themes/sabyos"):
+        if os.path.isdir(path):
+            try:
+                os.chmod(path, 0o755)
+            except OSError:
+                pass
+
+
 def main():
     if not os.path.exists(INSTALLED_MARKER) and os.environ.get("SABYOS_FIX_FORCE") != "1":
         return 0
+    ensure_boot_flow()
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:
         try:

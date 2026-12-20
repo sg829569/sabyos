@@ -1,17 +1,17 @@
 #!/bin/bash
-# sabyOS 1.3.8 "Green Bloom" - assemble the live/installable hybrid ISO.
+# sabyOS 1.3.9 "Green Bloom" - assemble the live/installable hybrid ISO.
 #
 # Inputs:
 #   ROOTFS  Debian 12 root filesystem with the sabyOS overlay and theme-setup.sh applied
 #   STAGE   ISO staging tree (sabyos/iso + live/vmlinuz, live/initrd.img, boot/grub/efi.img)
 #   OUT     Output ISO path
 #
-# Usage: sudo ./build-iso.sh /path/to/rootfs /path/to/stage /path/to/sabyOS-1.3.8-amd64.iso
+# Usage: sudo ./build-iso.sh /path/to/rootfs /path/to/stage /path/to/sabyOS-1.3.9-amd64.iso
 set -euo pipefail
 
 ROOTFS=${1:?rootfs directory}
 STAGE=${2:?ISO staging directory}
-OUT=${3:-sabyOS-1.3.8-amd64.iso}
+OUT=${3:-sabyOS-1.3.9-amd64.iso}
 
 echo "[sabyos] packing rootfs into squashfs..."
 mksquashfs "$ROOTFS" "$STAGE/live/filesystem.squashfs" \
@@ -25,8 +25,8 @@ xorriso -as mkisofs \
     -iso-level 3 -full-iso9660-filenames \
     -volid SABYOS_1_3 \
     -publisher "sabyOS" \
-    -preparer "sabyOS 1.3.8 ISO builder" \
-    -A "sabyOS 1.3.8 Green Bloom amd64" \
+    -preparer "sabyOS 1.3.9 ISO builder" \
+    -A "sabyOS 1.3.9 Green Bloom amd64" \
     -isohybrid-mbr "$STAGE/isolinux/isohdpfx.bin" \
     -c isolinux/boot.cat \
     -b isolinux/isolinux.bin -no-emul-boot -boot-load-size 4 -boot-info-table \

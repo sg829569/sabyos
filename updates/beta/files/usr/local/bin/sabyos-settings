@@ -16,6 +16,7 @@ from PyQt5.QtCore import Qt
 
 HELPER = "/usr/local/bin/sabyos-sudo-password"
 CLICK_HELPER = "/usr/local/bin/sabyos-click-mode"
+SWAP_HELPER = "/usr/local/bin/sabyos-swap"
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
@@ -114,7 +115,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
         title = QtWidgets.QLabel("sabyOS Settings")
         title.setObjectName("title")
         titles.addWidget(title)
-        sub = QtWidgets.QLabel("Sudo password, Windows app runner and desktop clicks")
+        sub = QtWidgets.QLabel("Sudo password, Windows apps, swap memory and desktop clicks")
         sub.setObjectName("subtitle")
         titles.addWidget(sub)
         hl.addLayout(titles, 1)
@@ -203,9 +204,10 @@ class SettingsWindow(QtWidgets.QMainWindow):
         rcl.addWidget(self.wine_hint)
         rcl.addWidget(self.compat_radio)
         self.compat_hint = QtWidgets.QLabel(
-            "A separate modern Windows 10 profile with DXVK/VKD3D-friendly overrides and "
-            "speed tuning. Use it for modern Windows apps and games. winget install also "
-            "has --runner wine or --runner compat for a one-time choice.")
+            "A separate modern Windows 10 profile with speed tuning. When Vulkan works, "
+            "sabyOS also adds its bundled DXVK graphics layer to this profile; without "
+            "Vulkan it keeps the built-in Wine graphics. Use it for modern Windows apps and "
+            "games. winget install also has --runner wine or --runner compat.")
         self.compat_hint.setObjectName("muted")
         self.compat_hint.setWordWrap(True)
         rcl.addWidget(self.compat_hint)
@@ -217,6 +219,45 @@ class SettingsWindow(QtWidgets.QMainWindow):
         rrow.addWidget(self.runner_apply_btn)
         rcl.addLayout(rrow)
         body.addWidget(runner_card)
+
+        # Swap memory card. sabyOS does not use zram in RAM anymore.
+        swap_card = QtWidgets.QFrame()
+        swap_card.setObjectName("card")
+        scl = QtWidgets.QVBoxLayout(swap_card)
+        scl.setContentsMargins(18, 16, 18, 16)
+        scl.setSpacing(8)
+        slt = QtWidgets.QLabel("Swap memory (4 GB PCs and games)")
+        slt.setObjectName("cardTitle")
+        scl.addWidget(slt)
+        self.swap_status = QtWidgets.QLabel("Current setting: No swap")
+        self.swap_status.setObjectName("statusGood")
+        self.swap_status.setWordWrap(True)
+        scl.addWidget(self.swap_status)
+        self.swap_none_radio = QtWidgets.QRadioButton(
+            "No swap (uses no RAM and no disk)")
+        self.swap_file_radio = QtWidgets.QRadioButton(
+            "Swap file on disk (2 GB; uses storage only, not RAM)")
+        self.swap_none_radio.setToolTip(
+            "No zram and no swap file. RAM stays free for Windows apps, games and Firefox.")
+        self.swap_file_radio.setToolTip(
+            "Creates /swapfile on the installed disk. It uses disk space, not RAM swap.")
+        scl.addWidget(self.swap_none_radio)
+        scl.addWidget(self.swap_file_radio)
+        swap_hint = QtWidgets.QLabel(
+            "sabyOS no longer uses zram swap in RAM. A disk swap file can help heavy "
+            "games on a 4 GB PC, but it needs free disk space. The live USB runs from RAM, "
+            "so disk swap is only available after sabyOS is installed.")
+        swap_hint.setObjectName("muted")
+        swap_hint.setWordWrap(True)
+        scl.addWidget(swap_hint)
+        srow = QtWidgets.QHBoxLayout()
+        srow.addStretch(1)
+        self.swap_apply_btn = QtWidgets.QPushButton("Apply")
+        self.swap_apply_btn.setObjectName("primary")
+        self.swap_apply_btn.clicked.connect(self.apply_swap)
+        srow.addWidget(self.swap_apply_btn)
+        scl.addLayout(srow)
+        body.addWidget(swap_card)
 
         # Desktop click behavior card.
         click_card = QtWidgets.QFrame()
@@ -256,6 +297,8 @@ class SettingsWindow(QtWidgets.QMainWindow):
             "already has password-free admin rights. You can also change these options in a "
             "terminal:\n"
             "  sudo sabyos-sudo-password on    sudo sabyos-sudo-password off\n"
+            "  sabyos-swap status              sudo sabyos-swap set none\n"
+            "  sudo sabyos-swap set file\n"
             "  sabyos-click-mode double        sabyos-click-mode single")
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -272,12 +315,16 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.compat_radio.toggled.connect(self._runner_selection_changed)
         self.double_radio.toggled.connect(self._click_selection_changed)
         self.single_radio.toggled.connect(self._click_selection_changed)
+        self.swap_none_radio.toggled.connect(self._swap_selection_changed)
+        self.swap_file_radio.toggled.connect(self._swap_selection_changed)
         self.current_mode = None
         self.current_runner = "wine"
         self.current_click = "double"
+        self.current_swap = "none"
         self.refresh_state()
         self.refresh_runner()
         self.refresh_click_mode()
+        self.refresh_swap()
 
     def _run(self, args, callback):
         try:
@@ -479,6 +526,119 @@ class SettingsWindow(QtWidgets.QMainWindow):
             return
         self.append_log(output)
         self.refresh_click_mode()
+
+    def refresh_swap(self):
+        mode = "none"
+        detail = "Current setting: No swap (no RAM swap, no disk swap)"
+        try:
+            proc = subprocess.run([SWAP_HELPER, "status"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=15)
+            lines = [line.strip() for line in (proc.stdout or "").splitlines()
+                     if line.strip()]
+            if lines:
+                last = lines[-1].lower()
+                if last in ("none", "file"):
+                    mode = last
+                    detail = lines[0]
+                    if detail.startswith("Swap: "):
+                        detail = detail[6:]
+        except Exception:
+            pass
+        self.current_swap = mode
+        self.swap_none_radio.blockSignals(True)
+        self.swap_file_radio.blockSignals(True)
+        if mode == "file":
+            self.swap_file_radio.setChecked(True)
+        else:
+            self.swap_none_radio.setChecked(True)
+        self.swap_none_radio.blockSignals(False)
+        self.swap_file_radio.blockSignals(False)
+        self.swap_status.setText("Current setting: " + detail)
+        self.swap_apply_btn.setEnabled(False)
+
+    def selected_swap(self):
+        return "file" if self.swap_file_radio.isChecked() else "none"
+
+    def _swap_selection_changed(self):
+        self.swap_apply_btn.setEnabled(
+            not self.busy and self.selected_swap() != self.current_swap)
+
+    def apply_swap(self):
+        if self.busy:
+            return
+        want = self.selected_swap()
+        if want == self.current_swap:
+            return
+        label = ("Swap file on disk (2 GB)" if want == "file"
+                 else "No swap")
+        answer = QtWidgets.QMessageBox.question(
+            self, "Change swap setting",
+            "Change the swap setting to \"%s\"?\n\n"
+            "Disk swap needs free disk space and only works on an installed "
+            "system. sabyOS does not use zram in RAM." % label,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.refresh_swap()
+            return
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if sudo:
+            cmd = [sudo, "-n", SWAP_HELPER, "set", want]
+        else:
+            sudo = _sudo_path()
+            if not sudo:
+                self.append_log("sudo is not installed. Run: sabyos-user-mode root")
+                self.refresh_swap()
+                return
+            try:
+                import pwd
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto change the swap setting:" % user,
+                QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                self.append_log("Cancelled. The swap setting was not changed.")
+                self.refresh_swap()
+                return
+            cmd = [sudo, "-S", "-p", "", SWAP_HELPER, "set", want]
+            stdin_data = password + "\n"
+        self.busy = True
+        self.swap_apply_btn.setEnabled(False)
+        self.swap_status.setText("Applying swap setting...")
+        self.append_log("$ %s %s set %s" % (sudo, SWAP_HELPER, want))
+        self.swap_proc = QtCore.QProcess(self)
+        self.swap_proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.swap_proc.finished.connect(self._swap_finished)
+        self.swap_proc.errorOccurred.connect(self._swap_error)
+        self.swap_proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.swap_proc.waitForStarted(2000):
+                self.swap_proc.write(stdin_data.encode("utf-8"))
+                self.swap_proc.closeWriteChannel()
+
+    def _swap_finished(self, code, _status):
+        data = bytes(self.swap_proc.readAllStandardOutput()).decode(
+            "utf-8", "replace").strip()
+        if data:
+            self.append_log(data)
+        self.busy = False
+        if code == 0:
+            self.append_log("Swap setting saved.")
+        else:
+            self.append_log("The swap setting was not changed.")
+        self.refresh_swap()
+        self._selection_changed()
+        self._runner_selection_changed()
+        self._click_selection_changed()
+
+    def _swap_error(self, _err):
+        self.busy = False
+        self.append_log("Could not start the swap helper. Run sabyos-check-deps to check the system.")
+        self.refresh_swap()
 
     def append_log(self, text):
         text = (text or "").strip()

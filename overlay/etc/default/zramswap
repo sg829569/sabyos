@@ -1,4 +1,6 @@
-# sabyOS: use compressed RAM as swap for low RAM machines.
+# sabyOS blocks zramswap.service by default. Use sabyOS Settings > Swap memory
+# to choose No swap or a 2 GB swap file on disk (storage only, not RAM).
+# These values are kept only for the zram-tools package files.
 ALGO=zstd
 PERCENT=100
 PRIORITY=100

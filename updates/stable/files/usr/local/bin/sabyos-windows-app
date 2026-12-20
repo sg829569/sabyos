@@ -1,6 +1,6 @@
 #!/bin/bash
 # sabyOS Windows app launcher.
-# Opens a Windows .exe or .msi program with the chosen runner:
+# Opens a Windows .exe, .msi, .bat or .cmd program with the chosen runner:
 #   sabyos-windows-app [--wine|--compat] [FILE]
 # Without a flag it uses the default runner saved in sabyOS Settings.
 set -u
@@ -18,9 +18,13 @@ FILE="${1:-}"
 if [ -z "$FILE" ]; then
     FILE="$(kdialog --title "Run Windows App" --getopenfilename "$HOME" "*.exe *.msi *.bat *.cmd *.com|Windows programs (*.exe *.msi *.bat *.cmd)")" || exit 0
 fi
+# Some file managers pass a file:// URL. Convert it to a normal path.
+if [ "${FILE#file://}" != "$FILE" ]; then
+    FILE="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path))' "$FILE" 2>/dev/null || echo "$FILE")"
+fi
 
 if [ ! -f "$FILE" ]; then
-    kdialog --error "The file was not found:\n$FILE" >/dev/null 2>&1
+    kdialog --error "The file was not found:\n$FILE" >/dev/null 2>&1 &
     exit 1
 fi
 
@@ -30,7 +34,7 @@ if [ -n "$RUNNER" ]; then
 fi
 
 case "${FILE,,}" in
-    *.msi) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- msiexec /i "$FILE" ;;
-    *.bat|*.cmd) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- cmd /c "$FILE" ;;
-    *)     exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- "$FILE" ;;
+    *.msi)       exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- __msi "$FILE" ;;
+    *.bat|*.cmd) exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- __bat "$FILE" ;;
+    *)           exec /usr/local/bin/sabyos-win-runner "${RUNNER_ARGS[@]}" -- __exe "$FILE" ;;
 esac

@@ -158,6 +158,9 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.backup_bytes = 0
         self.busy = False
         self.pending_callback = None
+        self.refresh_proc = None
+        self.refresh_handler = None
+        self.refresh_timer = None
 
         root = QtWidgets.QWidget()
         root.setObjectName("root")
@@ -243,6 +246,7 @@ class UpdateWindow(QtWidgets.QMainWindow):
         ul.addWidget(self.progress)
         btn_row = QtWidgets.QHBoxLayout()
         self.check_btn = QtWidgets.QPushButton("Check for updates")
+        self.check_btn.setToolTip("Refresh the update status from the server now")
         self.check_btn.clicked.connect(self.check_updates)
         btn_row.addWidget(self.check_btn)
         self.install_btn = QtWidgets.QPushButton("Install update")
@@ -390,7 +394,10 @@ class UpdateWindow(QtWidgets.QMainWindow):
         available = bool(self.info.get("available"))
         self.check_btn.setEnabled(enabled)
         self.install_btn.setEnabled(enabled and available)
-        self.install_btn.setText("Install update" if available else "Up to date")
+        if not self.info.get("ok"):
+            self.install_btn.setText("Install update")
+        else:
+            self.install_btn.setText("Install update" if available else "Up to date")
         self.rollback_btn.setEnabled(enabled and bool(self.rollback_combo.currentData()))
         self.delete_btn.setEnabled(enabled and bool(self.history))
         self.save_channel_btn.setEnabled(enabled)
@@ -399,25 +406,88 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.rollback_combo.setEnabled(enabled)
 
     def refresh_state(self, first=False):
+        """Refresh history and update status without blocking the window.
+
+        The old code ran two subprocess calls in the GUI thread. The window
+        froze, the status label did not change, and the refresh button seemed
+        to do nothing while the network check was slow. Now both calls use
+        QProcess, the label changes at once and the button is enabled again
+        when the check finishes or times out.
+        """
         if self.busy:
             return
         self.busy = True
         self.set_controls(False)
-        self._run_capture([UPDATE, "--history", "--json"], self._got_history, first)
-        self._run_capture([UPDATE, "--check", "--json"], self._got_check, False)
+        self.status_label.setText("Checking for updates...")
+        self.progress.setVisible(True)
+        self.notes.setPlainText("Checking the update server...")
+        self._start_capture([UPDATE, "--history", "--json"], self._got_history)
 
-    def _run_capture(self, args, callback, reenable):
-        try:
-            proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  timeout=45, text=True)
-        except Exception as exc:
-            callback(None, str(exc) if reenable else None)
+    def _start_capture(self, args, callback):
+        self.refresh_handler = callback
+        proc = QtCore.QProcess(self)
+        self.refresh_proc = proc
+        proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        proc.finished.connect(self._capture_finished)
+        proc.errorOccurred.connect(self._capture_failed)
+        proc.start(args[0], args[1:])
+        if self.refresh_timer is None:
+            self.refresh_timer = QtCore.QTimer(self)
+            self.refresh_timer.setSingleShot(True)
+            self.refresh_timer.timeout.connect(self._capture_timed_out)
+        self.refresh_timer.start(45000)
+
+    def _capture_timed_out(self):
+        proc = self.refresh_proc
+        if proc is not None and proc.state() != QtCore.QProcess.NotRunning:
+            proc.kill()
+
+    def _capture_failed(self, _err):
+        proc = self.refresh_proc
+        if proc is None:
             return
-        try:
-            data = json.loads(proc.stdout.strip() or "{}")
-        except ValueError:
-            data = {"ok": False, "error": proc.stderr.strip() or proc.stdout.strip()}
-        callback(data, None)
+        # A normal crash also emits finished; only handle start failures here.
+        if _err != QtCore.QProcess.FailedToStart:
+            return
+        self._capture_deliver(None, "Could not start the update helper.")
+
+    def _capture_finished(self, code, _status):
+        proc = self.refresh_proc
+        if proc is None:
+            return
+        output = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+        err = None
+        if code != 0 and not output.strip():
+            err = "The update helper stopped with code %d." % code
+        self._capture_deliver(output, err, code)
+
+    def _capture_deliver(self, output, err=None, code=0):
+        proc = self.refresh_proc
+        self.refresh_proc = None
+        if self.refresh_timer is not None:
+            self.refresh_timer.stop()
+        if proc is not None:
+            proc.deleteLater()
+        callback = self.refresh_handler
+        self.refresh_handler = None
+        if callback is None:
+            return
+        if output is not None:
+            text = output.strip()
+            try:
+                data = json.loads(text) if text else {}
+            except ValueError:
+                data = {"ok": False, "error": text}
+            if isinstance(data, dict) and not data and err:
+                data = {"ok": False, "error": err}
+        else:
+            data = {"ok": False, "error": err or "The check failed."}
+        callback(data, err)
+
+    def _finish_refresh(self):
+        self.busy = False
+        self.progress.setVisible(False)
+        self.set_controls(True)
 
     def _got_history(self, data, _err):
         if not isinstance(data, dict):
@@ -447,19 +517,15 @@ class UpdateWindow(QtWidgets.QMainWindow):
         else:
             self.old_versions_label.setText("Saved old versions: none")
             self.delete_btn.setEnabled(False)
-        self.busy = False
-        if self.info:
-            self.set_controls(True)
+        self._start_capture([UPDATE, "--check", "--json"], self._got_check)
 
     def _got_check(self, data, _err):
-        self.busy = False
         if not isinstance(data, dict) or not data.get("ok"):
             msg = (data or {}).get("error", "Cannot check for updates.")
+            self.info = {"ok": False}
             self.status_label.setText("Could not check for updates")
             self.notes.setPlainText(str(msg))
-            self.install_btn.setEnabled(False)
-            self.set_controls(True)
-            self.install_btn.setEnabled(False)
+            self._finish_refresh()
             return
         self.info = data
         installed = data.get("installed", "?")
@@ -497,10 +563,11 @@ class UpdateWindow(QtWidgets.QMainWindow):
         if available and data.get("files"):
             meta.append("Files in this update: %d" % data["files"])
         self.notes.setPlainText("\n".join(meta + ["", text]).strip())
-        self.set_controls(True)
+        self._finish_refresh()
 
-    def check_updates(self):
-        self.status_label.setText("Checking for updates...")
+    def check_updates(self, _checked=False):
+        if self.busy:
+            return
         self.refresh_state()
 
     def _after_set_channel(self, code):

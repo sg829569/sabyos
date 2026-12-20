@@ -17,6 +17,12 @@ if [ -x /usr/local/bin/sabyos-installed-fix ] && [ -e /etc/sabyos/installed ]; t
     /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
 fi
 
+# Apply the swap setting before the desktop starts. zram is blocked, and a
+# disk swap file (if the user chose one in Settings) is turned on here.
+if [ -x /usr/local/bin/sabyos-swap ]; then
+    /usr/local/bin/sabyos-swap apply >/dev/null 2>&1 || true
+fi
+
 # Installed systems: repair the game libraries once after an update. The
 # service starts in the background when the network is ready.
 if [ -e /etc/sabyos/installed ] && [ -x /usr/local/bin/sabyos-gaming-optimize ] && \
@@ -33,7 +39,7 @@ if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
 [ "$low" = "1" ] || exit 0
 
 if [ "${mem_kb:-0}" -lt 1200000 ]; then
-    echo "[sabyos] Very low RAM (under 1.2 GB): light desktop and zram swap."
+    echo "[sabyos] Very low RAM (under 1.2 GB): light desktop and no RAM swap."
 else
     echo "[sabyos] Light desktop mode is on. Turning off desktop effects and file indexing."
 fi
@@ -46,16 +52,19 @@ elif command -v balooctl >/dev/null 2>&1; then
 fi
 systemctl --user mask baloo_file.service >/dev/null 2>&1 || true
 
-# For a very small machine, keep the session lighter still. Stop the update
-# check timer until the user asks for updates, and turn off the indexer and
-# accessibility helpers that are not needed at boot.
-if [ "${mem_kb:-0}" -lt 1200000 ]; then
+# On 4 GB machines and smaller, keep the session lighter still. Stop the
+# background update check, package refresh and PackageKit jobs until the user
+# asks for updates or installs an app. On very small machines also stop the
+# plug-and-play online helper.
+if [ "${mem_kb:-0}" -lt 5000000 ]; then
+    if [ "${mem_kb:-0}" -lt 1200000 ]; then
+        systemctl stop sabyos-pnp-online.service >/dev/null 2>&1 || true
+    fi
     systemctl stop sabyos-update-check.timer >/dev/null 2>&1 || true
     systemctl disable sabyos-update-check.timer >/dev/null 2>&1 || true
-    systemctl stop sabyos-pnp-online.service >/dev/null 2>&1 || true
 
     # Stop and block background package refresh services before they fill the
-    # small live RAM overlay (apt lists + PackageKit cache can take 280 MB).
+    # live RAM overlay (apt lists + PackageKit cache can take 280 MB).
     for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
                apt-daily-upgrade.service packagekit.service packagekit-timer.timer \
                packagekit-offline-update.service unattended-upgrades.service \
@@ -75,19 +84,44 @@ for home in /etc/skel /home/*; do
     [ -d "$home" ] || continue
     cfg="$home/.config"
     mkdir -p "$cfg"
-    python3 - "$cfg/kwinrc" <<'PY'
+    python3 - "$cfg/kwinrc" "${mem_kb:-0}" <<'PY'
 import configparser, os, sys
 path = sys.argv[1]
+mem_kb = int(sys.argv[2] or 0)
 cp = configparser.ConfigParser(interpolation=None)
 cp.optionxform = str
 if os.path.exists(path):
     cp.read(path, encoding="utf-8")
 values = {
-    "Compositing": {"Enabled": "true", "AnimationSpeed": "1", "AllowTearing": "true"},
+    "Compositing": {
+        "Enabled": "true", "AnimationSpeed": "1", "AllowTearing": "true",
+        "HiddenPreviews": "0", "LatencyPolicy": "0",
+        "XRenderSmoothScale": "false",
+    },
     "Plugins": {
-        "blurEnabled": "false", "contrastEnabled": "false", "fadeEnabled": "false",
-        "slidingpopupsEnabled": "false", "kwin4_effect_scaleEnabled": "false",
-        "slideEnabled": "false",
+        "blurEnabled": "false", "contrastEnabled": "false",
+        "fadeEnabled": "false", "fadingpopupsEnabled": "false",
+        "kwin4_effect_scaleEnabled": "false", "slideEnabled": "false",
+        "slidingpopupsEnabled": "false",
+        "kwin4_effect_dialogparentEnabled": "false",
+        "kwin4_effect_dimscreenEnabled": "false",
+        "kwin4_effect_eyeonscreenEnabled": "false",
+        "kwin4_effect_fadeEnabled": "false",
+        "kwin4_effect_fadedesktopEnabled": "false",
+        "kwin4_effect_fadingpopupsEnabled": "false",
+        "kwin4_effect_loginEnabled": "false",
+        "kwin4_effect_logoutEnabled": "false",
+        "kwin4_effect_maximizeEnabled": "false",
+        "kwin4_effect_morphingpopupsEnabled": "false",
+        "kwin4_effect_squashEnabled": "false",
+        "kwin4_effect_translucencyEnabled": "false",
+        "kwin4_effect_windowapertureEnabled": "false",
+        "desktopgridEnabled": "false", "overviewEnabled": "false",
+        "windowviewEnabled": "false", "tileseditorEnabled": "false",
+        "outputlocatorEnabled": "false", "showfpsEnabled": "false",
+        "magiclampEnabled": "false", "wobblywindowsEnabled": "false",
+        "mouseclickEnabled": "false", "highlightwindowEnabled": "false",
+        "diminactiveEnabled": "false", "screenInversionEnabled": "false",
     },
     "org.kde.kdecoration2": {
         "BorderSize": "Normal", "ButtonsOnLeft": "", "ButtonsOnRight": "IAX",
@@ -95,6 +129,17 @@ values = {
         "theme": "Breeze",
     },
 }
+if mem_kb < 5000000:
+    # 4 GB machines: draw windows without the compositor. This saves the
+    # OpenGL scene and effect memory in KWin and makes the desktop faster.
+    values["Compositing"].update({
+        "Enabled": "false", "AnimationSpeed": "0", "Backend": "XRender",
+        "GLCore": "false", "OpenGLIsUnsafe": "true",
+    })
+    values["Windows"] = {
+        "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",
+        "AutoRaise": "false", "ElectricBorders": "None",
+    }
 for group, keys in values.items():
     if not cp.has_section(group):
         cp.add_section(group)
@@ -139,7 +184,65 @@ Exec=/bin/true
 Hidden=true
 NoDisplay=true
 EOF
-    # A virtual machine does not need the battery/power daemon.
+    # The global-menu bridge and accessibility helpers are not needed for the
+    # Windows-style panel; normal menus and copy/paste still work.
+    cat > "$cfg/autostart/gmenudbusmenuproxy.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable global menu bridge
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    cat > "$cfg/autostart/kaccess.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable accessibility helpers
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    cat > "$cfg/autostart/kup-daemon.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable backup daemon
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    # Phone integration and its tray indicator are not needed for a light
+    # desktop. They stay installed and can still be started by hand.
+    for name in kdeconnectd.desktop kdeconnect-indicator.desktop; do
+        cat > "$cfg/autostart/$name" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Disable KDE Connect autostart
+Exec=/bin/true
+Hidden=true
+NoDisplay=true
+EOF
+    done
+    # Mask the Baloo user services so they cannot start by D-Bus activation.
+    mkdir -p "$cfg/systemd/user"
+    ln -sfn /dev/null "$cfg/systemd/user/kde-baloo.service"
+    ln -sfn /dev/null "$cfg/systemd/user/plasma-baloorunner.service"
+    # Disable kded modules that are not needed on a low-RAM desktop. The
+    # indexer, Bluetooth tray bridge and printer bridge start only when
+    # a program asks for them.
+    cat > "$cfg/kded5rc" <<'EOF'
+[Module-kded_baloo]
+autoload=false
+
+[Module-kded_bluez]
+autoload=false
+
+[Module-kded_printmanager]
+autoload=false
+
+[Module-kded_proxies]
+autoload=false
+EOF
+    # A virtual machine does not need the battery/power daemon or Bluetooth.
     if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
         cat > "$cfg/autostart/powerdevil.desktop" <<'EOF'
 [Desktop Entry]
@@ -152,8 +255,17 @@ EOF
     fi
 done
 
-# zram swap likes to be used. Tune it for compressed swap and lower caches.
-sysctl -q -w vm.swappiness=150 2>/dev/null || true
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
+    if [ -e /lib/systemd/system/bluetooth.service ] || [ -e /usr/lib/systemd/system/bluetooth.service ]; then
+        systemctl stop bluetooth.service >/dev/null 2>&1 || true
+        systemctl disable bluetooth.service >/dev/null 2>&1 || true
+        systemctl mask bluetooth.service >/dev/null 2>&1 || true
+    fi
+fi
+
+# sabyOS uses no RAM swap by default. For an optional disk swap file, keep
+# swappiness low so RAM is used first. Lower caches and keep page clusters small.
+sysctl -q -w vm.swappiness=10 2>/dev/null || true
 sysctl -q -w vm.vfs_cache_pressure=100 2>/dev/null || true
 sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
 sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true

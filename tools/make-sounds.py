@@ -2,9 +2,9 @@
 """Generate original Longhorn-style chime sounds and a fast tune for sabyOS.
 
 All audio is new synthesized waveform data. No Microsoft or third-party audio
-files are used. The system sounds use soft choir pads, glassy bells, warm
-piano-like chords and a short stereo echo. The Crazy Error app uses its own
-fast original chiptune loop.
+files are used. The system sounds use slow-attack choir and string pads,
+warm electric-piano notes, glassy inharmonic bells, a wide stereo room echo
+and long soft tails. The Crazy Error app uses its own fast original chiptune.
 
 Run: python3 tools/make-sounds.py /tmp/sounds-wav
 """
@@ -18,59 +18,74 @@ SR = 44100
 
 
 def add_tone(left, right, freq, start, dur, amp, kind="bell", pan=0.0, decay=3.0):
+    """Add one synthesized voice. All timbres are original waveform recipes."""
     n0 = int(start * SR)
     count = min(int(dur * SR), len(left) - n0)
     if count <= 0:
         return
-    gain_l = math.sqrt((1.0 - pan) * 0.5)
-    gain_r = math.sqrt((1.0 + pan) * 0.5)
     if kind == "bell":
         partials = [(1.0, 1.0, decay), (2.0, 0.34, decay * 1.35),
                     (3.01, 0.16, decay * 1.7), (4.02, 0.08, decay * 2.2),
                     (5.43, 0.05, decay * 2.8), (6.8, 0.025, decay * 3.4)]
-        attack = 0.008
+        attack = 0.010
+        voices = ((1.0, 0.0),)
     elif kind == "glass":
-        partials = [(1.0, 1.0, decay * 1.1), (2.01, 0.22, decay * 1.6),
-                    (3.02, 0.10, decay * 2.1), (4.98, 0.06, decay * 2.8),
-                    (7.01, 0.035, decay * 3.5)]
-        attack = 0.004
+        partials = [(1.0, 1.0, decay * 1.1), (2.01, 0.24, decay * 1.6),
+                    (3.02, 0.12, decay * 2.1), (4.98, 0.075, decay * 2.8),
+                    (7.01, 0.045, decay * 3.5), (8.53, 0.02, decay * 4.2)]
+        attack = 0.005
+        voices = ((1.0, 0.0),)
     elif kind == "piano":
-        partials = [(1.0, 1.0, decay * 0.8), (2.0, 0.45, decay * 1.2),
-                    (3.0, 0.2, decay * 1.7), (4.0, 0.1, decay * 2.3),
-                    (5.98, 0.05, decay * 3.0)]
-        attack = 0.018
+        partials = [(1.0, 1.0, decay * 0.8), (2.002, 0.46, decay * 1.2),
+                    (3.008, 0.22, decay * 1.7), (4.018, 0.11, decay * 2.3),
+                    (5.035, 0.055, decay * 2.9), (6.06, 0.028, decay * 3.6)]
+        attack = 0.012
+        voices = ((1.0, 0.0012), (1.0, -0.0012))
     elif kind == "choir":
-        partials = [(1.0, 1.0, decay * 0.3), (2.0, 0.30, decay * 0.42),
-                    (3.0, 0.16, decay * 0.55), (4.0, 0.07, decay * 0.7),
-                    (5.0, 0.03, decay * 0.9)]
-        attack = 0.42
-    else:  # warm pad / strings
-        partials = [(1.0, 1.0, decay * 0.25), (2.0, 0.28, decay * 0.35),
-                    (3.0, 0.12, decay * 0.45), (4.0, 0.05, decay * 0.55)]
-        attack = 0.55
+        partials = [(1.0, 1.0, decay * 0.30), (2.0, 0.38, decay * 0.42),
+                    (3.0, 0.22, decay * 0.56), (4.0, 0.11, decay * 0.72),
+                    (5.0, 0.06, decay * 0.90), (6.0, 0.03, decay * 1.10)]
+        attack = 0.50
+        voices = ((1.0, 0.0030), (1.0, -0.0030))
+    else:  # warm string pad
+        partials = [(1.0, 1.0, decay * 0.26), (2.0, 0.32, decay * 0.36),
+                    (3.0, 0.16, decay * 0.48), (4.0, 0.075, decay * 0.60),
+                    (5.0, 0.035, decay * 0.76)]
+        attack = 0.62
+        voices = ((1.0, 0.0020), (1.0, -0.0020))
     two_pi = 2.0 * math.pi
-    for i in range(count):
-        t = i / SR
-        env_attack = min(1.0, t / attack) if attack else 1.0
-        if kind in ("pad", "choir"):
-            env_attack = 1.0 - math.exp(-t / (0.55 if kind == "pad" else 0.38))
-        remaining = dur - t
-        fade = min(1.0, remaining / 0.16) if remaining < 0.16 else 1.0
-        val = 0.0
-        # Small pitch drift on sustained voices gives an organic choir feel.
-        drift = 1.0
-        if kind in ("choir", "pad"):
-            drift = 1.0 + 0.0018 * math.sin(two_pi * 4.7 * t)
-        for ratio, weight, dec in partials:
-            env = env_attack * fade * math.exp(-t * dec / dur)
-            val += weight * env * math.sin(two_pi * freq * ratio * drift * t)
-        val *= amp
-        left[n0 + i] += val * gain_l
-        right[n0 + i] += val * gain_r
+    voice_count = len(voices)
+    for vi, (v_gain, detune) in enumerate(voices):
+        spread = 0.0 if voice_count == 1 else (vi - (voice_count - 1) / 2.0) * 0.34
+        p = max(-1.0, min(1.0, pan + spread))
+        gain_l = math.sqrt((1.0 - p) * 0.5) * v_gain / math.sqrt(voice_count)
+        gain_r = math.sqrt((1.0 + p) * 0.5) * v_gain / math.sqrt(voice_count)
+        vrate = 4.2 + 0.65 * vi
+        for i in range(count):
+            t = i / SR
+            env_attack = min(1.0, t / attack) if attack else 1.0
+            if kind in ("pad", "choir"):
+                env_attack = 1.0 - math.exp(-t / (0.64 if kind == "pad" else 0.46))
+            remaining = dur - t
+            fade = min(1.0, remaining / 0.18) if remaining < 0.18 else 1.0
+            drift = 1.0 + detune
+            if kind in ("choir", "pad"):
+                # Slow organic pitch drift and gentle vibrato.
+                drift += 0.0022 * math.sin(two_pi * vrate * t + vi * 0.7)
+                drift += 0.0009 * math.sin(two_pi * 0.37 * t + vi)
+            val = 0.0
+            base = two_pi * freq * drift * t
+            for ratio, weight, dec in partials:
+                env = env_attack * fade * math.exp(-t * dec / dur)
+                val += weight * env * math.sin(base * ratio)
+            val *= amp
+            left[n0 + i] += val * gain_l
+            right[n0 + i] += val * gain_r
 
 
-def add_echo(left, right, taps=((0.19, 0.24), (0.33, 0.16), (0.51, 0.10), (0.79, 0.06))):
-    """Add a simple stereo cross-echo for a larger room sound."""
+def add_echo(left, right, taps=((0.13, 0.20), (0.23, 0.16), (0.37, 0.125),
+                                  (0.55, 0.09), (0.81, 0.06), (1.09, 0.038))):
+    """Add a wide stereo cross-echo for an airy Longhorn-style room sound."""
     n = len(left)
     out_l = list(left)
     out_r = list(right)
@@ -84,7 +99,7 @@ def add_echo(left, right, taps=((0.19, 0.24), (0.33, 0.16), (0.51, 0.10), (0.79,
     return out_l, out_r
 
 
-def make(duration, notes, pads=None, tail=1.0, echo=True):
+def make(duration, notes, pads=None, tail=1.0, echo=True, peak_level=0.86):
     total = int((duration + tail) * SR)
     left = [0.0] * total
     right = [0.0] * total
@@ -107,7 +122,7 @@ def make(duration, notes, pads=None, tail=1.0, echo=True):
         left[i] *= k
         right[i] *= k
     peak = max(1e-9, max(max(abs(v) for v in left), max(abs(v) for v in right)))
-    scale = 0.86 / peak
+    scale = peak_level / peak
     frames = bytearray()
     for i in range(total):
         l = max(-1.0, min(1.0, left[i] * scale))
@@ -116,8 +131,8 @@ def make(duration, notes, pads=None, tail=1.0, echo=True):
     return frames, total
 
 
-def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True):
-    frames, total = make(duration, notes, pads, tail, echo)
+def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True, peak=0.86):
+    frames, total = make(duration, notes, pads, tail, echo, peak)
     with wave.open(path, "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
@@ -126,72 +141,99 @@ def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True):
     print("wrote", path, "%.2fs" % (total / SR))
 
 
-# Note frequencies (Hz) for a warm D major / A major palette.
-D3, A3, D4, E4, Fs4, G4, A4, B4, Cs5, D5, E5, Fs5, G5, A5, B5, D6 = (
-    146.83, 220.0, 293.66, 329.63, 369.99, 392.0, 440.0, 493.88, 554.37,
-    587.33, 659.25, 739.99, 783.99, 880.0, 987.77, 1174.66)
-C4, F4, C5, F5, C6 = 261.63, 349.23, 523.25, 698.46, 1046.50
+# Note frequencies (Hz). The System sounds use a warm D/A/C major palette.
+D2, A2, C3, D3, E3, Fs3, G3, A3, C4, D4, E4, F4, Fs4, G4, Gs4, A4, B4 = (
+    73.42, 110.0, 130.81, 146.83, 164.81, 185.0, 196.0, 220.0, 261.63, 293.66,
+    329.63, 349.23, 369.99, 392.0, 415.30, 440.0, 493.88)
+C5, Cs5, D5, E5, F5, Fs5, G5, A5, B5, C6, D6, E6 = (
+    523.25, 554.37, 587.33, 659.25, 698.46, 739.99, 783.99, 880.0, 987.77,
+    1046.50, 1174.66, 1318.51)
 
 
 def write_system_sounds(out):
-    # Startup / welcome: airy choir, rising glass motif and warm resolve.
-    write_wav(os.path.join(out, "startup.wav"), 5.2,
-              [(D4, 0.18, 2.5, 0.44, "piano", -0.25, 2.8),
-               (Fs4, 0.52, 2.3, 0.40, "glass", 0.22, 3.0),
-               (A4, 0.88, 2.3, 0.38, "bell", -0.12, 3.0),
-               (D5, 1.26, 2.5, 0.36, "glass", 0.34, 3.3),
-               (Fs5, 1.70, 2.2, 0.29, "bell", -0.28, 3.6),
-               (A5, 2.10, 2.0, 0.24, "glass", 0.18, 4.0),
-               (B5, 2.58, 1.8, 0.17, "bell", -0.15, 4.2),
-               (D6, 2.98, 1.9, 0.15, "glass", 0.12, 4.6),
-               (A5, 3.55, 1.7, 0.12, "bell", -0.18, 4.0)],
-              [(D3, 0.0, 5.2, 0.30, -0.2, 1.1, "pad"),
-               (A3, 0.15, 5.0, 0.24, 0.25, 1.0, "choir"),
-               (Fs4, 0.75, 4.3, 0.18, -0.1, 0.9, "choir"),
-               (E5, 2.2, 3.6, 0.10, 0.2, 1.0, "pad")], tail=1.2)
-    # Logon: bright four-note glass chime with a soft choir bed.
-    write_wav(os.path.join(out, "logon.wav"), 3.2,
-              [(A4, 0.08, 1.7, 0.46, "piano", -0.2, 2.8),
-               (Cs5, 0.36, 1.7, 0.40, "glass", 0.25, 3.1),
-               (E5, 0.65, 1.8, 0.35, "bell", -0.15, 3.4),
-               (A5, 0.98, 1.8, 0.28, "glass", 0.20, 3.8),
-               (Cs5 * 2, 1.38, 1.5, 0.16, "bell", 0.0, 4.2)],
-              [(A3, 0.0, 3.2, 0.26, 0.0, 1.2, "pad"),
-               (E4, 0.15, 2.9, 0.18, 0.1, 1.0, "choir")], tail=1.0)
-    # Logoff / shutdown: gentle falling glass chime.
-    write_wav(os.path.join(out, "logoff.wav"), 3.0,
-              [(A5, 0.05, 1.4, 0.30, "glass", 0.2, 3.5),
-               (Fs5, 0.34, 1.6, 0.34, "bell", -0.2, 3.3),
-               (D5, 0.66, 1.8, 0.38, "piano", 0.15, 2.9),
-               (A4, 1.04, 1.6, 0.40, "glass", -0.1, 2.7),
-               (D4, 1.48, 1.5, 0.26, "piano", 0.05, 2.6)],
-              [(D3, 0.0, 3.0, 0.26, 0.0, 1.2, "pad"),
-               (A3, 0.3, 2.6, 0.16, 0.1, 1.0, "choir")], tail=1.0)
-    # Notification: three soft sparkle notes.
-    write_wav(os.path.join(out, "notify.wav"), 1.5,
-              [(E5, 0.02, 0.8, 0.42, "glass", -0.15, 4.2),
-               (B5, 0.20, 0.9, 0.33, "bell", 0.20, 4.6),
-               (E5 * 2, 0.40, 0.8, 0.18, "glass", -0.05, 5.0)],
-              [(A3, 0.0, 1.4, 0.10, 0.0, 1.5, "pad")], tail=0.9)
-    # Positive: friendly rising chord.
-    write_wav(os.path.join(out, "positive.wav"), 1.8,
-              [(C5, 0.02, 0.9, 0.34, "glass", -0.2, 3.8),
-               (E5, 0.16, 0.9, 0.32, "bell", 0.0, 3.9),
-               (G5, 0.30, 1.0, 0.29, "glass", 0.2, 4.0),
-               (C5 * 2, 0.48, 0.9, 0.18, "bell", -0.1, 4.5)],
-              [(C4, 0.0, 1.7, 0.12, 0.0, 1.4, "choir")], tail=0.9)
-    # Warning: soft descending minor pair.
-    write_wav(os.path.join(out, "warning.wav"), 1.3,
-              [(F5, 0.02, 0.6, 0.34, "glass", -0.1, 4.2),
-               (E5, 0.25, 0.7, 0.33, "bell", 0.15, 4.2),
-               (D5, 0.52, 0.7, 0.24, "glass", 0.0, 4.4)],
-              [(D4, 0.0, 1.2, 0.10, 0.0, 1.6, "pad")], tail=0.8)
-    # Error: warm falling three-note motif with a low pulse.
-    write_wav(os.path.join(out, "error.wav"), 1.5,
-              [(A4, 0.02, 0.8, 0.40, "piano", -0.2, 3.7),
-               (F4, 0.28, 0.9, 0.44, "glass", 0.2, 3.4),
-               (D4, 0.58, 0.8, 0.34, "piano", 0.0, 3.2)],
-              [(D3, 0.0, 1.4, 0.18, 0.0, 1.5, "choir")], tail=0.9)
+    # Startup (about 6.5 s, like a full welcome chime): deep D pad, swelling
+    # choir, a rising D-major piano/glass/bell motif and a shimmering resolve.
+    write_wav(os.path.join(out, "startup.wav"), 5.35,
+              [(D4, 0.18, 2.7, 0.31, "piano", -0.22, 2.7),
+               (A4, 0.52, 2.6, 0.25, "glass", 0.24, 2.9),
+               (D5, 0.86, 2.6, 0.24, "bell", -0.12, 3.0),
+               (Fs5, 1.22, 2.6, 0.22, "glass", 0.28, 3.2),
+               (A5, 1.60, 2.5, 0.19, "bell", -0.24, 3.5),
+               (B5, 2.00, 2.4, 0.15, "glass", 0.18, 3.7),
+               (D6, 2.40, 2.3, 0.125, "bell", -0.10, 4.0),
+               (A5, 2.86, 2.3, 0.105, "glass", 0.20, 4.1),
+               (Fs5, 3.34, 2.1, 0.080, "bell", -0.20, 4.0),
+               (D6, 3.80, 2.0, 0.065, "glass", 0.12, 4.4)],
+              [(D2, 0.0, 5.35, 0.17, 0.0, 1.1, "pad"),
+               (A2, 0.05, 5.30, 0.125, -0.16, 1.0, "pad"),
+               (D3, 0.22, 5.05, 0.145, 0.26, 1.0, "choir"),
+               (A3, 0.52, 4.80, 0.125, -0.26, 0.95, "choir"),
+               (Fs4, 1.65, 3.70, 0.065, 0.16, 0.9, "choir"),
+               (A4, 2.45, 3.00, 0.050, -0.16, 0.9, "choir"),
+               (E5, 3.15, 2.30, 0.032, 0.20, 1.0, "pad")], tail=1.15, peak=0.60)
+    # Logon (about 3.8 s): bright A-major five-note rise with a soft choir bed.
+    write_wav(os.path.join(out, "logon.wav"), 2.95,
+              [(Cs5, 0.08, 1.9, 0.285, "piano", -0.20, 2.7),
+               (E5, 0.28, 1.9, 0.245, "glass", 0.24, 2.9),
+               (A5, 0.50, 2.0, 0.26, "bell", -0.12, 3.1),
+               (Cs5 * 2, 0.76, 2.0, 0.225, "glass", 0.22, 3.3),
+               (E5 * 2, 1.04, 2.0, 0.19, "bell", -0.16, 3.6),
+               (A5 * 2, 1.34, 1.9, 0.16, "glass", 0.18, 3.9),
+               (B5 * 2, 1.66, 1.8, 0.11, "bell", -0.10, 4.1),
+               (A5 * 2, 1.98, 1.7, 0.075, "glass", 0.10, 4.3)],
+              [(A2, 0.0, 2.95, 0.145, 0.0, 1.1, "pad"),
+               (E3, 0.12, 2.95, 0.115, 0.20, 1.0, "choir"),
+               (A3, 0.28, 2.75, 0.105, -0.22, 0.95, "choir"),
+               (Cs5 / 2, 0.62, 2.35, 0.065, 0.15, 0.9, "choir")], tail=0.85, peak=0.36)
+    # Logoff (about 3.75 s): gentle falling D-major glass and piano motif.
+    write_wav(os.path.join(out, "logoff.wav"), 2.95,
+              [(A5, 0.05, 1.55, 0.22, "glass", 0.20, 3.5),
+               (Fs5, 0.34, 1.75, 0.25, "bell", -0.20, 3.2),
+               (D5, 0.66, 1.90, 0.27, "piano", 0.16, 2.8),
+               (A4, 1.00, 1.85, 0.28, "glass", -0.12, 2.7),
+               (Fs4, 1.36, 1.70, 0.22, "bell", 0.14, 2.7),
+               (D4, 1.72, 1.60, 0.18, "piano", -0.05, 2.6)],
+              [(D2, 0.0, 2.95, 0.15, 0.0, 1.1, "pad"),
+               (A2, 0.18, 2.85, 0.095, 0.18, 1.0, "choir"),
+               (D3, 0.42, 2.60, 0.095, -0.18, 0.95, "choir")], tail=0.80, peak=0.36)
+    # Notification (about 2.1 s): three soft sparkling glass notes.
+    write_wav(os.path.join(out, "notify.wav"), 1.42,
+              [(E5, 0.02, 0.95, 0.30, "glass", -0.15, 4.1),
+               (B5, 0.22, 1.0, 0.235, "bell", 0.20, 4.4),
+               (E6, 0.42, 0.90, 0.14, "glass", -0.06, 4.8),
+               (B5, 0.64, 0.72, 0.065, "piano", 0.12, 3.8)],
+              [(A3, 0.0, 1.40, 0.075, 0.0, 1.5, "pad"),
+               (E4, 0.12, 1.30, 0.05, 0.14, 1.4, "choir")], tail=0.66, peak=0.15)
+    # Positive (about 2.8 s): friendly rising C-major 9 sparkle chord.
+    write_wav(os.path.join(out, "positive.wav"), 2.12,
+              [(C5, 0.02, 1.25, 0.27, "piano", -0.20, 3.4),
+               (E5, 0.18, 1.30, 0.25, "glass", -0.05, 3.5),
+               (G5, 0.36, 1.35, 0.23, "bell", 0.16, 3.6),
+               (B5, 0.58, 1.35, 0.18, "glass", -0.14, 3.8),
+               (D6, 0.82, 1.30, 0.13, "bell", 0.10, 4.0),
+               (E6, 1.08, 1.15, 0.075, "glass", -0.08, 4.3)],
+              [(C3, 0.0, 2.12, 0.115, 0.0, 1.3, "pad"),
+               (G3, 0.12, 2.05, 0.095, 0.22, 1.2, "choir"),
+               (C4, 0.32, 1.90, 0.075, -0.22, 1.1, "choir"),
+               (E4, 0.58, 1.70, 0.055, 0.12, 1.0, "choir")], tail=0.68, peak=0.32)
+    # Warning (about 2.8 s): gentle falling minor motif, warm not harsh.
+    write_wav(os.path.join(out, "warning.wav"), 2.18,
+              [(D5, 0.02, 1.10, 0.24, "glass", -0.12, 3.7),
+               (C5, 0.26, 1.15, 0.225, "bell", 0.16, 3.6),
+               (A4, 0.50, 1.20, 0.23, "glass", -0.10, 3.5),
+               (G4, 0.78, 1.15, 0.17, "piano", 0.10, 3.2),
+               (A4, 1.12, 1.05, 0.095, "glass", 0.0, 3.8)],
+              [(D3, 0.0, 2.18, 0.115, 0.02, 1.35, "pad"),
+               (A3, 0.12, 2.10, 0.08, -0.14, 1.25, "choir"),
+               (F4, 0.38, 1.80, 0.05, 0.16, 1.1, "pad")], tail=0.62, peak=0.18)
+    # Error (about 1.85 s): soft falling D-minor electric piano phrase.
+    write_wav(os.path.join(out, "error.wav"), 1.32,
+              [(A4, 0.02, 0.95, 0.28, "piano", -0.20, 3.3),
+               (F4, 0.24, 1.00, 0.27, "glass", 0.20, 3.2),
+               (D4, 0.48, 0.95, 0.235, "piano", 0.0, 3.0),
+               (A3, 0.78, 0.80, 0.10, "glass", 0.0, 3.6)],
+              [(D3, 0.0, 1.32, 0.105, 0.0, 1.35, "choir"),
+               (A3, 0.06, 1.25, 0.065, 0.14, 1.3, "pad")], tail=0.53, peak=0.27)
 
 
 # ------------------------- Crazy Error original tune -------------------------
@@ -271,70 +313,97 @@ def add_noise(left, right, start, dur, amp, seed=1, pan=0.0):
 
 
 NOTE_BY_NAME = {
-    "A2": 110.0, "B2": 123.47, "C#3": 138.59, "D3": 146.83, "E3": 164.81,
+    "D2": 73.42, "E2": 82.41, "F#2": 92.50, "G2": 98.0, "A2": 110.0,
+    "B2": 123.47, "C#3": 138.59, "D3": 146.83, "E3": 164.81,
     "F#3": 185.0, "G3": 196.0, "A3": 220.0, "B3": 246.94, "C#4": 277.18,
     "D4": 293.66, "E4": 329.63, "F#4": 369.99, "G4": 392.0, "A4": 440.0,
     "B4": 493.88, "C#5": 554.37, "D5": 587.33, "E5": 659.25, "F#5": 739.99,
-    "G5": 783.99, "A5": 880.0, "B5": 987.77, "D6": 1174.66,
+    "G5": 783.99, "A5": 880.0, "B5": 987.77, "C#6": 1108.73,
+    "D6": 1174.66, "E6": 1318.51, "F#6": 1479.98,
 }
 
 
 def write_crazy_tune(path):
-    """Write a 24 second, 160 BPM original chiptune loop for Crazy Error."""
-    bpm = 160.0
+    """Write a fast 170 BPM original happy chiptune loop for Crazy Error."""
+    bpm = 170.0
     beat = 60.0 / bpm
+    step_dur = beat / 4.0
     bars = 16
-    total_beats = bars * 4
-    duration = total_beats * beat
+    duration = bars * 4 * beat
     total = int(duration * SR)
     left = [0.0] * total
     right = [0.0] * total
-    # D major / G / Bm / A progression with original melodies.
     chords = [
-        ("D3", ["D4", "F#4", "A4", "D5"]),
-        ("G3", ["G4", "B4", "D5", "G5"]),
+        ("D2", ["D4", "F#4", "A4", "D5"]),
         ("B2", ["B3", "D4", "F#4", "B4"]),
+        ("G2", ["G3", "B3", "D4", "G4"]),
         ("A2", ["A3", "C#4", "E4", "A4"]),
     ]
-    lead_phrases = [
-        ["F#5", "A5", "B5", "A5", "F#5", "D5", "E5", "F#5"],
-        ["G5", "B5", "D6", "B5", "A5", "F#5", "E5", "D5"],
-        ["D5", "F#5", "B5", "A5", "F#5", "E5", "D5", "F#5"],
-        ["E5", "A5", "C#5", "E5", "A5", "B5", "A5", "E5"],
+    # Original bouncy lead patterns: 16 sixteenth-note steps per bar.
+    lead_bars = [
+        ["F#5", "A5", "B5", "A5", "F#5", "A5", "D6", "-",
+         "C#6", "B5", "A5", "B5", "F#5", "E5", "D5", "-"],
+        ["D5", "F#5", "B5", "F#5", "D5", "F#5", "B5", "-",
+         "A5", "B5", "C#6", "A5", "F#5", "E5", "D5", "-"],
+        ["G5", "B5", "D6", "B5", "G5", "B5", "D6", "-",
+         "E6", "D6", "B5", "D6", "G5", "F#5", "E5", "-"],
+        ["E5", "A5", "C#6", "A5", "E5", "A5", "E6", "-",
+         "D6", "C#6", "B5", "A5", "E5", "F#5", "A5", "-"],
+        ["A5", "D6", "E6", "D6", "A5", "F#5", "A5", "-",
+         "B5", "A5", "F#5", "A5", "D5", "E5", "F#5", "-"],
+        ["B5", "D6", "F#6", "D6", "B5", "A5", "F#5", "-",
+         "E5", "F#5", "B5", "F#5", "D5", "E5", "F#5", "-"],
+        ["G5", "B5", "D6", "E6", "D6", "B5", "G5", "-",
+         "A5", "B5", "D6", "B5", "G5", "A5", "B5", "-"],
+        ["C#6", "A5", "E5", "A5", "C#6", "E6", "D6", "C#6",
+         "B5", "A5", "E5", "F#5", "A5", "B5", "C#6", "-"],
     ]
     for bar in range(bars):
         bar_start = bar * 4 * beat
         root, arp = chords[bar % 4]
-        phrase = lead_phrases[(bar // 4 + bar) % 4]
-        # Driving 16th-note square arpeggio.
+        pattern = lead_bars[bar % len(lead_bars)]
+        second_half = bar >= 8
+        # Soft 16th-note chord arpeggio under the lead.
         for step in range(16):
-            t = bar_start + step * beat / 4.0
+            t = bar_start + step * step_dur
             note = arp[[0, 1, 2, 3, 2, 1, 0, 2][step % 8]]
-            add_square(left, right, NOTE_BY_NAME[note], t, beat * 0.24, 0.105,
-                       pan=-0.35 if step % 2 else 0.35, duty=0.25)
-        # Triangle bass on 8th notes.
+            add_square(left, right, NOTE_BY_NAME[note], t, step_dur * 0.72, 0.048,
+                       pan=-0.4 if step % 2 else 0.4, duty=0.25)
+        # Bouncy octave bass on 8th notes.
         for step in range(8):
             t = bar_start + step * beat / 2.0
-            add_triangle(left, right, NOTE_BY_NAME[root], t, beat * 0.42,
-                         0.19 if step % 2 == 0 else 0.13)
-        # Original lead melody on 8th notes.
-        for step, note in enumerate(phrase):
-            t = bar_start + step * beat / 2.0
-            add_square(left, right, NOTE_BY_NAME[note], t, beat * 0.44, 0.115,
-                       pan=0.1 if step % 2 else -0.1, duty=0.5)
-        # Chip drums: kick, snare and 16th hi-hats.
+            freq = NOTE_BY_NAME[root] * (2.0 if step % 2 else 1.0)
+            add_triangle(left, right, freq, t, beat * 0.34, 0.20)
+            add_square(left, right, freq, t, beat * 0.20, 0.055, duty=0.25)
+        # Bright, fast square-wave lead melody with a light octave sparkle.
+        for step, note in enumerate(pattern):
+            if note == "-":
+                continue
+            t = bar_start + step * step_dur
+            hold = 1.65 if (step + 1 < 16 and pattern[step + 1] == "-") else 0.86
+            freq = NOTE_BY_NAME[note]
+            add_square(left, right, freq, t, step_dur * hold, 0.135,
+                       pan=0.12 if step % 2 else -0.12, duty=0.5)
+            if second_half or step % 4 == 0:
+                add_square(left, right, freq * 2.0, t, step_dur * 0.68, 0.038,
+                           pan=-0.25 if step % 2 else 0.25, duty=0.25)
+        # Fast dance drums: four-on-floor kick, clap on 2 and 4, crisp hats.
         for b in range(4):
             t = bar_start + b * beat
-            if b in (0, 2):
-                add_sine(left, right, 150.0, t, 0.12, 0.26, sweep=-0.65)
+            add_sine(left, right, 155.0, t, 0.115, 0.34, sweep=-0.70)
             if b in (1, 3):
-                add_noise(left, right, t, 0.10, 0.14, seed=bar * 7 + b, pan=0.15)
+                add_noise(left, right, t, 0.10, 0.19, seed=bar * 13 + b, pan=0.12)
+                add_sine(left, right, 190.0, t, 0.065, 0.08, sweep=-0.45)
+        if bar % 8 == 0:
+            add_noise(left, right, bar_start, 0.32, 0.09, seed=bar + 101, pan=0.0)
         for step in range(16):
-            t = bar_start + step * beat / 4.0
-            add_noise(left, right, t, 0.03, 0.035 if step % 2 else 0.055,
-                      seed=bar * 16 + step, pan=-0.25 if step % 2 else 0.25)
+            t = bar_start + step * step_dur
+            add_noise(left, right, t, 0.026, 0.060 if step % 2 == 0 else 0.034,
+                      seed=bar * 32 + step, pan=-0.3 if step % 2 else 0.3)
+            if step == 14:
+                add_noise(left, right, t, 0.075, 0.045, seed=bar * 37 + step, pan=0.0)
     peak = max(1e-9, max(max(abs(v) for v in left), max(abs(v) for v in right)))
-    scale = 0.78 / peak
+    scale = 0.82 / peak
     frames = bytearray()
     for i in range(total):
         l = max(-1.0, min(1.0, left[i] * scale))
