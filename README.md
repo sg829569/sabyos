@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.3.8 "Green Bloom"
+# sabyOS 1.3.10 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -18,11 +18,108 @@ normal Linux programs. Nothing runs in a web page.
 
 ## What it looks like
 
-![sabyOS 1.3.8 live desktop](screenshots/desktop.webp)
+![sabyOS 1.3.10 live desktop](screenshots/desktop.webp)
 
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.3.10
+
+- **Windows 11 style updater.** **sabyOS Update** now works in two steps.
+  **Download update** downloads and checks the changed update files into
+  `/var/lib/sabyos-updates/staged` while you keep using the desktop. The
+  button then changes to **Restart and install**. At the next start, a small
+  updater service runs before the login screen and before the low-RAM setup,
+  shows the sabyOS Update screen, applies the downloaded files with a
+  rollback snapshot and restarts into the new version. If the check fails,
+  the old files and staged download are kept safe and the desktop still
+  starts. Updates from 1.3.8 or 1.3.9 use the old direct install once, then
+  later updates use the staged flow. Terminal: `sabyos-update --stage`,
+  `sabyos-update --restart`, `sabyos-update --apply-staged`.
+- **More 4 GB RAM savings.** On machines under 5 GB, low RAM mode now also
+  stops and masks ModemManager, Avahi, cups-browsed and
+  NetworkManager-wait-online, and turns off the KDE time zone watcher. The
+  kernel uses a higher `vm.vfs_cache_pressure` (150) to free file cache
+  sooner. Firefox uses one process, turns off animations, and has smaller
+  undo and disk caches. The 1.3.9 low-RAM changes (compositor off, effects
+  off, fewer services and no swap in RAM) stay active.
+- **More Windows app fixes.** The compatibility runner keeps your existing
+  `WINEDLLOVERRIDES` values when it adds the DXVK overrides. If `winepath`
+  fails, the runner builds a `Z:\...` path itself, so files with spaces still
+  open. Profile setup has a longer 180 second timeout. DXVK is still copied
+  only when Vulkan works, and failed apps still write the exit code and log
+  path.
+- **Cleaner apt and sudo output.** The stock apt hook no longer calls the
+  masked PackageKit service, so `apt update` does not print the masked unit
+  error. Installed-system repair adds the current hostname to `/etc/hosts`,
+  so `sudo` does not print "unable to resolve host".
+- **Includes all 1.3.9 changes:** lighter Plasma with effects off on 4 GB,
+  the **Swap memory** setting (No swap or 2 GB disk swap file), new original
+  Longhorn-style sounds, the fixed Update refresh button, boot splash then
+  sabyOS lock screen, bundled DXVK 3.2.1, lower Firefox RAM use, the Crazy
+  Error app and readable theme folder permissions.
+
+## New in 1.3.9
+
+- **Lighter desktop on 4 GB RAM.** Low RAM mode now turns off the KWin
+  compositor on machines with 5 GB of RAM or less (including 4 GB). Blur,
+  translucency, fade, maximize, overview, window view and other heavy effects
+  are off. The global-menu bridge, accessibility helper, backup daemon,
+  Klipper clipboard history, phone integration and, in a VM, the power daemon
+  and Bluetooth do not start. Baloo user services are masked and the kded
+  Baloo, Bluetooth, printer and proxy modules do not autoload. On machines
+  under 5 GB, the daily update check, apt timers, PackageKit,
+  unattended-upgrades and motd-news also stop; sabyOS Update still checks
+  when opened. The Plasma desktop and Windows 11 style look stay the same.
+- **No swap in RAM.** zram swap is blocked by default, so the 4 GB stays free
+  for the desktop, games and apps. The new **Swap memory** card in **sabyOS
+  Settings** offers **No swap** (default: no zram and no disk swap) or
+  **Swap file on disk** (a 2 GB `/swapfile` on the installed disk, storage
+  only). The setting is saved in `/etc/sabyos/swap.conf` and applied at boot;
+  disk swap is not used on the live USB. Terminal commands: `sabyos-swap
+  status`, `sudo sabyos-swap set none`, `sudo sabyos-swap set file`.
+- **New original Longhorn-style sounds.** The startup, logon, logoff,
+  notification, positive, warning and error sounds are new original
+  synthesized sounds with slow choir/string pads, warm electric piano,
+  glassy bells, a wider stereo echo and longer soft tails. Their lengths and
+  softer peaks are closer to the Longhorn-style reference set. They are made
+  by `tools/make-sounds.py`; no Microsoft or third-party audio files are
+  included. The standard KDE login, logout, notification, warning, error,
+  question and positive sounds also use them. Preview with
+  `sabyos-play-sound startup` (or `logon`, `logoff`, `notify`, `positive`,
+  `warning`, `error`).
+- **Cleaner Windows apps and graphics layer.** Fixed the bug that forced
+  native DirectX DLLs when DXVK was not installed. sabyOS now bundles the
+  open-source DXVK 3.2.1 layer (zlib license) for 64-bit Direct3D 8/9/10/11
+  apps. In the **sabyOS Compatibility Layer**, the DLLs are copied to the
+  separate `~/.wine-sabyos` profile only when Vulkan works; otherwise Wine
+  built-in graphics are kept. Profile setup hides the Mono/Gecko installer
+  prompts only while the profile is made. `.exe`, `.msi`, `.bat` and `.cmd`
+  files opened from a file manager get a correct Windows path and keep the
+  app exit code. Failed apps show the exit code and the log path
+  `~/.local/state/sabyos/wine.log`.
+- **Update app refresh button fixed.** **Check for updates** now runs in the
+  background with QProcess. It shows **Checking for updates...** at once, no
+  longer freezes the window, unlocks again when done or after a 45 second
+  timeout, and recovers from network or server errors so you can try again.
+- **Boot screen, then lock screen.** SDDM now waits for Plymouth to finish,
+  so the boot splash shows first and then the sabyOS lock screen. The
+  installed-system repair restores the SDDM display-manager link, the sabyOS
+  Plymouth theme and readable theme folder permissions. The live USB still
+  has no autologin.
+- **Lower Firefox RAM use.** Firefox uses one content process, Fission is
+  off, the back-forward page cache is off, the memory cache is 16 MB, the
+  media cache is smaller and inactive tabs unload sooner when memory is low.
+- **Clean apt and sudo messages.** apt no longer calls PackageKit after
+  `apt update`, so the masked-service error is gone while PackageKit stays
+  masked. The installed-system repair adds the current computer name to
+  `/etc/hosts` (`127.0.1.1 <hostname>`) when it is missing, so `sudo` does not
+  print "unable to resolve host".
+- **Crazy Error windows.** The joke error windows are now normal non-modal
+  desktop windows with a title bar and close button. A small Stop pill, Esc
+  or the tray icon stops all of them. The tune is still an original 170 BPM
+  chiptune.
 
 ## New in 1.3.8
 
@@ -101,8 +198,9 @@ normal Linux programs. Nothing runs in a web page.
 
 - **No big swap partition.** The installer now uses the whole disk for the
   root partition and makes no 8.4 GB swap partition. The OS files are about
-  3.2 GB (about 2.4 GB without Wine). sabyOS uses zram (compressed RAM) for
-  swap.
+  3.2 GB (about 2.4 GB without Wine). sabyOS uses no swap by default; in
+  **sabyOS Settings > Swap memory** an installed system can choose No swap or
+  a 2 GB swap file on disk (not in RAM).
 
 ## New in 1.3.2
 
@@ -169,7 +267,8 @@ normal Linux programs. Nothing runs in a web page.
   Wine 11** or the **sabyOS Compatibility Layer** (a separate modern 64-bit
   Windows 10 profile with extra graphics and DLL tuning). Right-click a
   Windows app to use the other runner once. `winget install --runner compat`
-  also works.
+  also works. The compatibility profile uses bundled DXVK 3.2.1 graphics DLLs
+  when Vulkan works and keeps Wine built-in graphics when it does not.
 - **Installer check boxes with multi-select.** Tick any apps and features you
   want: Windows apps (Wine), LibreOffice, Steam and gaming tools, developer
   tools, VLC, and "Ask for sudo password".
@@ -305,14 +404,23 @@ normal Linux programs. Nothing runs in a web page.
   stuck apps
 - **Low RAM mode**: turns on by itself when the PC has less than 8 GB of RAM
   (there is also a "Low RAM mode" entry in the boot menu). The installer
-  check and low-memory tuning allow a PC with 800 MB of RAM. On very small
-  machines (under 1.2 GB RAM) zram swap is used eagerly and background
-  services are stopped. On 4 GB systems, low RAM mode also stops the Klipper
-  clipboard history and the VM power daemon, and uses lighter zram tuning
+  check and low-memory tuning allow a PC with 800 MB of RAM. On 4 GB
+  machines (5 GB or less) low RAM mode turns off the KWin compositor and
+  heavy effects, stops the Klipper clipboard history, global-menu bridge,
+  backup and accessibility helpers, Baloo indexing and, in a VM, the power
+  daemon and Bluetooth. Under 5 GB it also stops daily update timers, apt
+  timers, PackageKit, unattended-upgrades, motd-news, ModemManager, Avahi,
+  cups-browsed and NetworkManager-wait-online, and turns off the KDE time
+  zone watcher; the Update app still works on demand. There is no swap in RAM
+- **Swap memory setting**: in **sabyOS Settings > Swap memory** choose **No
+  swap** (default: no zram and no disk swap, RAM stays free) or **Swap file
+  on disk** (2 GB on the installed disk only). The live USB always uses no
+  swap
 - **Crazy Error**: a joke app in the Start menu. Click **Start Crazy Error**
-  for fake sabyOS error windows in time with an original fast tune. Press
-  **Esc** or **Stop** to end it. No files are changed
-- **Lock screen**: shown at boot, **Meta + L**, or after 10 minutes idle. The
+  for fake sabyOS error windows in time with an original fast tune. The
+  windows are normal non-modal desktop windows; a small Stop pill, **Esc** or
+  the tray icon stops them. No files are changed
+- **Lock screen**: shown after the boot splash at power on, with **Meta + L**, or after 10 minutes idle. The
   live USB password is `poyo_tesing404`. Installed systems use the password
   chosen during install
 
@@ -343,7 +451,14 @@ normal Linux programs. Nothing runs in a web page.
 - Open **`.exe`**, **`.msi`**, **`.bat`** and **`.cmd`** files from the file
   manager or the "Run Windows App" icon. They run with **Wine 11**
   (WineHQ 11.0.0.0) for **64-bit Windows programs**, with "Wine
-  Configuration" and "Winetricks" included
+  Configuration" and "Winetricks" included. sabyOS opens them with a correct
+  Windows path and keeps the app exit code
+- **sabyOS Compatibility Layer** uses a separate 64-bit Windows 10 profile.
+  sabyOS bundles **DXVK 3.2.1** (zlib license) for Direct3D 8/9/10/11 apps.
+  DXVK is copied into the compatibility profile only when Vulkan works; if
+  Vulkan is not available, Wine built-in graphics are kept. Failed Windows
+  apps show a dialog with the exit code and the log path
+  `~/.local/state/sabyos/wine.log`
 - Open **`.deb`** packages with the "Install .deb Package" app. It uses apt
   and asks for your password, then installs the package and its dependencies
 - Open **`.AppImage`** files. sabyOS makes them executable and runs them, or
@@ -419,11 +534,21 @@ normal Linux programs. Nothing runs in a web page.
 - **sabyOS Update** in the Start menu (and the **sabyOS Update** button in
   sabyOS Store) checks the public GitHub repository for a newer version on
   your channel, shows the release notes, and installs it with one click. You
-  do not need to flash the USB again
+  do not need to flash the USB again. The **Check for updates** button runs
+  the check in the background and shows **Checking for updates...** at once;
+  it works again when the check finishes or times out (45 seconds), even
+  after a network or server error
 - **Two channels.** `stable` is for normal users and gets tested releases.
   `beta` gets hotfixes and test updates first. The channel is saved in
   `/etc/sabyos/update.conf`; choose it in the Update app or with
   `sudo sabyos-update --channel beta` / `--channel stable`
+- **Download first, install at restart.** On 1.3.10 and later,
+  **Download update** downloads and checks the changed files into
+  `/var/lib/sabyos-updates/staged` without changing the system. Then
+  **Restart and install** starts the small updater service before the login
+  screen. It applies the staged update, makes a rollback snapshot and
+  restarts. On 1.3.8 and 1.3.9, the first update to 1.3.10 uses the old
+  direct install, and later updates use the staged flow
 - **Rollback.** Before an update changes any file, the old files and
   `/etc/sabyos-release` are saved under `/var/lib/sabyos-updates/backups/`.
   Roll back the last update in the Update app, or use
@@ -435,8 +560,10 @@ normal Linux programs. Nothing runs in a web page.
   fails halfway, the old files are put back at once and the version number
   does not change
 - A background timer checks for updates every day on machines with enough
-  RAM. In a terminal: `sabyos-update --check`, `sudo sabyos-update --apply`,
-  `sabyos-update --history`, `sabyos-update --rollback [VERSION]`,
+  RAM. In a terminal: `sabyos-update --check`, `sabyos-update --stage`,
+  `sabyos-update --restart`, `sabyos-update --apply-staged`,
+  `sudo sabyos-update --apply`, `sabyos-update --history`,
+  `sabyos-update --rollback [VERSION]`,
   `sudo sabyos-update --delete-backups`, or `sabyos-update --full` (also
   installs Debian package updates)
 - How to publish a beta hotfix and then promote it to stable is in
@@ -479,7 +606,44 @@ normal Linux programs. Nothing runs in a web page.
 
 ## Tested and not tested
 
-Tested in a virtual machine (QEMU/KVM) with this 1.1.0 build:
+Tested for 1.3.10 in the build environment (not a live VM boot):
+
+- Staged updater engine in a temporary root with a `file://` feed: `--stage`
+  downloaded only changed files and left the system unchanged; `--check`
+  showed pending, staged-updater and last-result fields; `--apply-staged`
+  installed files, mode and version, removed pending and saved backup,
+  history and result; rollback restored the old files; a corrupt staged
+  file was rejected with exit code 1; legacy `--apply` still works
+- sabyOS update-boot wrapper inside a chroot: applied a staged update with
+  `SABYOS_NO_REBOOT=1`, wrote the new version and cleared the staged folder
+- sabyOS Update GUI offscreen: showed **Download update**, **Restart and
+  install** for a pending update, and **Install update** for a legacy
+  updater; each button called `--stage`, `--restart` or `--apply`
+- Low RAM mode with fake 4 GB `/proc/meminfo`: compositor and effects off,
+  ModemManager, Avahi, cups-browsed and NetworkManager-wait-online stopped
+  and masked, kded time zone watcher off, `vm.vfs_cache_pressure=150`
+- installed-fix created the `sabyos-update-boot.service` wants link;
+  earlier tests repaired `/etc/hosts` for a new hostname and made the apt
+  PackageKit hook quiet (`apt-config dump` shows no PackageKit apt hook)
+- Wine runner headless: standard batch file runs, compatibility batch file
+  runs, broken exe returns 1 with a log, DXVK marker exists and copied
+  `d3d11.dll` is 7.6 MB, custom `WINEDLLOVERRIDES` values are kept together
+  with the DXVK overrides
+- All sabyOS scripts pass syntax and PyQt5 import checks. ISO built at
+  925,892,608 bytes and checked with unsquashfs for version 1.3.10, the
+  update-boot wrapper, unit and wants link, release notes 1.3.10, apt hook,
+  `/etc/hosts`, Firefox single-process prefs, sounds, DXVK DLLs and 755 theme
+  folders
+
+Not tested for 1.3.10:
+
+- Audio was not listened to; the sounds were decoded and measured only
+- The 1.3.10 ISO was not booted in a live VM; RAM use was not measured on
+  real 4 GB hardware
+- A real Windows game or Vulkan app was not launched; DXVK copy, override
+  and fallback logic were checked headless
+
+Tested in a virtual machine (QEMU/KVM) with an older 1.1.0 build:
 
 - Live ISO boot on BIOS with 800 MB RAM: serial login and graphical login
   with `user` / `poyo_tesing404` on the sabyOS login screen (with the live
