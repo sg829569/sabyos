@@ -94,6 +94,32 @@ def fmt_time(seconds):
     return "%d:%02d:%02d" % (h, m, s)
 
 
+def memory_summary(vm):
+    """Return memory numbers that add up the same way on screen.
+
+    Linux MemTotal is smaller than the installed RAM because firmware and the
+    kernel reserve part of it.  psutil.percent uses (total - available), while
+    psutil.used does not include that reserve.  Keep the percent, in-use and
+    free numbers based on psutil.used, and show the kernel's available value
+    separately for new apps.
+    """
+    total = float(getattr(vm, "total", 0) or 0)
+    used = max(0.0, min(total, float(getattr(vm, "used", 0) or 0)))
+    available = max(0.0, min(total, float(getattr(vm, "available", 0) or 0)))
+    cached = max(0.0, float(getattr(vm, "cached", 0) or 0) +
+                 float(getattr(vm, "buffers", 0) or 0))
+    free = max(0.0, total - used)
+    percent = int(round(used * 100.0 / total)) if total > 0 else 0
+    return {
+        "total": total,
+        "used": used,
+        "available": available,
+        "cached": cached,
+        "free": free,
+        "percent": max(0, min(100, percent)),
+    }
+
+
 class Sparkline(QtWidgets.QWidget):
     def __init__(self, color="#2be879", auto=False):
         super().__init__()
@@ -368,14 +394,18 @@ class PerformancePage(QtWidgets.QWidget):
                 sum(1 for _ in psutil.process_iter()) and self._thread_count(),
                 cores or "-"))
         elif metric == "Memory":
-            self.big.setText("%d%%" % vm.percent)
-            self.subtitle.setText("%s in use  \u2022  %s available" % (
-                fmt_bytes(vm.used), fmt_bytes(vm.available)))
+            mem = memory_summary(vm)
+            self.big.setText("%d%%" % mem["percent"])
+            self.subtitle.setText("%s in use  \u2022  %s free" % (
+                fmt_bytes(mem["used"]), fmt_bytes(mem["free"])))
             swap = psutil.swap_memory()
-            self.stats.setText("Total: %s    In use: %s    Available: %s    Cached: %s\nSwap: %s of %s (%d%%)" % (
-                fmt_bytes(vm.total), fmt_bytes(vm.used), fmt_bytes(vm.available),
-                fmt_bytes(getattr(vm, "cached", 0) + getattr(vm, "buffers", 0)),
-                fmt_bytes(swap.used), fmt_bytes(swap.total), swap.percent))
+            self.stats.setText(
+                "Total usable: %s    In use: %s    Free: %s    Cached (reusable): %s\n"
+                "Available for new apps: %s    Swap: %s of %s (%d%%)" % (
+                    fmt_bytes(mem["total"]), fmt_bytes(mem["used"]),
+                    fmt_bytes(mem["free"]), fmt_bytes(mem["cached"]),
+                    fmt_bytes(mem["available"]),
+                    fmt_bytes(swap.used), fmt_bytes(swap.total), swap.percent))
         elif metric == "Disk":
             pct = int(du.percent) if du else 0
             self.big.setText("%d%%" % pct)

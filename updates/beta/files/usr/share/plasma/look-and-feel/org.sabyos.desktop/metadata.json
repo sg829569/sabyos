@@ -5,14 +5,14 @@
         "Name": "sabyOS"
       }
     ],
-    "Description": "sabyOS 1.3.10 — a dark green, Windows 11 inspired desktop.",
+    "Description": "sabyOS 1.3.11 — a dark green, Windows 11 inspired desktop.",
     "Id": "org.sabyos.desktop",
     "License": "GPL-2.0-or-later",
     "Name": "sabyOS",
     "ServiceTypes": [
       "Plasma/LookAndFeel"
     ],
-    "Version": "1.3.10",
+    "Version": "1.3.11",
     "Website": "https://sabyos.example/"
   },
   "X-Plasma-MainScript": "defaults"
