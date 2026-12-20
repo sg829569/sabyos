@@ -1,0 +1,47 @@
+name: Sync source (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: URL of the source tar.gz
+        required: true
+      sha256:
+        description: Expected SHA-256 of the tar.gz
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply source files
+        env:
+          URL: ${{ inputs.url }}
+          SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 8 -o /tmp/sync.tar.gz "$URL"
+          echo "$SHA  /tmp/sync.tar.gz" | sha256sum -c -
+          rm -rf /tmp/sync && mkdir -p /tmp/sync
+          tar -xzf /tmp/sync.tar.gz -C /tmp/sync
+          cd /tmp/sync
+          find . -type f ! -path './.github/*' | while read -r f; do
+            mkdir -p "$GITHUB_WORKSPACE/$(dirname "$f")"
+            cp -p "$f" "$GITHUB_WORKSPACE/$f"
+          done
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Fix 1.6.0 boot, desktop session and Storage Space issues; rebuild update feeds"
+            git push origin HEAD:main
+          fi
