@@ -1,8 +1,38 @@
 {
   "schema": 1,
   "name": "sabyOS Community",
-  "repo": "https://github.com/sg829569/sabyos-community",
-  "repository": "https://github.com/sg829569/sabyos-community",
   "updated": "2026-12-20",
-  "apps": []
+  "repository": "https://github.com/sg829569/sabyos-community",
+  "apps": [
+    {
+      "id": "ssf2",
+      "name": "Super Smash Flash 2 (Windows AIR)",
+      "description": "Super Smash Flash 2 Beta 1.4.0.1 for Windows (Adobe AIR). Installs to /opt/ssf2-win and adds a Start menu launcher that runs it with Wine 11.",
+      "kind": "ssf2",
+      "ref": "https://github.com/sg829569/sabyos-community/releases/download/ssf2-1.4.0.1/SSF2BetaWindows.v.1.4.0.1.portable.zip",
+      "sha256": "8f527325ce33d8c537b7019b0ac49b7107e6635b23419fd93179f69e16c8cce6",
+      "author": "sabyOS",
+      "category": "Games",
+      "homepage": "https://www.supersmashflash.com/",
+      "license": "Freeware",
+      "version": "1.4.0.1",
+      "size": "892 MB",
+      "icon": "sabyos-ssf2"
+    },
+    {
+      "id": "ssf2-linux",
+      "name": "Super Smash Flash 2 (Linux, no Wine)",
+      "description": "Super Smash Flash 2 Beta 1.4.0.1 for Linux with the bundled Flash Player 64. Needs no Wine. Installs to /opt/ssf2-linux and adds a Start menu launcher.",
+      "kind": "ssf2-linux",
+      "ref": "https://github.com/sg829569/sabyos-community/releases/download/ssf2-1.4.0.1/SSF2BetaLinux.v1.4.0.1.tar",
+      "sha256": "187dd35b521ec4815fd276664d5dcd5eb17157120b6099a98daf3d67ea6548d0",
+      "author": "sabyOS",
+      "category": "Games",
+      "homepage": "https://www.supersmashflash.com/",
+      "license": "Freeware",
+      "version": "1.4.0.1",
+      "size": "908 MB",
+      "icon": "sabyos-ssf2"
+    }
+  ]
 }

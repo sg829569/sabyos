@@ -161,7 +161,8 @@ install_winetricks() {
 }
 
 install_ssf2_windows() {
-    [ "$NAME" = "ssf2" ] || { echo "Bad game item: $NAME" >&2; exit 2; }
+    URL="${1:-https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaWindows.v.1.4.0.1.portable.zip}"
+    SHA="${2:-8f527325ce33d8c537b7019b0ac49b7107e6635b23419fd93179f69e16c8cce6}"
     # The game needs Wine. Install Wine 11 first when it is missing.
     if [ ! -x /opt/wine-stable/bin/wine ] && [ ! -x /opt/wine-devel/bin/wine ] && \
        [ ! -x /opt/wine-versions/11.0/bin/wine ]; then
@@ -172,10 +173,9 @@ install_ssf2_windows() {
         }
     fi
     if ! command -v unzip >/dev/null 2>&1; then
+        ensure_apt_lists 1 || exit $?
         apt-get install -y --no-install-recommends -o APT::Sandbox::User=root unzip || exit 1
     fi
-    URL="https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaWindows.v.1.4.0.1.portable.zip"
-    SHA="8f527325ce33d8c537b7019b0ac49b7107e6635b23419fd93179f69e16c8cce6"
     tmp=/var/tmp/ssf2-win.zip
     extract=/var/tmp/ssf2-win-extract
     dest=/opt/ssf2-win
@@ -221,9 +221,8 @@ DESK
 }
 
 install_ssf2_linux() {
-    [ "$NAME" = "ssf2-linux" ] || { echo "Bad game item: $NAME" >&2; exit 2; }
-    URL="https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaLinux.v1.4.0.1.tar"
-    SHA="187dd35b521ec4815fd276664d5dcd5eb17157120b6099a98daf3d67ea6548d0"
+    URL="${1:-https://cdn.supersmashflash.com/ssf2/downloads/fc7d249c/SSF2BetaLinux.v1.4.0.1.tar}"
+    SHA="${2:-187dd35b521ec4815fd276664d5dcd5eb17157120b6099a98daf3d67ea6548d0}"
     tmp=/var/tmp/ssf2-linux.tar
     dest=/opt/ssf2-linux
     echo "Downloading Super Smash Flash 2 (Linux, 908 MB)..."
@@ -329,7 +328,7 @@ install_community_file() {
         *) echo "Bad community app file: $ENTRY" >&2; exit 2 ;;
     esac
     [ -f "$ENTRY" ] || { echo "Community app file not found: $ENTRY" >&2; exit 2; }
-    eval "$(python3 - "$ENTRY" <<'PY'
+    FIELDS="$(python3 - "$ENTRY" <<'PY'
 import json
 import re
 import shlex
@@ -341,8 +340,8 @@ try:
 except Exception as exc:
     raise SystemExit("Bad community app file: %s" % exc)
 kind = str(e.get("kind", "")).strip().lower()
-if kind not in ("deb", "appimage"):
-    raise SystemExit("Bad community app kind: must be deb or appimage")
+if kind not in ("deb", "appimage", "ssf2", "ssf2-linux"):
+    raise SystemExit("Bad community app kind: must be deb, appimage, ssf2 or ssf2-linux")
 appid = str(e.get("id", "")).strip().lower()
 if not re.match(r"^[a-z0-9][a-z0-9._+-]{1,80}$", appid):
     raise SystemExit("Bad community app id: %r" % appid)
@@ -361,13 +360,28 @@ for key, val in (("C_KIND", kind), ("C_ID", appid), ("C_NAME", name),
     print("%s=%s" % (key, shlex.quote(val)))
 PY
 )" || exit 2
+    eval "$FIELDS"
 
     ensure_hostname_hosts
     ensure_wine_provider
     ensure_contrib_sources >/dev/null 2>&1 || true
-    ensure_apt_lists 1 || exit $?
 
-    if [ "$C_KIND" = "deb" ]; then
+    if [ "$C_KIND" = "ssf2" ]; then
+        install_ssf2_windows "$C_URL" "$C_SHA"
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            mkdir -p /var/lib/sabyos/community
+            date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+        fi
+    elif [ "$C_KIND" = "ssf2-linux" ]; then
+        install_ssf2_linux "$C_URL" "$C_SHA"
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            mkdir -p /var/lib/sabyos/community
+            date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+        fi
+    elif [ "$C_KIND" = "deb" ]; then
+        ensure_apt_lists 1 || exit $?
         tmp="/var/tmp/sabyos-community-${C_ID}.deb"
         echo "Downloading $C_NAME..."
         if ! curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$tmp" "$C_URL"; then

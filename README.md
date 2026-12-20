@@ -2,7 +2,7 @@
   <img src="artwork/sabyos-logo.svg" width="96" alt="sabyOS logo">
 </p>
 
-# sabyOS 1.5.1 "Green Bloom"
+# sabyOS 1.6.0 "Green Bloom"
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
@@ -26,6 +26,31 @@ normal Linux programs. Nothing runs in a web page.
 ![sabyOS classic green wallpaper](artwork/wallpaper.jpg)
 
 ![Windows 11 style Task Manager](screenshots/task-manager.png)
+
+## New in 1.6.0
+
+- **Recovery boot menu and Storage Space app.** The GRUB and ISOLINUX menus
+  have new **Recovery** entries (normal and safe graphics) that start sabyOS
+  with `sabyos.recovery=1`, auto-login on LXDE and open **sabyOS Recovery -
+  Storage space**. Installed systems get a **sabyOS Recovery** GRUB entry
+  (`/etc/grub.d/41_sabyos_recovery`, added by `sabyos-installed-fix`).
+- **Expand or retract storage space.** The new `sabyos-storage` app (also in
+  the Start menu as **sabyOS Storage Space**) grows an ext2/ext3/ext4
+  partition and its filesystem into free space after it (online for mounted
+  ext4), or shrinks the filesystem and partition to free space. Shrinking
+  needs an unmounted partition, so use sabyOS Recovery from the live USB to
+  shrink the system partition. It refuses to change the live USB system.
+- **Super Smash Flash 2 moved to the sabyOS Community repo.** The Windows AIR
+  and Linux game downloads are now GitHub Release assets
+  (`sabyos-community` release `ssf2-1.4.0.1`) with SHA-256 checks. Store's
+  **Community** tab lists both; the built-in Games entries are removed. The
+  Store helper now installs community `ssf2` and `ssf2-linux` entries.
+- **Smaller ISO.** Removed unneeded files from the image: the AppStream icon
+  cache (`/var/lib/swcatalog/icons`), the unused Breeze_Snow icon theme,
+  cached package lists, logs and temporary files. Firmware, kernel modules,
+  Wine and Firefox are kept. The ISO stays under 1,000,000,000 bytes.
+- **Version text and update feeds updated to 1.6.0.** sabyWine labels say
+  1.6.0; `sabyos-wine-compat_1.5.0_all.deb` is unchanged.
 
 ## New in 1.5.1 (hotfix)
 

@@ -49,7 +49,7 @@ def read_release():
         except OSError:
             pass
     if not version:
-        version = "1.5.1"
+        version = "1.6.0"
     return version, codename
 
 

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Storage Space
+Comment=Expand or retract a disk partition (Recovery)
+Exec=/usr/local/bin/sabyos-admin-run /usr/local/bin/sabyos-storage
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true

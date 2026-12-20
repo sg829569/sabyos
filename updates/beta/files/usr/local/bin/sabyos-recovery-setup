@@ -1,0 +1,73 @@
+#!/bin/sh
+# sabyOS Recovery boot setup. Runs at boot before the login screen (from
+# sabyos-lowram.service). When the kernel command line has sabyos.recovery=1,
+# it prepares the graphical recovery session:
+#   - auto-login the main user on the LXDE desktop (or KDE Plasma),
+#   - allow the storage app to run as admin during this boot only,
+#   - open the sabyos-storage app from the desktop autostart.
+# On every normal boot it removes the recovery settings again.
+set -u
+
+RECOVERY=0
+if grep -qw 'sabyos.recovery=1' /proc/cmdline 2>/dev/null; then
+    RECOVERY=1
+fi
+
+SDDM_REC="/etc/sddm.conf.d/99-sabyos-recovery.conf"
+SUDOERS_REC="/etc/sudoers.d/90-sabyos-recovery"
+FLAG_DIR="/run/sabyos"
+FLAG="$FLAG_DIR/recovery"
+
+if [ "$RECOVERY" != "1" ]; then
+    rm -f "$SDDM_REC" "$SUDOERS_REC" "$FLAG" 2>/dev/null || true
+    exit 0
+fi
+
+mkdir -p "$FLAG_DIR" 2>/dev/null || true
+touch "$FLAG" 2>/dev/null || true
+
+# Pick the main desktop user (first normal user in /etc/passwd).
+USER_NAME=""
+if [ -r /etc/passwd ]; then
+    USER_NAME=$(awk -F: '
+        $3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false|sync)$/ && $1 != "user" {
+            if (first == "") first = $1
+        }
+        $1 == "user" { live = $1 }
+        END { if (first != "") print first; else if (live != "") print live }
+    ' /etc/passwd 2>/dev/null)
+fi
+[ -n "$USER_NAME" ] || USER_NAME="user"
+
+# LXDE is light and starts fast; fall back to KDE Plasma if it is not installed.
+SESSION="LXDE.desktop"
+[ -f /usr/share/xsessions/LXDE.desktop ] || SESSION="plasma.desktop"
+
+mkdir -p /etc/sddm.conf.d 2>/dev/null || true
+cat > "$SDDM_REC" <<EOF
+# sabyOS Recovery mode (written at boot, removed on the next normal boot).
+[Autologin]
+User=$USER_NAME
+Session=$SESSION
+Relogin=false
+EOF
+chmod 644 "$SDDM_REC" 2>/dev/null || true
+
+# Let the recovery desktop start the storage app with admin rights during this
+# recovery boot only. Removed on the next normal boot.
+mkdir -p /etc/sudoers.d 2>/dev/null || true
+TMP=$(mktemp /etc/sudoers.d/.sabyos-recovery.XXXXXX) || exit 0
+cat > "$TMP" <<EOF
+# sabyOS Recovery mode: storage app admin rights during recovery boot only.
+Defaults:$USER_NAME env_keep += "DISPLAY XAUTHORITY LANG"
+$USER_NAME ALL=(ALL:ALL) NOPASSWD: /usr/local/bin/sabyos-storage, /usr/local/bin/sabyos-storage *
+EOF
+if [ -x /usr/sbin/visudo ]; then
+    if ! /usr/sbin/visudo -cqf "$TMP" >/dev/null 2>&1; then
+        rm -f "$TMP"
+        exit 0
+    fi
+fi
+chmod 0440 "$TMP"
+mv -f "$TMP" "$SUDOERS_REC"
+exit 0

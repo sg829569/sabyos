@@ -386,6 +386,47 @@ def ensure_boot_flow():
                 pass
 
 
+def ensure_recovery_menu():
+    """Add the sabyOS Recovery entry to the installed GRUB menu when missing."""
+    hook = "/etc/grub.d/41_sabyos_recovery"
+    grub_cfg = "/boot/grub/grub.cfg"
+    updater = "/usr/sbin/update-grub"
+    if not (os.path.isfile(hook) and os.path.isfile(updater)
+            and os.path.isdir("/boot/grub")):
+        return
+    try:
+        if not os.access(hook, os.X_OK):
+            os.chmod(hook, 0o755)
+    except OSError:
+        pass
+    try:
+        hook_mtime = os.stat(hook).st_mtime
+        cfg_mtime = os.stat(grub_cfg).st_mtime
+        with open(grub_cfg, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return
+    if "sabyos-recovery" in text and hook_mtime <= cfg_mtime:
+        return
+    marker = "/var/lib/sabyos/recovery-grub-tried"
+    try:
+        if os.stat(marker).st_mtime >= hook_mtime:
+            return
+    except OSError:
+        pass
+    try:
+        subprocess.run([updater], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=180)
+    except Exception:
+        return
+    try:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("tried\n")
+    except OSError:
+        pass
+
+
 def ensure_update_boot_enabled():
     """Keep the pre-desktop updater and boot update check enabled."""
     wants = "/etc/systemd/system/multi-user.target.wants"
@@ -742,7 +783,7 @@ def main():
         return 0
     # Fix the hostname first so sudo never prints "unable to resolve host".
     _safe_call(ensure_hostname_hosts)
-    for func in (ensure_boot_flow, ensure_update_boot_enabled,
+    for func in (ensure_boot_flow, ensure_recovery_menu, ensure_update_boot_enabled,
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,

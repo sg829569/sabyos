@@ -48,6 +48,16 @@ Config ()
         esac
     done
 
+    _RECOVERY="0"
+    for _PARAMETER in ${_CMDLINE}
+    do
+        case "${_PARAMETER}" in
+            sabyos.recovery=1)
+                _RECOVERY="1"
+                ;;
+        esac
+    done
+
     _SESSION=""
     case "${SABYOS_DESKTOP_CHOICE:-}" in
         lxde|LXDE)
@@ -63,6 +73,11 @@ Config ()
             fi
             ;;
     esac
+    # Recovery mode: always use the light LXDE desktop when it is installed.
+    if [ "${_RECOVERY}" = "1" ] && [ -x /usr/bin/startlxde ]
+    then
+        _SESSION="LXDE.desktop"
+    fi
     if [ -z "${_SESSION}" ]
     then
         if [ -x /usr/bin/startplasma-x11 ]
@@ -79,6 +94,16 @@ Config ()
     then
         printf '[Last]\nSession=%s\nUser=user\n' "${_SESSION}" > /var/lib/sddm/state.conf
         chmod 644 /var/lib/sddm/state.conf 2>/dev/null || true
+    fi
+
+    # Recovery mode: auto-login the live user on LXDE. The desktop autostart
+    # opens the sabyOS Storage Space app (sabyos-recovery-session).
+    if [ "${_RECOVERY}" = "1" ]
+    then
+        mkdir -p /run/sabyos /etc/sddm.conf.d
+        touch /run/sabyos/recovery
+        printf '# sabyOS Recovery mode (live USB).\n[Autologin]\nUser=user\nSession=%s\nRelogin=false\n' "${_SESSION:-LXDE.desktop}" > /etc/sddm.conf.d/99-sabyos-recovery.conf
+        chmod 644 /etc/sddm.conf.d/99-sabyos-recovery.conf 2>/dev/null || true
     fi
 
     # Live USB: keep the Firefox cache in RAM only (no disk cache files on the

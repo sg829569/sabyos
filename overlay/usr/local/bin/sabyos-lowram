@@ -17,6 +17,12 @@ if [ -x /usr/local/bin/sabyos-installed-fix ] && [ -e /etc/sabyos/installed ]; t
     /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
 fi
 
+# sabyOS Recovery boot mode: when sabyos.recovery=1 is on the kernel command
+# line, prepare auto-login and the storage app. Normal boots clean it up.
+if [ -x /usr/local/bin/sabyos-recovery-setup ]; then
+    /usr/local/bin/sabyos-recovery-setup >/dev/null 2>&1 || true
+fi
+
 # Apply the swap setting before the desktop starts. zram is blocked, and a
 # disk swap file (if the user chose one in Settings) is turned on here.
 if [ -x /usr/local/bin/sabyos-swap ]; then

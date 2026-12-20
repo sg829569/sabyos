@@ -1,5 +1,5 @@
 /*
- * sabyOS 1.5.1 Calamares slideshow - Xbox 360 dashboard style.
+ * sabyOS 1.6.0 Calamares slideshow - Xbox 360 dashboard style.
  */
 import QtQuick 2.0;
 import calamares.slideshow 1.0;
@@ -52,7 +52,7 @@ Presentation
             color: "#E7EFEA"
             font.family: "Ubuntu"
             font.pixelSize: 14
-            text: "<b>Welcome to sabyOS 1.5.1</b><br/>A green Xbox 360 style installer. Blade menu, silver edges and glossy green buttons.<br/>Your apps and files are copied to this computer."
+            text: "<b>Welcome to sabyOS 1.6.0</b><br/>A green Xbox 360 style installer. Blade menu, silver edges and glossy green buttons.<br/>Your apps and files are copied to this computer."
         }
     }
 

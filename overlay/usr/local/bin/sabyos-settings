@@ -396,7 +396,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
             "Show a small sabyOS version badge at the bottom right of the desktop.")
         vcl.addWidget(self.version_check)
         version_hint = QtWidgets.QLabel(
-            "Shows sabyOS 1.5.1 and Green Bloom at the bottom right of the desktop in "
+            "Shows sabyOS 1.6.0 and Green Bloom at the bottom right of the desktop in "
             "both KDE Plasma and LXDE. The badge stays behind app windows and does not "
             "take clicks. Turn it on or off at any time for this user account.")
         version_hint.setObjectName("muted")

@@ -1,6 +1,6 @@
 [Unit]
 Description=sabyOS small updater environment (install downloaded update)
-Documentation=file:///usr/share/sabyos/release-notes-1.5.1.txt
+Documentation=file:///usr/share/sabyos/release-notes-1.6.0.txt
 After=local-fs.target systemd-remount-fs.service
 Before=display-manager.service sabyos-lowram.service
 Wants=local-fs.target

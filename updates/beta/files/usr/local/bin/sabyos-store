@@ -241,7 +241,7 @@ def normalize_community_app(entry, index, errors):
             errors.append("%s has a bad Flatpak app id" % appid)
             return None
         store_kind, store_id = "flatpak", ref
-    elif kind in ("deb", "appimage"):
+    elif kind in ("deb", "appimage", "ssf2", "ssf2-linux"):
         if not ref.startswith("https://") or any(c.isspace() for c in ref):
             errors.append("%s needs an https:// download URL" % appid)
             return None
@@ -267,7 +267,8 @@ def normalize_community_app(entry, index, errors):
         "desc": desc, "author": author,
         "homepage": str(entry.get("homepage") or ""),
     }
-    if store_kind in ("community-deb", "community-appimage"):
+    if store_kind in ("community-deb", "community-appimage", "community-ssf2",
+                      "community-ssf2-linux"):
         app["raw_entry"] = dict(entry)
         app["raw_entry"]["kind"] = kind
         app["raw_entry"]["id"] = appid
@@ -476,15 +477,7 @@ CATALOG = [
     {"id": "com.usebottles.bottles", "kind": "flatpak", "name": "Bottles",
      "cat": "Apps", "icon": "bottles", "size": "~400 MB",
      "desc": "Run Windows apps and games with Wine in easy bottles (Flathub)."},
-    # Games.
-    {"id": "ssf2", "kind": "ssf2", "name": "Super Smash Flash 2 (Windows AIR)",
-     "cat": "Games", "icon": "sabyos-ssf2", "size": "892 MB download / about 1.5 GB disk",
-     "featured": True, "source": "Official Super Smash Flash 2 site",
-     "desc": "Super Smash Flash 2 Beta 1.4.0.1 for Windows (Adobe AIR). Installs to /opt/ssf2-win and adds a Start menu launcher that runs it with Wine. Needs Internet and Wine 11 (installed for you if missing)."},
-    {"id": "ssf2-linux", "kind": "ssf2-linux", "name": "Super Smash Flash 2 (Linux, no Wine)",
-     "cat": "Games", "icon": "sabyos-ssf2", "size": "908 MB download / about 1.4 GB disk",
-     "featured": False, "source": "Official Super Smash Flash 2 site",
-     "desc": "Super Smash Flash 2 Beta 1.4.0.1 for Linux with the bundled Flash Player 64. Needs no Wine. Installs to /opt/ssf2-linux, sets the Flash trusted folder and adds a Start menu launcher."},
+    # Games. (Super Smash Flash 2 is in the sabyOS Community repo.)
     {"id": "supertuxkart", "kind": "apt", "name": "SuperTuxKart", "cat": "Games",
      "icon": "supertuxkart", "size": "500 MB",
      "desc": "Free kart racing game with many characters and tracks."},
@@ -623,7 +616,7 @@ EXTENSIONS = [
     {"id": "wine-versions", "kind": "wine-manager", "name": "Wine version installer",
      "cat": "Extensions", "icon": "wine", "size": "70-100 MB per version",
      "featured": False, "source": "sabyOS Wine manager", "button_label": "Open",
-     "desc": "Select and install the Wine version you want: sabyWine 1.5.1, Wine 12.0-rc2, 11.23, 11.0 or 10.0. Each version needs Internet and about 650 MB disk space."},
+     "desc": "Select and install the Wine version you want: sabyWine 1.6.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0. Each version needs Internet and about 650 MB disk space."},
     {"id": "winlayer", "kind": "winlayer", "name": "Windows Compatibility Layer",
      "cat": "Extensions", "icon": "wine", "size": "0.5-1.6 GB per engine",
      "featured": False, "source": "sabyOS Windows layer", "button_label": "Open",
@@ -1000,9 +993,9 @@ class StoreWindow(QtWidgets.QMainWindow):
                     "winetricks" in self.packages)
         if kind in ("wine-manager", "winlayer"):
             return False
-        if kind == "ssf2":
+        if kind in ("ssf2", "community-ssf2"):
             return os.path.isfile("/opt/ssf2-win/run-ssf2")
-        if kind == "ssf2-linux":
+        if kind in ("ssf2-linux", "community-ssf2-linux"):
             return os.path.isfile("/opt/ssf2-linux/run-ssf2")
         if kind == "extension":
             ident = app["id"]
@@ -1228,7 +1221,8 @@ class StoreWindow(QtWidgets.QMainWindow):
             stdin_data = password + "\n"
         helper_kind = app["kind"]
         helper_arg = app["id"]
-        if app["kind"] in ("community-deb", "community-appimage"):
+        if app["kind"] in ("community-deb", "community-appimage",
+                           "community-ssf2", "community-ssf2-linux"):
             try:
                 fd, path = tempfile.mkstemp(prefix="sabyos-community-", suffix=".json", dir="/tmp")
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -1495,7 +1489,7 @@ class WinLayerDialog(QtWidgets.QDialog):
     """sabyOS Windows Compatibility Layer: sabyWine, GE-Proton, Proton, umu, LiberNT."""
 
     FALLBACK = [
-        {"id": "sabywine", "name": "sabyWine 1.5.1 (sabyOS Wine, based on Wine 11.0)",
+        {"id": "sabywine", "name": "sabyWine 1.6.0 (sabyOS Wine, based on Wine 11.0)",
          "size": "70 MB download / 700 MB disk", "source": "sabyOS Wine layer",
          "note": "Our modified Wine: Wine 11.0 with sabyOS tuning, Microsoft DirectX tools and optional LiberNT mode."},
         {"id": "ge-proton", "name": "GE-Proton11-19",

@@ -1,0 +1,64 @@
+#!/bin/sh
+set -e
+
+# sabyOS Recovery menu entry for installed systems.
+# It starts the installed sabyOS kernel with sabyos.recovery=1. Recovery mode
+# auto-logins and opens the sabyOS Storage Space app to expand or retract
+# storage space.
+
+prefix="/usr"
+exec_prefix="/usr"
+datarootdir="/usr/share"
+
+[ -d /boot ] || exit 0
+
+vmlinuz=""
+for f in /boot/vmlinuz-*; do
+    [ -f "$f" ] || continue
+    vmlinuz="$f"
+done
+[ -n "$vmlinuz" ] || exit 0
+ver="${vmlinuz#/boot/vmlinuz-}"
+
+initrd=""
+for f in "/boot/initrd.img-$ver" "/boot/initramfs-$ver.img" /boot/initrd.img-*; do
+    if [ -f "$f" ]; then
+        initrd="$f"
+        break
+    fi
+done
+[ -n "$initrd" ] || exit 0
+
+root_uuid=""
+fstab="${SABYOS_ROOT:-}/etc/fstab"
+if [ -r "$fstab" ]; then
+    root_spec=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' "$fstab" 2>/dev/null || true)
+    case "$root_spec" in
+        UUID=*) root_uuid="${root_spec#UUID=}" ;;
+        /dev/*)
+            if command -v blkid >/dev/null 2>&1; then
+                root_uuid=$(blkid -s UUID -o value "$root_spec" 2>/dev/null || true)
+            fi
+            ;;
+    esac
+fi
+if [ -z "$root_uuid" ] && command -v grub-probe >/dev/null 2>&1; then
+    root_uuid=$(grub-probe --target=fs_uuid / 2>/dev/null || true)
+fi
+[ -n "$root_uuid" ] || exit 0
+
+cat <<EOF
+menuentry 'sabyOS Recovery (expand or retract storage space)' --class sabyos --class os \$menuentry_id_option 'sabyos-recovery' {
+	load_video
+	insmod gzio
+	if [ x\$grub_platform = xxen ]; then insmod xzio; insmod lzopio; fi
+	insmod part_gpt
+	insmod part_msdos
+	insmod ext2
+	search --no-floppy --fs-uuid --set=root $root_uuid
+	echo 'Loading sabyOS Recovery kernel...'
+	linux $vmlinuz root=UUID=$root_uuid ro quiet splash sabyos.recovery=1
+	echo 'Loading sabyOS Recovery initial ramdisk...'
+	initrd $initrd
+}
+EOF

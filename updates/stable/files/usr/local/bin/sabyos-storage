@@ -1,0 +1,1182 @@
+#!/usr/bin/python3
+"""sabyOS Storage Space: expand or retract a disk partition.
+
+Works on ext2, ext3 and ext4 partitions.
+  Expand   grows the partition and the filesystem into the free space that
+           comes directly after it. A mounted ext4 partition can grow online.
+  Retract  shrinks the filesystem and the partition to a smaller size.
+           The partition must not be mounted to shrink it. Boot from the live
+           USB in sabyOS Recovery to shrink the system partition.
+
+Usage:
+  sabyos-storage                       open the app (GUI)
+  sabyos-storage --recovery            open the app in recovery mode (full screen)
+  sabyos-storage --list                list partitions and free space
+  sabyos-storage --expand DEVICE [--dry-run]
+  sabyos-storage --shrink DEVICE SIZE_MB [--dry-run]
+
+The GUI is used by the sabyOS Recovery boot entry. The same app is also in
+the Start menu as sabyOS Storage Space.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+ALIGN_BYTES = MIB              # keep partitions aligned to 1 MiB
+MIN_SHRINK_HEADROOM = 256 * MIB  # keep at least this much free space after shrink
+SUPPORTED_FS = ("ext2", "ext3", "ext4")
+LIVE_MOUNTS = ("/run/live/medium", "/lib/live/mount/medium", "/run/live/overlay")
+
+
+class StorageError(Exception):
+    """A user-facing problem. The text is safe to show in the app."""
+
+
+def human_bytes(num):
+    try:
+        num = float(num)
+    except (TypeError, ValueError):
+        return "?"
+    if num < 0:
+        num = 0
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if num < 1024.0 or unit == "TB":
+            if unit == "B":
+                return "%d B" % int(num)
+            return "%.1f %s" % (num, unit)
+        num /= 1024.0
+
+
+def _tool(name):
+    for folder in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin",
+                   "/usr/bin", "/sbin", "/bin"):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return shutil.which(name)
+
+
+def run_cmd(cmd, input_text=None, log=None, check=False, timeout=3600):
+    """Run a command and return (returncode, output)."""
+    if log:
+        log("$ " + " ".join(cmd))
+    try:
+        proc = subprocess.run(cmd, input=input_text, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout)
+    except FileNotFoundError:
+        raise StorageError("The command %s is not installed." % cmd[0])
+    except subprocess.TimeoutExpired:
+        raise StorageError("The command timed out: %s" % " ".join(cmd))
+    out = (proc.stdout or "").strip()
+    if log and out:
+        lines = out.splitlines()
+        for line in lines[-40:]:
+            log("  " + line)
+    if check and proc.returncode != 0:
+        tail = "\n".join(out.splitlines()[-6:]) if out else ""
+        raise StorageError("%s failed (exit %d).%s" % (
+            os.path.basename(cmd[0]), proc.returncode,
+            ("\n" + tail) if tail else ""))
+    return proc.returncode, out
+
+
+# ---------------------------------------------------------------------------
+# Disk and partition reading
+# ---------------------------------------------------------------------------
+
+def _lsblk_rows():
+    cmd = [_tool("lsblk") or "lsblk", "-J", "-b", "-l", "-o",
+           "NAME,PATH,TYPE,SIZE,FSTYPE,MOUNTPOINT,MOUNTPOINTS,"
+           "PKNAME,PARTN,MODEL,LABEL,UUID"]
+    rc, out = run_cmd(cmd)
+    if rc != 0 or not out:
+        raise StorageError("Could not read the disk list (lsblk failed).")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise StorageError("Could not read the disk list.")
+    rows = data.get("blockdevices") or []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _mounts_of(row):
+    mounts = []
+    mp = row.get("mountpoints")
+    if isinstance(mp, list):
+        mounts = [m for m in mp if m]
+    if row.get("mountpoint") and row["mountpoint"] not in mounts:
+        mounts.append(row["mountpoint"])
+    return mounts
+
+
+def _partn_of(row):
+    try:
+        return int(row.get("partn"))
+    except (TypeError, ValueError):
+        pass
+    name = str(row.get("name") or "")
+    m = re.search(r"(\d+)$", name)
+    return int(m.group(1)) if m else 0
+
+
+def partition_table(disk):
+    """Read the partition table of a disk with sfdisk --json."""
+    sf = _tool("sfdisk")
+    if not sf:
+        raise StorageError("sfdisk is not installed.")
+    rc, out = run_cmd([sf, "-J", disk])
+    if rc != 0:
+        raise StorageError("Could not read the partition table of %s." % disk)
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise StorageError("Could not read the partition table of %s." % disk)
+    return data.get("partitiontable") or {}
+
+
+def partition_geometry(disk, device, partn):
+    """Return the layout of one partition and the free space after it."""
+    table = partition_table(disk)
+    parts = table.get("partitions") or []
+    want = os.path.basename(device)
+    part = None
+    for item in parts:
+        if os.path.basename(str(item.get("node") or "")) == want:
+            part = item
+            break
+    if part is None and partn:
+        if 0 < partn <= len(parts):
+            part = parts[partn - 1]
+    if part is None:
+        raise StorageError("The partition table entry of %s was not found." % device)
+    try:
+        sect = int(table.get("sectorsize") or 512)
+        start = int(part.get("start"))
+        size = int(part.get("size"))
+        usable_end = int(table.get("lastlba") or 0)
+    except (TypeError, ValueError):
+        raise StorageError("Could not read the partition table of %s." % disk)
+    if usable_end <= 0:
+        blockdev = _tool("blockdev")
+        usable_end = start + size - 1
+        if blockdev:
+            rc, out = run_cmd([blockdev, "--getsz", disk])
+            if rc == 0:
+                try:
+                    usable_end = int(out.strip()) - 34
+                except ValueError:
+                    pass
+    end = start + size - 1
+    next_start = None
+    for item in parts:
+        try:
+            other = int(item.get("start"))
+        except (TypeError, ValueError):
+            continue
+        if other > start and (next_start is None or other < next_start):
+            next_start = other
+    limit = (next_start - 1) if next_start else usable_end
+    gap = max(0, limit - end)
+    return {
+        "start": start,
+        "size_sectors": size,
+        "sector_size": sect,
+        "end": end,
+        "usable_end": usable_end,
+        "gap_sectors": gap,
+        "gap_bytes": gap * sect,
+    }
+
+
+def ext_usage(device):
+    """Read ext2/3/4 size and free space from dumpe2fs (unmounted or mounted)."""
+    dumpe2fs = _tool("dumpe2fs")
+    if not dumpe2fs:
+        return None
+    rc, out = run_cmd([dumpe2fs, "-h", device])
+    if rc != 0:
+        return None
+    values = {}
+    for line in out.splitlines():
+        if ":" in line:
+            key, val = line.split(":", 1)
+            values[key.strip()] = val.strip()
+    try:
+        blocks = int(values.get("Block count", "0"))
+        free_blocks = int(values.get("Free blocks", "0"))
+        block_size = int(values.get("Block size", "0"))
+    except ValueError:
+        return None
+    if blocks <= 0 or block_size <= 0:
+        return None
+    total = blocks * block_size
+    free = free_blocks * block_size
+    return {
+        "total": total,
+        "free": free,
+        "used": max(0, total - free),
+        "blocksize": block_size,
+    }
+
+
+def usage_for(info):
+    """Best size/used/free numbers for a partition."""
+    for mount in info.get("mounts") or []:
+        try:
+            st = os.statvfs(mount)
+            total = st.f_blocks * st.f_frsize
+            free = st.f_bavail * st.f_frsize
+            used = total - st.f_bfree * st.f_frsize
+            return {"total": total, "used": max(0, used), "free": max(0, free)}
+        except OSError:
+            pass
+    if info.get("fstype") in SUPPORTED_FS:
+        return ext_usage(info["device"])
+    return None
+
+
+def get_partitions():
+    """Return a list of partition dicts with geometry, usage and flags."""
+    rows = _lsblk_rows()
+    disks = {}
+    for row in rows:
+        if row.get("type") == "disk":
+            path = row.get("path") or ("/dev/" + str(row.get("name") or ""))
+            disks[path] = row
+    tables = {}
+    result = []
+    for row in rows:
+        if row.get("type") != "part":
+            continue
+        name = str(row.get("name") or "")
+        device = row.get("path") or ("/dev/" + name)
+        pk = str(row.get("pkname") or "")
+        disk = ("/dev/" + pk) if pk else os.path.dirname(device)
+        partn = _partn_of(row)
+        mounts = _mounts_of(row)
+        fstype = str(row.get("fstype") or "")
+        try:
+            size = int(row.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        info = {
+            "name": name,
+            "device": device,
+            "disk": disk,
+            "disk_model": str((disks.get(disk) or {}).get("model") or "").strip(),
+            "partn": partn,
+            "fstype": fstype,
+            "size": size,
+            "mounts": mounts,
+            "label": str(row.get("label") or ""),
+            "uuid": str(row.get("uuid") or ""),
+            "supported": fstype in SUPPORTED_FS,
+            "live_medium": any(m.startswith(LIVE_MOUNTS) for m in mounts),
+            "geometry": None,
+            "geometry_error": "",
+            "fs_total": size,
+            "fs_used": 0,
+            "fs_free": 0,
+            "usage": None,
+            "usage_error": "",
+        }
+        try:
+            if disk not in tables:
+                tables[disk] = partition_table(disk)
+            table = tables[disk]
+            parts = table.get("partitions") or []
+            sect = int(table.get("sectorsize") or 512)
+            start = size_sectors = usable_end = 0
+            item = None
+            for p in parts:
+                if os.path.basename(str(p.get("node") or "")) == name:
+                    item = p
+                    break
+            if item is None and partn and 0 < partn <= len(parts):
+                item = parts[partn - 1]
+            if item is None:
+                raise StorageError("partition table entry not found")
+            start = int(item.get("start"))
+            size_sectors = int(item.get("size"))
+            try:
+                usable_end = int(table.get("lastlba") or 0)
+            except (TypeError, ValueError):
+                usable_end = 0
+            if usable_end <= 0:
+                usable_end = start + size_sectors - 1
+            end = start + size_sectors - 1
+            next_start = None
+            for p in parts:
+                try:
+                    other = int(p.get("start"))
+                except (TypeError, ValueError):
+                    continue
+                if other > start and (next_start is None or other < next_start):
+                    next_start = other
+            limit = (next_start - 1) if next_start else usable_end
+            gap = max(0, limit - end)
+            info["geometry"] = {
+                "start": start,
+                "size_sectors": size_sectors,
+                "sector_size": sect,
+                "end": end,
+                "usable_end": usable_end,
+                "gap_sectors": gap,
+                "gap_bytes": gap * sect,
+            }
+        except StorageError as exc:
+            info["geometry_error"] = str(exc)
+        usage = usage_for(info)
+        if usage:
+            info["usage"] = usage
+            info["fs_total"] = usage.get("total") or info["fs_total"] or size
+            info["fs_used"] = usage.get("used") or 0
+            info["fs_free"] = usage.get("free") or 0
+        result.append(info)
+    return result
+
+
+def get_partition(device):
+    for info in get_partitions():
+        if info["device"] == device:
+            return info
+    raise StorageError("Partition %s was not found." % device)
+
+
+# ---------------------------------------------------------------------------
+# Expand and retract
+# ---------------------------------------------------------------------------
+
+def grow_partition_table(disk, partn, log=None, dry_run=False):
+    """Grow partition number partn into the free space directly after it."""
+    if not partn:
+        raise StorageError("Could not find the partition number.")
+    sf = _tool("sfdisk")
+    if not sf:
+        raise StorageError("sfdisk is not installed.")
+    table = partition_table(disk)
+    parts = table.get("partitions") or []
+    if 0 < partn <= len(parts):
+        try:
+            part = parts[partn - 1]
+            start = int(part.get("start"))
+            size = int(part.get("size"))
+            end = start + size - 1
+            next_start = None
+            for item in parts:
+                other = int(item.get("start"))
+                if other > start and (next_start is None or other < next_start):
+                    next_start = other
+            limit = (next_start - 1) if next_start is not None else int(table.get("lastlba") or end)
+            if end >= limit:
+                raise StorageError(
+                    "There is no free space directly after partition %d to expand into." % partn)
+        except (TypeError, ValueError):
+            pass
+    if dry_run:
+        if log:
+            log("[dry-run] sfdisk: grow partition %d of %s to the end of free space" % (partn, disk))
+        return
+    run_cmd([sf, "--force", "--no-reread", "-N", str(partn), disk],
+            input_text=", +\n", log=log, check=True)
+
+
+def set_partition_size(disk, partn, start, size_sectors, log=None, dry_run=False):
+    """Change the size of partition number partn in the partition table."""
+    if not partn:
+        raise StorageError("Could not find the partition number.")
+    sf = _tool("sfdisk")
+    if not sf:
+        raise StorageError("sfdisk is not installed.")
+    if dry_run:
+        if log:
+            log("[dry-run] sfdisk: set partition %d of %s to %d sectors" % (partn, disk, size_sectors))
+        return
+    run_cmd([sf, "--force", "--no-reread", "-N", str(partn), disk],
+            input_text="%d, %d\n" % (start, size_sectors), log=log, check=True)
+
+
+def refresh_partitions(disk, log=None):
+    """Ask the kernel to read the new partition table. Best effort."""
+    partx = _tool("partx")
+    if partx:
+        rc, out = run_cmd([partx, "-u", disk], log=log)
+        if rc == 0:
+            return True
+    partprobe = _tool("partprobe")
+    if partprobe:
+        rc, out = run_cmd([partprobe, disk], log=log)
+        if rc == 0:
+            return True
+    if log:
+        log("The kernel still uses the old partition size until the next reboot.")
+    return False
+
+
+def kernel_partition_sectors(device):
+    name = os.path.basename(os.path.realpath(device))
+    path = "/sys/class/block/%s/size" % name
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def check_ext(device, log=None, dry_run=False):
+    """Check and repair an ext2/3/4 filesystem. Must be unmounted for repair."""
+    e2fsck = _tool("e2fsck")
+    if not e2fsck:
+        raise StorageError("e2fsck is not installed.")
+    if dry_run:
+        if log:
+            log("[dry-run] e2fsck -f -y %s" % device)
+        return
+    rc, out = run_cmd([e2fsck, "-f", "-y", device], log=log)
+    if rc not in (0, 1, 2):
+        tail = "\n".join(out.splitlines()[-6:]) if out else ""
+        raise StorageError("The filesystem check failed (exit %d). Nothing was changed.%s" % (
+            rc, ("\n" + tail) if tail else ""))
+
+
+def min_fs_bytes(device, log=None):
+    resize2fs = _tool("resize2fs")
+    if not resize2fs:
+        return 0
+    rc, out = run_cmd([resize2fs, "-P", device])
+    if rc != 0:
+        return 0
+    match = re.search(r"minimum size of the filesystem:\s*(\d+)", out)
+    if not match:
+        return 0
+    blocks = int(match.group(1))
+    usage = ext_usage(device) or {}
+    block_size = int(usage.get("blocksize") or 4096)
+    return blocks * block_size
+
+
+def grow_ext_filesystem(device, log=None, dry_run=False):
+    resize2fs = _tool("resize2fs")
+    if not resize2fs:
+        raise StorageError("resize2fs is not installed.")
+    if dry_run:
+        if log:
+            log("[dry-run] resize2fs %s" % device)
+        return
+    rc, out = run_cmd([resize2fs, device], log=log)
+    if rc != 0:
+        tail = "\n".join(out.splitlines()[-6:]) if out else ""
+        raise StorageError("resize2fs could not grow the filesystem (exit %d).%s" % (
+            rc, ("\n" + tail) if tail else ""))
+
+
+def shrink_ext_filesystem(device, new_part_bytes, log=None, dry_run=False):
+    """Shrink an ext2/3/4 filesystem so it fits inside new_part_bytes."""
+    resize2fs = _tool("resize2fs")
+    if not resize2fs:
+        raise StorageError("resize2fs is not installed.")
+    new_mib = int(new_part_bytes // MIB)
+    fs_mib = new_mib - 1  # leave 1 MiB free inside the partition
+    if fs_mib < 16:
+        raise StorageError("The new size is too small.")
+    if not dry_run:
+        check_ext(device, log=log)
+    smallest = min_fs_bytes(device, log=log)
+    if smallest and fs_mib * MIB < smallest:
+        raise StorageError("The new size is too small for the filesystem. Choose a larger size.")
+    if dry_run:
+        if log:
+            log("[dry-run] resize2fs -f %s %dM" % (device, fs_mib))
+        return
+    rc, out = run_cmd([resize2fs, "-f", device, "%dM" % fs_mib], log=log)
+    if rc != 0:
+        tail = "\n".join(out.splitlines()[-6:]) if out else ""
+        raise StorageError("resize2fs could not shrink the filesystem (exit %d).%s" % (
+            rc, ("\n" + tail) if tail else ""))
+
+
+def expand_partition(device, log=None, dry_run=False):
+    """Grow a partition and its ext filesystem into the free space after it."""
+    info = get_partition(device)
+    if not info["supported"]:
+        raise StorageError("Only ext2, ext3 and ext4 partitions can be expanded. %s has %s." % (
+            device, info["fstype"] or "no filesystem"))
+    if info["live_medium"]:
+        raise StorageError("%s holds the live USB system and cannot be changed." % device)
+    geo = info["geometry"]
+    if not geo:
+        raise StorageError("Could not read the partition table of %s." % info["disk"])
+    gap = geo["gap_bytes"]
+    if gap < MIB:
+        raise StorageError("There is no free space directly after %s to expand into." % device)
+    old_size = info["size"]
+    new_size = old_size + gap
+    if dry_run:
+        if log:
+            log("[dry-run] Expand %s from %s to %s (adds %s)." % (
+                device, human_bytes(old_size), human_bytes(new_size), human_bytes(gap)))
+            grow_partition_table(info["disk"], info["partn"], log=log, dry_run=True)
+            grow_ext_filesystem(device, log=log, dry_run=True)
+        return {"device": device, "old_bytes": old_size, "new_bytes": new_size, "dry_run": True}
+    if log:
+        log("Expanding %s from %s to %s..." % (device, human_bytes(old_size), human_bytes(new_size)))
+    grow_partition_table(info["disk"], info["partn"], log=log)
+    refresh_partitions(info["disk"], log=log)
+    expected_sectors = geo["size_sectors"] + geo["gap_sectors"]
+    grow_ext_filesystem(device, log=log)
+    seen = kernel_partition_sectors(device)
+    if seen is not None and seen < expected_sectors:
+        raise StorageError(
+            "The partition table was updated. Restart the computer, then open the app "
+            "and press Expand again to finish growing the filesystem.")
+    return {"device": device, "old_bytes": old_size, "new_bytes": new_size}
+
+
+def shrink_partition(device, new_size_bytes, log=None, dry_run=False):
+    """Shrink a mounted-free ext partition and its filesystem."""
+    info = get_partition(device)
+    if not info["supported"]:
+        raise StorageError("Only ext2, ext3 and ext4 partitions can be retracted. %s has %s." % (
+            device, info["fstype"] or "no filesystem"))
+    if info["live_medium"]:
+        raise StorageError("%s holds the live USB system and cannot be changed." % device)
+    if info["mounts"] and not dry_run:
+        raise StorageError(
+            "%s is mounted at %s. Unmount it first. To shrink the system partition "
+            "of a running computer, start sabyOS Recovery from the live USB." % (
+                device, ", ".join(info["mounts"])))
+    geo = info["geometry"]
+    if not geo:
+        raise StorageError("Could not read the partition table of %s." % info["disk"])
+    sect = geo["sector_size"] or 512
+    align = max(1, ALIGN_BYTES // sect)
+    try:
+        new_sectors = int(int(new_size_bytes) // sect)
+    except (TypeError, ValueError):
+        raise StorageError("The new size is not a valid number.")
+    new_sectors = (new_sectors // align) * align
+    cur_sectors = geo["size_sectors"]
+    if new_sectors <= 0 or new_sectors < align:
+        raise StorageError("The new size is too small.")
+    if new_sectors >= cur_sectors:
+        raise StorageError("The new size must be smaller than the current size (%s)." % human_bytes(info["size"]))
+    new_bytes = new_sectors * sect
+    used = info.get("fs_used") or 0
+    if used and new_bytes < used + MIN_SHRINK_HEADROOM:
+        raise StorageError(
+            "The new size is too small. The filesystem uses %s; keep at least %s free." % (
+                human_bytes(used), human_bytes(MIN_SHRINK_HEADROOM)))
+    smallest = min_fs_bytes(device, log=log) if not dry_run else 0
+    if smallest and new_bytes - MIB < smallest:
+        raise StorageError("The new size is too small for the filesystem. Choose a larger size.")
+    if dry_run:
+        if log:
+            log("[dry-run] Retract %s from %s to %s (frees %s)." % (
+                device, human_bytes(info["size"]), human_bytes(new_bytes),
+                human_bytes(info["size"] - new_bytes)))
+            shrink_ext_filesystem(device, new_bytes, log=log, dry_run=True)
+            set_partition_size(info["disk"], info["partn"], geo["start"],
+                               new_sectors, log=log, dry_run=True)
+        return {"device": device, "old_bytes": info["size"], "new_bytes": new_bytes, "dry_run": True}
+    if log:
+        log("Retracting %s from %s to %s..." % (
+            device, human_bytes(info["size"]), human_bytes(new_bytes)))
+    shrink_ext_filesystem(device, new_bytes, log=log)
+    set_partition_size(info["disk"], info["partn"], geo["start"], new_sectors, log=log)
+    refresh_partitions(info["disk"], log=log)
+    grow_ext_filesystem(device, log=log)
+    seen = kernel_partition_sectors(device)
+    if seen is not None and seen != new_sectors:
+        raise StorageError(
+            "The partition was shrunk. Restart the computer so the kernel uses the new size.")
+    return {"device": device, "old_bytes": info["size"], "new_bytes": new_bytes}
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+def cli_list():
+    parts = get_partitions()
+    if not parts:
+        print("No disk partitions were found.")
+        return 0
+    for info in parts:
+        geo = info["geometry"] or {}
+        mounts = ",".join(info["mounts"]) or "-"
+        print("%s disk=%s partn=%s fs=%s size=%s used=%s mount=%s free_after=%s live=%s resizable=%s" % (
+            info["device"], info["disk"], info["partn"], info["fstype"] or "-",
+            human_bytes(info["size"]), human_bytes(info["fs_used"]), mounts,
+            human_bytes(geo.get("gap_bytes") or 0),
+            "yes" if info["live_medium"] else "no",
+            "yes" if info["supported"] else "no"))
+    return 0
+
+
+def cli_main(argv):
+    args = list(argv)
+    dry_run = "--dry-run" in args
+    if dry_run:
+        args.remove("--dry-run")
+    if "--list" in args:
+        try:
+            return cli_list()
+        except StorageError as exc:
+            print("Error: %s" % exc, file=sys.stderr)
+            return 1
+    if "--expand" in args:
+        idx = args.index("--expand")
+        if idx + 1 >= len(args):
+            print("Usage: sabyos-storage --expand DEVICE [--dry-run]", file=sys.stderr)
+            return 2
+        device = args[idx + 1]
+        try:
+            result = expand_partition(device, log=print, dry_run=dry_run)
+        except StorageError as exc:
+            print("Error: %s" % exc, file=sys.stderr)
+            return 1
+        print("%s %s: %s -> %s" % (
+            "Would expand" if dry_run else "Expanded", result["device"],
+            human_bytes(result["old_bytes"]), human_bytes(result["new_bytes"])))
+        return 0
+    if "--shrink" in args:
+        idx = args.index("--shrink")
+        if idx + 2 >= len(args):
+            print("Usage: sabyos-storage --shrink DEVICE SIZE_MB [--dry-run]", file=sys.stderr)
+            return 2
+        device = args[idx + 1]
+        try:
+            size_mb = int(args[idx + 2])
+        except ValueError:
+            print("Error: SIZE_MB must be a number.", file=sys.stderr)
+            return 2
+        try:
+            result = shrink_partition(device, size_mb * MIB, log=print, dry_run=dry_run)
+        except StorageError as exc:
+            print("Error: %s" % exc, file=sys.stderr)
+            return 1
+        print("%s %s: %s -> %s" % (
+            "Would retract" if dry_run else "Retracted", result["device"],
+            human_bytes(result["old_bytes"]), human_bytes(result["new_bytes"])))
+        return 0
+    return None
+
+
+# ---------------------------------------------------------------------------
+# GUI
+# ---------------------------------------------------------------------------
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root, QDialog { background: #07110c; color: #e8f6ee; }
+QFrame#header {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
+    border-bottom: 1px solid #2be879;
+}
+QLabel#title { font-size: 20pt; font-weight: 600; color: #f2fff8; }
+QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QFrame#card {
+    background: #0c1a13; border: 1px solid #1e4030; border-radius: 8px;
+}
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
+QLabel#muted { color: #94bfa8; }
+QLabel#value { color: #e8f6ee; font-weight: 600; }
+QLabel#warn { color: #ffd27a; }
+QComboBox {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 7px 10px; min-height: 22px;
+}
+QComboBox:hover { border-color: #2be879; }
+QComboBox QAbstractItemView {
+    background: #0c1a13; color: #e8f6ee; selection-background-color: #1f5a3d;
+    border: 1px solid #28513c;
+}
+QProgressBar {
+    background: #050d09; border: 1px solid #1e4030; border-radius: 5px;
+    text-align: center; color: #e8f6ee; height: 18px;
+}
+QProgressBar::chunk { background: #2be879; border-radius: 4px; }
+QPushButton {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 9px 18px;
+}
+QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton#primary {
+    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: #54f294; }
+QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QPlainTextEdit {
+    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    border-radius: 5px;
+}
+QDoubleSpinBox {
+    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    border-radius: 5px; padding: 6px 8px;
+}
+QScrollBar:vertical { background: #07110c; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #2a5942; border-radius: 4px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #2be879; }
+"""
+
+
+def gui_main(recovery=False):
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    from PyQt5.QtCore import Qt
+
+    is_root = os.geteuid() == 0
+
+    class Worker(QtCore.QThread):
+        log_line = QtCore.pyqtSignal(str)
+        finished_op = QtCore.pyqtSignal(bool, str)
+
+        def __init__(self, func, parent=None):
+            super().__init__(parent)
+            self.func = func
+
+        def run(self):
+            try:
+                message = self.func(lambda text: self.log_line.emit(str(text)))
+                self.finished_op.emit(True, message or "Done.")
+            except StorageError as exc:
+                self.finished_op.emit(False, str(exc))
+            except Exception as exc:
+                self.finished_op.emit(False, "Unexpected error: %s" % exc)
+
+    class ShrinkDialog(QtWidgets.QDialog):
+        def __init__(self, parent, info, min_bytes, max_bytes):
+            super().__init__(parent)
+            self.setWindowTitle("Retract partition")
+            self.setMinimumWidth(420)
+            lay = QtWidgets.QVBoxLayout(self)
+            title = QtWidgets.QLabel("New size for %s" % info["device"])
+            title.setObjectName("cardTitle")
+            lay.addWidget(title)
+            note = QtWidgets.QLabel(
+                "Current size: %s\nFilesystem used: %s\nMinimum safe size: %s" % (
+                    human_bytes(info["size"]), human_bytes(info.get("fs_used") or 0),
+                    human_bytes(min_bytes)))
+            note.setObjectName("muted")
+            lay.addWidget(note)
+            self.spin = QtWidgets.QDoubleSpinBox()
+            self.spin.setDecimals(2)
+            self.spin.setSingleStep(0.5)
+            self.spin.setSuffix(" GB")
+            self.min_gb = max(0.01, min_bytes / float(GIB))
+            self.max_gb = max(self.min_gb, max_bytes / float(GIB))
+            self.spin.setRange(self.min_gb, self.max_gb)
+            default_gb = max(self.min_gb, self.max_gb - 1.0)
+            self.spin.setValue(default_gb)
+            lay.addWidget(self.spin)
+            self.free_label = QtWidgets.QLabel()
+            self.free_label.setObjectName("value")
+            lay.addWidget(self.free_label)
+            self.spin.valueChanged.connect(self.update_free)
+            self.update_free()
+            box = QtWidgets.QDialogButtonBox(
+                QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+            box.accepted.connect(self.accept)
+            box.rejected.connect(self.reject)
+            lay.addWidget(box)
+
+        def update_free(self):
+            new_bytes = int(self.spin.value() * GIB)
+            freed = max(0, self.spin.maximum() * GIB - new_bytes)
+            self.free_label.setText("Frees about %s" % human_bytes(freed))
+
+        def new_bytes(self):
+            return int(self.spin.value() * GIB)
+
+    class StorageWindow(QtWidgets.QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle("sabyOS Recovery - Storage space" if recovery
+                                else "sabyOS Storage Space")
+            icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+            if not icon.isNull():
+                self.setWindowIcon(icon)
+            self.setStyleSheet(STYLE)
+            self.parts = []
+            self.worker = None
+
+            root = QtWidgets.QWidget()
+            root.setObjectName("root")
+            self.setCentralWidget(root)
+            outer = QtWidgets.QVBoxLayout(root)
+            outer.setContentsMargins(0, 0, 0, 0)
+            outer.setSpacing(0)
+
+            header = QtWidgets.QFrame()
+            header.setObjectName("header")
+            hl = QtWidgets.QHBoxLayout(header)
+            hl.setContentsMargins(22, 16, 22, 16)
+            logo = QtWidgets.QLabel()
+            pix = icon.pixmap(48, 48) if not icon.isNull() else QtGui.QPixmap()
+            if not pix.isNull():
+                logo.setPixmap(pix)
+                hl.addWidget(logo)
+                hl.addSpacing(10)
+            titles = QtWidgets.QVBoxLayout()
+            titles.setSpacing(2)
+            title = QtWidgets.QLabel("sabyOS Recovery" if recovery else "Storage space")
+            title.setObjectName("title")
+            subtitle = QtWidgets.QLabel(
+                "Expand or retract storage space. Choose a partition, then grow it "
+                "into free space or shrink it to free space.")
+            subtitle.setObjectName("subtitle")
+            subtitle.setWordWrap(True)
+            titles.addWidget(title)
+            titles.addWidget(subtitle)
+            hl.addLayout(titles, 1)
+            outer.addWidget(header)
+
+            body_widget = QtWidgets.QWidget()
+            body = QtWidgets.QVBoxLayout(body_widget)
+            body.setContentsMargins(18, 14, 18, 14)
+            body.setSpacing(10)
+            outer.addWidget(body_widget, 1)
+
+            if not is_root:
+                warn = QtWidgets.QLabel(
+                    "Administrator rights are needed to change partitions. "
+                    "Run it with: sudo sabyos-storage")
+                warn.setObjectName("warn")
+                warn.setWordWrap(True)
+                body.addWidget(warn)
+
+            pick_row = QtWidgets.QHBoxLayout()
+            pick_label = QtWidgets.QLabel("Partition:")
+            pick_label.setObjectName("muted")
+            pick_row.addWidget(pick_label)
+            self.combo = QtWidgets.QComboBox()
+            self.combo.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                     QtWidgets.QSizePolicy.Fixed)
+            pick_row.addWidget(self.combo, 1)
+            self.refresh_btn = QtWidgets.QPushButton("Refresh")
+            self.refresh_btn.clicked.connect(self.refresh)
+            pick_row.addWidget(self.refresh_btn)
+            body.addLayout(pick_row)
+
+            card = QtWidgets.QFrame()
+            card.setObjectName("card")
+            cl = QtWidgets.QVBoxLayout(card)
+            cl.setContentsMargins(16, 12, 16, 14)
+            cl.setSpacing(8)
+            grid = QtWidgets.QGridLayout()
+            grid.setHorizontalSpacing(18)
+            grid.setVerticalSpacing(6)
+            self.detail_labels = {}
+            rows = (
+                ("device", "Device"),
+                ("disk", "Disk"),
+                ("fstype", "Filesystem"),
+                ("mount", "Mounted at"),
+                ("size", "Size"),
+                ("usage", "Used / free"),
+                ("free_after", "Free space after"),
+                ("status", "Status"),
+            )
+            for row, (key, text) in enumerate(rows):
+                name = QtWidgets.QLabel(text)
+                name.setObjectName("muted")
+                value = QtWidgets.QLabel("-")
+                value.setObjectName("value")
+                value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                grid.addWidget(name, row, 0)
+                grid.addWidget(value, row, 1)
+                self.detail_labels[key] = value
+            grid.setColumnStretch(1, 1)
+            cl.addLayout(grid)
+            self.bar = QtWidgets.QProgressBar()
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(0)
+            self.bar.setTextVisible(False)
+            cl.addWidget(self.bar)
+            body.addWidget(card)
+
+            act_row = QtWidgets.QHBoxLayout()
+            self.expand_btn = QtWidgets.QPushButton("Expand")
+            self.expand_btn.setObjectName("primary")
+            self.expand_btn.clicked.connect(self.do_expand)
+            act_row.addWidget(self.expand_btn, 1)
+            self.shrink_btn = QtWidgets.QPushButton("Retract (shrink)...")
+            self.shrink_btn.clicked.connect(self.do_shrink)
+            act_row.addWidget(self.shrink_btn, 1)
+            body.addLayout(act_row)
+
+            log_title = QtWidgets.QLabel("Log")
+            log_title.setObjectName("muted")
+            body.addWidget(log_title)
+            self.log_view = QtWidgets.QPlainTextEdit()
+            self.log_view.setReadOnly(True)
+            self.log_view.setMinimumHeight(120)
+            self.log_view.setMaximumBlockCount(400)
+            body.addWidget(self.log_view, 1)
+
+            footer = QtWidgets.QHBoxLayout()
+            self.restart_btn = QtWidgets.QPushButton("Restart")
+            self.restart_btn.clicked.connect(lambda: self.power_action("reboot"))
+            footer.addWidget(self.restart_btn)
+            self.power_btn = QtWidgets.QPushButton("Shut down")
+            self.power_btn.clicked.connect(lambda: self.power_action("poweroff"))
+            footer.addWidget(self.power_btn)
+            footer.addStretch(1)
+            self.close_btn = QtWidgets.QPushButton("Close")
+            self.close_btn.clicked.connect(self.close)
+            footer.addWidget(self.close_btn)
+            body.addLayout(footer)
+
+            self.combo.currentIndexChanged.connect(self.on_select)
+            if recovery:
+                self.showMaximized()
+            else:
+                self.resize(840, 700)
+            self.refresh()
+            if recovery:
+                self.append_log("sabyOS Recovery: choose the sabyOS partition to expand or retract.")
+
+        def append_log(self, text):
+            self.log_view.appendPlainText(str(text))
+            self.log_view.verticalScrollBar().setValue(
+                self.log_view.verticalScrollBar().maximum())
+
+        def current_part(self):
+            idx = self.combo.currentIndex()
+            if 0 <= idx < len(self.parts):
+                return self.parts[idx]
+            return None
+
+        def refresh(self):
+            try:
+                self.parts = get_partitions()
+            except StorageError as exc:
+                self.parts = []
+                self.append_log("Error: %s" % exc)
+            self.combo.blockSignals(True)
+            self.combo.clear()
+            selected = 0
+            for i, info in enumerate(self.parts):
+                mount = (" - mounted at " + ", ".join(info["mounts"])) if info["mounts"] else ""
+                label = "%s  -  %s  -  %s%s%s" % (
+                    info["device"], info["fstype"] or "unknown filesystem",
+                    human_bytes(info["size"]), mount,
+                    "  -  live USB" if info["live_medium"] else "")
+                self.combo.addItem(label, i)
+                if info["supported"] and not info["live_medium"] and selected == 0:
+                    if info["mounts"] and "/" in info["mounts"]:
+                        selected = i
+                elif info["supported"] and not info["live_medium"] and selected == 0:
+                    selected = i
+            self.combo.blockSignals(False)
+            if self.parts:
+                self.combo.setCurrentIndex(selected)
+            self.on_select()
+
+        def set_busy(self, busy):
+            self.combo.setEnabled(not busy)
+            self.refresh_btn.setEnabled(not busy)
+            self.restart_btn.setEnabled(not busy)
+            self.power_btn.setEnabled(not busy)
+            if busy:
+                self.expand_btn.setEnabled(False)
+                self.shrink_btn.setEnabled(False)
+
+        def on_select(self):
+            info = self.current_part()
+            if not info:
+                for label in self.detail_labels.values():
+                    label.setText("-")
+                self.bar.setValue(0)
+                self.expand_btn.setText("Expand")
+                self.expand_btn.setEnabled(False)
+                self.shrink_btn.setEnabled(False)
+                return
+            geo = info["geometry"] or {}
+            self.detail_labels["device"].setText(info["device"])
+            disk_text = info["disk"] + (" (" + info["disk_model"] + ")" if info["disk_model"] else "")
+            self.detail_labels["disk"].setText(disk_text)
+            self.detail_labels["fstype"].setText(info["fstype"] or "none")
+            self.detail_labels["mount"].setText(", ".join(info["mounts"]) or "not mounted")
+            self.detail_labels["size"].setText(human_bytes(info["size"]))
+            self.detail_labels["usage"].setText("%s used / %s free" % (
+                human_bytes(info["fs_used"]), human_bytes(info["fs_free"])))
+            gap = geo.get("gap_bytes") or 0
+            self.detail_labels["free_after"].setText(human_bytes(gap))
+            if info["live_medium"]:
+                status = "Live USB system partition (not changed)"
+            elif not info["supported"]:
+                status = "Only ext2, ext3 and ext4 partitions can be resized"
+            elif info["mounts"]:
+                status = "Mounted: expand works, unmount to retract"
+            else:
+                status = "Ready"
+            self.detail_labels["status"].setText(status)
+
+            total = info.get("fs_total") or info["size"] or 1
+            used = info.get("fs_used") or 0
+            pct = int(max(0, min(1000, round(1000.0 * used / total))))
+            self.bar.setValue(pct)
+
+            can_change = bool(is_root and info["supported"] and not info["live_medium"])
+            can_expand = bool(can_change and geo and gap >= MIB and not self._busy())
+            self.expand_btn.setText("Expand (+%s free space)" % human_bytes(gap) if gap >= MIB else "Expand")
+            self.expand_btn.setEnabled(can_expand)
+            can_shrink = bool(can_change and not info["mounts"] and self._can_shrink(info))
+            self.shrink_btn.setEnabled(can_shrink)
+
+        def _busy(self):
+            return bool(self.worker and self.worker.isRunning())
+
+        def _can_shrink(self, info):
+            used = info.get("fs_used") or 0
+            min_bytes = max(used + MIN_SHRINK_HEADROOM, 256 * MIB)
+            return info["size"] >= min_bytes + 2 * MIB
+
+        def do_expand(self):
+            info = self.current_part()
+            if not info or not is_root:
+                return
+            geo = info["geometry"] or {}
+            gap = geo.get("gap_bytes") or 0
+            if gap < MIB:
+                return
+            new_size = info["size"] + gap
+            answer = QtWidgets.QMessageBox.question(
+                self, "Expand partition",
+                "Expand %s by %s?\n\nCurrent size: %s\nNew size: %s\n\n"
+                "The partition and its %s filesystem grow into the free space after it. "
+                "Existing files stay on the disk." % (
+                    info["device"], human_bytes(gap), human_bytes(info["size"]),
+                    human_bytes(new_size), info["fstype"]),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            device = info["device"]
+            self.append_log("--- Expand %s ---" % device)
+
+            def job(log):
+                result = expand_partition(device, log=log)
+                return "Expanded %s to %s." % (device, human_bytes(result["new_bytes"]))
+
+            self.start_job(job)
+
+        def do_shrink(self):
+            info = self.current_part()
+            if not info or not is_root:
+                return
+            used = info.get("fs_used") or 0
+            min_bytes = max(used + MIN_SHRINK_HEADROOM, 256 * MIB)
+            align = MIB
+            min_bytes = ((int(min_bytes) + align - 1) // align) * align
+            max_bytes = info["size"] - MIB
+            if min_bytes >= max_bytes:
+                QtWidgets.QMessageBox.information(
+                    self, "Retract partition",
+                    "%s is already as small as it can safely be." % info["device"])
+                return
+            dialog = ShrinkDialog(self, info, min_bytes, max_bytes)
+            if dialog.exec_() != QtWidgets.QDialog.Accepted:
+                return
+            new_bytes = dialog.new_bytes()
+            if new_bytes < min_bytes:
+                new_bytes = min_bytes
+            answer = QtWidgets.QMessageBox.warning(
+                self, "Retract partition",
+                "Shrink %s to %s?\n\n%s of space will be freed.\n\n"
+                "The filesystem will be checked and shrunk. Make a backup first. "
+                "Do not turn off the computer during this operation." % (
+                    info["device"], human_bytes(new_bytes),
+                    human_bytes(info["size"] - new_bytes)),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            device = info["device"]
+            self.append_log("--- Retract %s ---" % device)
+
+            def job(log):
+                result = shrink_partition(device, new_bytes, log=log)
+                return "Retracted %s to %s." % (device, human_bytes(result["new_bytes"]))
+
+            self.start_job(job)
+
+        def start_job(self, job):
+            if self._busy():
+                return
+            self.set_busy(True)
+            self.worker = Worker(job, self)
+            self.worker.log_line.connect(self.append_log)
+            self.worker.finished_op.connect(self.job_done)
+            self.worker.start()
+
+        def job_done(self, ok, message):
+            self.set_busy(False)
+            self.refresh()
+            if ok:
+                self.append_log("Done: " + message)
+                QtWidgets.QMessageBox.information(self, "Storage space", message)
+            else:
+                self.append_log("Error: " + message)
+                QtWidgets.QMessageBox.critical(self, "Storage space", message)
+
+        def power_action(self, action):
+            if self._busy():
+                return
+            label = "Restart the computer?" if action == "reboot" else "Shut down the computer?"
+            if QtWidgets.QMessageBox.question(
+                    self, "sabyOS Recovery", label,
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                    QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+                return
+            cmd = None
+            if shutil.which("systemctl"):
+                cmd = ["systemctl", action]
+            elif shutil.which(action):
+                cmd = [action]
+            if cmd:
+                subprocess.Popen(cmd)
+            else:
+                self.append_log("Could not %s: systemctl was not found." % action)
+
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName("sabyOS Storage Space")
+    win = StorageWindow()
+    win.show()
+    return app.exec_()
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--recovery" in argv:
+        recovery = True
+        argv.remove("--recovery")
+    else:
+        recovery = False
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    cli = cli_main(argv)
+    if cli is not None:
+        return cli
+    if argv:
+        print("Unknown option: %s" % " ".join(argv), file=sys.stderr)
+        return 2
+    return gui_main(recovery=recovery)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

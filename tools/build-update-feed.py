@@ -37,16 +37,13 @@ EXCLUDE_PREFIXES = (
 EXCLUDE_PARTS = ("__pycache__",)
 
 NOTES = (
-    "sabyOS 1.5.1 Green Bloom hotfix: fixed the failing GitHub Validate "
-    "overrides check (now validates overlay, JSON, script syntax and update "
-    "feed hashes); fixed the missing lxqt-sudo desktop command by using pkexec "
-    "for Software Sources (sabyos-check-deps reports zero missing items); "
-    "removed stray __pycache__ .pyc files from the overlay and ISO; removed "
-    "stale broken symlinks from the ISO root filesystem; fixed the SDDM login "
-    "theme error (Main.qml set Component.onCompleted twice, so SDDM showed "
-    "'Property value set multiple times'); fixed the boot menu, "
-    "installer and theme version text to 1.5.1; refreshed sabyWine labels and "
-    "docs to 1.5.1; and includes all 1.5.0 and earlier features."
+    "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
+    "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
+    "the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; "
+    "Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release "
+    "ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon "
+    "cache, Breeze_Snow icon theme, caches, logs and temp files); version text "
+    "and feeds updated to 1.6.0; and includes all 1.5.1 and earlier features."
 )
 
 
@@ -89,7 +86,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.5.1"
+    version = "1.6.0"
     codename = "Green Bloom"
     released = "2026-12-20"
     if os.path.isdir(files_dir):

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Recovery storage
+Comment=Open the storage app in sabyOS Recovery mode
+Exec=/usr/local/bin/sabyos-recovery-session
+Icon=drive-harddisk
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;
