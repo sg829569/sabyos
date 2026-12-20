@@ -1,0 +1,22 @@
+name: Sync theme fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply files
+        run: |
+          curl -fL --retry 5 -o /tmp/fix.tar.gz https://pomf2.lain.la/f/8it10kz4.tar.gz
+          tar -xzf /tmp/fix.tar.gz -C .
+          git config user.name "sabyos-bot"
+          git config user.email "sabyos-bot@users.noreply.github.com"
+          git add overlay/usr/share/sddm/themes/sabyos/Main.qml updates/stable/files/usr/share/sddm/themes/sabyos/Main.qml updates/beta/files/usr/share/sddm/themes/sabyos/Main.qml updates/stable/manifest.json updates/beta/manifest.json tools/build-update-feed.py README.md
+          git commit -m "Fix SDDM login theme duplicate Component.onCompleted and refresh update feeds"
+          git push
