@@ -72,6 +72,34 @@ New features and fixes in this release.
      writable" at login on the live ISO. It now gives those files back to
      the owner of the home folder.
 
+6. Store details page and desktop switch fix (hotfix 2, 2026-12-21).
+   - Click an app in sabyOS Store, or its Details button, to open a details
+     page. It shows a longer description: written text for the featured
+     apps, the full Debian description for Debian 12 packages (from the
+     Debian English translation file) and the Flathub description for
+     Flathub apps.
+   - The details page shows screenshots when the app has them: Debian
+     packages from screenshots.debian.net, Flathub apps from Flathub, and
+     community apps when their index entry has a "screenshots" list of
+     https:// image URLs. Screenshots are cached for 7 days in
+     ~/.cache/sabyos-store/screenshots.
+   - Installed apps get an Open button (starts the app from the Store) and
+     an Uninstall button (asks first, then removes the app: apt remove for
+     Debian packages, flatpak uninstall for Flatpak apps, and file removal
+     for community AppImages and Super Smash Flash 2).
+   - The Installed tab shows installed Debian packages, extensions and
+     community apps as well as the curated apps. Search now finds every
+     curated app, also when it is not featured.
+   - Lock screen desktop switch: the SDDM theme asked for
+     sessionModel.count, which SDDM 0.19 on Debian 12 does not have. The
+     desktop menu did not open, so LXDE could not be chosen. The theme now
+     counts the entries of the session list, so the menu opens and LXDE
+     starts. It still uses sessionModel.count when SDDM has it.
+   - The Store header badge now says sabyOS 1.6.0 (it said 1.5).
+   - The stable and beta update feeds and /etc/sabyos-release are version
+     1.6.0.1. If you have the first hotfix ISO or installed 1.6.0, run
+     sabyOS Update or download the ISO again.
+
 What is unchanged
 -----------------
 sabyWine (Wine 11.0 base with sabyOS tuning, Microsoft DirectX-Headers and

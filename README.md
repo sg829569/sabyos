@@ -63,6 +63,20 @@ normal Linux programs. Nothing runs in a web page.
   free space for **Expand**), and the KDE Plasma login on 8 GB or less RAM: `sabyos-lowram` wrote its config files
   as root, so Plasma showed "kded5rc is not writable" at login. It now gives
   those files back to the home folder owner.
+- **Store details page and desktop switch fix (hotfix 2, update 1.6.0.1).**
+  Click an app in sabyOS Store, or its **Details** button, to open a details
+  page with a longer description and screenshots when the app has them
+  (Debian 12 packages use the full Debian description and
+  screenshots.debian.net, Flathub apps use Flathub, and community apps can
+  list `screenshots` image URLs in their index entry). Installed apps get an
+  **Open** button and an **Uninstall** button in the details page. The
+  **Installed** tab now also lists installed Debian packages, extensions and
+  community apps, and **Search** finds every curated app. The SDDM lock
+  screen desktop menu now works on SDDM 0.19 (Debian 12): the theme used
+  `sessionModel.count`, which SDDM 0.19 does not have, so the menu did not
+  open and LXDE could not be chosen. **Download the ISO again** for the live
+  USB. Installed systems get the same files from the update feed (version
+  1.6.0.1).
 
 ## New in 1.5.1 (hotfix)
 

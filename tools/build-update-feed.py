@@ -51,7 +51,13 @@ NOTES = (
     "(lsblk without the PARTN column, disk size from sysfs instead of the "
     "missing sfdisk lastlba field), and low-RAM boot no longer leaves "
     "root-owned KDE config files in the "
-    "user's home folder; and includes all 1.5.1 and earlier features."
+    "user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details "
+    "page with longer descriptions, screenshots from screenshots.debian.net, "
+    "Flathub and community screenshots, and Open and Uninstall buttons for "
+    "installed apps; the Installed tab lists installed Debian packages, "
+    "extensions and community apps and Search finds every curated app; the "
+    "SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be "
+    "chosen; and includes all 1.5.1 and earlier features."
 )
 
 
@@ -94,9 +100,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0"
+    version = "1.6.0.1"
     codename = "Green Bloom"
-    released = "2026-12-20"
+    released = "2026-12-21"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

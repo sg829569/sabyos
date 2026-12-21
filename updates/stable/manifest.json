@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.0.1",
   "channel": "stable",
   "codename": "Green Bloom",
-  "released": "2026-12-20",
-  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; and includes all 1.5.1 and earlier features.",
+  "released": "2026-12-21",
+  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; and includes all 1.5.1 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -50,7 +50,7 @@
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "e0e1e977ef531de6d70bdccaa34e9e743d7ffd256cecea6871d5f52f62118961",
+      "sha256": "847066037c06decc206064ea58ef71f75ab6eca1264f2f5868ac604bf7aed556",
       "mode": "0644"
     },
     {
@@ -848,13 +848,13 @@
     {
       "path": "usr/local/bin/sabyos-store",
       "url": "files/usr/local/bin/sabyos-store",
-      "sha256": "4363dffc1a85d19a2a8679800a9604f496bda4275088921ddd1113774d1e85a9",
+      "sha256": "c4c085530e12f904f11050ca43fcd29d1d22fb896d02eea8434fb820bd82f9b4",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-store-helper",
       "url": "files/usr/local/bin/sabyos-store-helper",
-      "sha256": "6d5f244811642c09b3b27dae8ebce94c69998da07b44b1374c304b6ec7399c80",
+      "sha256": "69b3981ccf9e4c9bae353d365262d16f70aabced202c50075c5760e8f5398771",
       "mode": "0755"
     },
     {
@@ -1616,7 +1616,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "79527539665e922284d3b069231192fb4a9e1efeff7f56258220a9f9eda5f080",
+      "sha256": "0cfc671d1d7bf7521fafecd6423341183b469da4068fd3c5832f5abdb79ecd44",
       "mode": "0644"
     },
     {
@@ -1760,7 +1760,7 @@
     {
       "path": "usr/share/sddm/themes/sabyos/Main.qml",
       "url": "files/usr/share/sddm/themes/sabyos/Main.qml",
-      "sha256": "bde1a9bb8c8bf47e3df50685876a6070d845b4563b12366b7bf2183c2587307b",
+      "sha256": "e3e666111f9da059fee8aba79b408f84ea2ae559b3fb4a62f999b9a45f27a153",
       "mode": "0644"
     },
     {

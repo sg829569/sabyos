@@ -46,8 +46,17 @@ Rectangle {
         }
     }
 
+    // SDDM 0.19 (Debian 12) has no sessionModel.count property; SDDM 0.21
+    // added it. Use the Repeater count when the model has no count, so the
+    // desktop menu works and the chosen desktop is passed to sddm.login().
+    function sessionCount() {
+        if (typeof sessionModel !== "undefined" && sessionModel.count !== undefined)
+            return sessionModel.count;
+        return sessionLabels.count;
+    }
+
     function chooseSession(index) {
-        if (typeof sessionModel !== "undefined" && (index < 0 || index >= sessionModel.count))
+        if (index < 0 || index >= root.sessionCount())
             return;
         root.sessionIndex = index;
         root.sessionMenuOpen = false;
@@ -62,7 +71,7 @@ Rectangle {
             return;
         }
         var idx = root.sessionIndex;
-        if (typeof sessionModel !== "undefined" && (idx < 0 || idx >= sessionModel.count))
+        if (idx < 0 || idx >= root.sessionCount())
             idx = 0;
         if (typeof sddm !== "undefined") {
             sddm.login(username, passwordField.text, idx);
@@ -281,7 +290,7 @@ Rectangle {
 
             Text {
                 anchors.centerIn: parent
-                text: "Desktop: " + root.sessionLabel(root.sessionIndex) + (typeof sessionModel !== "undefined" && sessionModel.count > 1 ? "  \u25be" : "")
+                text: "Desktop: " + root.sessionLabel(root.sessionIndex) + (root.sessionCount() > 1 ? "  \u25be" : "")
                 color: "#B9D9C8"
                 font.family: "Ubuntu"
                 font.pixelSize: 13
@@ -298,7 +307,7 @@ Rectangle {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 0
-            visible: typeof sessionModel !== "undefined" && sessionModel.count > 1
+            visible: root.sessionCount() > 1
             text: "Click the desktop name to change the desktop"
             color: "#6F9884"
             font.family: "Ubuntu"
@@ -308,7 +317,7 @@ Rectangle {
         Column {
             Layout.alignment: Qt.AlignHCenter
             spacing: 6
-            visible: root.sessionMenuOpen && typeof sessionModel !== "undefined" && sessionModel.count > 1
+            visible: root.sessionMenuOpen && root.sessionCount() > 1
             Repeater {
                 model: typeof sessionModel !== "undefined" ? sessionModel : 0
                 delegate: Rectangle {

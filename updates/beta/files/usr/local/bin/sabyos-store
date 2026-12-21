@@ -7,16 +7,20 @@ one-click install with a progress log, an Installed view, and buttons for the
 sabyOS Update app and Discover for the full Flathub catalog. Install work is
 done by sabyos-store-helper through sabyos-admin-run (sudo or pkexec).
 """
+import hashlib
+import html as html_mod
 import json
 import lzma
 import os
 import pwd
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 try:
@@ -56,6 +60,13 @@ COMMUNITY_REPO_URL = "https://github.com/sg829569/sabyos-community"
 COMMUNITY_FALLBACK = "/usr/share/sabyos/community-index.json"
 WINE_MANIFEST = "/usr/share/sabyos/wine-versions.json"
 WIN_LAYER_MANIFEST = "/usr/share/sabyos/win-layer.json"
+# Screenshots for the app details page: Debian packages use the Debian
+# screenshots service, Flathub apps use the Flathub appstream API, and
+# community apps can list their own screenshot URLs in the community index.
+SCREENSHOT_CACHE = os.path.join(REPO_CACHE, "screenshots")
+MEDIA_MAX_AGE = 7 * 24 * 3600
+DEBIAN_SHOTS_API = "https://screenshots.debian.net/json/package/%s"
+FLATHUB_APPSTREAM_API = "https://flathub.org/api/v2/appstream/%s"
 # Debian 12 (bookworm) binary package lists. Any package here can be installed
 # with apt on sabyOS, so the Store can show the full Debian 12 repository.
 DEBIAN_COMPONENTS = (
@@ -92,6 +103,38 @@ def format_size(kb):
     return "%.1f GB" % (kb / (1024.0 * 1024.0))
 
 
+def _format_long_desc(lines):
+    """Join the wrapped Debian long description lines into readable paragraphs."""
+    paras = []
+    cur = []
+    bullets = []
+
+    def flush_text():
+        if cur:
+            paras.append(" ".join(cur))
+            del cur[:]
+
+    def flush_bullets():
+        if bullets:
+            paras.append("\n".join(bullets))
+            del bullets[:]
+
+    for line in lines:
+        if not line:
+            flush_text()
+            flush_bullets()
+            continue
+        if line.startswith(("* ", "- ", "o ")):
+            flush_text()
+            bullets.append(line)
+        else:
+            flush_bullets()
+            cur.append(line)
+    flush_text()
+    flush_bullets()
+    return "\n\n".join(paras).strip()
+
+
 def parse_packages_stream(path, source_name):
     """Yield compact app dicts from a Debian Packages.xz file."""
     apps = []
@@ -109,6 +152,9 @@ def parse_packages_stream(path, source_name):
         desc = desc_lines[0].strip() if desc_lines else ""
         if len(desc) > 180:
             desc = desc[:177].rstrip() + "..."
+        long_desc = _format_long_desc(desc_lines[1:])
+        if len(long_desc) > 1200:
+            long_desc = long_desc[:1197].rstrip() + "..."
         section = (fields.get("Section") or "misc").split("/")[-1]
         cat = SECTION_CATEGORY.get(section, "Apps")
         size = fields.get("Installed-Size") or fields.get("Size") or 0
@@ -119,6 +165,7 @@ def parse_packages_stream(path, source_name):
             "source": source_name,
             "version": fields.get("Version") or "",
             "desc": desc or ("Debian 12 package " + name + "."),
+            "long_desc": long_desc,
         })
         fields = {}
         desc_lines = []
@@ -135,7 +182,9 @@ def parse_packages_stream(path, source_name):
                 if line.startswith(" ") or line.startswith("\t"):
                     if in_desc:
                         text = line.strip()
-                        if text and text != ".":
+                        if text == ".":
+                            desc_lines.append("")
+                        elif text:
                             desc_lines.append(text)
                     continue
                 in_desc = False
@@ -158,6 +207,84 @@ def parse_packages_stream(path, source_name):
     return apps
 
 
+def parse_translation_long_desc(path):
+    """Return {package: long description} from a Debian Translation-en.xz file.
+
+    The Debian 12 Packages files carry only the one-line description. The
+    longer description for each package is in Translation-en (Description-en).
+    """
+    result = {}
+    state = {"pkg": None, "lines": None}
+    in_desc = False
+
+    def flush():
+        pkg = state["pkg"]
+        lines = state["lines"]
+        if pkg and lines is not None and len(lines) > 1:
+            text = _format_long_desc(lines[1:])
+            if text:
+                if len(text) > 700:
+                    text = text[:697].rstrip() + "..."
+                result[pkg] = text
+        state["pkg"] = None
+        state["lines"] = None
+
+    try:
+        with lzma.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.rstrip("\n")
+                if not line:
+                    flush()
+                    in_desc = False
+                    continue
+                if line.startswith(" ") or line.startswith("\t"):
+                    if in_desc and state["lines"] is not None:
+                        text = line.strip()
+                        if text == ".":
+                            state["lines"].append("")
+                        elif text:
+                            state["lines"].append(text)
+                    continue
+                in_desc = False
+                if ": " in line:
+                    key, value = line.split(": ", 1)
+                elif line.endswith(":"):
+                    key, value = line[:-1], ""
+                else:
+                    continue
+                if key == "Package":
+                    flush()
+                    state["pkg"] = value.strip()
+                elif key == "Description-en":
+                    in_desc = True
+                    state["lines"] = [value.strip()]
+            flush()
+    except (OSError, lzma.LZMAError, EOFError):
+        return result
+    return result
+
+
+def _download_repo_file(url, path, label, errors):
+    tmp = path + ".part"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/2.0"})
+        with urllib.request.urlopen(req, timeout=45) as response, open(tmp, "wb") as fh:
+            while True:
+                chunk = response.read(1024 * 128)
+                if not chunk:
+                    break
+                fh.write(chunk)
+        os.replace(tmp, path)
+        return True
+    except Exception as exc:
+        errors.append("%s: %s" % (label, exc))
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
 def load_debian_repo(force=False):
     """Download (with cache) and parse Debian 12 repository package lists."""
     os.makedirs(REPO_CACHE, exist_ok=True)
@@ -170,29 +297,28 @@ def load_debian_repo(force=False):
                  or force
                  or time.time() - os.path.getmtime(path) > REPO_MAX_AGE)
         if stale:
-            tmp = path + ".part"
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/2.0"})
-                with urllib.request.urlopen(req, timeout=45) as response, open(tmp, "wb") as fh:
-                    while True:
-                        chunk = response.read(1024 * 128)
-                        if not chunk:
-                            break
-                        fh.write(chunk)
-                os.replace(tmp, path)
-            except Exception as exc:
-                errors.append("%s: %s" % (component, exc))
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                if not os.path.isfile(path):
-                    continue
+            _download_repo_file(url, path, component, errors)
+            if not os.path.isfile(path):
+                continue
+        # Longer descriptions for the details page (Debian Packages has only
+        # the short line; the full text is in the English translation file).
+        long_map = {}
+        tpath = os.path.join(REPO_CACHE, "bookworm-%s-Translation-en.xz" % component)
+        turl = url.replace("/binary-amd64/Packages.xz", "/i18n/Translation-en.xz")
+        tstale = (not os.path.isfile(tpath)
+                  or force
+                  or time.time() - os.path.getmtime(tpath) > REPO_MAX_AGE)
+        if tstale:
+            _download_repo_file(turl, tpath, component + " translations", errors)
+        if os.path.isfile(tpath):
+            long_map = parse_translation_long_desc(tpath)
         source_name = "Debian 12 repo" if component == "main" else "Debian 12 (%s)" % component
         for app in parse_packages_stream(path, source_name):
             if app["id"] in seen:
                 continue
             seen.add(app["id"])
+            if not app.get("long_desc"):
+                app["long_desc"] = long_map.get(app["id"], "")
             result.append(app)
     if not result:
         raise RuntimeError(errors[-1] if errors else "The Debian package list is empty.")
@@ -266,7 +392,24 @@ def normalize_community_app(entry, index, errors):
         "source": "Community \u2022 " + author,
         "desc": desc, "author": author,
         "homepage": str(entry.get("homepage") or ""),
+        "version": str(entry.get("version") or ""),
+        "license": str(entry.get("license") or ""),
     }
+    long_desc = " ".join(str(entry.get("long_description") or
+                         entry.get("details") or "").split())
+    if long_desc:
+        app["long_desc"] = long_desc[:2500]
+    shots = []
+    raw_shots = entry.get("screenshots")
+    if isinstance(raw_shots, list):
+        for shot in raw_shots:
+            if (isinstance(shot, str) and shot.startswith("https://") and
+                    len(shot) < 500 and shot not in shots):
+                shots.append(shot)
+            if len(shots) >= 6:
+                break
+    if shots:
+        app["screenshots"] = shots
     if store_kind in ("community-deb", "community-appimage", "community-ssf2",
                       "community-ssf2-linux"):
         app["raw_entry"] = dict(entry)
@@ -346,6 +489,409 @@ class CommunityLoader(QtCore.QThread):
             self.loaded.emit(apps, note)
         except Exception as exc:
             self.loaded.emit([], str(exc))
+
+
+# ---------------------------------------------------------------------------
+# App details: longer description, screenshots, open and uninstall helpers.
+# ---------------------------------------------------------------------------
+
+_RUNNING_THREADS = []
+FIELD_CODE_RE = re.compile(r"%[fFuUdDnNickvm]")
+
+
+def _http_get(url, timeout=20, limit=8 * 1024 * 1024):
+    req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/3.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise RuntimeError("The download is too large.")
+    return data
+
+
+def _strip_html(text):
+    text = re.sub(r"<br\s*/?>", "\n", text or "", flags=re.I)
+    text = re.sub(r"</p\s*>", "\n\n", text, flags=re.I)
+    text = re.sub(r"<li[^>]*>", "\n* ", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_mod.unescape(text)
+    out = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line and (not out or out[-1] == ""):
+            continue
+        out.append(line)
+    return "\n".join(out).strip()
+
+
+def _cache_json(key, fetcher):
+    """Return cached JSON from the store cache (7 days), else fetch it."""
+    os.makedirs(SCREENSHOT_CACHE, exist_ok=True)
+    path = os.path.join(SCREENSHOT_CACHE, key + ".json")
+    if os.path.isfile(path) and time.time() - os.path.getmtime(path) < MEDIA_MAX_AGE:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            pass
+    try:
+        data = fetcher()
+        tmp = path + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+        return data
+    except Exception:
+        if os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    return json.load(fh)
+            except (OSError, ValueError):
+                pass
+        raise
+
+
+def _fetch_debian_media(app):
+    pkg = urllib.parse.quote(app["id"], safe="+.-_")
+    data = _cache_json("deb-" + re.sub(r"[^A-Za-z0-9._-]", "_", app["id"]),
+                       lambda: json.loads(_http_get(DEBIAN_SHOTS_API % pkg, 15).decode("utf-8", "replace")))
+    urls = []
+    for item in (data.get("screenshots") or [])[:4]:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("screenshot_image_url") or item.get("small_image_url")
+        if isinstance(url, str) and url.startswith("https://"):
+            urls.append(url)
+    return urls, ""
+
+
+def _fetch_flathub_media(app):
+    appid = urllib.parse.quote(app["id"], safe=".-_")
+    data = _cache_json("flatpak-" + re.sub(r"[^A-Za-z0-9._-]", "_", app["id"]),
+                       lambda: json.loads(_http_get(FLATHUB_APPSTREAM_API % appid, 15).decode("utf-8", "replace")))
+    urls = []
+    for shot in (data.get("screenshots") or [])[:4]:
+        sizes = shot.get("sizes") if isinstance(shot, dict) else None
+        if not isinstance(sizes, list):
+            continue
+        pick = ""
+        for want in (752, 624, 1248, 224):
+            for size in sizes:
+                if not isinstance(size, dict):
+                    continue
+                try:
+                    width = int(size.get("width") or 0)
+                except (TypeError, ValueError):
+                    width = 0
+                src = size.get("src") or ""
+                if width == want and src.startswith("https://"):
+                    pick = src
+                    break
+            if pick:
+                break
+        if not pick:
+            for size in sizes:
+                src = (size or {}).get("src") if isinstance(size, dict) else ""
+                if isinstance(src, str) and src.startswith("https://"):
+                    pick = src
+                    break
+        if pick:
+            urls.append(pick)
+    detail = _strip_html(data.get("description") or "")
+    if len(detail) > 2500:
+        detail = detail[:2497].rstrip() + "..."
+    return urls, detail
+
+
+def _download_image(url):
+    os.makedirs(SCREENSHOT_CACHE, exist_ok=True)
+    ext = ".png" if ".png" in url.lower() else ".jpg"
+    name = hashlib.sha1(url.encode("utf-8")).hexdigest() + ext
+    path = os.path.join(SCREENSHOT_CACHE, name)
+    if os.path.isfile(path) and os.path.getsize(path) > 1000:
+        return path
+    data = _http_get(url, 20, 6 * 1024 * 1024)
+    if len(data) < 1000:
+        raise RuntimeError("The screenshot is empty.")
+    tmp = path + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+    return path
+
+
+def media_kinds_for(app):
+    if app.get("screenshots"):
+        return True
+    return app.get("kind") in ("apt", "flatpak", "lxde", "winetricks")
+
+
+def load_app_media(app):
+    """Return (screenshot file paths, longer description). Runs in a thread."""
+    urls = []
+    detail = ""
+    try:
+        if app.get("screenshots"):
+            urls = list(app["screenshots"])[:4]
+        elif app.get("kind") == "flatpak":
+            urls, detail = _fetch_flathub_media(app)
+        elif app.get("kind") in ("apt", "lxde", "winetricks"):
+            urls, detail = _fetch_debian_media(app)
+    except Exception:
+        urls, detail = [], ""
+    paths = []
+    for url in urls:
+        try:
+            paths.append(_download_image(url))
+        except Exception:
+            continue
+    return paths, detail
+
+
+class MediaLoader(QtCore.QThread):
+    loaded = QtCore.pyqtSignal(list, str)
+
+    def __init__(self, app, parent=None):
+        super().__init__(parent)
+        self.app = app
+
+    def run(self):
+        try:
+            paths, detail = load_app_media(self.app)
+        except Exception:
+            paths, detail = [], ""
+        self.loaded.emit(paths, detail)
+
+
+def detail_text_for(app, debian_apps=None):
+    """Longer description for an app, or an empty string if none is known."""
+    text = (app.get("long_desc") or "").strip()
+    if not text:
+        text = (DETAILS.get(app.get("id", "")) or app.get("detail") or "").strip()
+    if not text and app.get("kind") == "apt" and debian_apps:
+        for item in debian_apps:
+            if item.get("id") == app.get("id"):
+                text = (item.get("long_desc") or "").strip()
+                break
+    return text
+
+
+def app_pixmap(app, size):
+    qicon = QtGui.QIcon.fromTheme(app.get("icon") or "")
+    if qicon.isNull():
+        qicon = QtGui.QIcon.fromTheme("system-software-install")
+    if qicon.isNull():
+        qicon = QtGui.QIcon("/usr/share/icons/hicolor/64x64/apps/sabyos-store.png")
+    return qicon.pixmap(size, size)
+
+
+def _community_deb_package(appid):
+    marker = "/var/lib/sabyos/community/%s.installed" % appid
+    try:
+        with open(marker, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("package="):
+                    pkg = line[len("package="):].strip()
+                    if re.match(r"^[a-z0-9][a-z0-9+.-]+$", pkg):
+                        return pkg
+    except OSError:
+        pass
+    return ""
+
+
+def _tool_exists(name):
+    if not name:
+        return False
+    if os.path.isabs(name):
+        return os.path.isfile(name) and os.access(name, os.X_OK)
+    return bool(shutil.which(name))
+
+
+def _desktop_dir_files():
+    dirs = ["/usr/share/applications", "/usr/local/share/applications",
+            os.path.expanduser("~/.local/share/applications"),
+            "/var/lib/flatpak/exports/share/applications"]
+    seen = set()
+    for folder in dirs:
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".desktop"):
+                continue
+            path = os.path.join(folder, name)
+            if path in seen:
+                continue
+            seen.add(path)
+            yield path
+
+
+def _parse_desktop(path):
+    info = {"exec": "", "tryexec": "", "name": "", "nodisplay": False,
+            "hidden": False, "terminal": False, "type": ""}
+    section = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1]
+                    continue
+                if section != "Desktop Entry" or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip()
+                if key == "Exec":
+                    info["exec"] = value
+                elif key == "TryExec":
+                    info["tryexec"] = value
+                elif key == "Name":
+                    info["name"] = value
+                elif key == "NoDisplay":
+                    info["nodisplay"] = value.lower() == "true"
+                elif key == "Hidden":
+                    info["hidden"] = value.lower() == "true"
+                elif key == "Terminal":
+                    info["terminal"] = value.lower() == "true"
+                elif key == "Type":
+                    info["type"] = value
+    except OSError:
+        return None
+    if info["hidden"] or not info["exec"]:
+        return None
+    return info
+
+
+def _exec_argv(exec_line):
+    try:
+        tokens = shlex.split(exec_line)
+    except ValueError:
+        tokens = exec_line.split()
+    out = []
+    for tok in tokens:
+        tok = FIELD_CODE_RE.sub("", tok)
+        if tok:
+            out.append(tok)
+    while out and (out[0] == "env" or
+                   re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", out[0])):
+        out.pop(0)
+    return out
+
+
+def _find_desktop_entry(exec_names, prefer_ids=()):
+    """Find the best desktop entry whose Exec program is in exec_names."""
+    names = {os.path.basename(n) for n in exec_names if n}
+    if not names:
+        return None
+    candidates = []
+    for path in _desktop_dir_files():
+        info = _parse_desktop(path)
+        if not info or info.get("type") not in ("", "Application"):
+            continue
+        argv = _exec_argv(info["exec"])
+        if not argv or os.path.basename(argv[0]) not in names:
+            continue
+        if info["tryexec"] and not _tool_exists(info["tryexec"]):
+            continue
+        base = os.path.basename(path)
+        score = 0
+        if base in prefer_ids:
+            score += 10
+        if not info["nodisplay"]:
+            score += 5
+        if os.path.basename(argv[0]) != "sh" and os.path.basename(argv[0]) != "bash":
+            score += 1
+        candidates.append(((-score, len(argv), base), argv, info))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: c[0])
+    _key, argv, info = candidates[0]
+    return argv, info
+
+
+def _package_exec_names(pkg):
+    names = [pkg]
+    try:
+        out = subprocess.run(["dpkg-query", "-L", pkg], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, timeout=8).stdout
+    except Exception:
+        out = ""
+    for line in out.splitlines():
+        line = line.strip()
+        if not line or "/" not in line:
+            continue
+        if not (line.startswith(("/usr/bin/", "/usr/games/", "/bin/",
+                                 "/usr/sbin/", "/usr/local/bin/", "/opt/"))):
+            continue
+        if os.path.isfile(line) and os.access(line, os.X_OK):
+            names.append(os.path.basename(line))
+    return names
+
+
+def launch_command_for(app):
+    """Return (argv, terminal) to open an installed app, or None."""
+    kind = app.get("kind", "")
+    appid = app.get("id", "")
+    if kind == "flatpak":
+        return ["flatpak", "run", appid], False
+    if kind == "apt":
+        found = _find_desktop_entry(_package_exec_names(appid), {appid + ".desktop"})
+        if found:
+            return found[0], bool(found[1].get("terminal"))
+        return None
+    if kind == "steam":
+        for candidate in ("steam", "steam-launcher"):
+            prog = shutil.which(candidate)
+            if prog:
+                return [prog], False
+        found = _find_desktop_entry(["steam"], {"steam.desktop"})
+        if found:
+            return found[0], False
+        return None
+    if kind == "community-appimage":
+        path = "/opt/sabyos-community/%s.run" % appid
+        return [path] if os.path.isfile(path) else None
+    if kind in ("ssf2", "community-ssf2"):
+        path = "/opt/ssf2-win/run-ssf2"
+        return [path] if os.path.isfile(path) else None
+    if kind in ("ssf2-linux", "community-ssf2-linux"):
+        path = "/opt/ssf2-linux/run-ssf2"
+        return [path] if os.path.isfile(path) else None
+    if kind == "extension":
+        if appid == "office":
+            names = ["libreoffice-startcenter", "libreoffice", "soffice"]
+            ids = {"libreoffice-startcenter.desktop", "libreoffice-writer.desktop"}
+        elif appid == "media":
+            names, ids = ["vlc"], {"vlc.desktop"}
+        elif appid == "gaming":
+            return launch_command_for({"kind": "steam", "id": "steam"})
+        else:
+            return None
+        found = _find_desktop_entry(names, ids)
+        if found:
+            return found[0], bool(found[1].get("terminal"))
+        return None
+    if kind == "community-deb":
+        pkg = _community_deb_package(appid)
+        if pkg:
+            return launch_command_for({"kind": "apt", "id": pkg})
+    return None
+
+
+def can_uninstall_kind(app):
+    kind = app.get("kind", "")
+    if kind in ("apt", "flatpak", "lxde", "steam", "winetricks",
+                "community-appimage", "community-ssf2", "community-ssf2-linux"):
+        if kind == "apt" and app.get("id") in ("sabyos-store",):
+            return False
+        return True
+    if kind == "community-deb":
+        return bool(_community_deb_package(app.get("id", "")))
+    return False
 
 
 STYLE = """
@@ -623,6 +1169,67 @@ EXTENSIONS = [
      "desc": "All Windows engines in one layer: sabyWine (our modified Wine), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode. sabyWine runs in the combined layer and as its own layer."},
 ]
 
+# Longer descriptions for the details page. Debian repository packages use
+# their full Debian description instead; Flathub apps use the Flathub
+# description; community apps can add long_description to their app.json.
+DETAILS = {
+    "vlc": "VLC media player plays almost every video, music and stream file: MP4, MKV, AVI, MP3, FLAC, DVDs, webcams, network streams and online radio. It has subtitles, playlists, audio and video effects, and simple recording and streaming tools. It needs no extra codec packs.",
+    "gimp": "GIMP is a free image editor for photos, drawing, icons and artwork. It has layers, masks, selections, colour tools, filters, curves, text and many plugins. It opens Photoshop (PSD), PNG, JPEG, TIFF, WebP and many other files.",
+    "steam": "Steam is Valve's game store and launcher for Linux and Windows games. On sabyOS it installs from Valve's official Steam repository, adds the 32-bit graphics and sound libraries, and sets up Proton so many Windows-only games can run. You need a Steam account and an Internet connection. Your games are stored in your Steam library folder.",
+    "obs-studio": "OBS Studio records your screen, webcam and microphone and streams live to Twitch, YouTube and other services. It has scenes, sources, filters, transitions, an audio mixer and recording in common formats. Add extra features with plugins.",
+    "com.discordapp.Discord": "Discord is a chat app for text, voice and video calls in servers and direct messages. It has channels, threads, screen sharing, file sharing and game activity status. This version comes from Flathub and needs a Discord account.",
+    "com.spotify.Client": "Spotify plays music, podcasts and audiobooks from the Spotify catalogue. It has playlists, search, radio, lyrics and playback on your devices. This version comes from Flathub and needs a Spotify account and Internet.",
+    "krita": "Krita is a professional painting program for digital artists. It has many brushes, brush stabilizers, layers, vector tools, comic panel tools, animation support and colour management. It works with drawing tablets and opens PSD, PNG, TIFF and other formats.",
+    "p7zip-full": "7-Zip opens and creates 7z, ZIP, TAR, GZIP, BZIP2, XZ and many other archive formats. It also opens RAR, CAB, ISO and WIM files. The 7z format has strong compression and AES-256 encryption. It works from the file manager and from the terminal with 7z, 7za and 7zr.",
+    "lxde-core": "LXDE is a very light desktop for older PCs and for gaming on 8 GB, 4 GB or less RAM. It uses the Openbox window manager, lxpanel, PCManFM file manager, LXTerminal, LXRandR display settings and a logout menu. sabyOS tunes it to use less memory and adds Super+L lock.",
+    "wine12": "Wine 12 (unstable, 32/64-bit) runs newer Windows apps and games with the new WoW64 mode, so one combined runtime handles both 32-bit and 64-bit programs. sabyOS downloads a pinned Wine 12.0-rc2 build, checks its SHA-256 and installs it to /opt/wine-devel. Your Wine 11 install stays as a fallback. Needs Internet and an installed disk; about 650 MB of disk space.",
+    "winetricks": "Winetricks installs Windows libraries, fonts, Visual C++ runtimes, .NET and other components into a Wine prefix from one helper. sabyOS uses its own Wine setup, so Debian Wine 8 is not installed. It needs Internet to download the components.",
+    "playonlinux": "PlayOnLinux is a graphical front end for running Windows apps and games with Wine, with a separate prefix for each program. On sabyOS it uses the Wine that sabyOS already installed instead of downloading Debian Wine 8.",
+    "thunderbird": "Mozilla Thunderbird is an email, calendar and contacts app. It supports IMAP and POP mail, multiple accounts, filters, tabs, OpenPGP encryption, a calendar and a task list. It can import mail and settings from other mail programs.",
+    "qbittorrent": "qBittorrent downloads and shares torrent files and magnet links. It has a search box for torrent sites, RSS downloads, speed limits, bandwidth scheduling, IP filtering and a web interface. It has no ads or extra toolbars.",
+    "transmission-gtk": "Transmission is a small, simple BitTorrent client. It downloads and seeds torrent files and magnet links, has speed limits, a queue, notifications and a peaceful simple window. It is a good choice for slow or older computers.",
+    "remmina": "Remmina connects to remote computers with RDP, VNC, SPICE, SSH and other protocols. It supports many open connections in tabs, saved connection profiles, a full-screen mode, clipboard and file sharing over RDP, and remote printing.",
+    "filezilla": "FileZilla is an FTP, FTPS and SFTP client for moving files between your PC and a server. It has a two-pane view, a site manager, drag and drop, transfer queues, bookmarks, filename filters and resume for large files.",
+    "org.telegram.desktop": "Telegram Desktop is a fast cloud messaging app for chats, groups, channels, voice and video calls and file sharing. Messages sync between your phone and computer. This version comes from Flathub and works with your Telegram account.",
+    "com.usebottles.bottles": "Bottles makes it easy to run Windows apps and games with Wine. Each app lives in its own bottle (prefix) with its own settings, dependencies and DXVK or VKD3D version. It has ready-made runners and a simple graphical setup. This version comes from Flathub.",
+    "supertuxkart": "SuperTuxKart is a free 3D kart racing game with many characters, tracks and game modes. It has single-player cups, time trials, a story mode and online multiplayer, with split-screen play for friends on one PC.",
+    "0ad": "0 A.D. is a free real-time strategy game set in ancient times. Build a city, gather resources, train an army and fight with many civilisations, each with its own units, buildings and technology. It has single-player scenarios, skirmishes and online multiplayer.",
+    "xonotic": "Xonotic is a fast arena first-person shooter. It has many weapons, game modes such as deathmatch, capture the flag and domination, bots, and support for online servers and LAN play. It runs on older graphics cards too.",
+    "wesnoth": "The Battle for Wesnoth is a turn-based fantasy strategy game. Recruit units, level them up and fight on many campaigns and multiplayer maps. It is easy to learn and deep to master, and comes with a campaign editor and map editor.",
+    "minetest": "Minetest is an open-source sandbox game for building and surviving in block worlds. Dig, craft, build and explore alone or with friends on servers. Many mods, texture packs and game modes are free to download.",
+    "inkscape": "Inkscape is a vector graphics editor for logos, icons, diagrams, illustrations and print design. It has Bezier drawing tools, shapes, text, clones, layers, filters and extensions, and saves SVG files that scale to any size. It can also open PDF, EPS and AI files.",
+    "blender": "Blender is a full 3D creation suite for modelling, sculpting, animation, rigging, simulation, rendering, video editing and compositing. It has a fast renderer, a node editor for materials and a video sequencer. It is used for 3D art, games, animation and film.",
+    "audacity": "Audacity records and edits audio. Cut, copy, mix, add effects, remove noise, change speed or pitch, and export WAV, MP3, Ogg and FLAC files. It works with microphones, records computer playback and shows waveform and spectrum views.",
+    "kdenlive": "Kdenlive is a multi-track video editor for cutting and finishing videos. It has many tracks, effects, transitions, titles, colour correction, proxy editing for slow PCs and export to many formats. It is part of the KDE project.",
+    "handbrake": "HandBrake converts video for phones, tablets, TVs and the web. It has ready-made presets, cropping, filters, subtitles, chapters and support for MP4 and MKV output. It can convert a whole folder of videos in a queue.",
+    "darktable": "darktable is a photo editor and organiser for camera RAW files. It has a non-destructive workflow, many modules for colour, tone, sharpening and noise, tethered shooting, a map view and printing. Your original photo files stay untouched.",
+    "git": "Git is the version control system for source code and projects. It records changes, makes branches and merges work from many people. Use it in a terminal or with a graphical tool; it can also download projects from GitHub and other hosts.",
+    "python3-pip": "pip installs extra Python packages from PyPI. Use it to add libraries and tools for Python 3 programs. On Debian 12, pip may warn about system packages; sabyOS includes python3-venv so you can make a virtual environment for a project.",
+    "build-essential": "The C/C++ build tools install GCC, G++, make, the C library headers and dpkg-dev. You need them to compile programs from source, build kernel modules and install some Python or Node packages that contain native code.",
+    "wireshark": "Wireshark captures and inspects network traffic. It shows each packet in detail, decodes hundreds of protocols, has display filters, colour rules and statistics, and can read saved capture files. Start the Wireshark item in the menu to capture with administrator rights.",
+    "neovim": "Neovim is a modern text editor for the terminal based on Vim. It has modes, fast keyboard commands, syntax highlighting, plugins, a built-in terminal and language server support for programming. It works well over SSH and on low-end computers.",
+    "vim": "Vim is a classic text editor for the terminal. It has many modes, powerful commands and macros, syntax highlighting, split windows, spell checking and a huge set of plugins. It starts fast and works on any terminal.",
+    "gparted": "GParted is a graphical disk partition editor. Create, delete, resize, move, copy, check and label partitions, and format them as ext2/3/4, FAT32, NTFS, exFAT, Btrfs and more. It runs with administrator rights and shows the partition layout of each disk.",
+    "htop": "htop shows running processes, CPU, memory, swap and disk use in a colour terminal view. Sort and filter processes, change their priority, send signals and kill them with simple keys. It is a fast way to see what uses your computer.",
+    "neofetch": "neofetch shows a summary of your system in the terminal with the sabyOS logo: operating system, kernel, desktop, CPU, GPU, memory, disk and screen. It is a quick way to see your hardware and to share a system picture.",
+    "timeshift": "Timeshift makes snapshots of your system and lets you restore it after a bad update or change. Schedule automatic snapshots, keep a number of old copies, and restore a snapshot from the Timeshift window or from a live USB. Your personal files and home folder are kept.",
+    "keepassxc": "KeePassXC stores your passwords, notes and keys in an encrypted offline database. It has a strong password generator, browser integration, auto-type, one-time code support, SSH agent support and YubiKey support. The database file is protected by one master password.",
+    "com.github.tchx84.Flatseal": "Flatseal shows and changes the permissions of your Flatpak apps. Turn file system access, network, devices, environment variables and features on or off for each app, then reset to the defaults when needed. This version comes from Flathub.",
+    "gnome-software": "GNOME Software is a second app store for sabyOS. It shows Flathub apps and Debian packages, with updates, screenshots and categories. Use it when you want a different way to find or update an app.",
+    "synaptic": "Synaptic is a fast package manager for every Debian 12 package. Search, filter by section or status, mark packages for install, upgrade or remove, and apply them in one step. It shows package details, dependencies and files.",
+    "apper": "Apper is a KDE package manager that uses PackageKit. It lists updates and new apps from your configured Debian and Flatpak sources. It is a simple alternative when you want a KDE-style package window.",
+    "desktop-plasma": "KDE Plasma is the full sabyOS desktop with the green Bloom theme: KWin compositor, Dolphin file manager, Konsole, System Settings, Plasma panels and widgets, notifications and the sabyOS apps. Install it if you chose LXDE only in the installer. It needs about 350 MB of disk space and Internet.",
+    "wine11": "Wine 11 + compatibility layer installs stable Wine 11 in /opt/wine-stable, the sabyOS Windows Compatibility Layer (sabyWine profile, Wine tools, DXVK and DirectX helpers) and the Run Windows App launchers. It runs .exe and .msi programs. Needs Internet and about 650 MB of disk space.",
+    "office": "LibreOffice is a free office suite. Writer makes documents and books, Calc makes spreadsheets and charts, and Impress makes presentations. It opens and saves Microsoft Office and OpenDocument files. Needs Internet and about 600 MB of disk space.",
+    "gaming": "Steam and gaming tools install Steam from Valve's official repository, plus GameMode (turns on CPU performance while a game runs) and MangoHud (shows FPS, temperatures and frame times in games). Needs Internet and about 1 GB of disk space.",
+    "dev": "Developer tools install Git, GCC and G++, make, Python pip and Python virtual environments. You can compile C and C++ programs, build kernel modules and work on Python and other projects. Needs Internet and about 350 MB of disk space.",
+    "media": "VLC media player plays almost every video, music and stream file with no extra codecs. It supports subtitles, playlists, network streams and simple recording. Needs Internet and about 100 MB of disk space.",
+    "sudo-password-on": "This setting makes sudo, pkexec and admin apps ask for your password. It is the safe default and is recommended for normal use. Turn it off only on a computer that nobody else can use.",
+    "sudo-password-off": "This setting lets members of the sudo group use sudo and admin apps without typing a password. It is faster, but any program running as your user can change the system. Keep the password on for shared or school computers.",
+    "wine-versions": "The Wine version installer downloads Wine builds from Kron4ek/Wine-Builds, checks their SHA-256 and installs them to /opt/wine-versions. Choose sabyWine 1.6.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0 and switch the default Wine with one click. Each version needs Internet and about 650 MB of disk space.",
+    "winlayer": "The Windows Compatibility Layer holds all Windows engines in one place: sabyWine (our modified Wine), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode in a QEMU virtual machine. Each download is checked with SHA-256. Open it to install, update or check each engine.",
+}
+
 NAV = [
     ("Featured", "starred"),
     ("Extensions", "preferences-desktop"),
@@ -664,12 +1271,16 @@ def installed_set():
 
 
 class AppCard(QtWidgets.QFrame):
-    def __init__(self, app, installed, on_install):
+    def __init__(self, app, installed, on_install, on_open=None):
         super().__init__()
         self.app = app
         self.on_install = on_install
+        self.on_open = on_open
         self.setObjectName("card")
         self.setMinimumHeight(188)
+        if on_open is not None:
+            self.setCursor(Qt.PointingHandCursor)
+            self.setToolTip("Click for details, screenshots and more options")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(7)
@@ -708,6 +1319,16 @@ class AppCard(QtWidgets.QFrame):
 
         bottom = QtWidgets.QHBoxLayout()
         bottom.addStretch(1)
+        if self.on_open is not None:
+            details = QtWidgets.QPushButton("Details")
+            details.setObjectName("installedBtn")
+            details.setStyleSheet(
+                "QPushButton { background-color: #10241a; color: #c4dfd2; "
+                "border: 1px solid #28513c; border-radius: 4px; padding: 7px 14px; }"
+                "QPushButton:hover { background-color: #173b2a; color: #f4fff9; "
+                "border-color: #2be879; }")
+            details.clicked.connect(lambda: self.on_open(self.app))
+            bottom.addWidget(details)
         button_text = app.get("button_label") or ("Installed" if installed else "Install")
         self.button = QtWidgets.QPushButton(button_text)
         self.button.setObjectName("installedBtn" if installed else "primary")
@@ -734,6 +1355,11 @@ class AppCard(QtWidgets.QFrame):
         self.button.clicked.connect(lambda: self.on_install(self.app))
         bottom.addWidget(self.button)
         layout.addLayout(bottom)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.on_open is not None:
+            self.on_open(self.app)
+        super().mouseReleaseEvent(event)
 
     def set_busy(self, text):
         self.button.setText(text)
@@ -763,6 +1389,8 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.community_thread = None
         self.wine_dialog = None
         self.win_layer_dialog = None
+        self.detail_dialog = None
+        self.active_action = "install"
         self._temp_entry = None
 
         root = QtWidgets.QWidget()
@@ -882,7 +1510,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         hs.setWordWrap(True)
         htext.addWidget(hs)
         hl.addLayout(htext, 1)
-        badge = QtWidgets.QLabel("sabyOS 1.5  •  Debian + Flathub + Community")
+        badge = QtWidgets.QLabel("sabyOS 1.6.0  •  Debian + Flathub + Community")
         badge.setObjectName("heroBadge")
         badge.setAlignment(Qt.AlignTop)
         hl.addWidget(badge)
@@ -1062,16 +1690,27 @@ class StoreWindow(QtWidgets.QMainWindow):
         else:
             curated_ids = {app["id"] for app in CATALOG} | {app["id"] for app in EXTENSIONS}
             for app in CATALOG:
-                if cat == "Featured" and not app.get("featured"):
-                    continue
-                if cat == "Debian 12 repo":
-                    continue
-                if cat not in ("Featured", "Installed") and app["cat"] != cat:
-                    continue
-                if cat == "Installed" and not self.is_installed(app):
-                    continue
+                if query:
+                    if cat == "Installed":
+                        if not self.is_installed(app):
+                            continue
+                    elif cat not in ("Featured", "Installed") and app["cat"] != cat:
+                        continue
+                else:
+                    if cat == "Featured" and not app.get("featured"):
+                        continue
+                    if cat == "Debian 12 repo":
+                        continue
+                    if cat not in ("Featured", "Installed") and app["cat"] != cat:
+                        continue
+                    if cat == "Installed" and not self.is_installed(app):
+                        continue
                 add_app(app)
-            if query:
+            if cat == "Installed":
+                for app in EXTENSIONS + self.community_apps:
+                    if self.is_installed(app):
+                        add_app(app)
+            elif query:
                 for app in EXTENSIONS + self.community_apps:
                     add_app(app)
             # Search the full Debian 12 repository when searching or browsing its view.
@@ -1082,8 +1721,12 @@ class StoreWindow(QtWidgets.QMainWindow):
                     if app["id"] in curated_ids or app["id"] in seen:
                         continue
                     if cat == "Installed":
-                        if not query or not self.is_installed(app) or not self._matches(app, query):
+                        if not self.is_installed(app):
                             continue
+                        if query and not self._matches(app, query):
+                            continue
+                        if len(apps) >= 120:
+                            break
                     elif query:
                         if not self._matches(app, query):
                             continue
@@ -1154,7 +1797,7 @@ class StoreWindow(QtWidgets.QMainWindow):
             row_offset = 0
         columns = 3
         for index, app in enumerate(apps):
-            card = AppCard(app, self.is_installed(app), self.install_app)
+            card = AppCard(app, self.is_installed(app), self.install_app, self.show_details)
             self.grid.addWidget(card, row_offset + index // columns, index % columns)
             self.cards.append(card)
         for col in range(columns):
@@ -1165,6 +1808,114 @@ class StoreWindow(QtWidgets.QMainWindow):
 
     def _win_layer_dialog_closed(self, *_args):
         self.win_layer_dialog = None
+
+    def _detail_dialog_closed(self, *_args):
+        self.detail_dialog = None
+
+    def show_details(self, app):
+        if self.detail_dialog is not None:
+            self.detail_dialog.close()
+        self.detail_dialog = AppDetailDialog(self, app)
+        self.detail_dialog.finished.connect(self._detail_dialog_closed)
+        self.detail_dialog.show()
+        self.detail_dialog.raise_()
+        self.detail_dialog.activateWindow()
+
+    def can_open(self, app):
+        if app.get("kind") in ("wine-manager", "winlayer"):
+            return True
+        if not self.is_installed(app):
+            return False
+        return launch_command_for(app) is not None
+
+    def open_app(self, app):
+        """Open an installed app from the Store. Returns (ok, message)."""
+        target = launch_command_for(app)
+        if not target:
+            return False, ("sabyOS Store could not find an app window to open for %s."
+                           % app["name"])
+        argv, terminal = target
+        argv = list(argv)
+        if terminal:
+            term = ""
+            for cand in ("x-terminal-emulator", "konsole", "lxterminal",
+                         "qterminal", "xterm"):
+                term = shutil.which(cand) or ""
+                if term:
+                    break
+            if term:
+                argv = [term, "-e"] + argv
+        if not os.path.isabs(argv[0]):
+            prog = shutil.which(argv[0])
+            if not prog:
+                return False, "The program %s is not installed." % argv[0]
+            argv[0] = prog
+        if not (os.path.isfile(argv[0]) and os.access(argv[0], os.X_OK)):
+            return False, "The program %s is not installed." % argv[0]
+        if not QtCore.QProcess.startDetached(argv[0], argv[1:]):
+            return False, "Could not start %s." % app["name"]
+        self.status.showMessage("Opening %s..." % app["name"])
+        return True, ""
+
+    def can_uninstall(self, app):
+        return self.is_installed(app) and can_uninstall_kind(app)
+
+    def uninstall_app(self, app):
+        if self.busy:
+            return
+        if not self.can_uninstall(app):
+            return
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if not sudo:
+            sudo = _sudo_path()
+            if not sudo:
+                QtWidgets.QMessageBox.warning(
+                    self, "Administrator rights needed",
+                    "sudo is not installed. Run: sabyos-user-mode root")
+                return
+            try:
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto uninstall %s:" % (user, app["name"]),
+                QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                return
+            stdin_data = password + "\n"
+        if stdin_data is None:
+            cmd = [sudo, "-n", STORE_HELPER, "uninstall", app["kind"], app["id"]]
+        else:
+            cmd = [sudo, "-S", "-p", "", STORE_HELPER, "uninstall", app["kind"], app["id"]]
+        self.busy = True
+        self.active_action = "uninstall"
+        for card in self.cards:
+            if card.app is app:
+                card.set_busy("Removing...")
+            else:
+                card.button.setEnabled(False)
+        self.progress = QtWidgets.QProgressDialog(
+            "Uninstalling %s...\nThis can take a minute." % app["name"], "", 0, 0, self)
+        self.progress.setWindowTitle("sabyOS Store")
+        self.progress.setCancelButton(None)
+        self.progress.setWindowModality(Qt.WindowModal)
+        self.progress.setMinimumDuration(0)
+        self.progress.show()
+        self.status.showMessage("Uninstalling %s..." % app["name"])
+        self.output = ""
+        self.active_app = app
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._read_output)
+        self.proc.finished.connect(self._install_finished)
+        self.proc.errorOccurred.connect(self._install_error)
+        self.proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.proc.waitForStarted(2000):
+                self.proc.write(stdin_data.encode("utf-8"))
+                self.proc.closeWriteChannel()
 
     def install_app(self, app):
         if self.busy:
@@ -1256,6 +2007,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.status.showMessage("Installing %s..." % app["name"])
         self.output = ""
         self.active_app = app
+        self.active_action = "install"
         self.proc = QtCore.QProcess(self)
         self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read_output)
@@ -1298,6 +2050,19 @@ class StoreWindow(QtWidgets.QMainWindow):
         if self.win_layer_dialog is not None:
             self.win_layer_dialog.reload()
         tail = "\n".join((output or "").strip().splitlines()[-12:])
+        if getattr(self, "active_action", "install") == "uninstall":
+            self.active_action = "install"
+            if code == 0:
+                self.status.showMessage("%s was uninstalled." % app["name"])
+                QtWidgets.QMessageBox.information(
+                    self, "Uninstalled",
+                    "%s was uninstalled.\n\n%s" % (app["name"], tail[-800:]))
+            else:
+                self.status.showMessage("Uninstall failed for %s." % app["name"])
+                QtWidgets.QMessageBox.warning(
+                    self, "Uninstall failed",
+                    "Could not uninstall %s.\n\n%s" % (app["name"], tail[-1500:]))
+            return
         is_winever = app["kind"] in ("winever-install", "winever-use")
         is_layer = app["kind"] == "winlayer-install"
         if code == 0:
@@ -1320,6 +2085,219 @@ class StoreWindow(QtWidgets.QMainWindow):
                 self, "Install failed",
                 "Could not finish %s.\n\n%s\n\nCheck your Internet connection and try again."
                 % (app["name"], tail[-1500:]))
+
+
+PRIMARY_QSS = (
+    "QPushButton { background-color: #2be879; color: #04110b; "
+    "border: 1px solid #2be879; border-radius: 4px; padding: 8px 18px; font-weight: 600; }"
+    "QPushButton:hover { background-color: #54f294; border-color: #54f294; }"
+    "QPushButton:pressed { background-color: #20b85f; }"
+    "QPushButton:disabled { background-color: #173b2a; color: #c6eed9; border-color: #2be879; }")
+DANGER_QSS = (
+    "QPushButton { background-color: #3a1218; color: #ffb3bd; "
+    "border: 1px solid #7a2634; border-radius: 4px; padding: 8px 18px; }"
+    "QPushButton:hover { background-color: #561a24; color: #ffd7dd; border-color: #ff6b7a; }"
+    "QPushButton:disabled { background-color: #1b1013; color: #8a5c64; border-color: #3a2228; }")
+SECONDARY_QSS = (
+    "QPushButton { background-color: #10241a; color: #e8f6ee; "
+    "border: 1px solid #28513c; border-radius: 4px; padding: 8px 16px; }"
+    "QPushButton:hover { background-color: #173b2a; border-color: #2be879; }")
+
+
+class AppDetailDialog(QtWidgets.QDialog):
+    """App details page: longer description, screenshots, open and uninstall."""
+
+    def __init__(self, store, app):
+        super().__init__(store)
+        self.store = store
+        self.app = app
+        self.media_thread = None
+        self._has_detail = False
+        installed = store.is_installed(app)
+        special = app.get("kind") in ("wine-manager", "winlayer")
+        self.setWindowTitle(app["name"])
+        self.resize(880, 720)
+        self.setMinimumSize(700, 520)
+        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(10)
+
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(14)
+        icon = QtWidgets.QLabel()
+        icon.setFixedSize(72, 72)
+        icon.setPixmap(app_pixmap(app, 72))
+        icon.setAlignment(Qt.AlignCenter)
+        head.addWidget(icon, 0, Qt.AlignTop)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(4)
+        title = QtWidgets.QLabel(app["name"])
+        title.setObjectName("sectionTitle")
+        title.setWordWrap(True)
+        titles.addWidget(title)
+        source_label = app.get("source") or (
+            "Flathub" if app["kind"] == "flatpak" else "Debian curated")
+        status_text = "Installed" if installed else "Not installed"
+        if special:
+            status_text = "sabyOS tool"
+        bits = [status_text, app.get("cat", "")]
+        if app.get("version"):
+            bits.append("Version %s" % app["version"])
+        bits += [app.get("size", ""), source_label]
+        meta = QtWidgets.QLabel("  \u2022  ".join(b for b in bits if b))
+        meta.setObjectName("appMeta")
+        meta.setWordWrap(True)
+        titles.addWidget(meta)
+        if app.get("author"):
+            by = QtWidgets.QLabel("By %s" % app["author"])
+            by.setObjectName("appMeta")
+            titles.addWidget(by)
+        head.addLayout(titles, 1)
+        layout.addLayout(head)
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QtWidgets.QWidget()
+        body.setStyleSheet("background: transparent;")
+        bl = QtWidgets.QVBoxLayout(body)
+        bl.setContentsMargins(0, 4, 10, 8)
+        bl.setSpacing(8)
+        about_title = QtWidgets.QLabel("About this app")
+        about_title.setObjectName("appName")
+        bl.addWidget(about_title)
+        deep = detail_text_for(app, getattr(store, "debian_apps", None))
+        self._has_detail = bool(deep)
+        self.desc_label = QtWidgets.QLabel(deep or app.get("desc", ""))
+        self.desc_label.setObjectName("appDesc")
+        self.desc_label.setWordWrap(True)
+        self.desc_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        bl.addWidget(self.desc_label)
+        self.shots_title = QtWidgets.QLabel("Screenshots")
+        self.shots_title.setObjectName("appName")
+        bl.addWidget(self.shots_title)
+        self.shots_note = QtWidgets.QLabel("Loading screenshots...")
+        self.shots_note.setObjectName("muted")
+        bl.addWidget(self.shots_note)
+        self.shots_box = QtWidgets.QVBoxLayout()
+        self.shots_box.setSpacing(10)
+        bl.addLayout(self.shots_box)
+        bl.addStretch(1)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+
+        actions = QtWidgets.QHBoxLayout()
+        actions.setSpacing(8)
+        if special:
+            open_btn = QtWidgets.QPushButton("Open")
+            open_btn.setStyleSheet(PRIMARY_QSS)
+            open_btn.clicked.connect(self._special_open)
+            actions.addWidget(open_btn)
+        elif installed:
+            if store.can_open(app):
+                open_btn = QtWidgets.QPushButton("Open")
+                open_btn.setStyleSheet(PRIMARY_QSS)
+                open_btn.clicked.connect(self._open)
+                actions.addWidget(open_btn)
+            if store.can_uninstall(app):
+                uninstall_btn = QtWidgets.QPushButton("Uninstall")
+                uninstall_btn.setStyleSheet(DANGER_QSS)
+                uninstall_btn.clicked.connect(self._uninstall)
+                actions.addWidget(uninstall_btn)
+        else:
+            install_btn = QtWidgets.QPushButton("Install")
+            install_btn.setStyleSheet(PRIMARY_QSS)
+            install_btn.clicked.connect(self._install)
+            actions.addWidget(install_btn)
+        actions.addStretch(1)
+        homepage = app.get("homepage") or ""
+        if homepage.startswith("https://"):
+            hp_btn = QtWidgets.QPushButton("Project page")
+            hp_btn.setStyleSheet(SECONDARY_QSS)
+            hp_btn.clicked.connect(
+                lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(homepage)))
+            actions.addWidget(hp_btn)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.setStyleSheet(SECONDARY_QSS)
+        close_btn.clicked.connect(self.accept)
+        actions.addWidget(close_btn)
+        layout.addLayout(actions)
+
+        if media_kinds_for(app):
+            self.media_thread = MediaLoader(app, self)
+            self.media_thread.loaded.connect(self._media_loaded)
+            self.media_thread.start()
+        else:
+            self.shots_title.hide()
+            self.shots_note.hide()
+
+    def _detach_media(self):
+        thread = self.media_thread
+        self.media_thread = None
+        if thread is not None and thread.isRunning():
+            try:
+                thread.loaded.disconnect(self._media_loaded)
+            except Exception:
+                pass
+            thread.setParent(None)
+            _RUNNING_THREADS.append(thread)
+            thread.finished.connect(lambda t=thread: _RUNNING_THREADS.remove(t)
+                                    if t in _RUNNING_THREADS else None)
+
+    def done(self, result):
+        self._detach_media()
+        super().done(result)
+
+    def _media_loaded(self, paths, detail):
+        if detail and not self._has_detail:
+            self.desc_label.setText(detail)
+            self._has_detail = True
+        self.shots_note.hide()
+        if not paths:
+            self.shots_title.hide()
+            return
+        for path in paths[:4]:
+            pix = QtGui.QPixmap(path)
+            if pix.isNull():
+                continue
+            shown = pix.scaled(740, 460, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            label = QtWidgets.QLabel()
+            label.setPixmap(shown)
+            label.setAlignment(Qt.AlignLeft)
+            label.setStyleSheet(
+                "background: #0c1a13; border: 1px solid #1d3b2c; "
+                "border-radius: 6px; padding: 4px;")
+            self.shots_box.addWidget(label)
+        if self.shots_box.count() == 0:
+            self.shots_title.hide()
+
+    def _install(self):
+        self.accept()
+        self.store.install_app(self.app)
+
+    def _special_open(self):
+        self.accept()
+        self.store.install_app(self.app)
+
+    def _open(self):
+        ok, message = self.store.open_app(self.app)
+        if ok:
+            self.accept()
+        else:
+            QtWidgets.QMessageBox.information(self, "Open app", message)
+
+    def _uninstall(self):
+        answer = QtWidgets.QMessageBox.question(
+            self, "Uninstall " + self.app["name"],
+            "Uninstall %s?\n\nThis removes the app from this computer. "
+            "Your personal files are not deleted." % self.app["name"],
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self.accept()
+        self.store.uninstall_app(self.app)
 
 
 class WineManagerDialog(QtWidgets.QDialog):

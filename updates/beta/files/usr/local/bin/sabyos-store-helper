@@ -11,6 +11,7 @@
 #        sabyos-store-helper winever-use VERSION
 #        sabyos-store-helper winlayer-install COMPONENT
 #        sabyos-store-helper community-file /tmp/sabyos-community-ID.json
+#        sabyos-store-helper uninstall KIND APP-ID
 set -u
 
 if [ "$(id -u)" != "0" ]; then
@@ -20,6 +21,7 @@ fi
 
 KIND="${1:-}"
 NAME="${2:-}"
+EXTRA="${3:-}"
 APT_PACKAGES=""
 
 ensure_hostname_hosts() {
@@ -321,6 +323,101 @@ install_extension() {
     exit "$rc"
 }
 
+do_uninstall() {
+    UKIND="$1"
+    UARG="$2"
+    marker="/var/lib/sabyos/community/${UARG}.installed"
+    ensure_hostname_hosts
+    rc=0
+    case "$UKIND" in
+        apt)
+            sources_changed=0
+            if ensure_contrib_sources; then
+                sources_changed=1
+            fi
+            ensure_apt_lists "$sources_changed" || exit $?
+            echo "Uninstalling $UARG..."
+            apt-get remove -y -o APT::Sandbox::User=root "$UARG"
+            rc=$?
+            ;;
+        lxde)
+            ensure_apt_lists 0 || exit $?
+            echo "Uninstalling the LXDE (Low-end gaming) desktop..."
+            apt-get remove -y -o APT::Sandbox::User=root \
+                lxde-core lxterminal lxsession-logout lxrandr
+            rc=$?
+            ;;
+        winetricks)
+            rm -f /usr/local/bin/winetricks
+            if dpkg-query -W -f='${Status}' winetricks 2>/dev/null | grep -q 'install ok installed'; then
+                ensure_apt_lists 0 || exit $?
+                apt-get remove -y -o APT::Sandbox::User=root winetricks
+                rc=$?
+            fi
+            ;;
+        steam)
+            ensure_apt_lists 0 || exit $?
+            echo "Uninstalling Steam..."
+            apt-get remove -y -o APT::Sandbox::User=root steam-launcher steam
+            rc=$?
+            ;;
+        flatpak)
+            echo "Uninstalling $UARG..."
+            flatpak uninstall -y --system "$UARG"
+            rc=$?
+            ;;
+        community-appimage)
+            echo "Uninstalling $UARG..."
+            rm -f "/opt/sabyos-community/${UARG}.AppImage" \
+                  "/opt/sabyos-community/${UARG}.run" \
+                  "/usr/share/applications/sabyos-community-${UARG}.desktop" \
+                  "$marker"
+            rc=$?
+            ;;
+        community-ssf2)
+            echo "Uninstalling $UARG..."
+            rm -rf /opt/ssf2-win
+            rm -f /usr/share/applications/sabyos-ssf2.desktop "$marker"
+            rc=$?
+            ;;
+        community-ssf2-linux)
+            echo "Uninstalling $UARG..."
+            rm -rf /opt/ssf2-linux
+            rm -f /usr/share/applications/sabyos-ssf2-linux.desktop "$marker"
+            rc=$?
+            ;;
+        community-deb)
+            pkg="$(sed -n 's/^package=//p' "$marker" 2>/dev/null | head -n 1)"
+            case "$pkg" in
+                ""|*[!a-z0-9+.-]*|.*|-*)
+                    echo "The Debian package name for this community app is not known." >&2
+                    exit 1
+                    ;;
+            esac
+            ensure_apt_lists 0 || exit $?
+            echo "Uninstalling $pkg..."
+            apt-get remove -y -o APT::Sandbox::User=root "$pkg"
+            rc=$?
+            if [ "$rc" = 0 ]; then
+                rm -f "$marker"
+            fi
+            ;;
+        *)
+            echo "This app type cannot be uninstalled: $UKIND" >&2
+            exit 2
+            ;;
+    esac
+    if [ "$rc" = 0 ]; then
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        fi
+        if is_live; then
+            clean_live_caches
+        fi
+    fi
+    exit "$rc"
+}
+
 install_community_file() {
     ENTRY="$1"
     case "$ENTRY" in
@@ -396,6 +493,10 @@ PY
             exit 1
         fi
         echo "Installing $C_NAME..."
+        C_PKG="$(dpkg-deb -f "$tmp" Package 2>/dev/null | head -n 1)"
+        case "$C_PKG" in
+            ""|*[!a-z0-9+.-]*|.*|-*) C_PKG="" ;;
+        esac
         apt-get install -y -o APT::Sandbox::User=root \
             -o Dpkg::Options::=--force-confdef \
             -o Dpkg::Options::=--force-confold "$tmp"
@@ -403,7 +504,10 @@ PY
         rm -f "$tmp"
         if [ "$rc" = 0 ]; then
             mkdir -p /var/lib/sabyos/community
-            date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+            {
+                date -u +%Y-%m-%dT%H:%M:%SZ
+                if [ -n "$C_PKG" ]; then printf 'package=%s\n' "$C_PKG"; fi
+            } > "/var/lib/sabyos/community/${C_ID}.installed"
         fi
     else
         dir=/opt/sabyos-community
@@ -530,6 +634,38 @@ case "$KIND" in
             *) echo "Bad community app file: $NAME" >&2; exit 2 ;;
         esac
         ;;
+    uninstall)
+        case "$NAME" in
+            apt)
+                case "$EXTRA" in
+                    ""|*[!a-z0-9+.-]*|.*|-*) echo "Bad Debian package name: $EXTRA" >&2; exit 2 ;;
+                esac
+                ;;
+            flatpak)
+                case "$EXTRA" in
+                    ""|*[!A-Za-z0-9._+-]*) echo "Bad app id: $EXTRA" >&2; exit 2 ;;
+                esac
+                ;;
+            lxde)
+                [ "$EXTRA" = "lxde-core" ] || { echo "Bad LXDE item: $EXTRA" >&2; exit 2; }
+                ;;
+            winetricks)
+                [ "$EXTRA" = "winetricks" ] || { echo "Bad Winetricks item: $EXTRA" >&2; exit 2; }
+                ;;
+            steam)
+                [ "$EXTRA" = "steam" ] || { echo "Bad Steam item: $EXTRA" >&2; exit 2; }
+                ;;
+            community-appimage|community-ssf2|community-ssf2-linux|community-deb)
+                case "$EXTRA" in
+                    ""|*[!a-z0-9._+-]*) echo "Bad community app id: $EXTRA" >&2; exit 2 ;;
+                esac
+                ;;
+            *)
+                echo "This app type cannot be uninstalled: $NAME" >&2
+                exit 2
+                ;;
+        esac
+        ;;
     *)
         echo "Unknown app type: $KIND" >&2
         exit 2
@@ -569,6 +705,9 @@ case "$KIND" in
         ;;
     community-file)
         install_community_file "$NAME"
+        ;;
+    uninstall)
+        do_uninstall "$NAME" "$EXTRA"
         ;;
     apt|lxde)
         ensure_wine_provider
