@@ -1855,7 +1855,14 @@ class StoreWindow(QtWidgets.QMainWindow):
         if not QtCore.QProcess.startDetached(argv[0], argv[1:]):
             return False, "Could not start %s." % app["name"]
         self.status.showMessage("Opening %s..." % app["name"])
+        QtCore.QTimer.singleShot(900, self._step_aside_for_opened_app)
         return True, ""
+
+    def _step_aside_for_opened_app(self):
+        # New app windows can open behind the Store window. Minimize the
+        # Store so the opened app is in front; the taskbar restores it.
+        if self.isVisible() and not self.isMinimized():
+            self.showMinimized()
 
     def can_uninstall(self, app):
         return self.is_installed(app) and can_uninstall_kind(app)
@@ -2281,11 +2288,12 @@ class AppDetailDialog(QtWidgets.QDialog):
         self.store.install_app(self.app)
 
     def _open(self):
-        ok, message = self.store.open_app(self.app)
-        if ok:
-            self.accept()
-        else:
-            QtWidgets.QMessageBox.information(self, "Open app", message)
+        app = self.app
+        store = self.store
+        self.accept()
+        ok, message = store.open_app(app)
+        if not ok:
+            QtWidgets.QMessageBox.information(store, "Open app", message)
 
     def _uninstall(self):
         answer = QtWidgets.QMessageBox.question(

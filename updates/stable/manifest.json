@@ -848,7 +848,7 @@
     {
       "path": "usr/local/bin/sabyos-store",
       "url": "files/usr/local/bin/sabyos-store",
-      "sha256": "c4c085530e12f904f11050ca43fcd29d1d22fb896d02eea8434fb820bd82f9b4",
+      "sha256": "e0781c6c61af4870b4daf36bfd76b01bd92c3d2e586358ad423d1464f0986d07",
       "mode": "0755"
     },
     {
