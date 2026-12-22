@@ -10,6 +10,7 @@ Run: python3 tools/make-sounds.py /tmp/sounds-wav
 """
 import math
 import os
+import shutil
 import struct
 import sys
 import wave
@@ -99,7 +100,35 @@ def add_echo(left, right, taps=((0.13, 0.20), (0.23, 0.16), (0.37, 0.125),
     return out_l, out_r
 
 
-def make(duration, notes, pads=None, tail=1.0, echo=True, peak_level=0.86):
+def add_air(left, right, start, dur, amp, start_hz=300.0, end_hz=2600.0,
+            attack=1.8, release=2.6, seed=7):
+    """Add a soft airy noise swell with a moving low-pass filter."""
+    n0 = int(start * SR)
+    count = min(int(dur * SR), len(left) - n0)
+    if count <= 0:
+        return
+    two_pi = 2.0 * math.pi
+    hp_a = 1.0 - math.exp(-two_pi * 95.0 / SR)
+    for side, target in ((0, left), (1, right)):
+        state = (seed * 1103515245 + 12345 + side * 7919) & 0x7fffffff
+        lp = 0.0
+        hp_lp = 0.0
+        for i in range(count):
+            t = i / SR
+            u = min(1.0, t / max(0.001, attack))
+            v = min(1.0, (dur - t) / max(0.001, release))
+            env = (u * u * (3.0 - 2.0 * u)) * (v * v * (3.0 - 2.0 * v))
+            frac = t / max(0.001, dur)
+            fc = start_hz * (end_hz / start_hz) ** frac
+            a = 1.0 - math.exp(-two_pi * fc / SR)
+            state = (state * 1103515245 + 12345) & 0x7fffffff
+            white = (state / float(0x7fffffff)) * 2.0 - 1.0
+            lp += a * (white - lp)
+            hp_lp += hp_a * (lp - hp_lp)
+            target[n0 + i] += (lp - hp_lp) * env * amp
+
+
+def make(duration, notes, pads=None, tail=1.0, echo=True, peak_level=0.86, air=None):
     total = int((duration + tail) * SR)
     left = [0.0] * total
     right = [0.0] * total
@@ -113,6 +142,9 @@ def make(duration, notes, pads=None, tail=1.0, echo=True, peak_level=0.86):
                  kind=spec[4] if len(spec) > 4 else "bell",
                  pan=spec[5] if len(spec) > 5 else 0.0,
                  decay=spec[6] if len(spec) > 6 else 3.0)
+    for spec in (air or []):
+        add_air(left, right, spec[0], spec[1], spec[2], spec[3], spec[4],
+                spec[5], spec[6], spec[7] if len(spec) > 7 else 7)
     if echo:
         left, right = add_echo(left, right)
     # Smooth fade at the very end so the sound stops without a click.
@@ -131,8 +163,8 @@ def make(duration, notes, pads=None, tail=1.0, echo=True, peak_level=0.86):
     return frames, total
 
 
-def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True, peak=0.86):
-    frames, total = make(duration, notes, pads, tail, echo, peak)
+def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True, peak=0.86, air=None):
+    frames, total = make(duration, notes, pads, tail, echo, peak, air)
     with wave.open(path, "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
@@ -141,42 +173,50 @@ def write_wav(path, duration, notes, pads=None, tail=1.0, echo=True, peak=0.86):
     print("wrote", path, "%.2fs" % (total / SR))
 
 
-# Note frequencies (Hz). The System sounds use a warm D/A/C major palette.
+# Note frequencies (Hz). The system sounds use a warm D/A/C major palette.
 D2, A2, C3, D3, E3, Fs3, G3, A3, C4, D4, E4, F4, Fs4, G4, Gs4, A4, B4 = (
     73.42, 110.0, 130.81, 146.83, 164.81, 185.0, 196.0, 220.0, 261.63, 293.66,
     329.63, 349.23, 369.99, 392.0, 415.30, 440.0, 493.88)
-C5, Cs5, D5, E5, F5, Fs5, G5, A5, B5, C6, D6, E6 = (
-    523.25, 554.37, 587.33, 659.25, 698.46, 739.99, 783.99, 880.0, 987.77,
-    1046.50, 1174.66, 1318.51)
+Cs4 = 277.18
+C5, Cs5, D5, E5, F5, Fs5, G5, Gs5, A5, B5, C6, Cs6, D6, E6, Fs6, A6 = (
+    523.25, 554.37, 587.33, 659.25, 698.46, 739.99, 783.99, 830.61, 880.0,
+    987.77, 1046.50, 1108.73, 1174.66, 1318.51, 1479.98, 1760.0)
 
 
 def write_system_sounds(out):
-    # Startup (about 7 s): fake Longhorn style. A clear four-note D-major
-    # bell motif (A4-D5-F#5-A5) over a slowly swelling choir and warm low
-    # strings, layered piano and glass bells, and a long hall tail. The notes
-    # are fewer and more distinct than the old 1.4 arpeggio.
-    write_wav(os.path.join(out, "startup.wav"), 5.90,
-              [(A4, 0.24, 4.2, 0.34, "piano", -0.16, 2.4),
-               (A4, 0.24, 4.0, 0.13, "glass", 0.16, 2.8),
-               (D5, 0.82, 4.0, 0.35, "bell", 0.10, 2.5),
-               (D5, 0.82, 3.8, 0.16, "glass", -0.18, 2.8),
-               (Fs5, 1.42, 4.0, 0.33, "piano", -0.10, 2.6),
-               (Fs5, 1.42, 3.8, 0.17, "glass", 0.22, 2.9),
-               (A5, 2.04, 3.9, 0.34, "bell", 0.06, 2.6),
-               (A5, 2.04, 3.7, 0.18, "glass", -0.20, 2.9),
-               (D6, 2.82, 3.2, 0.20, "glass", 0.16, 3.2),
-               (E6, 3.34, 3.0, 0.14, "bell", -0.12, 3.5),
-               (Fs5 * 2, 3.92, 2.8, 0.095, "glass", 0.12, 3.7),
-               (A5, 4.44, 2.6, 0.080, "piano", -0.08, 3.3),
-               (D6, 4.96, 2.4, 0.060, "glass", 0.10, 3.8)],
-              [(D2, 0.0, 5.90, 0.19, 0.0, 1.1, "pad"),
-               (A2, 0.05, 5.85, 0.14, -0.16, 1.0, "pad"),
-               (D3, 0.12, 5.70, 0.15, 0.24, 1.0, "choir"),
-               (Fs3, 0.35, 5.55, 0.12, -0.24, 0.95, "choir"),
-               (A3, 0.68, 5.30, 0.115, 0.18, 0.95, "choir"),
-               (E4, 1.55, 4.20, 0.070, -0.14, 0.9, "choir"),
-               (A4, 2.35, 3.45, 0.052, 0.14, 0.9, "choir"),
-               (D5, 3.10, 2.80, 0.040, -0.10, 1.0, "pad")], tail=1.35, peak=0.62)
+    # Startup (about 7.3 s): original Longhorn-beta-style sound. A soft airy
+    # swell opens into a dreamy D-Lydian (D-E-F#-G#-A-B-C#) choir and string
+    # pad, with glassy bells, warm piano and a long hall tail. No Microsoft
+    # or third-party audio is used.
+    write_wav(os.path.join(out, "startup.wav"), 5.95,
+              [(A4, 0.18, 4.5, 0.26, "piano", -0.12, 2.4),
+               (A4, 0.18, 4.4, 0.12, "glass", 0.15, 2.8),
+               (D5, 0.62, 4.4, 0.29, "bell", 0.10, 2.5),
+               (D5, 0.62, 4.2, 0.15, "glass", -0.16, 2.8),
+               (E5, 1.06, 4.2, 0.21, "glass", 0.08, 3.0),
+               (Fs5, 1.38, 4.2, 0.30, "piano", -0.10, 2.6),
+               (Fs5, 1.38, 4.0, 0.14, "glass", 0.18, 2.9),
+               (Gs5, 1.84, 3.7, 0.19, "glass", 0.06, 3.2),
+               (A5, 2.22, 4.0, 0.31, "bell", 0.08, 2.6),
+               (A5, 2.22, 3.8, 0.16, "glass", -0.18, 2.9),
+               (Cs6, 2.78, 3.2, 0.13, "glass", 0.14, 3.3),
+               (D6, 3.12, 3.4, 0.20, "bell", 0.0, 2.9),
+               (E6, 3.64, 2.9, 0.12, "glass", -0.10, 3.4),
+               (Fs6, 3.98, 2.8, 0.085, "glass", 0.12, 3.6),
+               (A6, 4.34, 2.5, 0.055, "glass", -0.08, 3.8),
+               (D6, 4.84, 2.2, 0.060, "piano", 0.10, 3.3)],
+              [(D2, 0.0, 5.95, 0.17, 0.0, 1.1, "pad"),
+               (A2, 0.04, 5.91, 0.13, -0.18, 1.0, "pad"),
+               (D3, 0.10, 5.80, 0.13, 0.22, 1.0, "choir"),
+               (Fs3, 0.28, 5.65, 0.12, -0.22, 0.95, "choir"),
+               (A3, 0.55, 5.40, 0.11, 0.18, 0.95, "choir"),
+               (Cs4, 0.95, 5.00, 0.075, -0.12, 0.9, "choir"),
+               (E4, 1.35, 4.60, 0.070, 0.14, 0.9, "choir"),
+               (Gs4, 2.10, 4.00, 0.055, -0.16, 0.9, "choir"),
+               (A4, 2.70, 3.20, 0.050, 0.14, 0.9, "choir"),
+               (D5, 3.30, 2.60, 0.038, -0.10, 1.0, "pad")],
+              tail=1.35, peak=0.62,
+              air=[(0.0, 6.7, 0.055, 240.0, 2800.0, 1.9, 3.2, 17)])
     # Logon (about 4.5 s): short warm rising D-major four-note greeting.
     write_wav(os.path.join(out, "logon.wav"), 3.35,
               [(D4, 0.06, 2.5, 0.26, "piano", -0.15, 2.6),
@@ -191,25 +231,35 @@ def write_system_sounds(out):
                (D3, 0.12, 3.20, 0.12, 0.22, 1.0, "choir"),
                (A3, 0.38, 2.90, 0.095, -0.20, 0.95, "choir"),
                (Fs4, 0.95, 2.40, 0.065, 0.14, 0.9, "choir")], tail=1.10, peak=0.40)
-    # Shutdown / logoff (about 6 s): the startup motif in reverse. Falling
-    # A5-F#5-D5-A4-D4 bells and piano with a soft fading choir.
-    write_wav(os.path.join(out, "logoff.wav"), 4.55,
-              [(A5, 0.12, 3.6, 0.30, "glass", 0.14, 2.9),
-               (A5, 0.12, 3.4, 0.16, "bell", -0.12, 2.5),
-               (Fs5, 0.60, 3.6, 0.32, "piano", -0.14, 2.6),
-               (Fs5, 0.60, 3.4, 0.16, "glass", 0.16, 2.8),
-               (D5, 1.10, 3.5, 0.34, "bell", 0.10, 2.7),
-               (D5, 1.10, 3.3, 0.17, "piano", -0.12, 2.5),
-               (A4, 1.64, 3.4, 0.32, "glass", -0.08, 2.8),
-               (A4, 1.64, 3.2, 0.15, "bell", 0.16, 2.7),
-               (Fs4, 2.22, 3.2, 0.22, "piano", 0.10, 2.7),
-               (D4, 2.86, 3.0, 0.20, "piano", -0.06, 2.5),
-               (D4, 2.86, 2.8, 0.09, "glass", 0.10, 3.0)],
-              [(D2, 0.0, 4.55, 0.17, 0.0, 1.1, "pad"),
-               (A2, 0.06, 4.45, 0.12, -0.16, 1.0, "pad"),
-               (D3, 0.16, 4.30, 0.12, 0.22, 1.0, "choir"),
-               (Fs3, 0.48, 3.95, 0.095, -0.20, 0.95, "choir"),
-               (A3, 0.92, 3.50, 0.090, 0.16, 0.95, "choir")], tail=1.45, peak=0.42)
+    # Shutdown / logoff (about 6 s): original Longhorn-beta-style sound. A
+    # soft descending D-major motif (A5-F#5-E5-D5-A4-F#4-D4) with glassy
+    # bells, warm piano, a fading choir and a gentle falling air sweep.
+    shutdown_path = os.path.join(out, "shutdown.wav")
+    write_wav(shutdown_path, 4.60,
+              [(A5, 0.10, 3.8, 0.26, "glass", 0.12, 2.9),
+               (A5, 0.10, 3.6, 0.11, "bell", -0.12, 2.5),
+               (Fs5, 0.56, 3.8, 0.27, "piano", -0.12, 2.6),
+               (Fs5, 0.56, 3.6, 0.12, "glass", 0.12, 2.8),
+               (E5, 1.02, 3.6, 0.21, "glass", 0.08, 3.0),
+               (D5, 1.42, 3.8, 0.29, "bell", 0.10, 2.7),
+               (D5, 1.42, 3.6, 0.12, "piano", -0.12, 2.5),
+               (A4, 1.96, 3.4, 0.25, "glass", -0.08, 2.8),
+               (A4, 1.96, 3.2, 0.11, "bell", 0.16, 2.7),
+               (Fs4, 2.52, 3.0, 0.18, "piano", 0.08, 2.7),
+               (D4, 3.04, 2.8, 0.18, "piano", -0.05, 2.5),
+               (D4, 3.04, 2.6, 0.075, "glass", 0.07, 3.0),
+               (D5, 3.48, 2.2, 0.050, "glass", 0.0, 3.5)],
+              [(D2, 0.0, 4.60, 0.16, 0.0, 1.1, "pad"),
+               (A2, 0.06, 4.50, 0.12, -0.16, 1.0, "pad"),
+               (D3, 0.14, 4.35, 0.12, 0.22, 1.0, "choir"),
+               (Fs3, 0.42, 4.00, 0.10, -0.20, 0.95, "choir"),
+               (A3, 0.84, 3.55, 0.085, 0.16, 0.95, "choir"),
+               (Cs4, 1.35, 3.00, 0.060, -0.12, 0.9, "choir")],
+              tail=1.45, peak=0.42,
+              air=[(0.0, 5.4, 0.050, 2500.0, 220.0, 0.35, 3.2, 29)])
+    logoff_path = os.path.join(out, "logoff.wav")
+    shutil.copyfile(shutdown_path, logoff_path)
+    print("wrote", logoff_path, "(copy of shutdown)")
     # Notification (about 2.1 s): three soft sparkling glass notes.
     write_wav(os.path.join(out, "notify.wav"), 1.42,
               [(E5, 0.02, 0.95, 0.30, "glass", -0.15, 4.1),

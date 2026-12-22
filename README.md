@@ -34,6 +34,13 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 8 (sabyOS 1.6.0.7):** LXDE now follows the active Saby Green and
+Dex Pink themes fully: the panel tint, menu and GTK apps, icons, wallpaper
+and live theme switch all update. New original startup and shutdown sounds
+in the style of the Windows Longhorn beta sounds replace the old startup and
+shutdown sounds; the shutdown sound is also used for KDE logoff. All sounds
+are synthesized by `tools/make-sounds.py`.
+
 **Hotfix 7 (sabyOS 1.6.0.6):** `/etc/hosts` now follows the computer name.
 A new `sabyos-hostname-hosts` helper runs at boot and when `/etc/hostname`
 changes, so `sudo` no longer prints "unable to resolve host" after a hostname

@@ -1107,7 +1107,7 @@ private:
     void updateAbout() {
         if (mAboutValues.isEmpty()) return;
         QString version = sabyosVersion();
-        if (version.isEmpty()) version = "1.6.0.6";
+        if (version.isEmpty()) version = "1.6.0.7";
         mAboutValues["sabyOS version"]->setText(version);
         mAboutValues["Edition"]->setText("Green Bloom");
         mAboutValues["Base"]->setText("Debian 12 (bookworm)");

@@ -161,3 +161,22 @@ Hotfix 7 (update 1.6.0.6)
   entry and combo images (these were blue in Breeze-Dark), the KDE boot
   splash (Splash.qml), the Plasma look-and-feel defaults, and the Firefox
   welcome/home page (/usr/share/sabyos/welcome.html).
+
+Hotfix 8 (update 1.6.0.7)
+-------------------------
+- LXDE now follows the active Saby Green and Dex Pink themes fully.
+  LXSession sets the GTK theme and icon theme names, and LXPanel uses the
+  theme tint and font colors. GTK 2 rc and widget files and the neutral PNG
+  assets are recolored for the active theme. The icon theme now inherits
+  nuoveXT2 and hicolor and includes fallback icons for menu categories,
+  folders, software updates and logout. Theme refresh restarts LXPanel and
+  PCManFM, reloads Openbox and sets the theme wallpaper, so a live switch
+  changes the panel, menu, icons, wallpaper and GTK apps.
+- New original startup and shutdown sounds in the style of the Windows
+  Longhorn beta sounds. They use airy swells, dreamy choir and string pads,
+  glassy bells, warm piano and a soft hall tail. The new shutdown sound is
+  also used for KDE logoff. All sounds are synthesized by tools/make-sounds.py;
+  no Microsoft or third-party audio files are used. Preview them with
+  sabyos-play-sound startup or sabyos-play-sound shutdown.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.7.

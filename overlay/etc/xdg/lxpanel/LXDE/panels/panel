@@ -7,7 +7,7 @@ Global {
     widthtype=percent
     width=100
     height=28
-    transparent=0
+    transparent=1
     tintcolor=#0B1711
     alpha=255
     setdocktype=1

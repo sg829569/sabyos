@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0.6",
+  "version": "1.6.0.7",
   "channel": "beta",
   "codename": "Green Bloom",
   "released": "2026-12-22",
-  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Includes all 1.5.1 and earlier features.",
+  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Hotfix 8 (update 1.6.0.7): LXDE now follows the active Saby Green and Dex Pink themes fully: LXSession sets the GTK and icon theme names, LXPanel uses the theme tint and font colors, GTK 2 rc/widget files and neutral PNG assets are recolored, the icon theme inherits nuoveXT2 and hicolor with fallback icons, and refresh restarts LXPanel and PCManFM and sets the theme wallpaper. New original synthesized Longhorn-beta-style startup and shutdown sounds replace the old startup and shutdown / logoff sounds; no Microsoft or third-party audio files are used. Includes all 1.5.1 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -50,7 +50,7 @@
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "2dbf61680084a3ca151013f7772f38fb55da12cfd82386ce3150d04a1f9bf4be",
+      "sha256": "670e0463ed30c5be789a62de8d025ad86de5e32eb0098af059f9896e2363bcf5",
       "mode": "0644"
     },
     {
@@ -566,7 +566,7 @@
     {
       "path": "etc/xdg/lxpanel/LXDE/panels/panel",
       "url": "files/etc/xdg/lxpanel/LXDE/panels/panel",
-      "sha256": "598e1b5e88ec813a49517f4da81f34fe2c60b81bd6ad89d309e27d4257e6a6b6",
+      "sha256": "6b1240aec3a03690037adc22ff63741d0acf8725e75d1c5b75e57054cc7373ba",
       "mode": "0644"
     },
     {
@@ -578,7 +578,7 @@
     {
       "path": "etc/xdg/lxsession/LXDE/desktop.conf",
       "url": "files/etc/xdg/lxsession/LXDE/desktop.conf",
-      "sha256": "769f30aebd8eb49329e6dd87e575611398bb6d84ecbfc19f36e4410a0ca71c14",
+      "sha256": "35084e62b83263867f4f8fd9200f3aabcf579266b9b7ea5d8766761d162110dc",
       "mode": "0644"
     },
     {
@@ -932,7 +932,7 @@
     {
       "path": "usr/local/bin/sabyos-theme",
       "url": "files/usr/local/bin/sabyos-theme",
-      "sha256": "6d3874d5a7f64c2035f8b54b2aa937092d42ec56e08e53d8028778e251e29b5f",
+      "sha256": "7896f689f6077c5d8228cd8ccc5fd86c800cb57ce1e5738c5775fafd2605e3c0",
       "mode": "0755"
     },
     {
@@ -1730,7 +1730,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "9f8aada7bdc8001f7fda8899932050f2e1badd06d9c91b0b2a8be77c7de7e6cc",
+      "sha256": "3a5b2bdc59432cd7d53d7d19c92d7498e175882ea38b9f4775b22f64c6df8fcd",
       "mode": "0644"
     },
     {
@@ -2888,13 +2888,13 @@
     {
       "path": "usr/share/sounds/Oxygen-Sys-Log-Out-Long.ogg",
       "url": "files/usr/share/sounds/Oxygen-Sys-Log-Out-Long.ogg",
-      "sha256": "b215fe61db6399d6f71f09d78f3e5681707322d0f4fd3e8a58576de4be2b103c",
+      "sha256": "769a5cdd9fa61ca7a6db846dd9ed4c60e7354659a6d5423c20f478375d73e4a4",
       "mode": "0644"
     },
     {
       "path": "usr/share/sounds/Oxygen-Sys-Log-Out.ogg",
       "url": "files/usr/share/sounds/Oxygen-Sys-Log-Out.ogg",
-      "sha256": "b215fe61db6399d6f71f09d78f3e5681707322d0f4fd3e8a58576de4be2b103c",
+      "sha256": "769a5cdd9fa61ca7a6db846dd9ed4c60e7354659a6d5423c20f478375d73e4a4",
       "mode": "0644"
     },
     {
@@ -2930,7 +2930,7 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/index.theme",
       "url": "files/usr/share/sounds/sabyos-longhorn/index.theme",
-      "sha256": "9d85fd321e891d5536bef383defa0d16abcbf9da39f1f1c11aa01b7b773a1325",
+      "sha256": "aadfb79ad9495627408a89083ba17bc26d63c4efa9ed4fc78e292516275521e0",
       "mode": "0644"
     },
     {
@@ -2942,7 +2942,7 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-logoff.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-logoff.ogg",
-      "sha256": "b215fe61db6399d6f71f09d78f3e5681707322d0f4fd3e8a58576de4be2b103c",
+      "sha256": "769a5cdd9fa61ca7a6db846dd9ed4c60e7354659a6d5423c20f478375d73e4a4",
       "mode": "0644"
     },
     {
@@ -2966,13 +2966,13 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-shutdown.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-shutdown.ogg",
-      "sha256": "b215fe61db6399d6f71f09d78f3e5681707322d0f4fd3e8a58576de4be2b103c",
+      "sha256": "769a5cdd9fa61ca7a6db846dd9ed4c60e7354659a6d5423c20f478375d73e4a4",
       "mode": "0644"
     },
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg",
-      "sha256": "2b51c4166c4e70bc5ece1341d9d54bc70bb3d4079deb496fee3ba4ec2581beec",
+      "sha256": "6354964d4fc68c9fdea025ee3363602666727999f93348185d4b3ed149c7e18d",
       "mode": "0644"
     },
     {
