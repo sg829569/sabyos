@@ -1,0 +1,31 @@
+name: Sync main
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and extract
+        run: |
+          curl -fsSL "${{ inputs.url }}" -o /tmp/sync.tgz
+          tar -xzf /tmp/sync.tgz -C .
+          git status --short | head -80
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update sabyOS 1.6.0.9 (Hotfix 10)"
+          git push origin HEAD:main
