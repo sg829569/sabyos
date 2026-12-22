@@ -99,7 +99,7 @@ jobs:
           sudo mount --bind /dev/pts work/rootfs/dev/pts
           sudo mount -t proc proc work/rootfs/proc
           sudo mount -t sysfs sys work/rootfs/sys
-          sudo env DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin chroot work/rootfs /usr/sbin/update-initramfs -u -k all
+          sudo env DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin chroot work/rootfs /usr/sbin/update-initramfs -c -k 6.1.0-59-amd64
           ls -l work/rootfs/boot/initrd.img-*
           sudo cp work/rootfs/boot/initrd.img-6.1.0-59-amd64 work/stage/live/initrd.img
           sudo chown "$(id -u):$(id -g)" work/stage/live/initrd.img
