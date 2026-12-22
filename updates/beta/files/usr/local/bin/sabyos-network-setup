@@ -1,0 +1,468 @@
+#!/usr/bin/python3
+"""sabyOS network helper for sabyOS Settings and the terminal.
+
+Usage:
+  sabyos-network-setup status            JSON network and Wi-Fi status
+  sabyos-network-setup scan              JSON list of Wi-Fi networks
+  sabyos-network-setup connect SSID      connect to Wi-Fi (password on stdin)
+  sabyos-network-setup disconnect        disconnect the active Wi-Fi
+  sabyos-network-setup wifi on|off       turn the Wi-Fi radio on or off
+  sabyos-network-setup install-support   install missing Wi-Fi runtime/firmware
+
+The helper uses NetworkManager (nmcli). It does not need Python modules
+outside the standard library.
+"""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def which_tool(name, fallbacks):
+    found = shutil.which(name)
+    if found:
+        return found
+    for path in fallbacks:
+        for candidate in (root_path(path), path):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def nmcli_path():
+    return which_tool("nmcli", ["/usr/bin/nmcli", "/bin/nmcli"])
+
+
+def run(cmd, timeout=15, stdin_data=None, env=None):
+    try:
+        proc = subprocess.run(cmd, input=stdin_data, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              errors="replace", timeout=timeout, env=env)
+        return proc.returncode, proc.stdout or ""
+    except subprocess.TimeoutExpired:
+        return -1, "The command timed out."
+    except (OSError, ValueError) as exc:
+        return -1, str(exc)
+
+
+def nmcli_split(line):
+    """Split one nmcli -t line, honoring backslash escaped ':' and '\\'."""
+    fields = []
+    cur = []
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and i + 1 < len(line):
+            cur.append(line[i + 1])
+            i += 2
+            continue
+        if ch == ":":
+            fields.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    fields.append("".join(cur))
+    return fields
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def firmware_missing():
+    missing = []
+    if not os.path.isfile(root_path("/lib/firmware/ath10k/QCA6174/hw3.0/firmware-6.bin")):
+        missing.append("Atheros Wi-Fi firmware")
+    iwl = glob.glob(root_path("/lib/firmware/iwlwifi-*.ucode"))
+    if not iwl:
+        missing.append("Intel Wi-Fi firmware")
+    if (not os.path.isfile(root_path("/lib/firmware/rtw88/rtw8822c_fw.bin"))
+            or not os.path.isfile(root_path("/lib/firmware/rtw89/rtw8852a_fw.bin"))):
+        missing.append("Realtek Wi-Fi firmware")
+    if (not os.path.isdir(root_path("/lib/firmware/mediatek"))
+            or not os.path.isfile(root_path("/lib/firmware/mediatek/mt7615_n9.bin"))):
+        missing.append("MediaTek Wi-Fi firmware")
+    if not os.path.isfile(root_path("/lib/firmware/brcm/brcmfmac43602-pcie.bin")):
+        missing.append("Broadcom Wi-Fi firmware")
+    return missing
+
+
+def support_missing():
+    missing = []
+    if not which_tool("wpa_supplicant", ["/sbin/wpa_supplicant", "/usr/sbin/wpa_supplicant"]):
+        missing.append("wpa_supplicant")
+    if not which_tool("iw", ["/usr/sbin/iw", "/sbin/iw"]):
+        missing.append("iw")
+    if not which_tool("rfkill", ["/usr/sbin/rfkill", "/sbin/rfkill"]):
+        missing.append("rfkill")
+    missing.extend(firmware_missing())
+    return missing
+
+
+def nm_running():
+    nm = nmcli_path()
+    if not nm:
+        return False
+    code, out = run([nm, "-t", "-f", "RUNNING", "general"], 5)
+    return code == 0 and out.strip().lower() == "running"
+
+
+def wifi_radio_state(nm):
+    code, out = run([nm, "-t", "-f", "WIFI", "radio"], 5)
+    if code != 0:
+        return False
+    return out.strip().lower() == "enabled"
+
+
+def device_rows(nm):
+    code, out = run([nm, "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 6)
+    rows = []
+    if code != 0:
+        return rows
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        fields = nmcli_split(line)
+        while len(fields) < 4:
+            fields.append("")
+        rows.append({
+            "device": fields[0].strip(),
+            "type": fields[1].strip().lower(),
+            "state": fields[2].strip().lower(),
+            "connection": fields[3].strip(),
+        })
+    return rows
+
+
+def device_ip4(nm, device):
+    code, out = run([nm, "-t", "-f", "IP4.ADDRESS", "device", "show", device], 5)
+    if code != 0:
+        return ""
+    addrs = []
+    for line in out.splitlines():
+        if ":" in line:
+            val = line.split(":", 1)[1].strip()
+            if val and val not in addrs:
+                addrs.append(val)
+    return ", ".join(addrs)
+
+
+def active_ssid(nm):
+    code, out = run([nm, "-t", "-f", "IN-USE,SSID", "device", "wifi", "list",
+                     "--rescan", "no"], 5)
+    if code != 0:
+        return ""
+    for line in out.splitlines():
+        fields = nmcli_split(line)
+        if len(fields) >= 2 and fields[0].strip() == "*":
+            return fields[1]
+    return ""
+
+
+def cmd_status():
+    nm = nmcli_path()
+    missing = support_missing()
+    data = {
+        "nm": False,
+        "wifi_hw": False,
+        "wifi_enabled": False,
+        "wifi_device": "",
+        "wifi_state": "",
+        "wifi_ssid": "",
+        "active": [],
+        "support_ok": not missing,
+        "support_missing": missing,
+    }
+    if not nm:
+        if "NetworkManager" not in data["support_missing"]:
+            data["support_missing"].append("NetworkManager")
+            data["support_ok"] = False
+        emit(data)
+        return 0
+    if not nm_running():
+        emit(data)
+        return 0
+    data["nm"] = True
+    data["wifi_enabled"] = wifi_radio_state(nm)
+    rows = device_rows(nm)
+    wifi_dev = None
+    for row in rows:
+        typ = row["type"]
+        if typ in ("802-11-wireless",):
+            typ = "wifi"
+        if typ in ("802-3-ethernet",):
+            typ = "ethernet"
+        if typ == "wifi" and wifi_dev is None:
+            wifi_dev = row
+        if row["state"] == "connected" and typ in ("wifi", "ethernet", "bluetooth", "wwan"):
+            name = row["connection"] if row["connection"] and row["connection"] != "--" else typ
+            data["active"].append({
+                "name": name,
+                "type": typ,
+                "device": row["device"],
+                "ip4": device_ip4(nm, row["device"]),
+            })
+    if wifi_dev:
+        data["wifi_hw"] = True
+        data["wifi_device"] = wifi_dev["device"]
+        data["wifi_state"] = wifi_dev["state"]
+        if wifi_dev["state"] == "connected":
+            data["wifi_ssid"] = active_ssid(nm) or (
+                wifi_dev["connection"] if wifi_dev["connection"] != "--" else "")
+    emit(data)
+    return 0
+
+
+def cmd_scan():
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "networks": [], "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    if not nm_running():
+        emit({"ok": False, "networks": [], "error": "NetworkManager is not running."})
+        return 1
+    if not wifi_radio_state(nm):
+        emit({"ok": False, "networks": [], "error": "Wi-Fi is off."})
+        return 1
+    code, out = run([nm, "--wait", "20", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY",
+                     "device", "wifi", "list", "--rescan", "yes"], 30)
+    if code != 0:
+        low = out.lower()
+        if "no wi-fi device" in low or "no wifi device" in low or "not found" in low and "device" in low:
+            err = "No Wi-Fi adapter was detected. Install or repair Wi-Fi support below."
+        elif "not authorized" in low:
+            err = "Not authorized to scan for Wi-Fi networks."
+        else:
+            err = clean_error(out) or "Wi-Fi scan failed."
+        emit({"ok": False, "networks": [], "error": err})
+        return 1
+    seen = {}
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        fields = nmcli_split(line)
+        while len(fields) < 4:
+            fields.append("")
+        in_use = fields[0].strip() == "*"
+        ssid = fields[1]
+        if not ssid:
+            continue
+        try:
+            signal = int(fields[2].strip() or "0")
+        except ValueError:
+            signal = 0
+        security = fields[3].strip()
+        if security in ("--", "none", "None"):
+            security = ""
+        old = seen.get(ssid)
+        if old is None:
+            seen[ssid] = {"ssid": ssid, "signal": signal, "security": security,
+                          "in_use": in_use}
+        else:
+            old["signal"] = max(old["signal"], signal)
+            old["in_use"] = old["in_use"] or in_use
+            if not old["security"] and security:
+                old["security"] = security
+    networks = sorted(seen.values(),
+                      key=lambda n: (not n["in_use"], -n["signal"], n["ssid"].lower()))
+    emit({"ok": True, "networks": networks, "error": ""})
+    return 0
+
+
+def clean_error(text):
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    for line in reversed(lines):
+        low = line.lower()
+        if low.startswith("error:") or "secrets were required" in low or "not authorized" in low:
+            line = line[6:].strip() if low.startswith("error:") else line
+            return line[:300]
+    return lines[-1][:300] if lines else ""
+
+
+def friendly_connect_error(out, ssid, had_password):
+    low = out.lower()
+    if "secrets were required" in low or "no secrets" in low or "password" in low and (
+            "invalid" in low or "wrong" in low or "required" in low):
+        return "The Wi-Fi password is wrong or missing. Check the password and try again."
+    if "4-way handshake" in low or "supplicant" in low and "timeout" in low:
+        return "The Wi-Fi password is wrong. Check the password and try again."
+    if "no network with ssid" in low or "not found" in low and "ssid" in low:
+        return "The network is not in range. Click Refresh networks and try again."
+    if "not authorized" in low:
+        return "Not authorized to change network settings. Start sabyOS Settings with admin rights."
+    if "no wi-fi device" in low:
+        return "No Wi-Fi adapter was found. Install or repair Wi-Fi support first."
+    if "connection activation failed" in low:
+        return "The network did not start the connection. Check the password and try again."
+    return clean_error(out) or ("Could not connect to " + ssid + ".")
+
+
+def cmd_connect(ssid):
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    if not ssid:
+        emit({"ok": False, "error": "No network name was selected."})
+        return 1
+    pw = ""
+    if not sys.stdin.isatty():
+        try:
+            pw = sys.stdin.readline().rstrip("\r\n")
+        except Exception:
+            pw = ""
+    cmd = [nm, "--wait", "45", "device", "wifi", "connect", ssid]
+    if pw:
+        cmd += ["password", pw]
+    code, out = run(cmd, 55)
+    if code == 0:
+        emit({"ok": True})
+        return 0
+    emit({"ok": False, "error": friendly_connect_error(out, ssid, bool(pw))})
+    return 1
+
+
+def cmd_disconnect():
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    wifi_dev = ""
+    for row in device_rows(nm):
+        if row["type"] in ("wifi", "802-11-wireless") and row["state"] == "connected":
+            wifi_dev = row["device"]
+            break
+    if not wifi_dev:
+        emit({"ok": True})
+        return 0
+    code, out = run([nm, "device", "disconnect", wifi_dev], 15)
+    if code == 0:
+        emit({"ok": True})
+        return 0
+    emit({"ok": False, "error": clean_error(out) or "Could not disconnect Wi-Fi."})
+    return 1
+
+
+def cmd_wifi(mode):
+    if mode not in ("on", "off"):
+        emit({"ok": False, "error": "Use: sabyos-network-setup wifi on|off"})
+        return 1
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    if mode == "on":
+        rfkill = which_tool("rfkill", ["/usr/sbin/rfkill", "/sbin/rfkill"])
+        if rfkill:
+            run([rfkill, "unblock", "wifi"], 5)
+    code, out = run([nm, "radio", "wifi", mode], 10)
+    if code == 0:
+        if mode == "on":
+            time.sleep(1.0)
+        emit({"ok": True})
+        return 0
+    emit({"ok": False, "error": clean_error(out) or ("Could not turn Wi-Fi " + mode + ".")})
+    return 1
+
+
+def cmd_install_support():
+    missing = support_missing()
+    if not missing:
+        print("Wi-Fi support is already installed.")
+        return 0
+    if os.geteuid() != 0:
+        print("Root rights are needed to install Wi-Fi support.")
+        return 1
+    print("Missing Wi-Fi support: " + ", ".join(missing))
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    local_dir = root_path("/usr/share/sabyos/packages/wifi")
+    local_debs = sorted(glob.glob(os.path.join(local_dir, "*.deb")))
+    dpkg = which_tool("dpkg", ["/usr/bin/dpkg"])
+    if local_debs and dpkg:
+        print("Installing local Wi-Fi packages (%d files)..." % len(local_debs))
+        try:
+            proc = subprocess.run([dpkg, "-i"] + local_debs, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  errors="replace", timeout=240, env=env)
+            print(proc.stdout or "")
+        except Exception as exc:
+            print("Local package install error: %s" % exc)
+    missing = support_missing()
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if missing and apt:
+        print("Downloading Wi-Fi runtime and firmware from the Debian archive...")
+        run([apt, "update", "-o", "Acquire::http::Timeout=20",
+             "-o", "Acquire::https::Timeout=20", "-o", "Acquire::Retries=1"],
+            90, env=env)
+        runtime = ["wpasupplicant", "iw", "rfkill", "libnl-3-200",
+                   "libnl-genl-3-200", "libnl-route-3-200"]
+        firmware = ["firmware-atheros", "firmware-iwlwifi", "firmware-realtek",
+                    "firmware-brcm80211", "firmware-misc-nonfree"]
+        base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"]
+        try:
+            proc = subprocess.run(base + ["install"] + runtime, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  errors="replace", timeout=240, env=env)
+            print(proc.stdout or "")
+            proc = subprocess.run(base + ["--reinstall", "install"] + firmware,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace", timeout=300, env=env)
+            print(proc.stdout or "")
+        except Exception as exc:
+            print("Package install error: %s" % exc)
+    missing = support_missing()
+    if missing:
+        print("Still missing: " + ", ".join(missing))
+        print("Connect the computer to the Internet with an Ethernet cable and try again.")
+        return 1
+    if not PREFIX and os.path.isdir("/run/systemd/system"):
+        systemctl = which_tool("systemctl", ["/usr/bin/systemctl", "/bin/systemctl"])
+        if systemctl:
+            run([systemctl, "restart", "NetworkManager"], 30)
+            time.sleep(1.5)
+    rfkill = which_tool("rfkill", ["/usr/sbin/rfkill", "/sbin/rfkill"])
+    if rfkill:
+        run([rfkill, "unblock", "all"], 5)
+    nm = nmcli_path()
+    if nm:
+        run([nm, "radio", "wifi", "on"], 10)
+    print("Wi-Fi support is installed.")
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__.strip())
+        return 2
+    cmd = sys.argv[1]
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "scan":
+        return cmd_scan()
+    if cmd == "connect":
+        return cmd_connect(sys.argv[2] if len(sys.argv) > 2 else "")
+    if cmd == "disconnect":
+        return cmd_disconnect()
+    if cmd == "wifi":
+        return cmd_wifi(sys.argv[2] if len(sys.argv) > 2 else "")
+    if cmd == "install-support":
+        return cmd_install_support()
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

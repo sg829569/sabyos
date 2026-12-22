@@ -1,24 +1,42 @@
 #!/bin/sh
 # Apply the sabyOS desktop layout once per user, so the centered Windows 11
 # style panel and the active theme wallpaper (Saby Green or Dex Pink) appear
-# even if Plasma skipped the defaults.
+# even if Plasma skipped the defaults or the home folder was incomplete.
 MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/sabyos-first-run.done"
 [ -e "$MARKER" ] && exit 0
 
-# Wait for the session bus and plasmashell to settle.
+# Wait for the session bus and the desktop shell to settle.
 sleep 2
 
-if command -v plasma-apply-lookandfeel >/dev/null 2>&1; then
-    plasma-apply-lookandfeel --apply org.sabyos.desktop --resetLayout >/dev/null 2>&1 || true
+APPLETS="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
+
+# Copy missing /etc/skel files (panel layout, Desktop icons, autostart) and
+# apply the saved theme to the user files. This repairs a partial live home.
+if command -v sabyos-theme >/dev/null 2>&1; then
+    sabyos-theme user-apply >/dev/null 2>&1 || true
+fi
+
+# Apply the sabyOS look and feel on KDE Plasma. Keep the sabyOS layout from
+# /etc/skel when it is present; only build a fresh layout if it is missing.
+if [ "${XDG_CURRENT_DESKTOP:-}" != "LXDE" ] && command -v plasma-apply-lookandfeel >/dev/null 2>&1; then
+    if [ -f "$APPLETS" ]; then
+        plasma-apply-lookandfeel --apply org.sabyos.desktop >/dev/null 2>&1 || true
+    else
+        plasma-apply-lookandfeel --apply org.sabyos.desktop --resetLayout >/dev/null 2>&1 || true
+    fi
 fi
 
 # Re-apply the saved desktop theme (colors, icons, wallpaper, panels) after the
-# look-and-feel reset, then reload Plasma so it shows the active theme.
+# look-and-feel step, then reload Plasma or LXDE so it shows the active theme.
+RC=0
 if command -v sabyos-theme >/dev/null 2>&1; then
-    sabyos-theme user-apply >/dev/null 2>&1 || true
+    sabyos-theme user-apply >/dev/null 2>&1 || RC=$?
     sabyos-theme refresh >/dev/null 2>&1 || true
 fi
 
+# Save the marker only when the user files were written, so a transient error
+# is retried at the next sign-in.
+[ "$RC" = "0" ] || exit 0
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
 touch "$MARKER"
 exit 0

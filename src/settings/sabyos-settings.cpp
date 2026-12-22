@@ -1,8 +1,8 @@
 // sabyOS Settings - C++ / Qt5 Widgets (no Python)
 //
 // Windows 11 style layout: left sidebar with search and categories, right
-// stacked pages. Pages: Accounts, Personalization, Apps, System, Mouse,
-// Update & security, About, Log.
+// stacked pages. Pages: Accounts, Network & Wi-Fi, Personalization, Apps,
+// System, Mouse, Update & security, About, Log.
 // Supports the Saby Green and Dex Pink themes and follows the active theme
 // in /etc/sabyos/theme.
 //
@@ -13,12 +13,16 @@
 //   sabyos-swap status|set none|set file
 //   sabyos-click-mode status|double|single
 //   sabyos-update-autocheck status|set login=.. boot=.. startup=..
+//   sabyos-network-setup status|scan|connect|wifi|install-support
 //
 // Build: see build.sh in this folder.
 // Test:  --screenshot FILE [--page N] [--theme saby-green|dex-pink]
 #include <QtWidgets>
 #include <QtGui>
 #include <QtCore>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 
 #include <functional>
 
@@ -120,16 +124,24 @@ QMainWindow, QWidget#root { background: @bg; }
 QFrame#sidebar { background: @side_bg; border-right: 1px solid @card_border; }
 QLabel#brand { font-size: 16pt; font-weight: 700; color: @text_bright; padding: 2px 6px; }
 QLabel#who { font-size: 9pt; color: @text_muted; padding: 0 6px 4px 6px; }
-QLineEdit#search {
+QLineEdit#search, QLineEdit#netInput {
     background: @field_bg; border: 1px solid @card_border; border-radius: 5px;
     padding: 7px 10px; color: @text; selection-background-color: @accent;
     selection-color: @accent_text;
 }
-QLineEdit#search:focus { border-color: @accent; }
+QLineEdit#search:focus, QLineEdit#netInput:focus { border-color: @accent; }
+QLineEdit#netInput:disabled { color: @text_disabled; background: @field_bg; }
 QListWidget#nav { background: transparent; border: none; color: @text; outline: 0; }
 QListWidget#nav::item { padding: 9px 10px; border-radius: 5px; margin: 1px 0; }
 QListWidget#nav::item:hover { background: @item_hover; }
 QListWidget#nav::item:selected { background: @item_selected; color: @item_selected_text; }
+QListWidget#netList {
+    background: @field_bg; border: 1px solid @card_border; border-radius: 6px;
+    color: @text; outline: 0; padding: 4px;
+}
+QListWidget#netList::item { padding: 7px 8px; border-radius: 4px; }
+QListWidget#netList::item:hover { background: @item_hover; }
+QListWidget#netList::item:selected { background: @item_selected; color: @item_selected_text; }
 QStackedWidget, QWidget#page { background: @bg; }
 QScrollArea { background: @bg; border: none; }
 QScrollArea > QWidget > QWidget { background: @bg; }
@@ -197,7 +209,7 @@ static QString sabyosVersion() {
     for (const QString &line : readText(rootPath("/etc/sabyos-release")).split('\n')) {
         QString s = line.trimmed();
         if (s.startsWith("SABYOS_VERSION="))
-            return s.mid(14).trimmed().remove('"').remove('\'');
+            return s.section('=', 1).trimmed().remove('"').remove('\'');
     }
     return QString();
 }
@@ -321,6 +333,7 @@ public:
         struct NavDef { const char *name; const char *icon; QStyle::StandardPixmap fb; };
         const NavDef navDefs[] = {
             {"Accounts", "system-users", QStyle::SP_DirHomeIcon},
+            {"Network & Wi-Fi", "network-wireless", QStyle::SP_DriveNetIcon},
             {"Personalization", "preferences-desktop-theme", QStyle::SP_DesktopIcon},
             {"Apps", "system-run", QStyle::SP_ComputerIcon},
             {"System", "preferences-system", QStyle::SP_DriveHDIcon},
@@ -339,6 +352,7 @@ public:
         mStack = new QStackedWidget();
         outer->addWidget(mStack, 1);
         mStack->addWidget(buildAccountsPage());
+        mStack->addWidget(buildNetworkPage());
         mStack->addWidget(buildPersonalizationPage());
         mStack->addWidget(buildAppsPage());
         mStack->addWidget(buildSystemPage());
@@ -350,7 +364,8 @@ public:
         connect(mNav, &QListWidget::currentRowChanged, this, [this](int row) {
             if (row < 0) return;
             mStack->setCurrentIndex(row);
-            if (row == 6) updateAbout();
+            if (row == 7) updateAbout();
+            if (row == 1) refreshNetwork();
         });
         connect(mSearch, &QLineEdit::textChanged, this, [this](const QString &text) {
             const QString needle = text.trimmed().toLower();
@@ -488,6 +503,7 @@ private:
         refreshRunner();
         refreshSwap();
         refreshClickMode();
+        refreshNetwork();
         refreshUpdate();
         updateAbout();
     }
@@ -953,6 +969,395 @@ private:
         });
     }
 
+    // ---- Network & Wi-Fi ----
+    QWidget *buildNetworkPage() {
+        QVBoxLayout *body = nullptr;
+        QWidget *page = makePage("Network & Wi-Fi", "Wi-Fi and Ethernet connections", body);
+
+        QVBoxLayout *cl = nullptr;
+        QFrame *wifiCard = makeCard("Wi-Fi", cl);
+        mWifiStatus = statusLabel("Checking Wi-Fi...");
+        cl->addWidget(mWifiStatus);
+        mWifiEnable = new QCheckBox("Use Wi-Fi");
+        mWifiEnable->setToolTip("Turn the Wi-Fi radio on or off.");
+        cl->addWidget(mWifiEnable);
+        cl->addWidget(hintLabel("Turn Wi-Fi on, pick a network from the list, type its password, and click Connect. "
+                                "Open networks do not need a password."));
+        auto *refreshRow = new QHBoxLayout();
+        mWifiRefresh = new QPushButton("Refresh networks");
+        refreshRow->addWidget(mWifiRefresh);
+        refreshRow->addStretch(1);
+        cl->addLayout(refreshRow);
+        mWifiList = new QListWidget();
+        mWifiList->setObjectName("netList");
+        mWifiList->setMinimumHeight(150);
+        mWifiList->setMaximumHeight(220);
+        mWifiList->setSelectionMode(QAbstractItemView::SingleSelection);
+        cl->addWidget(mWifiList);
+        mWifiHint = hintLabel("Select a network to connect.");
+        cl->addWidget(mWifiHint);
+        auto *pwRow = new QHBoxLayout();
+        mWifiPassword = new QLineEdit();
+        mWifiPassword->setObjectName("netInput");
+        mWifiPassword->setEchoMode(QLineEdit::Password);
+        mWifiPassword->setPlaceholderText("Wi-Fi password");
+        mWifiShow = new QCheckBox("Show");
+        mWifiShow->setToolTip("Show the Wi-Fi password while you type it.");
+        mWifiConnect = new QPushButton("Connect");
+        mWifiConnect->setObjectName("primary");
+        mWifiConnect->setEnabled(false);
+        pwRow->addWidget(mWifiPassword, 1);
+        pwRow->addWidget(mWifiShow);
+        pwRow->addWidget(mWifiConnect);
+        cl->addLayout(pwRow);
+        body->addWidget(wifiCard);
+
+        QVBoxLayout *nl = nullptr;
+        QFrame *netCard = makeCard("Network status", nl);
+        mNetSummary = new QLabel("Checking network status...");
+        mNetSummary->setObjectName("fieldValue");
+        mNetSummary->setWordWrap(true);
+        mNetSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        nl->addWidget(mNetSummary);
+        body->addWidget(netCard);
+
+        QVBoxLayout *sl = nullptr;
+        QFrame *supportCard = makeCard("Wi-Fi support", sl);
+        mNetSupportStatus = hintLabel("Checking Wi-Fi support...");
+        sl->addWidget(mNetSupportStatus);
+        auto *supportRow = new QHBoxLayout();
+        supportRow->addStretch(1);
+        mNetSupportBtn = new QPushButton("Install Wi-Fi support");
+        mNetSupportBtn->setObjectName("primary");
+        mNetSupportBtn->setEnabled(false);
+        supportRow->addWidget(mNetSupportBtn);
+        sl->addLayout(supportRow);
+        body->addWidget(supportCard);
+        body->addWidget(hintLabel("Terminal commands: sabyos-network-setup status, nmcli device wifi list, "
+                                  "sudo sabyos-network-setup install-support."));
+        body->addStretch(1);
+
+        connect(mWifiEnable, &QCheckBox::toggled, this, [this](bool on) {
+            if (mNetBusy || mNetScanning || on == mNetWifiEnabled) return;
+            setWifiRadio(on);
+        });
+        connect(mWifiRefresh, &QPushButton::clicked, this, [this] { refreshNetwork(); });
+        connect(mWifiList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *, QListWidgetItem *) {
+            updateWifiSelection();
+        });
+        connect(mWifiShow, &QCheckBox::toggled, this, [this](bool on) {
+            mWifiPassword->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password);
+        });
+        connect(mWifiPassword, &QLineEdit::returnPressed, this, [this] { connectWifi(); });
+        connect(mWifiConnect, &QPushButton::clicked, this, [this] { connectWifi(); });
+        connect(mNetSupportBtn, &QPushButton::clicked, this, [this] { installNetworkSupport(); });
+        return page;
+    }
+
+    void updateNetworkButtons() {
+        if (!mWifiConnect) return;
+        QListWidgetItem *it = mWifiList->currentItem();
+        bool has = it && !mNetBusy && !mNetScanning && mNetWifiHw && mNetWifiEnabled;
+        bool open = false;
+        if (it) {
+            QString sec = it->data(Qt::UserRole + 1).toString().trimmed();
+            open = sec.isEmpty() || sec == "--";
+        }
+        mWifiEnable->setEnabled(!mNetBusy && !mNetScanning && mNetWifiHw);
+        mWifiRefresh->setEnabled(!mNetBusy && !mNetScanning && mNetWifiHw && mNetWifiEnabled);
+        mWifiList->setEnabled(!mNetBusy && !mNetScanning);
+        mWifiPassword->setEnabled(has && !open);
+        mWifiShow->setEnabled(has && !open);
+        mWifiConnect->setEnabled(has);
+        mNetSupportBtn->setEnabled(!mNetBusy && !mNetScanning && !mNetSupportOk);
+    }
+
+    void updateWifiSelection() {
+        if (!mWifiConnect) return;
+        QListWidgetItem *it = mWifiList->currentItem();
+        if (!it) {
+            if (!mNetScanning && !mNetBusy)
+                mWifiHint->setText(mNetWifiHw && mNetWifiEnabled
+                                      ? "No network selected. Select a network from the list."
+                                      : (mNetWifiHw ? "Turn on Wi-Fi to see networks."
+                                                    : "No Wi-Fi adapter was detected."));
+            updateNetworkButtons();
+            return;
+        }
+        QString sec = it->data(Qt::UserRole + 1).toString().trimmed();
+        bool open = sec.isEmpty() || sec == "--";
+        if (open) {
+            mWifiPassword->clear();
+            mWifiPassword->setPlaceholderText("Open network - no password needed");
+            if (mWifiShow->isChecked()) mWifiShow->setChecked(false);
+            mWifiPassword->setEchoMode(QLineEdit::Password);
+            mWifiHint->setText("This network is open. Click Connect to join.");
+        } else {
+            mWifiPassword->setPlaceholderText("Wi-Fi password");
+            mWifiHint->setText("Type the Wi-Fi password, then click Connect.");
+        }
+        updateNetworkButtons();
+    }
+
+    void refreshNetwork() {
+        if (!mWifiStatus || mNetBusy) return;
+        mWifiRefresh->setEnabled(false);
+        mWifiRefresh->setText("Checking...");
+        QString out = runSync({helperPath("sabyos-network-setup"), "status"}, 9000);
+        QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+        bool nmOk = o.value("nm").toBool(false);
+        bool wifiHw = o.value("wifi_hw").toBool(false);
+        bool wifiEnabled = o.value("wifi_enabled").toBool(false);
+        QString wifiState = o.value("wifi_state").toString();
+        QString ssid = o.value("wifi_ssid").toString();
+        mNetWifiHw = wifiHw;
+        mNetWifiEnabled = wifiEnabled;
+        {
+            QSignalBlocker b(mWifiEnable);
+            mWifiEnable->setChecked(wifiEnabled);
+        }
+        if (!nmOk) {
+            mWifiStatus->setText("NetworkManager is not running.");
+        } else if (!wifiHw) {
+            mWifiStatus->setText("No Wi-Fi adapter was detected.");
+        } else if (!wifiEnabled) {
+            mWifiStatus->setText("Wi-Fi is off. Turn on Use Wi-Fi to see networks.");
+        } else if (wifiState == "connected") {
+            mWifiStatus->setText("Connected to " + (ssid.isEmpty() ? QString("Wi-Fi network") : ssid));
+        } else {
+            mWifiStatus->setText("Wi-Fi is on. Select a network to connect.");
+        }
+
+        QStringList activeLines;
+        const QJsonArray active = o.value("active").toArray();
+        for (const QJsonValue &v : active) {
+            QJsonObject c = v.toObject();
+            QString type = c.value("type").toString();
+            QString typeName = type == "wifi" ? "Wi-Fi"
+                             : type == "ethernet" ? "Ethernet"
+                             : type == "bluetooth" ? "Bluetooth"
+                             : type == "wwan" ? "Mobile" : type;
+            QString line = typeName + ": " + c.value("name").toString()
+                           + " (" + c.value("device").toString() + ")";
+            QString ip4 = c.value("ip4").toString();
+            if (!ip4.isEmpty()) line += "\n    IPv4: " + ip4;
+            activeLines.append(line);
+        }
+        if (!nmOk) {
+            mNetSummary->setText("NetworkManager is not running.");
+        } else if (activeLines.isEmpty()) {
+            mNetSummary->setText("No active network connection.\nConnect an Ethernet cable or join a Wi-Fi network above.");
+        } else {
+            mNetSummary->setText("Active connection" + QString(activeLines.size() > 1 ? "s" : "")
+                                 + ":\n  " + activeLines.join("\n  "));
+        }
+
+        QStringList missing;
+        for (const QJsonValue &v : o.value("support_missing").toArray())
+            missing.append(v.toString());
+        mNetSupportOk = nmOk && missing.isEmpty();
+        mNetSupportMissing = missing.join(", ");
+        if (mNetSupportOk) {
+            mNetSupportStatus->setText("Wi-Fi support is installed: wpa_supplicant, iw, rfkill and Wi-Fi firmware "
+                                       "for Atheros, Intel, Realtek, MediaTek and Broadcom cards.");
+            mNetSupportBtn->setText("Wi-Fi support is installed");
+        } else if (!nmOk) {
+            mNetSupportStatus->setText("NetworkManager is not running. Click Install Wi-Fi support to repair "
+                                       "the network packages.");
+            mNetSupportBtn->setText("Install Wi-Fi support");
+        } else {
+            mNetSupportStatus->setText("Missing Wi-Fi support: " + mNetSupportMissing +
+                                       ". Click Install Wi-Fi support. On an installed system without Wi-Fi, "
+                                       "connect an Ethernet cable or phone USB tethering first.");
+            mNetSupportBtn->setText("Install Wi-Fi support");
+        }
+        mWifiRefresh->setText("Refresh networks");
+        updateNetworkButtons();
+        updateWifiSelection();
+        scanNetworks();
+    }
+
+    void scanNetworks() {
+        if (!mWifiList) return;
+        if (mNetScanning || mNetBusy) return;
+        if (!mNetWifiHw || !mNetWifiEnabled) {
+            mWifiList->clear();
+            mWifiHint->setText(mNetWifiHw ? "Turn on Wi-Fi to see networks."
+                                          : (mNetSupportOk
+                                                 ? "No Wi-Fi adapter was detected."
+                                                 : "No Wi-Fi adapter was detected. Install Wi-Fi support below."));
+            updateNetworkButtons();
+            return;
+        }
+        QString keep = mWifiList->currentItem()
+                           ? mWifiList->currentItem()->data(Qt::UserRole).toString() : QString();
+        mNetScanning = true;
+        mWifiRefresh->setText("Scanning...");
+        mWifiHint->setText("Scanning for Wi-Fi networks...");
+        updateNetworkButtons();
+        QString helper = helperPath("sabyos-network-setup");
+        startCommand({helper, "scan"}, QByteArray(), [this, keep](int, const QString &out) {
+            mNetScanning = false;
+            if (!mWifiRefresh) return;
+            mWifiRefresh->setText("Refresh networks");
+            QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+            bool ok = o.value("ok").toBool(false);
+            mWifiList->clear();
+            if (!ok) {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                mWifiHint->setText(err.isEmpty() ? "Could not scan for Wi-Fi networks."
+                                                : "Scan failed: " + err);
+            } else {
+                const QJsonArray nets = o.value("networks").toArray();
+                int selectRow = -1;
+                for (int i = 0; i < nets.size(); ++i) {
+                    QJsonObject n = nets.at(i).toObject();
+                    QString ssid = n.value("ssid").toString();
+                    if (ssid.isEmpty()) continue;
+                    int signal = n.value("signal").toInt();
+                    QString sec = n.value("security").toString();
+                    bool inUse = n.value("in_use").toBool();
+                    QString text = ssid;
+                    if (inUse) text += "  [connected]";
+                    text += QString("  -  %1%").arg(signal);
+                    text += sec.isEmpty() ? "  Open" : ("  " + sec);
+                    auto *item = new QListWidgetItem(text, mWifiList);
+                    item->setData(Qt::UserRole, ssid);
+                    item->setData(Qt::UserRole + 1, sec);
+                    item->setToolTip(sec.isEmpty() ? (ssid + " - open network") : (ssid + " - " + sec));
+                    if (ssid == keep) selectRow = mWifiList->count() - 1;
+                }
+                if (mWifiList->count() == 0) {
+                    mWifiHint->setText("No Wi-Fi networks found. Click Refresh networks to scan again.");
+                } else if (selectRow < 0) {
+                    mWifiList->setCurrentRow(0);
+                } else {
+                    mWifiList->setCurrentRow(selectRow);
+                }
+            }
+            if (mWifiList->currentItem()) updateWifiSelection();
+            else { updateNetworkButtons(); }
+        });
+    }
+
+    void connectWifi() {
+        if (mNetBusy || mNetScanning) return;
+        QListWidgetItem *it = mWifiList->currentItem();
+        if (!it) return;
+        QString ssid = it->data(Qt::UserRole).toString();
+        QString sec = it->data(Qt::UserRole + 1).toString().trimmed();
+        bool open = sec.isEmpty() || sec == "--";
+        QString pw = mWifiPassword->text();
+        if (!open && pw.isEmpty()) {
+            QMessageBox::information(this, "Wi-Fi password",
+                                     "Type the Wi-Fi password for \"" + ssid + "\".");
+            mWifiPassword->setFocus();
+            return;
+        }
+        if (!mNetSupportOk) {
+            if (QMessageBox::question(this, "Wi-Fi support",
+                                      "Wi-Fi support files are missing. Install them now?",
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes)
+                installNetworkSupport();
+            return;
+        }
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-network-setup"), "connect", ssid},
+                             "Administrator password",
+                             "Enter the password for %1\nto connect to Wi-Fi:", cmd, stdinData)) {
+            return;
+        }
+        stdinData += open ? QByteArray("\n") : (pw.toUtf8() + "\n");
+        mNetBusy = true;
+        mWifiStatus->setText("Connecting to " + ssid + "...");
+        mWifiHint->setText("Connecting to " + ssid + "... Please wait.");
+        updateNetworkButtons();
+        appendLog("Connect to Wi-Fi: " + ssid);
+        startCommand(cmd, stdinData, [this, ssid](int code, const QString &out) {
+            mNetBusy = false;
+            QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+            bool ok = o.value("ok").toBool(false) || code == 0;
+            if (ok) {
+                mWifiPassword->clear();
+                appendLog("Connected to Wi-Fi: " + ssid);
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Check the password and try again.";
+                appendLog("Wi-Fi connection failed: " + err);
+                QMessageBox::warning(this, "Wi-Fi connection",
+                                     "Could not connect to \"" + ssid + "\".\n\n" + err);
+            }
+            refreshNetwork();
+        });
+    }
+
+    void setWifiRadio(bool on) {
+        if (mNetBusy) return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-network-setup"), "wifi", on ? "on" : "off"},
+                             "Administrator password",
+                             "Enter the password for %1\nto change Wi-Fi:", cmd, stdinData)) {
+            refreshNetwork();
+            return;
+        }
+        mNetBusy = true;
+        mWifiStatus->setText(on ? "Turning Wi-Fi on..." : "Turning Wi-Fi off...");
+        updateNetworkButtons();
+        appendLog(QString("$ sudo sabyos-network-setup wifi ") + (on ? "on" : "off"));
+        startCommand(cmd, stdinData, [this, on](int code, const QString &out) {
+            mNetBusy = false;
+            if (code == 0) {
+                appendLog(QString("Wi-Fi turned ") + (on ? "on" : "off") + ".");
+            } else {
+                QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (!err.isEmpty()) appendLog(err);
+                QMessageBox::warning(this, "Wi-Fi", "Could not change the Wi-Fi radio.\n\n" + err);
+            }
+            refreshNetwork();
+        });
+    }
+
+    void installNetworkSupport() {
+        if (mNetBusy || mNetScanning) return;
+        if (QMessageBox::question(this, "Install Wi-Fi support",
+                                  "Install or repair Wi-Fi support (wpa_supplicant, iw, rfkill and Wi-Fi firmware)?\n\n"
+                                  "On the live USB this uses the files in RAM. On an installed system it may need "
+                                  "the Internet. If Wi-Fi does not work, connect an Ethernet cable first.",
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-network-setup"), "install-support"},
+                             "Administrator password",
+                             "Enter the password for %1\nto install Wi-Fi support:", cmd, stdinData)) {
+            return;
+        }
+        mNetBusy = true;
+        mNetSupportStatus->setText("Installing Wi-Fi support... This can take a few minutes.");
+        updateNetworkButtons();
+        appendLog("$ sudo sabyos-network-setup install-support");
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mNetBusy = false;
+            QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code == 0) {
+                appendLog("Wi-Fi support installed.");
+            } else {
+                appendLog("Wi-Fi support was not fully installed.");
+                QMessageBox::warning(this, "Wi-Fi support",
+                                     "Wi-Fi support was not fully installed.\n\n" +
+                                         (cleaned.isEmpty() ? "Check the Internet connection and try again." : cleaned));
+            }
+            refreshNetwork();
+        });
+    }
+
     // ---- Update & security ----
     QWidget *buildUpdatePage() {
         QVBoxLayout *body = nullptr;
@@ -1107,7 +1512,7 @@ private:
     void updateAbout() {
         if (mAboutValues.isEmpty()) return;
         QString version = sabyosVersion();
-        if (version.isEmpty()) version = "1.6.0.8";
+        if (version.isEmpty()) version = "1.6.0.9";
         mAboutValues["sabyOS version"]->setText(version);
         mAboutValues["Edition"]->setText("Green Bloom");
         mAboutValues["Base"]->setText("Debian 12 (bookworm)");
@@ -1143,7 +1548,8 @@ private:
             "  sudo sabyos-swap set file       sudo sabyos-swap set none\n"
             "  sabyos-theme system-apply dex-pink    sabyos-theme system-apply saby-green\n"
             "  sabyos-update-autocheck status  sudo sabyos-update-autocheck set login=on boot=on startup=on\n"
-            "  sabyos-click-mode double        sabyos-click-mode single"));
+            "  sabyos-click-mode double        sabyos-click-mode single\n"
+            "  sabyos-network-setup status     sudo sabyos-network-setup install-support"));
         return page;
     }
 
@@ -1185,6 +1591,24 @@ private:
     QRadioButton *mDoubleRadio = nullptr;
     QRadioButton *mSingleRadio = nullptr;
     QPushButton *mClickApply = nullptr;
+
+    bool mNetBusy = false;
+    bool mNetScanning = false;
+    bool mNetWifiHw = false;
+    bool mNetWifiEnabled = false;
+    bool mNetSupportOk = true;
+    QString mNetSupportMissing;
+    QLabel *mWifiStatus = nullptr;
+    QCheckBox *mWifiEnable = nullptr;
+    QPushButton *mWifiRefresh = nullptr;
+    QListWidget *mWifiList = nullptr;
+    QLabel *mWifiHint = nullptr;
+    QLineEdit *mWifiPassword = nullptr;
+    QCheckBox *mWifiShow = nullptr;
+    QPushButton *mWifiConnect = nullptr;
+    QLabel *mNetSummary = nullptr;
+    QLabel *mNetSupportStatus = nullptr;
+    QPushButton *mNetSupportBtn = nullptr;
 
     bool mUpdateLoginCur = true;
     bool mUpdateBootCur = true;

@@ -193,3 +193,34 @@ Hotfix 9 (update 1.6.0.8)
   sabyos-play-sound startup or sabyos-play-sound shutdown.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.8.
+
+Hotfix 10 (update 1.6.0.9)
+--------------------------
+- Live desktop theme fix. The image shipped a partial /home/user folder
+  (only a few theme files). adduser does not copy /etc/skel when the home
+  folder already exists, so plasma-org.kde.plasma.desktop-appletsrc was
+  missing and KDE Plasma started with the default blue Breeze panel and
+  wallpaper. The image no longer ships /home/user; live-config creates it
+  from the complete /etc/skel. sabyos-theme also copies missing /etc/skel
+  files (panel layout, wallpaper, Desktop icons, autostart) and missing
+  LXDE configs into existing user homes. sabyos-first-run is in
+  /etc/xdg/autostart and runs for Plasma and LXDE, so the sabyOS panel,
+  wallpaper, icons and theme appear at first login.
+- Network and Wi-Fi. The image now includes wpa_supplicant, iw, rfkill,
+  libnl and the missing Wi-Fi firmware files (Atheros, Intel, Realtek,
+  MediaTek and Broadcom). New sabyOS Settings page Network & Wi-Fi: turn
+  Wi-Fi on or off, scan for networks, select a network, type the password
+  and click Connect, refresh the list, see Ethernet and IPv4 status, and
+  install or repair missing Wi-Fi support. New helper command
+  sabyos-network-setup (status, scan, connect, wifi on|off,
+  install-support). sabyos-pnp now checks that firmware files really exist
+  and repairs packages whose files were removed.
+- Graphics boot fix for AMD Picasso/Raven laptops. The live boot entries
+  add amd_iommu=off, amdgpu loads early from the initramfs, Xorg uses the
+  modesetting driver for amdgpu, and the SDDM login screen uses software
+  Qt Quick rendering so it cannot fail on OpenGL. The installed-system
+  repair adds the same kernel option and amdgpu module once and rebuilds
+  the initramfs and GRUB configuration. The Safe graphics boot entry still
+  works as a fallback.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.9.

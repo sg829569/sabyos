@@ -6,4 +6,4 @@ Exec=/usr/local/bin/sabyos-first-run
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
-OnlyShowIn=KDE;
+OnlyShowIn=KDE;LXDE;

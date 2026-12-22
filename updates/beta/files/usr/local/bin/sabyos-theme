@@ -585,9 +585,72 @@ def apply_appletsrc(text, theme, tid):
     return text
 
 
+def sync_skel_files(home, uid=None, gid=None):
+    """Copy missing files from /etc/skel into a user home folder.
+
+    A live user home can already exist with only a few files (for example
+    kdeglobals but no plasma-org.kde.plasma.desktop-appletsrc). Plasma then
+    starts with the default blue Breeze desktop. Copy the missing skeleton
+    files, including Desktop icons, the sabyOS panel layout and autostart
+    entries. Existing files are never overwritten.
+    """
+    skel = T.root("etc/skel")
+    if not os.path.isdir(skel):
+        return
+    try:
+        if os.path.realpath(home) == os.path.realpath(skel):
+            return
+    except OSError:
+        pass
+
+    def own(path):
+        if uid is None:
+            return
+        try:
+            os.chown(path, uid, gid if gid is not None else -1)
+        except OSError:
+            pass
+
+    for base, dirs, files in os.walk(skel):
+        rel_base = os.path.relpath(base, skel)
+        target_base = home if rel_base == "." else os.path.join(home, rel_base)
+        if not os.path.isdir(target_base):
+            try:
+                os.makedirs(target_base, exist_ok=True)
+                own(target_base)
+            except OSError:
+                continue
+        for name in list(dirs):
+            src = os.path.join(base, name)
+            if not os.path.islink(src):
+                continue
+            dst = os.path.join(target_base, name)
+            dirs.remove(name)
+            if os.path.lexists(dst):
+                continue
+            try:
+                os.symlink(os.readlink(src), dst)
+            except OSError:
+                pass
+        for name in files:
+            src = os.path.join(base, name)
+            dst = os.path.join(target_base, name)
+            if os.path.lexists(dst):
+                continue
+            try:
+                if os.path.islink(src):
+                    os.symlink(os.readlink(src), dst)
+                else:
+                    shutil.copy2(src, dst)
+                    own(dst)
+            except OSError:
+                pass
+
+
 def apply_user_files(home, theme, tid=None, uid=None, gid=None):
     tid = tid or theme["id"]
     cfg = os.path.join(home, ".config")
+    sync_skel_files(home, uid, gid)
 
     def put(rel, text, mode=0o644):
         write_text(os.path.join(cfg, rel), text, mode, uid, gid)
@@ -654,19 +717,31 @@ def apply_user_files(home, theme, tid=None, uid=None, gid=None):
         text = text.rstrip("\n") + "\n" + scheme + "\n"
     put("gtk-2.0/gtkrc", text)
 
-    # --- LXDE user overrides (only when the user already has them) ---
+    # --- LXDE user configs (seed from the themed /etc/xdg files if missing) ---
     path = os.path.join(cfg, "pcmanfm", "LXDE", "pcmanfm.conf")
-    if os.path.isfile(path):
-        put("pcmanfm/LXDE/pcmanfm.conf", update_pcmanfm(read_text(path) or "", theme))
+    text = read_text(path)
+    if text is None:
+        text = read_text(T.root("etc/xdg/pcmanfm/LXDE/pcmanfm.conf")) or ""
+    if text.strip():
+        put("pcmanfm/LXDE/pcmanfm.conf", update_pcmanfm(text, theme))
     path = os.path.join(cfg, "lxpanel", "LXDE", "panels", "panel")
-    if os.path.isfile(path):
-        put("lxpanel/LXDE/panels/panel", update_lxpanel(read_text(path) or "", theme))
+    text = read_text(path)
+    if text is None:
+        text = read_text(T.root("etc/xdg/lxpanel/LXDE/panels/panel")) or ""
+    if text.strip():
+        put("lxpanel/LXDE/panels/panel", update_lxpanel(text, theme))
     path = os.path.join(cfg, "lxsession", "LXDE", "desktop.conf")
-    if os.path.isfile(path):
-        put("lxsession/LXDE/desktop.conf", update_lxsession(read_text(path) or "", theme))
+    text = read_text(path)
+    if text is None:
+        text = read_text(T.root("etc/xdg/lxsession/LXDE/desktop.conf")) or ""
+    if text.strip():
+        put("lxsession/LXDE/desktop.conf", update_lxsession(text, theme))
     path = os.path.join(cfg, "openbox", "lxde-rc.xml")
-    if os.path.isfile(path):
-        put("openbox/lxde-rc.xml", update_openbox(text=None, theme=theme, content=read_text(path) or ""))
+    text = read_text(path)
+    if text is None:
+        text = read_text(T.root("etc/xdg/openbox/LXDE/rc.xml")) or ""
+    if text.strip():
+        put("openbox/lxde-rc.xml", update_openbox(text=None, theme=theme, content=text))
     # marker + icon cache
     put("sabyos/theme", tid + "\n")
     cache = os.path.join(home, ".cache", "icon-cache.kcache")

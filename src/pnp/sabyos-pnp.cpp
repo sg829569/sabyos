@@ -93,8 +93,26 @@ struct Info {
     QString cpu, ram;
     bool live = false;
     QList<HwItem> hardware;
-    QStringList modules, packages, missing, installed, notes;
+    QStringList modules, packages, missing, reinstall, installed, notes;
 };
+
+// Check that the firmware files listed by dpkg really exist.
+// The sabyOS image trim removed some firmware files while the dpkg status
+// still says "installed". Such a package must be reinstalled.
+static bool firmwareFilesComplete(const QString &root, const QString &pkg) {
+    QFile list(root + "var/lib/dpkg/info/" + pkg + ".list");
+    if (!list.open(QIODevice::ReadOnly | QIODevice::Text)) return true;
+    int checked = 0;
+    QTextStream in(&list);
+    while (!in.atEnd()) {
+        const QString rel = in.readLine().trimmed();
+        if (rel.isEmpty() || rel.endsWith('/')) continue;
+        if (!rel.startsWith("/lib/firmware/") && !rel.startsWith("/usr/lib/firmware/")) continue;
+        checked++;
+        if (!QFileInfo::exists(root + rel.mid(1))) return false;
+    }
+    return checked > 0;
+}
 
 static QList<Rule> pciRules() {
     return {
@@ -107,11 +125,11 @@ static QList<Rule> pciRules() {
         {"0x1b36", "0x03", "QEMU graphics", {"qxl", "virtio_gpu"}, {}},
         {"0x1af4", "0x03", "VirtIO graphics", {"virtio_gpu"}, {}},
         {"0x80ee", "0x03", "VirtualBox graphics", {"vboxvideo"}, {"virtualbox-guest-utils"}},
-        {"0x8086", "0x02", "Intel network", {"e1000e", "igb", "igc", "iwlwifi"}, {"firmware-iwlwifi"}},
-        {"0x10ec", "0x02", "Realtek network", {"r8169", "rtw88_8822be", "rtw89_8852ae", "rtw89_8852be"}, {"firmware-realtek"}},
-        {"0x168c", "0x02", "Atheros network", {"ath9k", "ath10k_pci", "ath11k_pci"}, {"firmware-atheros"}},
-        {"0x14e4", "0x02", "Broadcom network", {"brcmfmac", "bnx2", "tg3"}, {"firmware-brcm80211"}},
-        {"0x14c3", "0x02", "MediaTek network", {"mt7921e", "mt7615e", "mt76x2e"}, {}},
+        {"0x8086", "0x02", "Intel network", {"e1000e", "igb", "igc", "iwlwifi"}, {"firmware-iwlwifi", "wpasupplicant"}},
+        {"0x10ec", "0x02", "Realtek network", {"r8169", "rtw88_8822be", "rtw89_8852ae", "rtw89_8852be"}, {"firmware-realtek", "wpasupplicant"}},
+        {"0x168c", "0x02", "Atheros network", {"ath9k", "ath10k_pci", "ath11k_pci"}, {"firmware-atheros", "wpasupplicant"}},
+        {"0x14e4", "0x02", "Broadcom network", {"brcmfmac", "bnx2", "tg3"}, {"firmware-brcm80211", "wpasupplicant"}},
+        {"0x14c3", "0x02", "MediaTek network", {"mt7921e", "mt7615e", "mt76x2e"}, {"firmware-misc-nonfree", "wpasupplicant"}},
         {"0x1af4", "0x02", "VirtIO network", {"virtio_net"}, {}},
         {"0x15ad", "0x02", "VMware network", {"vmxnet3"}, {"open-vm-tools"}},
         {"0x1002", "0x04", "AMD HDMI audio", {"snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"}, {"firmware-amd-graphics"}},
@@ -236,8 +254,11 @@ static Info detect(bool loadModules, bool doLog) {
         if (line.mid(tab + 1).trimmed() == "install ok installed")
             info.installed.append(line.left(tab).section(':', 0, 0));
     }
-    for (const QString &p : info.packages)
+    for (const QString &p : info.packages) {
         if (!info.installed.contains(p)) info.missing.append(p);
+        else if (p.startsWith("firmware-") && !firmwareFilesComplete(root, p))
+            info.reinstall.append(p);
+    }
 
     if (loadModules) {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -255,6 +276,7 @@ static Info detect(bool loadModules, bool doLog) {
         o["live"] = info.live;
         o["modules"] = QJsonArray::fromStringList(info.modules);
         o["missing"] = QJsonArray::fromStringList(info.missing);
+        o["reinstall"] = QJsonArray::fromStringList(info.reinstall);
         QDir().mkpath(QFileInfo(p).absolutePath());
         QFile f(p);
         if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
@@ -264,34 +286,45 @@ static Info detect(bool loadModules, bool doLog) {
     save(runState.isEmpty() ? root + "run/sabyos/pnp.json" : runState);
     save(varState.isEmpty() ? root + "var/lib/sabyos/pnp.json" : varState);
     if (doLog) {
-        appendLog(root, QString("platform: %1 | live=%2 | hardware=%3 | modules=%4 | missing=%5")
+        appendLog(root, QString("platform: %1 | live=%2 | hardware=%3 | modules=%4 | missing=%5 | reinstall=%6")
                             .arg(info.platform).arg(info.live ? "yes" : "no")
                             .arg(info.hardware.size()).arg(info.modules.join(","))
-                            .arg(info.missing.isEmpty() ? "none" : info.missing.join(",")));
+                            .arg(info.missing.isEmpty() ? "none" : info.missing.join(","))
+                            .arg(info.reinstall.isEmpty() ? "none" : info.reinstall.join(",")));
     }
     return info;
 }
 
 static QStringList installMissing(const Info &info, QString *output) {
     QStringList failed;
-    if (info.missing.isEmpty() || qEnvironmentVariable("SABYOS_PNP_NOAPT") == "1") return failed;
+    if ((info.missing.isEmpty() && info.reinstall.isEmpty()) ||
+        qEnvironmentVariable("SABYOS_PNP_NOAPT") == "1") return failed;
     const QString root = rootDir();
-    appendLog(root, "installing missing drivers: " + info.missing.join(" "));
+    const QStringList all = info.missing + info.reinstall;
+    appendLog(root, "installing missing drivers: " + all.join(" "));
     QString out = runCmd({"apt-get", "update"}, 300000);
-    QStringList args = {"-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"};
-    args += QStringList{"install"} + info.missing;
-    QProcess p;
-    p.setProcessChannelMode(QProcess::MergedChannels);
-    p.start("apt-get", args);
-    if (!p.waitForStarted(5000)) {
-        failed = info.missing;
-    } else {
+    auto runApt = [&](const QStringList &pkgs, bool reinstall) {
+        if (pkgs.isEmpty()) return;
+        QStringList args = {"-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"};
+        if (reinstall) args << "--reinstall";
+        args << "install" << pkgs;
+        QProcess p;
+        p.setProcessChannelMode(QProcess::MergedChannels);
+        p.start("apt-get", args);
+        if (!p.waitForStarted(5000)) return;
         p.waitForFinished(900000);
         out += "\n" + QString::fromLocal8Bit(p.readAll());
-        for (const QString &pkg : info.missing) {
-            QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
-            if (!st.contains("install ok installed")) failed.append(pkg);
-        }
+    };
+    runApt(info.missing, false);
+    runApt(info.reinstall, true);
+    for (const QString &pkg : info.missing) {
+        QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
+        if (!st.contains("install ok installed")) failed.append(pkg);
+    }
+    for (const QString &pkg : info.reinstall) {
+        QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
+        if (!st.contains("install ok installed") || !firmwareFilesComplete(root, pkg))
+            failed.append(pkg);
     }
     if (output) *output = out;
     appendLog(root, QString("install finished: missing now %1").arg(failed.isEmpty() ? "none" : failed.join(",")));
@@ -313,8 +346,11 @@ static int cmdDetect() {
     out << "Kernel modules: " << (i.modules.isEmpty() ? "none" : i.modules.join(", ")) << "\n";
     out << "Packages     :\n";
     if (i.packages.isEmpty()) out << "  - no extra packages needed\n";
-    for (const QString &p : i.packages)
-        out << "  - " << p << " (" << (i.installed.contains(p) ? "installed" : "missing") << ")\n";
+    for (const QString &p : i.packages) {
+        QString state = i.reinstall.contains(p) ? "installed, files missing (repair needed)"
+                      : (i.installed.contains(p) ? "installed" : "missing");
+        out << "  - " << p << " (" << state << ")\n";
+    }
     out << "Windows drivers: .sys/.inf files cannot load on Linux; hardware is matched by PCI vendor and class to Linux drivers.\n";
     return 0;
 }
@@ -482,10 +518,13 @@ public:
             QStringList usedBy;
             for (const HwItem &h : i.hardware)
                 if (h.packages.contains(pkg) && !usedBy.contains(h.name)) usedBy << h.name;
-            bool have = i.installed.contains(pkg);
+            bool repair = i.reinstall.contains(pkg);
+            bool have = i.installed.contains(pkg) && !repair;
             if (!have) missingCount++;
             auto *c0 = new QTableWidgetItem(pkg);
-            auto *c1 = new QTableWidgetItem(have ? "Installed" : "Missing - download online");
+            auto *c1 = new QTableWidgetItem(have ? "Installed"
+                                                 : (repair ? "Installed, files missing - repair online"
+                                                           : "Missing - download online"));
             c1->setForeground(have ? th.good : th.warn);
             auto *c2 = new QTableWidgetItem(usedBy.isEmpty() ? i.platform : usedBy.join(", "));
             c2->setForeground(th.muted);
@@ -511,10 +550,11 @@ public:
     }
 
     void installNow() {
-        if (info.missing.isEmpty()) return;
+        QStringList all = info.missing + info.reinstall;
+        if (all.isEmpty()) return;
         installBtn->setEnabled(false);
-        log->appendPlainText("Downloading: " + info.missing.join(", "));
-        status->setText(QString("Installing %1 package(s) online. This can take a few minutes...").arg(info.missing.size()));
+        log->appendPlainText("Downloading: " + all.join(", "));
+        status->setText(QString("Installing %1 package(s) online. This can take a few minutes...").arg(all.size()));
         QStringList cmd;
         if (geteuid() == 0) cmd = QStringList{"/usr/local/bin/sabyos-pnp", "fix"};
         else if (QFileInfo::exists("/usr/local/bin/sabyos-admin-run"))

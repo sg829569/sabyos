@@ -1,0 +1,15 @@
+# List of modules that you want to include in your initramfs.
+# They will be loaded at boot time in the order below.
+#
+# Syntax:  module_name [args ...]
+#
+# You must run update-initramfs(8) to effect this change.
+#
+# Examples:
+#
+# raid1
+# sd_mod
+#
+# sabyOS: load the AMD GPU driver early, before Plymouth and SDDM start.
+# This avoids the black screen on some AMD Picasso/Raven laptops.
+amdgpu

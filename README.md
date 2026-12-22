@@ -34,6 +34,19 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 10 (sabyOS 1.6.0.9):** Fixed the live KDE Plasma theme bug where the
+default blue Breeze panel and wallpaper appeared. The live user now starts
+from a complete `/etc/skel`, and `sabyos-theme` copies missing skeleton and
+LXDE files into existing homes, so the sabyOS panel, wallpaper, icons and
+Desktop icons show at login. Wi-Fi now works: the ISO includes
+`wpa_supplicant`, `iw`, `rfkill`, `libnl` and the missing Wi-Fi firmware.
+**sabyOS Settings > Network & Wi-Fi** turns Wi-Fi on or off, scans networks,
+connects with a password, shows Ethernet and IPv4 status and installs missing
+Wi-Fi support. AMD Picasso/Raven laptops get a graphics boot fix
+(`amd_iommu=off`, early `amdgpu` in the initramfs, the modesetting Xorg driver
+and a software-rendered SDDM login screen); the Safe graphics entry still
+works.
+
 **Hotfix 9 (sabyOS 1.6.0.8):** New richer startup and shutdown sounds are
 rendered with sampled piano, harp, celesta, glockenspiel, strings, choir,
 horn and flute through FluidSynth and the free FluidR3_GM SoundFont. Startup
