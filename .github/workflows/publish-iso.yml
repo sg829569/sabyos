@@ -30,7 +30,7 @@ jobs:
           SHA: ${{ inputs.sha256 }}
         run: |
           FILE="sabyOS-${TAG#v}-amd64.iso"
-          curl -fL --retry 5 --retry-delay 8 --retry-all-errors --connect-timeout 30 --max-time 1800 -o "$FILE" -X GET "$URL"
+          curl -fL --retry 5 --retry-delay 8 --retry-all-errors --connect-timeout 30 --max-time 5400 -o "$FILE" -X GET "$URL"
           ls -l "$FILE"
           SIZE=$(stat -c %s "$FILE")
           test "$SIZE" -lt 1500000000
