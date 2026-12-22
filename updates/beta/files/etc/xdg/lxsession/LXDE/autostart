@@ -1,4 +1,5 @@
 @lxpanel --profile LXDE
 @/usr/local/bin/sabyos-lxde-tune
 @/usr/local/bin/sabyos-lxde-desktop
+@/usr/local/bin/sabyos-compositor
 @/usr/local/bin/sabyos-vmware-display

@@ -332,11 +332,35 @@ def gtk_scheme_line(theme):
 # --------------------------------------------------------------------------
 
 def apply_appletsrc(text, theme, tid):
-    wall = theme["wallpaper_plasma"]
-    text = re.sub(r"(?m)^wallpaperplugin=.*$", "wallpaperplugin=org.kde.image", text)
-    text = re.sub(r"(?m)^Image=file:///usr/share/wallpapers/.*$", "Image=file://" + wall, text)
+    wall = "file://" + theme["wallpaper_plasma"]
     # drop old sabyOS animated wallpaper groups if a previous version wrote one
     text = re.sub(r"(?m)^\[Containments\]\[\d+\]\[Wallpaper\]\[org\.sabyos\.dexpink\]\[General\]\n(?:[^\[\n][^\n]*\n)*\n?", "", text)
+    text = re.sub(r"(?m)^wallpaperplugin=.*$", "wallpaperplugin=org.kde.image", text)
+    # Update every Image wallpaper section (also when the old value was a
+    # user picture or a preview). PreviewImage would override the wallpaper.
+    blocks = parse_ini(text)
+    for block in blocks:
+        header = block[0]
+        if not header or not re.search(r"\]\[Wallpaper\]\[org\.kde\.image\]\[General$", header):
+            continue
+        lines = [line for line in block[1] if not line.strip().startswith("PreviewImage=")]
+        found_image = False
+        found_fill = False
+        for i, line in enumerate(lines):
+            if line.startswith("Image="):
+                lines[i] = "Image=" + wall
+                found_image = True
+            elif line.startswith("FillMode="):
+                lines[i] = "FillMode=2"
+                found_fill = True
+        if not found_image:
+            lines.insert(0, "Image=" + wall)
+        if not found_fill:
+            lines.insert(1, "FillMode=2")
+        block[1] = lines
+    text = dump_ini(blocks)
+    text = re.sub(r"(?m)^Image=file:///usr/share/(?:wallpapers|backgrounds)/(?:sabyOS|DexPink|sabyos|dex-pink)/.*$",
+                  lambda _m: "Image=" + wall, text)
     return text
 
 
@@ -586,12 +610,9 @@ def generate_gtk_theme(tid, force=False):
                 txt = read_text(sp) or ""
                 write_text(dp, recolor_svg(txt, theme))
             elif fn.endswith(".png"):
-                try:
-                    with open(sp, "rb") as fh:
-                        data = fh.read()
-                    write_bytes(dp, recolor_png(data, theme))
-                except Exception:
-                    shutil.copyfile(sp, dp)
+                # Copy PNG assets as-is: recoloring them in pure Python took
+                # minutes. The CSS and SVG files carry the theme colors.
+                shutil.copyfile(sp, dp)
             else:
                 shutil.copyfile(sp, dp)
             os.chmod(dp, 0o644)
@@ -727,8 +748,15 @@ def apply_system_files(theme):
         if os.path.isfile(T.root("etc/sabyos/installed")):
             upd = shutil.which("update-initramfs") or "/usr/sbin/update-initramfs"
             if os.path.exists(upd):
-                subprocess.run([upd, "-u", "-k", "all"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=300)
+                # Rebuilding the initramfs can take a long time. Start it in
+                # the background so the theme switch stays quick; the new
+                # boot splash is ready for the next boot.
+                try:
+                    subprocess.Popen([upd, "-u", "-k", "all"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+                except OSError:
+                    pass
 
     # skeleton for new users
     skel = T.root("etc/skel")
@@ -767,12 +795,38 @@ def apply_system_files(theme):
                         pass
 
 
+def write_user_wine_regs(theme):
+    """Write the theme .reg file into every existing user Wine prefix."""
+    data = wine_reg_text(theme).encode("utf-8")
+    homedir = T.root("home")
+    if not os.path.isdir(homedir):
+        return
+    try:
+        entries = os.listdir(homedir)
+    except OSError:
+        return
+    for name in entries:
+        home = os.path.join(homedir, name)
+        prefix = os.path.join(home, ".wine")
+        if name == "lost+found" or not os.path.isdir(prefix) or os.path.islink(home):
+            continue
+        try:
+            st = os.stat(home)
+            if st.st_uid < 1000:
+                continue
+            write_bytes(os.path.join(prefix, "sabyos-theme.reg"), data, 0o644,
+                        st.st_uid, st.st_gid)
+        except OSError:
+            continue
+
+
 def system_apply(theme_id, quiet=False):
     tid = T.normalize(theme_id)
     theme = info(tid)
     write_text(T.root("etc/sabyos/theme"), tid + "\n")
     ensure_generated(tid)
     apply_system_files(theme)
+    write_user_wine_regs(theme)
     if not quiet:
         log("Theme set to %s (%s)" % (theme["name"], tid))
 
@@ -783,6 +837,8 @@ def refresh(theme_id=None):
     env = dict(os.environ)
     disp = env.get("DISPLAY", ":0")
     env.setdefault("DISPLAY", disp)
+    # Wine windows, menus and dialogs follow the theme (in the background).
+    apply_wine_theme(theme)
 
     def has(proc):
         return subprocess.run(["pgrep", "-x", proc], stdout=subprocess.DEVNULL,
@@ -806,8 +862,12 @@ def refresh(theme_id=None):
                     ["plasma-apply-wallpaperimage", theme["wallpaper_plasma"]]):
             if shutil.which(cmd[0]):
                 subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["kbuildsycoca5", "--noincremental"], env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.Popen(["kbuildsycoca5", "--noincremental"], env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
         # restart the shell so every panel icon uses the new theme
         subprocess.run(["pkill", "-x", "plasmashell"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.2)
@@ -839,11 +899,110 @@ def refresh(theme_id=None):
     log("Refreshed: %s" % theme["name"])
 
 
+# --------------------------------------------------------------------------
+# Wine theme: write the theme colours into the Wine user registry so that
+# Wine windows, menus and dialogs follow Saby Green / Dex Pink too.
+# --------------------------------------------------------------------------
+
+def _wine_palette(theme):
+    """Find the palette dict (bg / accent / text) inside a theme entry."""
+    found = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if all(k in node for k in ("bg", "accent", "text")) and not found:
+                found.update(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(theme)
+    return found
+
+
+def _wine_rgb(value):
+    """Return a Wine registry colour string ("R G B") for a #rrggbb value."""
+    value = (value or "#000000").lstrip("#")
+    if len(value) != 6:
+        return "0 0 0"
+    return "%d %d %d" % (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+
+
+def wine_reg_text(theme):
+    """Return a .reg file body with the Windows/Wine colour scheme for a theme."""
+    pal = _wine_palette(theme)
+    bg = _wine_rgb(pal.get("bg") or theme.get("desktop_bg"))
+    card = _wine_rgb(pal.get("bg_card") or pal.get("bg"))
+    field = _wine_rgb(pal.get("bg_field") or pal.get("button_bg") or pal.get("bg"))
+    button = _wine_rgb(pal.get("button_bg") or pal.get("bg_card"))
+    text = _wine_rgb(pal.get("text") or pal.get("text_card_title"))
+    muted = _wine_rgb(pal.get("text_muted") or pal.get("text"))
+    accent = _wine_rgb(pal.get("accent"))
+    accent_text = _wine_rgb(pal.get("accent_text") or pal.get("text"))
+    sel_bg = _wine_rgb(pal.get("selection_bg") or pal.get("accent") or pal.get("bg"))
+    sel_text = _wine_rgb(pal.get("selection_text") or pal.get("text"))
+    hover = _wine_rgb(pal.get("button_hover_bg") or pal.get("accent") or pal.get("bg"))
+    colors = [
+        ("ActiveBorder", bg), ("ActiveTitle", card), ("AppWorkSpace", bg),
+        ("Background", bg), ("ButtonAlternateFace", card), ("ButtonDkShadow", bg),
+        ("ButtonFace", button), ("ButtonHilight", hover), ("ButtonLight", button),
+        ("ButtonShadow", bg), ("ButtonText", text), ("GradientActiveTitle", accent),
+        ("GradientInactiveTitle", card), ("GrayText", muted), ("Hilight", sel_bg),
+        ("HilightText", sel_text), ("HotTrackingColor", accent), ("InactiveBorder", bg),
+        ("InactiveTitle", card), ("InactiveTitleText", muted), ("InfoText", accent_text),
+        ("InfoWindow", accent), ("Menu", card), ("MenuBar", card), ("MenuHilight", sel_bg),
+        ("MenuText", text), ("Scrollbar", button), ("TitleText", text), ("Window", field),
+        ("WindowFrame", bg), ("WindowText", text),
+    ]
+    lines = ["REGEDIT4", "", "[HKCU\\Control Panel\\Colors]"]
+    for name, rgb in colors:
+        lines.append('"%s"="%s"' % (name, rgb))
+    lines += ["", "[HKCU\\Software\\Wine\\Control Panel]", '"Theme"="%s"' % theme.get("id", ""), ""]
+    return "\r\n".join(lines)
+
+
+def apply_wine_theme(theme):
+    """Write the .reg file and apply it to the user's Wine prefix when Wine exists.
+
+    Skips the step when the user has no Wine prefix yet (do not create one and
+    do not slow down the theme switch). Wine regedit runs in the background.
+    """
+    home = os.path.expanduser("~")
+    prefix = os.environ.get("WINEPREFIX") or os.path.join(home, ".wine")
+    if not os.path.isdir(prefix):
+        return
+    out = os.path.join(prefix, "sabyos-theme.reg")
+    try:
+        write_bytes(out, wine_reg_text(theme).encode("utf-8"))
+    except OSError:
+        return
+    if os.environ.get("SABYOS_WINE_NO_APPLY"):
+        return
+    wine = shutil.which("wine") or shutil.which("wine64")
+    if not wine:
+        for cand in ("/opt/sabyos-wine/bin/wine", "/usr/lib/wine/wine64"):
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                wine = cand
+                break
+    if not wine:
+        return
+    try:
+        subprocess.Popen([wine, "regedit", "/S", out],
+                         env=dict(os.environ, WINEPREFIX=prefix),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 def user_apply(theme_id=None):
     tid = T.normalize(theme_id) if theme_id else T.current_id()
     theme = info(tid)
     home = os.path.expanduser("~")
     apply_user_files(home, theme, tid, os.getuid(), os.getgid())
+    apply_wine_theme(theme)
     log("Theme for %s: %s" % (home, theme["name"]))
 
 

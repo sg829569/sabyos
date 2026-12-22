@@ -157,6 +157,7 @@ if os.path.exists(path):
 values = {
     "Compositing": {
         "Enabled": "true", "AnimationSpeed": "1", "AllowTearing": "true",
+        "WindowsBlockCompositing": "false",
         "HiddenPreviews": "0", "LatencyPolicy": "0",
         "XRenderSmoothScale": "false",
     },
@@ -192,10 +193,12 @@ values = {
     },
 }
 if mem_kb < 5000000:
-    # 4 GB machines: draw windows without the compositor. This saves the
-    # OpenGL scene and effect memory in KWin and makes the desktop faster.
+    # 4 GB machines: keep the compositor on, because transparent windows
+    # (Unity desktop pets and overlay apps) need it. The XRender backend
+    # uses much less memory than OpenGL and has no effect animations.
     values["Compositing"].update({
-        "Enabled": "false", "AnimationSpeed": "0", "Backend": "XRender",
+        "Enabled": "true", "AnimationSpeed": "0", "Backend": "XRender",
+        "AllowTearing": "false", "WindowsBlockCompositing": "false",
         "GLCore": "false", "OpenGLIsUnsafe": "true",
     })
     values["Windows"] = {

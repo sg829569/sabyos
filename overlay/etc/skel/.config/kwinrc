@@ -11,7 +11,7 @@ GLPreferBufferSwap=a
 HiddenPreviews=5
 LatencyPolicy=0
 OpenGLIsUnsafe=false
-WindowsBlockCompositing=true
+WindowsBlockCompositing=false
 XRenderSmoothScale=false
 
 [Desktops]

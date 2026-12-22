@@ -6,7 +6,7 @@
 
 A full Linux operating system with a Windows 11 style desktop, a classic
 Windows Me style green background, a dark green theme, and a small download
-that fits on a 1 GB USB drive. It starts as a live desktop straight from the
+that fits on a 1.5 GB USB drive. It starts as a live desktop straight from the
 USB stick and can also install itself to the hard drive. It is built on
 Debian 12 (bookworm) with KDE Plasma 5.27 and LXDE, a very light desktop for
 low-end gaming on 8 GB, 4 GB or less RAM. You can pick either desktop at live
@@ -15,10 +15,24 @@ runs in VMware.
 
 Two desktop themes work on **both** KDE Plasma and LXDE: **Saby Green**
 (default, green and dark green icons) and **Dex Pink** (DexPatch style pink:
-pink icons, plum panels, pink wallpaper, pink login screen, boot splash and
-pink sabyOS apps). Change the theme in **sabyOS Settings > Desktop theme** or
-with `sudo sabyos-theme system-apply dex-pink` / `saby-green`. The active
-theme is saved in `/etc/sabyos/theme`.
+pink icons, plum panels, the supplied animated GIF wallpaper on KDE Plasma
+(a flat image on LXDE), pink login screen, boot splash and pink sabyOS apps).
+Change the theme in **sabyOS Settings > Personalization** or with
+`sudo sabyos-theme system-apply dex-pink` / `saby-green`. The active theme is
+saved in `/etc/sabyos/theme`.
+
+**Hotfix 6 (sabyOS 1.6.0.5):** sabyOS Settings is now a C++/Qt5 app with Saby
+Green and Dex Pink theme support and all pages (Accounts, Personalization,
+Apps, System, Mouse, Update & security, About, Log). Theme changes apply
+faster, Wine windows follow the theme, the sabyOS version is baked into the
+desktop wallpaper instead of a badge app, Dex Pink uses the animated GIF as
+the Plasma wallpaper, the installed system is smaller, and the ISO limit is
+1.5 GB. Unity apps with transparent overlay windows (for example Mate Engine
+with a VRM model) are optimized: sabyos-win-runner detects them, uses
+GE-Proton 11-19 with layered window alpha and direct present, and starts the
+light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
+transparent windows, also on 4 GB machines with the XRender backend. Unity
+apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are

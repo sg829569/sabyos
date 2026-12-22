@@ -14,12 +14,17 @@
 # proton (UMU-Proton) or libernt (NT virtual machine).
 # --arch win32 uses the Run 32-bit Windows App profile (~/.wine32 for Wine 11,
 # or the shared profile for combined WoW64 builds).
+# --overlay (or SABYOS_OVERLAY=1) is for apps with a transparent window,
+# for example Unity desktop pets such as Mate Engine. It uses GE-Proton
+# when it is installed, enables layered window alpha and starts the LXDE
+# compositor. Unity apps that are not overlays get the 4-core CPU topology.
 # The default runner is saved in ~/.config/sabyos/windows-runner by Settings.
 set -u
 
 RUNNER=""
 ARCH=""
 ENGINE=""
+OVERLAY="${SABYOS_OVERLAY:-}"
 PRINT_RUNNER=0
 while [ "$#" -ge 1 ]; do
     case "$1" in
@@ -53,6 +58,14 @@ while [ "$#" -ge 1 ]; do
             ;;
         --32bit|--win32|--32-bit)
             ARCH="win32"
+            shift
+            ;;
+        --overlay)
+            OVERLAY=1
+            shift
+            ;;
+        --no-overlay)
+            OVERLAY=0
             shift
             ;;
         --print-runner)
@@ -89,8 +102,29 @@ if [ "$PRINT_RUNNER" = "1" ]; then
     exit 0
 fi
 if [ "$#" -lt 1 ]; then
-    echo "Usage: sabyos-win-runner [--runner wine|sabywine|compat|proton] [--engine ENGINE] -- PROGRAM [ARGS...]" >&2
+    echo "Usage: sabyos-win-runner [--runner wine|sabywine|compat|proton] [--engine ENGINE] [--overlay] -- PROGRAM [ARGS...]" >&2
     exit 2
+fi
+
+# Transparent overlay apps (Unity desktop pets such as Mate Engine) draw
+# into a layered window. Only GE-Proton 11-12 or newer shows the real alpha
+# channel (WINE_LAYERED_OVERLAY_*), so use it when it is installed.
+_overlay_target=""
+case "${1:-}" in
+    __exe|__msi|__bat) _overlay_target="${2:-}" ;;
+    *) _overlay_target="${1:-}" ;;
+esac
+if [ -z "${OVERLAY:-}" ] && [ -n "$_overlay_target" ]; then
+    case "$(basename "$_overlay_target" 2>/dev/null | tr 'A-Z' 'a-z')" in
+        mateengine*|mate-engine*|mate_engine*|desktopmate*|desktop-mate*)
+            OVERLAY=1
+            ;;
+    esac
+fi
+[ "${OVERLAY:-0}" = "1" ] || OVERLAY=0
+UNITY_DIR=""
+if [ -n "$_overlay_target" ]; then
+    UNITY_DIR="$(dirname "$_overlay_target" 2>/dev/null || true)"
 fi
 
 # Normalize the engine name and pick the default engine for the runner.
@@ -122,6 +156,12 @@ if [ -z "$ENGINE" ]; then
             ;;
         *) ENGINE="wine" ;;
     esac
+fi
+if [ "$OVERLAY" = "1" ] && [ "$ENGINE" = "wine" ] && \
+   [ -x /opt/sabyos-proton/GE-Proton11-19/proton ] && [ -x /usr/local/bin/umu-run ]; then
+    # Overlay apps need the layered window fix from GE-Proton 11-12+.
+    ENGINE="ge-proton"
+    RUNNER="proton"
 fi
 
 LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
@@ -212,6 +252,21 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         export GAMEID="${GAMEID:-umu-default}"
         export STORE="${STORE:-none}"
         export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+        if [ "$OVERLAY" = "1" ]; then
+            # Real per-pixel alpha for layered 3D windows; optional in GE-Proton.
+            export WINE_LAYERED_OVERLAY_ALPHA="${WINE_LAYERED_OVERLAY_ALPHA:-1}"
+            export WINE_LAYERED_OVERLAY_INPUT_SHAPE="${WINE_LAYERED_OVERLAY_INPUT_SHAPE:-1}"
+            export WINE_LAYERED_OVERLAY_DIRECT="${WINE_LAYERED_OVERLAY_DIRECT:-1}"
+            export mesa_glthread="${mesa_glthread:-true}"
+            /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
+            echo "=== overlay mode: layered window transparency enabled ===" >>"$LOG" 2>&1 || true
+        fi
+        if [ -n "$UNITY_DIR" ] && ls "$UNITY_DIR" 2>/dev/null | grep -qix 'UnityPlayer\.dll' && \
+           [ "$(nproc 2>/dev/null || echo 1)" -gt 4 ]; then
+            # Unity games get slow with more than 4 logical CPU cores.
+            export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-4:0,1,2,3}"
+            echo "=== Unity app: CPU topology limited to 4 cores ===" >>"$LOG" 2>&1 || true
+        fi
         echo "=== sabyOS Windows layer: $ENGINE ($PROTON_PATH) ===" >>"$LOG" 2>&1 || true
         set -- "$PROTON_FILE" ${PROTON_ARGS[@]+"${PROTON_ARGS[@]}"}
         if [ -t 1 ] || [ -t 2 ]; then
@@ -311,11 +366,29 @@ else
     else
         export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
     fi
+    export WINEESYNC="${WINEESYNC:-1}"
+    export WINEFSYNC="${WINEFSYNC:-1}"
 fi
 export WINEARCH="$ARCH"
 echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX ===" >>"$LOG" 2>&1 || true
 # Keep useful error lines in the log; fixme messages are only noise.
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+if [ "$OVERLAY" = "1" ]; then
+    # Transparent windows need a running X compositor. On LXDE this starts
+    # xcompmgr; Plasma uses KWin and the helper exits there.
+    /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
+    export mesa_glthread="${mesa_glthread:-true}"
+    if [ "$ENGINE" != "ge-proton" ]; then
+        echo "Note: transparent windows need GE-Proton 11-12 or newer (Store > Extensions > Windows Compatibility Layer). With the current engine the window background can stay black." >&2
+        echo "=== overlay mode without GE-Proton: layered transparency is not available ===" >>"$LOG" 2>&1 || true
+    fi
+fi
+if [ -n "$UNITY_DIR" ] && ls "$UNITY_DIR" 2>/dev/null | grep -qix 'UnityPlayer\.dll' && \
+   [ "$(nproc 2>/dev/null || echo 1)" -gt 4 ]; then
+    # Unity games get slow with more than 4 logical CPU cores.
+    export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-4:0,1,2,3}"
+    echo "=== Unity app: CPU topology limited to 4 cores ===" >>"$LOG" 2>&1 || true
+fi
 
 LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
 if ! mkdir -p "$LOG_DIR" 2>/dev/null; then

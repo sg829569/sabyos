@@ -117,3 +117,31 @@ Not in this release
 
 Live session password: poyo_tesing404
 Installed systems: choose your own password.
+
+Hotfix 6 (update 1.6.0.5)
+-------------------------
+- sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the
+  active Saby Green or Dex Pink theme and keeps the Windows 11 layout with
+  all pages: Accounts, Personalization, Apps, System, Mouse, Update &
+  security, About and Log. The search box filters the pages.
+- Theme switching is faster. PNG theme assets are copied instead of
+  recolored. The initramfs rebuild, Wine theme apply and the desktop reload
+  run in the background. The helper does not create Wine prefixes.
+- The sabyOS version is baked into the desktop wallpaper (bottom right, with
+  the edition) in both themes. The separate desktop version badge app and
+  its setting are removed.
+- Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper
+  (Plasma 5.26+ plays animated GIF wallpapers). The lightweight LXDE desktop
+  uses a flat image instead.
+- Wine windows, menus and dialogs follow the active theme.
+- The installer removes more files to shrink the installed system:
+  non-English translations, extra wallpapers and login/boot themes, help
+  files and static libraries.
+- The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes).
+- Unity apps with transparent overlay windows (for example Mate Engine with
+  a VRM model) are optimized. sabyos-win-runner detects overlay apps, uses
+  GE-Proton 11-19 with layered window alpha and direct present, and starts
+  the light xcompmgr compositor on LXDE. Plasma keeps its compositor on
+  (WindowsBlockCompositing=false), also on 4 GB machines with XRender.
+- Unity apps get a 4-core CPU topology on CPUs with more than 4 threads,
+  which fixes low frame rates in many Unity games.

@@ -163,6 +163,60 @@ def _selected_components(choice_packages, choice_packagechooser):
     return selected
 
 
+def _shrink_installed(root):
+    """Remove files that the installed system does not need (smaller disk use)."""
+    base = root.rstrip("/")
+    # 1. Translations for other languages (keep English and locale aliases).
+    loc = os.path.join(base, "usr/share/locale")
+    if os.path.isdir(loc):
+        for name in os.listdir(loc):
+            if (name == "en" or name.startswith("en_") or name.startswith("en@")
+                    or name.startswith("locale.alias")):
+                continue
+            _remove(root, "usr/share/locale/" + name)
+    # 2. Help files, demos, extra avatars/emoji data and unused icon themes.
+    for rel in (
+        "usr/share/help",
+        "usr/share/gnome/help",
+        "usr/share/mesa-demos",
+        "usr/share/icons/nuoveXT2",
+        "usr/share/plasma/avatars",
+        "usr/share/plasma/emoji",
+        "usr/share/kf5/locale",
+        "opt/wine-stable/share/man",
+    ):
+        _remove(root, rel)
+    # The generated sabyOS icon themes replace Papirus-Dark on installed systems.
+    if (os.path.isdir(os.path.join(base, "usr/share/icons/SabyGreen"))
+            and os.path.isdir(os.path.join(base, "usr/share/icons/DexPink"))):
+        _remove(root, "usr/share/icons/Papirus-Dark")
+    # 3. Keep only the sabyOS wallpapers, login, boot and GTK themes.
+    for folder, keep in (
+        ("usr/share/wallpapers", ("sabyOS", "DexPink")),
+        ("usr/share/backgrounds", ("sabyos", "dex-pink")),
+        ("usr/share/sddm/themes", ("sabyos",)),
+        ("usr/share/plymouth/themes", ("sabyos", "dex-pink")),
+        ("usr/share/themes", ("SabyGreen", "DexPink", "Breeze", "Breeze-Dark", "Default")),
+    ):
+        d = os.path.join(base, folder)
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            if name not in keep:
+                _remove(root, folder + "/" + name)
+    # 4. Wine debugger and extra demo programs that sabyOS does not use.
+    wine = os.path.join(base, "opt/wine-stable/lib/wine")
+    if os.path.isdir(wine):
+        for arch in os.listdir(wine):
+            adir = os.path.join(wine, arch)
+            if not os.path.isdir(adir):
+                continue
+            for name in os.listdir(adir):
+                if name.lower().startswith(("winedbg", "winemine", "winhlp32",
+                                            "wordpad", "oleview", "winefile")):
+                    _remove(root, "opt/wine-stable/lib/wine/%s/%s" % (arch, name))
+
+
 def run():
     root = libcalamares.globalstorage.value("rootMountPoint") or "/"
     try:
@@ -539,6 +593,11 @@ def run():
         _write(root, "etc/sabyos/pending-components", "\n".join(pending) + "\n")
     else:
         _remove(root, "etc/sabyos/pending-components")
+
+    try:
+        _shrink_installed(root)
+    except Exception as exc:
+        libcalamares.utils.warning("sabyOS: could not shrink the installed system: %s" % exc)
 
     _apt(["clean"], timeout=120)
     return None

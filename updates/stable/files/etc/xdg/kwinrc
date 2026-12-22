@@ -1,6 +1,6 @@
 [Compositing]
 AllowTearing=true
-WindowsBlockCompositing=true
+WindowsBlockCompositing=false
 
 [org.kde.kdecoration2]
 BorderSize=Normal

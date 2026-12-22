@@ -223,24 +223,38 @@ def fix_gtk(path):
 
 
 def fix_kwin(path):
-    """Allow screen tearing for full-screen games (lower input delay)."""
+    """Keep compositing on for transparent windows and allow tearing.
+
+    WindowsBlockCompositing=false stops full-screen apps from switching the
+    compositor off. Without the compositor, transparent Wine/Proton overlay
+    windows (for example Unity desktop pets) get a black background.
+    """
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return False
+    wanted = (("AllowTearing", "true"), ("WindowsBlockCompositing", "false"))
+    want_map = dict(wanted)
     out = []
     in_comp = False
     seen_comp = False
-    inserted = False
+    seen = {key: False for key, _value in wanted}
     changed = False
+
+    def flush_missing():
+        nonlocal changed
+        for key, value in wanted:
+            if not seen[key]:
+                out.append("%s=%s" % (key, value))
+                seen[key] = True
+                changed = True
+
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("[") and s.endswith("]"):
-            if in_comp and not inserted:
-                out.append("AllowTearing=true")
-                inserted = True
-                changed = True
+            if in_comp:
+                flush_missing()
             in_comp = (s == "[Compositing]")
             if in_comp:
                 seen_comp = True
@@ -248,28 +262,49 @@ def fix_kwin(path):
             continue
         if in_comp and "=" in s and not s.startswith("#"):
             key, value = s.split("=", 1)
-            if key.strip() == "AllowTearing":
-                if value.strip().lower() != "true":
-                    out.append("AllowTearing=true")
+            key = key.strip()
+            if key in seen:
+                if value.strip().lower() != want_map[key]:
+                    out.append("%s=%s" % (key, want_map[key]))
                     changed = True
                 else:
                     out.append(line)
-                inserted = True
+                seen[key] = True
                 continue
         out.append(line)
-    if in_comp and not inserted:
-        out.append("AllowTearing=true")
-        changed = True
+    if in_comp:
+        flush_missing()
     elif not seen_comp:
         if out and out[-1].strip():
             out.append("")
         out.append("[Compositing]")
-        out.append("AllowTearing=true")
+        for key, value in wanted:
+            out.append("%s=%s" % (key, value))
         changed = True
     if not changed:
         return False
     owner, mode = _owner_mode(path)
     return _write_preserve(path, "\n".join(out) + "\n", owner, mode)
+
+
+def fix_lxde_autostart(home):
+    """Add the light LXDE compositor to a user's own LXDE autostart file."""
+    path = os.path.join(home, ".config", "lxsession", "LXDE", "autostart")
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return
+    if "sabyos-compositor" in text:
+        return
+    new = text
+    if new and not new.endswith("\n"):
+        new += "\n"
+    new += "@/usr/local/bin/sabyos-compositor\n"
+    owner, mode = _owner_mode(path)
+    _write_preserve(path, new, owner, mode)
 
 
 def fix_openbox(home):
@@ -305,6 +340,7 @@ def fix_user_home(home):
     fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"))
     fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
     fix_kwin(os.path.join(cfg, "kwinrc"))
+    fix_lxde_autostart(home)
     fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
     fix_gtk(os.path.join(cfg, "gtk-4.0", "settings.ini"))
     fix_gtk(os.path.join(cfg, "gtk-2.0", "gtkrc"))

@@ -31,7 +31,7 @@ mksquashfs "$ROOTFS" "$STAGE/live/filesystem.squashfs" \
 
 stat -c %s "$STAGE/live/filesystem.squashfs" > "$STAGE/live/filesystem.size"
 
-echo "[sabyos] building hybrid BIOS/UEFI ISO (under 1 GB target)..."
+echo "[sabyos] building hybrid BIOS/UEFI ISO (under 1.5 GB target)..."
 xorriso -as mkisofs \
     -iso-level 3 -full-iso9660-filenames \
     -volid SABYOS_1_6_0 \

@@ -74,6 +74,35 @@ HOTFIX6 = (
     '/sabyos/update.conf.'
 )
 
+HOTFIX7 = (
+    ' Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++'
+    '/Qt5 with no Python. It follows the active Saby Green or Dex P'
+    'ink theme and keeps the Windows 11 layout with all pages (Acco'
+    'unts, Personalization, Apps, System, Mouse, Update & security,'
+    ' About, Log) and a search box that filters the pages. Theme sw'
+    'itching is faster: PNG theme assets are copied instead of reco'
+    'lored, the initramfs rebuild, Wine theme apply and desktop relo'
+    'ad run in the background, and the helper does not create Wine '
+    'prefixes. The sabyOS version is baked into the desktop wallpap'
+    'er (bottom right, with the edition) in both themes; the separa'
+    'te desktop version badge app and its setting are removed. Dex '
+    'Pink uses the supplied animated GIF as the KDE Plasma desktop '
+    'wallpaper (Plasma plays animated GIF wallpapers); the lightwei'
+    'ght LXDE desktop uses a flat image. Wine windows, menus and di'
+    'alogs follow the active theme (colors written to each existing'
+    ' Wine prefix). The installer removes more files to shrink the '
+    'installed system (non-English translations, extra wallpapers a'
+    'nd login/boot themes, help files and static libraries). The IS'
+    'O size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity ov'
+    'erlay apps with transparent windows (for example Mate Engine with a'
+    ' VRM model) are optimized: sabyos-win-runner detects them and uses'
+    ' GE-Proton 11-19 with layered window alpha and direct present, lim'
+    'its Unity apps to a 4-core CPU topology on larger CPUs, and start'
+    's the light xcompmgr compositor on LXDE. KWin keeps its compositor'
+    ' on for transparent windows (WindowsBlockCompositing=false), also'
+    ' on 4 GB machines with the light XRender backend.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -104,7 +133,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -148,7 +177,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.4"
+    version = "1.6.0.5"
     codename = "Green Bloom"
     released = "2026-12-22"
     if os.path.isdir(files_dir):

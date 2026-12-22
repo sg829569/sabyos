@@ -144,7 +144,7 @@ THEMES = {
             "tooltip_fg_color": "#ffe0f2", "link_color": "#ff78b6",
             "accent": "#ff529e", "accent_text": "#2a0a1f",
         },
-        "wallpaper_plasma": "/usr/share/wallpapers/DexPink/contents/images/2560x1440.jpg",
+        "wallpaper_plasma": "/usr/share/wallpapers/DexPink/contents/images/dexpink-animated.gif",
         "wallpaper_plasma_low": "/usr/share/wallpapers/DexPink/contents/images/1920x1080.jpg",
         "wallpaper_animated": "/usr/share/wallpapers/DexPink/contents/images/dexpink-animated.gif",
         "wallpaper_lxde": "/usr/share/backgrounds/dex-pink/wallpaper-1920.jpg",

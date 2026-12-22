@@ -1,0 +1,22 @@
+#!/bin/bash
+# sabyOS LXDE compositor. It gives transparent windows (Unity desktop pets
+# and other overlay apps under Wine/Proton) the real desktop behind them
+# instead of a black box. Light mode: no shadows and no fades.
+set -u
+# Plasma has its own compositor (KWin). Do not start a second one.
+if pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin >/dev/null 2>&1; then
+    exit 0
+fi
+# Only an X11 session needs this.
+[ -n "${DISPLAY:-}" ] || exit 0
+if pgrep -x xcompmgr >/dev/null 2>&1; then
+    exit 0
+fi
+COMP=/usr/bin/xcompmgr
+if [ ! -x "$COMP" ]; then
+    COMP="$(command -v xcompmgr 2>/dev/null || true)"
+fi
+[ -n "${COMP:-}" ] && [ -x "$COMP" ] || exit 0
+# xcompmgr exits by itself when another composite manager owns the screen.
+setsid "$COMP" -n >/dev/null 2>&1 &
+exit 0

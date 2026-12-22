@@ -3,7 +3,7 @@
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
 rootfs is packed to squashfs (XZ) and assembled into a hybrid BIOS/UEFI ISO.
-The ISO must stay below 1,000,000,000 bytes to fit on a 1 GB USB drive.
+The ISO must stay below 1,500,000,000 bytes to fit on a 1.5 GB USB drive.
 
 ## 1. Base system
 
@@ -55,7 +55,7 @@ apt-get install -y --no-install-recommends \
 Notes:
 
 - **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
-  Wine 12 (unstable) is not in the ISO because of the 1 GB size limit. The
+  Wine 12 (unstable) is not in the ISO because of the 1.5 GB size limit. The
   overlay adds `/usr/local/bin/sabyos-wine12-install`, which downloads the
   pinned Wine 12.0-rc2 amd64-wow64 community build (about 100 MB) from
   `Kron4ek/Wine-Builds`, checks its SHA-256, unpacks it to `/opt/wine-devel`
@@ -64,7 +64,7 @@ Notes:
   The `wine-stable` wrapper package provides `/usr/bin/wine*`. Bookworm's
   WineHQ packages are not WoW64, so the 64-bit loader needs the 32-bit
   DLLs and unix modules from `wine-stable-i386` to run 32-bit helpers and
-  programs. To fit under 1 GB, `python3 tools/trim-wine32.py /path/to/chroot`
+  programs. To keep the ISO small, `python3 tools/trim-wine32.py /path/to/chroot`
   keeps a compact basic 32-bit runtime (about 90 files, 180 MB) from
   `i386-windows`: the core Windows programs and services, command tools,
   MSI installer, MSVC runtimes, MSXML, common controls v6, VBScript/JScript
@@ -134,7 +134,7 @@ Notes:
   kernel already contains `vmwgfx` (3D display) and `vmxnet3` (network).
 - Add the Flathub remote as a system remote:
   `flatpak remote-add --if-not-exists --system flathub /usr/share/sabyos/flathub.flatpakrepo`
-- Remove packages and files that are not needed so the ISO stays under 1 GB:
+- Remove packages and files that are not needed so the ISO stays small:
   purge `kate gwenview okular kate5-data libgs10 fonts-noto-core
   poppler-data`, then remove `/usr/share/man`, `/usr/share/doc`,
   `/usr/share/info`, `/usr/share/gtk-doc`, `/usr/share/icons/Papirus`
@@ -277,12 +277,12 @@ Plasma", "Live - LXDE Low-end gaming", "Low RAM mode", "Safe graphics" and
 
 ```bash
 ./build-iso.sh /path/to/chroot /path/to/stage sabyOS-1.6.0-amd64.iso
-ls -l sabyOS-1.6.0-amd64.iso   # must be < 1,000,000,000 bytes
+ls -l sabyOS-1.6.0-amd64.iso   # must be < 1,500,000,000 bytes
 ```
 
 The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
 and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
-UEFI (GRUB). The result is about 900 MB and fits on a 1 GB USB drive.
+UEFI (GRUB). The result is about 1 GB and fits on a 1.5 GB USB drive.
 
 Write it to a USB stick with `dd if=sabyOS-1.6.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).
