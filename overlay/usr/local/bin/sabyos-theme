@@ -600,6 +600,8 @@ def apply_user_files(home, theme, tid=None, uid=None, gid=None):
     text = read_text(path) or ""
     put("plasmarc", ini_set(text, [("Theme", "name", theme["plasma_theme"])]))
 
+    put("ksplashrc", "[KSplash]\nEngine=ksplashqml\nTheme=org.sabyos.desktop\n")
+
     path = os.path.join(cfg, "kscreenlockerrc")
     text = read_text(path) or ""
     lock = "file://" + theme["wallpaper_plasma_low"]
@@ -962,6 +964,10 @@ def apply_system_files(theme):
             ("Wallpaper", "Image", theme["wallpaper_plasma_low"]),
         ])
         write_text(defaults_path, defaults_txt)
+
+    # KDE boot splash selection (system-wide default for every user).
+    write_text(T.root("etc/xdg/ksplashrc"),
+               "[KSplash]\nEngine=ksplashqml\nTheme=org.sabyos.desktop\n")
 
     # Welcome page (Firefox home page) colors.
     write_text(T.root("usr/share/sabyos/welcome-theme.css"), welcome_css(theme))
