@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plug and Play Drivers
+Comment=Detect hardware and download Linux drivers and firmware
+Exec=/usr/local/bin/sabyos-pnp gui
+Icon=system-software-install
+Terminal=false
+Categories=System;Settings;
+Keywords=driver;firmware;hardware;pnp;

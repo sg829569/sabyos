@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Plug and Play
+Comment=Hardware check and online driver download (live boot)
+Exec=/usr/local/bin/sabyos-pnp-session
+Icon=system-software-install
+Terminal=false
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

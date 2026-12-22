@@ -7,6 +7,50 @@ or close a window to remove it, and press Esc, click the small Stop pill or
 use the tray icon to stop the whole joke. Every window is fake and no files
 are changed.
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import os
 import random
 import shutil
@@ -59,23 +103,23 @@ TITLES = [
 ]
 
 DIALOG_STYLE = """
-QDialog#fakeError { background: #0f1e16; }
-QLabel#fakeErrorText { color: #e8f6ee; font-family: "Ubuntu"; font-size: 10.5pt; }
+QDialog#fakeError { background: @bg_card; }
+QLabel#fakeErrorText { color: @text; font-family: "Ubuntu"; font-size: 10.5pt; }
 QPushButton#okButton {
-    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    background: @accent; color: @accent_text; border: 1px solid @accent;
     border-radius: 4px; font-family: "Ubuntu"; font-weight: 600;
     padding: 5px 22px; min-width: 64px;
 }
-QPushButton#okButton:hover { background: #54f294; }
+QPushButton#okButton:hover { background: @accent_hover; }
 """
 PILL_STYLE = """
-QWidget#stopPill { background: #07110c; border: 1px solid #2be879; border-radius: 8px; }
+QWidget#stopPill { background: @bg; border: 1px solid @accent; border-radius: 8px; }
 QPushButton#stopButton {
-    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 5px; font-family: "Ubuntu"; font-size: 9.5pt;
     padding: 5px 10px;
 }
-QPushButton#stopButton:hover { background: #3a1a1f; border-color: #ff6b7a; color: #ffc7ce; }
+QPushButton#stopButton:hover { background: @bg_card_hover; border-color: @err_border; color: @err; }
 """
 
 
@@ -85,9 +129,9 @@ def make_error_icon():
     p = QtGui.QPainter(pm)
     p.setRenderHint(QtGui.QPainter.Antialiasing, True)
     p.setPen(Qt.NoPen)
-    p.setBrush(QtGui.QColor("#e84855"))
+    p.setBrush(QtGui.QColor(_sabyos_theme.remap("#e84855")))
     p.drawEllipse(2, 2, 44, 44)
-    pen = QtGui.QPen(QtGui.QColor("#ffffff"), 6)
+    pen = QtGui.QPen(QtGui.QColor(_sabyos_theme.remap("#ffffff")), 6)
     pen.setCapStyle(Qt.RoundCap)
     p.setPen(pen)
     p.drawLine(15, 15, 33, 33)
@@ -134,7 +178,7 @@ class FakeErrorDialog(QtWidgets.QDialog):
         ok.clicked.connect(self.close)
         buttons.addWidget(ok)
         outer.addLayout(buttons)
-        self.setStyleSheet(DIALOG_STYLE)
+        self.setStyleSheet(_sabyos_theme.qss(DIALOG_STYLE))
 
     def closeEvent(self, event):
         try:
@@ -160,7 +204,7 @@ class StopPill(QtWidgets.QWidget):
         self.button.setFocusPolicy(Qt.StrongFocus)
         self.button.clicked.connect(self.owner.stop)
         layout.addWidget(self.button)
-        self.setStyleSheet(PILL_STYLE)
+        self.setStyleSheet(_sabyos_theme.qss(PILL_STYLE))
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:

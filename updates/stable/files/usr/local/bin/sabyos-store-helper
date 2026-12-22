@@ -195,7 +195,9 @@ install_ssf2_windows() {
     cat > "$dest/run-ssf2" <<'RUN'
 #!/bin/sh
 cd /opt/ssf2-win || exit 1
-exec /usr/local/bin/sabyos-windows-app --wine --arch win64 /opt/ssf2-win/SSF2.exe "$@"
+# The game cannot resize its window: force it fullscreen (Plasma + LXDE rules).
+/usr/local/bin/sabyos-force-fullscreen add-pre "SSF2" "Super Smash Flash 2" >/dev/null 2>&1 || true
+exec /usr/local/bin/sabyos-windows-app --fullscreen --wine --arch win64 /opt/ssf2-win/SSF2.exe "$@"
 RUN
     chmod 755 "$dest/run-ssf2"
     if [ -f "$dest/icons/SSF2128.png" ]; then

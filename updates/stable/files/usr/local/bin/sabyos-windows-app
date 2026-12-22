@@ -8,6 +8,8 @@
 # Compatibility Layer; --proton / --ge-proton use Proton with umu-launcher.
 # --engine picks sabywine, wine, ge-proton, proton (UMU-Proton) or libernt.
 # --32bit opens the program with the Run 32-bit Windows App profile.
+# --fullscreen adds a force-fullscreen window rule for this program (for games
+# that cannot be resized), then starts it.
 # For .exe files the launcher reads the PE header and picks the right
 # 32-bit or 64-bit profile automatically (Wine 12 runs both in one profile).
 set -u
@@ -15,6 +17,7 @@ set -u
 RUNNER=""
 ARCH=""
 ENGINE=""
+FULLSCREEN=0
 while [ "$#" -ge 1 ]; do
     case "$1" in
         --wine) RUNNER="wine"; shift ;;
@@ -27,6 +30,7 @@ while [ "$#" -ge 1 ]; do
             shift 2 || shift
             ;;
         --32bit|--win32|--32-bit) ARCH="win32"; shift ;;
+        --fullscreen) FULLSCREEN=1; shift ;;
         --arch)
             ARCH="${2:-}"
             shift 2 || shift
@@ -50,6 +54,15 @@ fi
 if [ ! -f "$FILE" ]; then
     kdialog --error "The file was not found:\n$FILE" >/dev/null 2>&1 &
     exit 1
+fi
+
+# Force fullscreen: save a window rule for this program before it starts.
+if [ "$FULLSCREEN" = 1 ] && [ -x /usr/local/bin/sabyos-force-fullscreen ]; then
+    BASE="$(basename "$FILE")"
+    BASE="${BASE%.*}"
+    if [ -n "$BASE" ]; then
+        /usr/local/bin/sabyos-force-fullscreen add-pre "$BASE" >/dev/null 2>&1 || true
+    fi
 fi
 
 # Read the PE header machine type so a 32-bit .exe starts in the 32-bit

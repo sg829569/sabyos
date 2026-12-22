@@ -13,6 +13,13 @@ low-end gaming on 8 GB, 4 GB or less RAM. You can pick either desktop at live
 boot, at the lock screen, and in the installer (both, or only one). It also
 runs in VMware.
 
+Two desktop themes work on **both** KDE Plasma and LXDE: **Saby Green**
+(default, green and dark green icons) and **Dex Pink** (DexPatch style pink:
+pink icons, plum panels, pink wallpaper, pink login screen, boot splash and
+pink sabyOS apps). Change the theme in **sabyOS Settings > Desktop theme** or
+with `sudo sabyos-theme system-apply dex-pink` / `saby-green`. The active
+theme is saved in `/etc/sabyos/theme`.
+
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are
 normal Linux programs. Nothing runs in a web page.
@@ -77,6 +84,47 @@ normal Linux programs. Nothing runs in a web page.
   open and LXDE could not be chosen. **Download the ISO again** for the live
   USB. Installed systems get the same files from the update feed (version
   1.6.0.1).
+- **Desktop themes: green icons and Dex Pink (hotfix 3, update 1.6.0.2).**
+  **SabyOS Settings** has a new **Desktop theme** card with **Saby Green** and
+  **Dex Pink**. **Saby Green** (default) now recolors the Papirus icons to
+  green and dark green (`SabyGreen` icon theme, dark green folders and a green
+  GTK theme). **Dex Pink** is a DexPatch style pink theme: pink icons
+  (`DexPink`), pink GTK, Openbox and LXDE panel colors, pink KDE Plasma color
+  scheme (`DexPink.colors`) and desktop style (`dex-pink`), the Dex Pink
+  wallpaper made from the supplied MEGA image (Plasma, lock screen and LXDE),
+  the pink SDDM login screen, the `dex-pink` Plymouth boot splash (initramfs
+  is rebuilt on installed systems), pink neofetch art and pink sabyOS apps
+  (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog
+  and desktop version badge). Both themes work on KDE Plasma and LXDE, apply
+  to the login screen, boot splash and every user home folder, and are
+  re-applied at boot by `sabyos-installed-fix` / `sabyos-theme ensure`.
+  `/etc/sabyos-release` and the update feeds are 1.6.0.2. **Download the ISO
+  again** for the live USB.
+- **Task Manager is now a C++ (Qt5) program.** `sabyos-taskmanager` no
+  longer uses Python or psutil: it reads `/proc` directly, keeps the same
+  pages (Processes, Performance, App history, Startup apps, Users, Details,
+  Services) and follows the active Saby Green / Dex Pink theme. Source:
+  `src/taskmanager/` (build with `src/taskmanager/build.sh`). The other
+  Python apps are not converted yet.
+- **Force fullscreen for apps that cannot resize (hotfix 4, update 1.6.0.3).**
+  New command `sabyos-force-fullscreen` saves a window rule for **KDE Plasma**
+  (`~/.config/kwinrulesrc`, Fullscreen = Force) and **LXDE/Openbox**
+  (`~/.config/openbox/lxde-rc.xml`, fullscreen = yes), and makes matching open
+  windows fullscreen at once. Commands: `list`, `add` (no text = active
+  window), `add-pre <text>`, `remove`, `apply`, `clear`. The **Windows version
+  of Super Smash Flash 2** gets a rule for `SSF2` and `Super Smash Flash 2`
+  from its launcher automatically; `sabyos-windows-app --fullscreen` does the
+  same for any Windows program. `/etc/sabyos-release` and the update feeds are
+  1.6.0.3.
+- **Plug and Play screen and C++ driver helper (hotfix 4).** `sabyos-pnp` is
+  now a C++/Qt5 program (`src/pnp/`). On live boot, `sabyos-pnp-session` opens
+  the **Plug and Play** screen: it shows the computer specs and detected
+  hardware, lists needed Linux driver/firmware packages with their status and
+  has an **Install missing drivers (online)** button. Hardware is matched by
+  PCI vendor and class (plus virtual machine DMI strings), so there is no
+  laptop or PC model list. The screen is also in the menu as **Plug and Play
+  Drivers**. Windows `.sys` / `.inf` drivers cannot load in the Linux kernel;
+  the same hardware gets the Linux driver instead.
 
 ## New in 1.5.1 (hotfix)
 

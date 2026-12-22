@@ -9,8 +9,12 @@ low=0
 if [ "${mem_kb:-0}" -lt 5000000 ]; then low=1; fi
 if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
 if [ "$low" = "1" ] && [ "${SABYOS_LXDE_DESKTOP:-0}" != "1" ]; then
+    bg='#0B1711'
+    if [ "$(cat /etc/sabyos/theme 2>/dev/null)" = "dex-pink" ]; then
+        bg='#2A0A1F'
+    fi
     if command -v xsetroot >/dev/null 2>&1; then
-        xsetroot -solid '#0B1711' >/dev/null 2>&1 || true
+        xsetroot -solid "$bg" >/dev/null 2>&1 || true
     fi
     exit 0
 fi

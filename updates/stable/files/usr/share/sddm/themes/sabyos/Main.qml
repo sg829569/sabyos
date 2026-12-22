@@ -1,5 +1,7 @@
 /*
  * sabyOS 1.6.0 SDDM login theme
+ * Palette-aware: every color and image comes from theme.conf (Saby Green or
+ * Dex Pink). Missing keys fall back to the Saby Green look.
  */
 import QtQuick 2.15
 import QtQuick.Window 2.15
@@ -7,11 +9,55 @@ import QtQuick.Layouts 1.15
 
 Rectangle {
     id: root
+
+    function cfg(key, fallback) {
+        if (typeof config !== "undefined" && config[key] !== undefined && config[key] !== "")
+            return String(config[key]);
+        return fallback;
+    }
+
+    // Palette (theme.conf keys)
+    readonly property string pColor: cfg("color", "#050A08")
+    readonly property string pAccent: cfg("accent", "#2BE879")
+    readonly property string pAccentHover: cfg("accentHover", "#37E983")
+    readonly property string pAccentText: cfg("accentText", "#04110B")
+    readonly property string pTextBright: cfg("textBright", "#F0FCF5")
+    readonly property string pTextSoft: cfg("textSoft", "#B8D6C5")
+    readonly property string pTextDim: cfg("textDim", "#79A48E")
+    readonly property string pTextSub: cfg("textSub", "#7FC9A2")
+    readonly property string pPlaceholder: cfg("placeholder", "#6F9884")
+    readonly property string pPanel: cfg("panel", "#E60D1A14")
+    readonly property string pPanelBorder: cfg("panelBorder", "#2A4D3B")
+    readonly property string pPanelHover: cfg("panelHover", "#163528")
+    readonly property string pBorder: cfg("border", "#2A4D3B")
+    readonly property string pSessionBg: cfg("sessionBg", "#B30B1711")
+    readonly property string pSessionBorder: cfg("sessionBorder", "#213E30")
+    readonly property string pSessionHover: cfg("sessionHover", "#163528")
+    readonly property string pSessionText: cfg("sessionText", "#B9D9C8")
+    readonly property string pMenuBg: cfg("menuBg", "#0F2119")
+    readonly property string pMenuBorder: cfg("menuBorder", "#254836")
+    readonly property string pMenuSelected: cfg("menuSelected", "#1F5A3D")
+    readonly property string pButtonBg: cfg("buttonBg", "#0F2119")
+    readonly property string pButtonHover: cfg("buttonHover", "#17382A")
+    readonly property string pButtonText: cfg("buttonText", "#D8EFE2")
+    readonly property string pBadgeBg: cfg("badgeBg", "#1B3D2D")
+    readonly property string pBadgeText: cfg("badgeText", "#7CF2AE")
+    readonly property string pLiveText: cfg("liveText", "#7CF2AE")
+    readonly property string pError: cfg("error", "#FF6B7A")
+    readonly property string pErrorText: cfg("errorText", "#FF8A97")
+    readonly property string pVeil1: cfg("veil1", "#66030A06")
+    readonly property string pVeil2: cfg("veil2", "#33030A06")
+    readonly property string pVeil3: cfg("veil3", "#99030A06")
+    readonly property string pFooter: cfg("footer", "#6F9B85")
+    readonly property string pFooterLeft: cfg("footerLeft", "#A6CDB8")
+    readonly property string pTagline: cfg("tagline", "VERSION 1.6.0  \u00b7  GREEN BLOOM")
+    readonly property string pFooterText: cfg("footer", "Debian 12 base  \u00b7  Dark Green Edition")
+
     // Follow the real X11 screen size. The old fixed 1920x1080 size clipped
     // the login screen on small VMware displays and low resolution monitors.
     width: Screen.width > 0 ? Screen.width : 1280
     height: Screen.height > 0 ? Screen.height : 720
-    color: "#050A08"
+    color: pColor
 
     property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
     // Local selected session. Do not depend on sessionModel.lastIndex: it is
@@ -87,19 +133,18 @@ Rectangle {
     Image {
         id: wallpaper
         anchors.fill: parent
-        source: "background.png"
+        source: root.cfg("background", "background.png")
         fillMode: Image.PreserveAspectCrop
         asynchronous: false
     }
 
-    // Light dark veil keeps the login card readable without hiding the
-    // classic green background.
+    // Dark veil keeps the login card readable over the wallpaper.
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: "#66030A06" }
-            GradientStop { position: 0.45; color: "#33030A06" }
-            GradientStop { position: 1.0; color: "#99030A06" }
+            GradientStop { position: 0.0; color: root.pVeil1 }
+            GradientStop { position: 0.45; color: root.pVeil2 }
+            GradientStop { position: 1.0; color: root.pVeil3 }
         }
     }
 
@@ -112,7 +157,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: 128
             Layout.preferredHeight: 128
-            source: "logo.png"
+            source: root.cfg("logo", "logo.png")
             sourceSize.width: 256
             sourceSize.height: 256
             smooth: true
@@ -122,7 +167,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 8
             text: "sabyOS"
-            color: "#F0FCF5"
+            color: root.pTextBright
             font.family: "Ubuntu"
             font.pixelSize: 46
             font.weight: Font.Bold
@@ -132,8 +177,8 @@ Rectangle {
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 26
-            text: "VERSION 1.6.0  ·  GREEN BLOOM"
-            color: "#7FC9A2"
+            text: root.pTagline
+            color: root.pTextSub
             font.family: "Ubuntu"
             font.pixelSize: 12
             font.letterSpacing: 3
@@ -144,9 +189,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 58
             radius: 0
-            color: "#E60D1A14"
+            color: root.pPanel
             border.width: 1
-            border.color: root.errorText !== "" ? "#FF6B7A" : (passwordField.activeFocus ? "#2BE879" : "#2A4D3B")
+            border.color: root.errorText !== "" ? root.pError : (passwordField.activeFocus ? root.pAccent : root.pBorder)
 
             Behavior on border.color { ColorAnimation { duration: 150 } }
 
@@ -160,11 +205,11 @@ Rectangle {
                     Layout.preferredWidth: 30
                     Layout.preferredHeight: 30
                     radius: 0
-                    color: "#1B3D2D"
+                    color: root.pBadgeBg
                     Text {
                         anchors.centerIn: parent
                         text: "S"
-                        color: "#7CF2AE"
+                        color: root.pBadgeText
                         font.family: "Ubuntu"
                         font.pixelSize: 15
                         font.weight: Font.Bold
@@ -178,9 +223,9 @@ Rectangle {
                     Layout.fillHeight: true
                     verticalAlignment: TextInput.AlignVCenter
                     text: root.currentUser
-                    color: "#B8D6C5"
-                    selectionColor: "#2BE879"
-                    selectedTextColor: "#04110B"
+                    color: root.pTextSoft
+                    selectionColor: root.pAccent
+                    selectedTextColor: root.pAccentText
                     font.family: "Ubuntu"
                     font.pixelSize: 15
                     clip: true
@@ -192,7 +237,7 @@ Rectangle {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "User"
-                        color: "#6F9884"
+                        color: root.pPlaceholder
                         font.family: "Ubuntu"
                         font.pixelSize: 15
                         visible: userField.text.length === 0
@@ -208,10 +253,10 @@ Rectangle {
                         anchors.fill: parent
                         verticalAlignment: TextInput.AlignVCenter
                         echoMode: TextInput.Password
-                        passwordCharacter: "●"
-                        color: "#F0FCF5"
-                        selectionColor: "#2BE879"
-                        selectedTextColor: "#04110B"
+                        passwordCharacter: "\u25cf"
+                        color: root.pTextBright
+                        selectionColor: root.pAccent
+                        selectedTextColor: root.pAccentText
                         font.family: "Ubuntu"
                         font.pixelSize: 15
                         clip: true
@@ -221,7 +266,7 @@ Rectangle {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "Password"
-                            color: "#6F9884"
+                            color: root.pPlaceholder
                             font.family: "Ubuntu"
                             font.pixelSize: 15
                             visible: passwordField.text.length === 0
@@ -236,12 +281,12 @@ Rectangle {
                     Layout.preferredWidth: 38
                     Layout.preferredHeight: 38
                     radius: 0
-                    color: loginMouse.containsMouse ? "#37E983" : "#2BE879"
+                    color: loginMouse.containsMouse ? root.pAccentHover : root.pAccent
 
                     Text {
                         anchors.centerIn: parent
-                        text: "→"
-                        color: "#04110B"
+                        text: "\u2192"
+                        color: root.pAccentText
                         font.family: "Ubuntu"
                         font.pixelSize: 21
                         font.weight: Font.Bold
@@ -262,7 +307,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 6
             text: root.errorText !== "" ? root.errorText : "Press Enter to sign in"
-            color: root.errorText !== "" ? "#FF8A97" : "#79A48E"
+            color: root.errorText !== "" ? root.pErrorText : root.pTextDim
             font.family: "Ubuntu"
             font.pixelSize: 13
         }
@@ -272,7 +317,7 @@ Rectangle {
             Layout.topMargin: 2
             visible: typeof config !== "undefined" && String(config.liveHint) === "1"
             text: "Live session password: poyo_tesing404"
-            color: "#7CF2AE"
+            color: root.pLiveText
             font.family: "Ubuntu"
             font.pixelSize: 13
             font.weight: Font.DemiBold
@@ -284,14 +329,14 @@ Rectangle {
             Layout.preferredWidth: 300
             Layout.preferredHeight: 38
             radius: 0
-            color: sessionMouse.containsMouse ? "#163528" : "#B30B1711"
+            color: sessionMouse.containsMouse ? root.pSessionHover : root.pSessionBg
             border.width: 1
-            border.color: root.sessionMenuOpen ? "#2BE879" : "#213E30"
+            border.color: root.sessionMenuOpen ? root.pAccent : root.pSessionBorder
 
             Text {
                 anchors.centerIn: parent
                 text: "Desktop: " + root.sessionLabel(root.sessionIndex) + (root.sessionCount() > 1 ? "  \u25be" : "")
-                color: "#B9D9C8"
+                color: root.pSessionText
                 font.family: "Ubuntu"
                 font.pixelSize: 13
             }
@@ -309,7 +354,7 @@ Rectangle {
             Layout.topMargin: 0
             visible: root.sessionCount() > 1
             text: "Click the desktop name to change the desktop"
-            color: "#6F9884"
+            color: root.pPlaceholder
             font.family: "Ubuntu"
             font.pixelSize: 11
         }
@@ -324,13 +369,13 @@ Rectangle {
                     width: 300
                     height: 34
                     radius: 0
-                    color: index === root.sessionIndex ? "#1F5A3D" : "#0F2119"
+                    color: index === root.sessionIndex ? root.pMenuSelected : root.pMenuBg
                     border.width: 1
-                    border.color: index === root.sessionIndex ? "#2BE879" : "#254836"
+                    border.color: index === root.sessionIndex ? root.pAccent : root.pMenuBorder
                     Text {
                         anchors.centerIn: parent
                         text: model.name
-                        color: "#E6F7EE"
+                        color: root.pTextBright
                         font.family: "Ubuntu"
                         font.pixelSize: 13
                     }
@@ -352,14 +397,14 @@ Rectangle {
                 Layout.preferredWidth: 132
                 Layout.preferredHeight: 40
                 radius: 0
-                color: rebootMouse.containsMouse ? "#17382A" : "#0F2119"
+                color: rebootMouse.containsMouse ? root.pButtonHover : root.pButtonBg
                 border.width: 1
-                border.color: "#254836"
+                border.color: root.pMenuBorder
 
                 Text {
                     anchors.centerIn: parent
                     text: "Restart"
-                    color: "#D8EFE2"
+                    color: root.pButtonText
                     font.family: "Ubuntu"
                     font.pixelSize: 13
                 }
@@ -378,14 +423,14 @@ Rectangle {
                 Layout.preferredWidth: 132
                 Layout.preferredHeight: 40
                 radius: 0
-                color: powerMouse.containsMouse ? "#17382A" : "#0F2119"
+                color: powerMouse.containsMouse ? root.pButtonHover : root.pButtonBg
                 border.width: 1
-                border.color: "#254836"
+                border.color: root.pMenuBorder
 
                 Text {
                     anchors.centerIn: parent
                     text: "Shut down"
-                    color: "#D8EFE2"
+                    color: root.pButtonText
                     font.family: "Ubuntu"
                     font.pixelSize: 13
                 }
@@ -407,7 +452,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.margins: 34
         text: "sabyOS 1.6.0"
-        color: "#A6CDB8"
+        color: root.pFooterLeft
         font.family: "Ubuntu"
         font.pixelSize: 14
         font.weight: Font.DemiBold
@@ -417,8 +462,8 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 34
-        text: "Debian 12 base  ·  Dark Green Edition"
-        color: "#6F9B85"
+        text: root.pFooterText
+        color: root.pFooter
         font.family: "Ubuntu"
         font.pixelSize: 13
     }

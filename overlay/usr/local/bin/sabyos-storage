@@ -18,6 +18,50 @@ Usage:
 The GUI is used by the sabyOS Recovery boot entry. The same app is also in
 the Start menu as sabyOS Storage Space.
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import json
 import os
 import re
@@ -707,57 +751,57 @@ def cli_main(argv):
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
-QMainWindow, QWidget#root, QDialog { background: #07110c; color: #e8f6ee; }
+QMainWindow, QWidget#root, QDialog { background: @bg; color: @text; }
 QFrame#header {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
-    border-bottom: 1px solid #2be879;
+        stop:0 @bg_header1, stop:0.55 @bg_header2, stop:1 @bg_header3);
+    border-bottom: 1px solid @accent;
 }
-QLabel#title { font-size: 20pt; font-weight: 600; color: #f2fff8; }
-QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QLabel#title { font-size: 20pt; font-weight: 600; color: @text_bright; }
+QLabel#subtitle { color: @text_sub; font-size: 10pt; }
 QFrame#card {
-    background: #0c1a13; border: 1px solid #1e4030; border-radius: 8px;
+    background: @bg_card; border: 1px solid @border; border-radius: 8px;
 }
-QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
-QLabel#muted { color: #94bfa8; }
-QLabel#value { color: #e8f6ee; font-weight: 600; }
-QLabel#warn { color: #ffd27a; }
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: @text_card_title; }
+QLabel#muted { color: @text_muted; }
+QLabel#value { color: @text; font-weight: 600; }
+QLabel#warn { color: @warn; }
 QComboBox {
-    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 5px; padding: 7px 10px; min-height: 22px;
 }
-QComboBox:hover { border-color: #2be879; }
+QComboBox:hover { border-color: @accent; }
 QComboBox QAbstractItemView {
-    background: #0c1a13; color: #e8f6ee; selection-background-color: #1f5a3d;
-    border: 1px solid #28513c;
+    background: @bg_card; color: @text; selection-background-color: @selection_bg;
+    border: 1px solid @border_soft;
 }
 QProgressBar {
-    background: #050d09; border: 1px solid #1e4030; border-radius: 5px;
-    text-align: center; color: #e8f6ee; height: 18px;
+    background: @bg_log; border: 1px solid @border; border-radius: 5px;
+    text-align: center; color: @text; height: 18px;
 }
-QProgressBar::chunk { background: #2be879; border-radius: 4px; }
+QProgressBar::chunk { background: @accent; border-radius: 4px; }
 QPushButton {
-    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 5px; padding: 9px 18px;
 }
-QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton:hover { background: @button_hover_bg; border-color: @accent; }
 QPushButton#primary {
-    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    background: @accent; color: @accent_text; border: 1px solid @accent;
     font-weight: 600;
 }
-QPushButton#primary:hover { background: #54f294; }
-QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QPushButton#primary:hover { background: @accent_hover; }
+QPushButton:disabled { color: @text_disabled; background: @bg_log; border-color: @border_disabled; }
 QPlainTextEdit {
-    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    background: @bg_log; color: @text_log; border: 1px solid @border;
     border-radius: 5px;
 }
 QDoubleSpinBox {
-    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 5px; padding: 6px 8px;
 }
-QScrollBar:vertical { background: #07110c; width: 10px; margin: 0; }
-QScrollBar::handle:vertical { background: #2a5942; border-radius: 4px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar:vertical { background: @bg; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: @scroll; border-radius: 4px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: @accent; }
 """
 
 
@@ -833,10 +877,10 @@ def gui_main(recovery=False):
             super().__init__()
             self.setWindowTitle("sabyOS Recovery - Storage space" if recovery
                                 else "sabyOS Storage Space")
-            icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+            icon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos", 256))
             if not icon.isNull():
                 self.setWindowIcon(icon)
-            self.setStyleSheet(STYLE)
+            self.setStyleSheet(_sabyos_theme.qss(STYLE))
             self.parts = []
             self.worker = None
 

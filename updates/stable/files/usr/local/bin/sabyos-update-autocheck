@@ -2,12 +2,14 @@
 """sabyOS automatic update checks.
 
   sabyos-update-autocheck status
-  sabyos-update-autocheck set login=on|off boot=on|off
+  sabyos-update-autocheck set login=on|off boot=on|off startup=on|off
   sabyos-update-autocheck run boot|login|daily
 
-Settings are saved in /etc/sabyos/update.conf (SABYOS_CHECK_ON_LOGIN and
-SABYOS_CHECK_ON_BOOT). The boot service and the login autostart call this
-script. When an update is available, the login call shows a desktop toast.
+Settings are saved in /etc/sabyos/update.conf (SABYOS_CHECK_ON_LOGIN,
+SABYOS_CHECK_ON_BOOT and SABYOS_AUTO_INSTALL_ON_STARTUP). The boot service and
+the login autostart call this script. When an update is available, the login
+call shows a desktop toast. With startup=on, the boot service downloads and
+installs the update by itself (update on startup).
 """
 import datetime
 import json
@@ -67,11 +69,15 @@ def read_settings():
     def flag(key):
         val = values.get(key, "1").strip().lower()
         return val not in ("0", "off", "false", "no")
+    def flag_off(key):
+        val = values.get(key, "0").strip().lower()
+        return val not in ("", "0", "off", "false", "no")
     return {"login": flag("SABYOS_CHECK_ON_LOGIN"),
-            "boot": flag("SABYOS_CHECK_ON_BOOT")}
+            "boot": flag("SABYOS_CHECK_ON_BOOT"),
+            "startup": flag_off("SABYOS_AUTO_INSTALL_ON_STARTUP")}
 
 
-def write_settings(login=None, boot=None):
+def write_settings(login=None, boot=None, startup=None):
     path = conf_path()
     lines = read_raw_conf().splitlines()
     wanted = {}
@@ -79,6 +85,8 @@ def write_settings(login=None, boot=None):
         wanted["SABYOS_CHECK_ON_LOGIN"] = "1" if login else "0"
     if boot is not None:
         wanted["SABYOS_CHECK_ON_BOOT"] = "1" if boot else "0"
+    if startup is not None:
+        wanted["SABYOS_AUTO_INSTALL_ON_STARTUP"] = "1" if startup else "0"
     out, seen = [], set()
     for line in lines:
         stripped = line.strip()
@@ -184,6 +192,15 @@ def run_boot():
     if not info:
         return 0
     data = payload_from_info(info)
+    if data["available"] and read_settings().get("startup"):
+        # Update on startup: download and install the update without asking.
+        try:
+            subprocess.run([UPDATE, "--apply", "--quiet"], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, timeout=1800)
+        except Exception:
+            pass
+        remove_file(available_path())
+        return 0
     if data["available"]:
         write_payload(available_path(), data, root_owned=True)
     else:
@@ -214,6 +231,9 @@ def run_login():
     if not installed():
         return 0
     settings = read_settings()
+    if settings.get("startup"):
+        # Updates install at boot; no toast is needed.
+        return 0
     target = ""
     info = None
     if settings["login"]:
@@ -255,6 +275,7 @@ def main():
         settings = read_settings()
         print("login=%d" % (1 if settings["login"] else 0))
         print("boot=%d" % (1 if settings["boot"] else 0))
+        print("startup=%d" % (1 if settings.get("startup") else 0))
         return 0
     if args[0] == "set":
         if os.geteuid() != 0 and os.environ.get("SABYOS_AUTOCHECK_ALLOW_NONROOT") != "1":
@@ -263,26 +284,30 @@ def main():
             return 1
         login = None
         boot = None
+        startup = None
         try:
             for item in args[1:]:
                 if "=" not in item:
-                    raise ValueError("Use login=on|off boot=on|off")
+                    raise ValueError("Use login=on|off boot=on|off startup=on|off")
                 key, val = item.split("=", 1)
                 key = key.strip().lower()
                 if key in ("login", "logon"):
                     login = parse_bool(val)
                 elif key == "boot":
                     boot = parse_bool(val)
+                elif key in ("startup", "update_on_startup", "auto_startup"):
+                    startup = parse_bool(val)
                 else:
                     raise ValueError("Unknown setting: %s" % key)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        write_settings(login, boot)
+        write_settings(login, boot, startup)
         settings = read_settings()
-        print("Update checks: sign in %s, boot %s." % (
+        print("Update checks: sign in %s, boot %s. Update on startup: %s." % (
             "on" if settings["login"] else "off",
-            "on" if settings["boot"] else "off"))
+            "on" if settings["boot"] else "off",
+            "on" if settings.get("startup") else "off"))
         return 0
     if args[0] == "run" and len(args) >= 2:
         mode = args[1].strip().lower()
@@ -294,7 +319,7 @@ def main():
             return run_daily()
         print("Unknown run mode: %s" % mode, file=sys.stderr)
         return 2
-    print("Usage: sabyos-update-autocheck status | set login=on|off boot=on|off | run boot|login|daily",
+    print("Usage: sabyos-update-autocheck status | set login=on|off boot=on|off startup=on|off | run boot|login|daily",
           file=sys.stderr)
     return 2
 

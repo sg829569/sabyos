@@ -1,0 +1,63 @@
+# sabyOS Dex Pink boot screen - wallpaper, pink logo, title and dots.
+Window.SetBackgroundTopColor(0.106, 0.027, 0.075);
+Window.SetBackgroundBottomColor(0.055, 0.012, 0.039);
+
+bg.image = Image("bg.png");
+bg.sprite = Sprite(bg.image);
+bg.sprite.SetPosition(Window.GetX(), Window.GetY(), 1);
+
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.x = Window.GetX() + Window.GetWidth() / 2 - logo.image.GetWidth() / 2;
+logo.y = Window.GetY() + Window.GetHeight() * 0.36 - logo.image.GetHeight() / 2;
+logo.sprite.SetPosition(logo.x, logo.y, 10);
+
+title.image = Image.Text("sabyOS", 1.0, 0.88, 0.95, 1.0);
+title.sprite = Sprite(title.image);
+title.x = Window.GetX() + Window.GetWidth() / 2 - title.image.GetWidth() / 2;
+title.y = logo.y + logo.image.GetHeight() + 14;
+title.sprite.SetPosition(title.x, title.y, 10);
+
+sub.image = Image.Text("DEX PINK", 1.0, 0.32, 0.62, 1.0);
+sub.sprite = Sprite(sub.image);
+sub.x = Window.GetX() + Window.GetWidth() / 2 - sub.image.GetWidth() / 2;
+sub.y = title.y + title.image.GetHeight() + 6;
+sub.sprite.SetPosition(sub.x, sub.y, 10);
+
+dot.image = Image("dot.png");
+dot.w = dot.image.GetWidth();
+dot.h = dot.image.GetHeight();
+dot.cx = Window.GetX() + Window.GetWidth() / 2;
+dot.cy = Window.GetY() + Window.GetHeight() * 0.72;
+dot.gap = 24;
+
+dot.s1 = Sprite(dot.image);
+dot.s2 = Sprite(dot.image);
+dot.s3 = Sprite(dot.image);
+dot.s4 = Sprite(dot.image);
+dot.s5 = Sprite(dot.image);
+
+dot.s1.SetPosition(dot.cx + dot.gap * -2 - dot.w / 2, dot.cy - dot.h / 2, 10);
+dot.s2.SetPosition(dot.cx + dot.gap * -1 - dot.w / 2, dot.cy - dot.h / 2, 10);
+dot.s3.SetPosition(dot.cx - dot.w / 2, dot.cy - dot.h / 2, 10);
+dot.s4.SetPosition(dot.cx + dot.gap * 1 - dot.w / 2, dot.cy - dot.h / 2, 10);
+dot.s5.SetPosition(dot.cx + dot.gap * 2 - dot.w / 2, dot.cy - dot.h / 2, 10);
+
+phase = 0;
+
+fun refresh_callback ()
+{
+    phase += 0.16;
+    o1 = (Math.Sin(phase) + 1) / 2;
+    o2 = (Math.Sin(phase - 0.7) + 1) / 2;
+    o3 = (Math.Sin(phase - 1.4) + 1) / 2;
+    o4 = (Math.Sin(phase - 2.1) + 1) / 2;
+    o5 = (Math.Sin(phase - 2.8) + 1) / 2;
+    dot.s1.SetOpacity(0.20 + o1 * 0.80);
+    dot.s2.SetOpacity(0.20 + o2 * 0.80);
+    dot.s3.SetOpacity(0.20 + o3 * 0.80);
+    dot.s4.SetOpacity(0.20 + o4 * 0.80);
+    dot.s5.SetOpacity(0.20 + o5 * 0.80);
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);

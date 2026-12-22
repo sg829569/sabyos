@@ -1,0 +1,9 @@
+{
+  "KPlugin": {
+    "Authors": [{"Name": "sabyOS"}],
+    "Description": "Dex Pink wallpaper from the supplied MEGA image",
+    "Id": "DexPink",
+    "License": "User-supplied wallpaper",
+    "Name": "Dex Pink"
+  }
+}

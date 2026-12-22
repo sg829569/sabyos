@@ -1,0 +1,879 @@
+#!/usr/bin/python3
+"""sabyos-theme - switch the sabyOS desktop theme between Saby Green and Dex Pink.
+
+Usage:
+  sabyos-theme status                 print the active theme id
+  sabyos-theme system-apply <id>      (root) apply a theme for the whole system
+  sabyos-theme user-apply [id]        apply a theme to the current user only
+  sabyos-theme refresh                reload the running desktop session
+  sabyos-theme ensure                 (root) re-sync the system with the saved theme
+  sabyos-theme generate <id>          (root) build icons / Plasma / GTK assets only
+  sabyos-theme generate-all           (root) build the assets for both themes
+"""
+import colorsys
+import gzip
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "python3", "dist-packages"))
+import sabyos_theme as T  # noqa: E402
+
+HEX_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
+RGBA_RE = re.compile(r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([^)]*)\)")
+ICON_STAMP = "sabyos-icon-theme-3"
+PLASMA_STAMP = "sabyos-plasma-theme-2"
+GTK_STAMP = "sabyos-gtk-theme-2"
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+# --------------------------------------------------------------------------
+# small file helpers
+# --------------------------------------------------------------------------
+
+def write_text(path, text, mode=0o644, uid=None, gid=None):
+    directory = os.path.dirname(path)
+    if directory and not os.path.isdir(directory):
+        os.makedirs(directory, exist_ok=True)
+    tmp = path + ".sabyos-tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        if uid is not None:
+            try:
+                os.chown(tmp, uid, gid if gid is not None else -1)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def write_bytes(path, data, mode=0o644, uid=None, gid=None):
+    directory = os.path.dirname(path)
+    if directory and not os.path.isdir(directory):
+        os.makedirs(directory, exist_ok=True)
+    tmp = path + ".sabyos-tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.chmod(tmp, mode)
+    if uid is not None:
+        try:
+            os.chown(tmp, uid, gid if gid is not None else -1)
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def info(theme_id):
+    return T.THEMES[T.normalize(theme_id)]
+
+
+# --------------------------------------------------------------------------
+# INI helpers (keep every unknown line, only touch our keys)
+# --------------------------------------------------------------------------
+
+def parse_ini(text):
+    blocks = [[None, []]]
+    for line in (text or "").splitlines():
+        st = line.strip()
+        if st.startswith("[") and st.endswith("]"):
+            blocks.append([st[1:-1], []])
+        else:
+            blocks[-1][1].append(line)
+    return blocks
+
+
+def dump_ini(blocks):
+    out = []
+    for header, lines in blocks:
+        if header is None:
+            out.extend(lines)
+        else:
+            out.append("[" + header + "]")
+            out.extend(lines)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def ini_set(text, updates):
+    """updates: list of (section, key, value)."""
+    blocks = parse_ini(text)
+    for section, key, value in updates:
+        target = None
+        for b in blocks:
+            if b[0] == section:
+                target = b
+                break
+        if target is None:
+            target = [section, []]
+            blocks.append(target)
+        prefix = key + "="
+        found = False
+        for i, line in enumerate(target[1]):
+            if line.startswith(prefix):
+                target[1][i] = prefix + value
+                found = True
+        if not found:
+            target[1].append(prefix + value)
+    return dump_ini(blocks)
+
+
+def ini_get(text, section, key, default=""):
+    for header, lines in parse_ini(text):
+        if header == section:
+            for line in lines:
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1]
+    return default
+
+
+# --------------------------------------------------------------------------
+# color mapping (hue shift + tint of neutrals)
+# --------------------------------------------------------------------------
+
+def _rgb_to_hex(r, g, b):
+    return "#%02x%02x%02x" % (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
+
+
+def _hex_to_rgb(hx):
+    hx = hx.lstrip("#")
+    return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+
+
+def map_rgb(r, g, b, theme, neutral_boost=0.30, keep_white=True):
+    h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+    if l <= 0.02 or (keep_white and l >= 0.985 and s < 0.05):
+        return int(r), int(g), int(b)
+    hue = theme["icon_hue"] / 360.0
+    if s < 0.06:
+        s2 = 0.06 + neutral_boost * l * (1.0 - 0.35 * l)
+        l2 = l
+    else:
+        s2 = max(0.42, min(0.96, s * 1.08))
+        l2 = l
+    nr, ng, nb = colorsys.hls_to_rgb(hue, l2, s2)
+    return int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255))
+
+
+def recolor_svg(text, theme):
+    folder = theme["folder_color"]
+
+    def repl(m):
+        hx = m.group(0).lower()
+        if hx in ("#87b158", "#6bab44", "#5294e2", "#3d7dbf", "#4a86cc"):
+            return folder
+        r, g, b = _hex_to_rgb(hx)
+        return _rgb_to_hex(*map_rgb(r, g, b, theme, neutral_boost=0.30, keep_white=True))
+
+    return HEX_RE.sub(repl, text)
+
+
+def recolor_css(text, theme):
+    def repl(m):
+        r, g, b = _hex_to_rgb(m.group(0))
+        return _rgb_to_hex(*map_rgb(r, g, b, theme, neutral_boost=0.34, keep_white=True))
+
+    def rrepl(m):
+        r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        nr, ng, nb = map_rgb(r, g, b, theme, neutral_boost=0.34, keep_white=True)
+        return "rgba(%d, %d, %d, %s)" % (nr, ng, nb, m.group(4).strip())
+
+    text = HEX_RE.sub(repl, text)
+    return RGBA_RE.sub(rrepl, text)
+
+
+def recolor_png(data, theme):
+    """Recolor an 8-bit RGB/RGBA PNG with the theme hue map (stdlib only)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return data
+    pos = 8
+    idat = []
+    w = h = bd = ct = inter = None
+    while pos + 8 <= len(data):
+        ln, typ = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, bd, ct, _c, _f, inter = struct.unpack(">IIBBBBB", body)
+        elif typ == b"IDAT":
+            idat.append(body)
+        elif typ == b"IEND":
+            break
+    if bd != 8 or inter != 0 or ct not in (2, 6) or not w or not h:
+        return data
+    bpp = 3 if ct == 2 else 4
+    raw = zlib.decompress(b"".join(idat))
+    stride = w * bpp
+    prev = bytearray(stride)
+    rows = []
+    i = 0
+    for _y in range(h):
+        ft = raw[i]
+        i += 1
+        line = bytearray(raw[i:i + stride])
+        i += stride
+        if ft == 1:
+            for x in range(bpp, stride):
+                line[x] = (line[x] + line[x - bpp]) & 255
+        elif ft == 2:
+            for x in range(stride):
+                line[x] = (line[x] + prev[x]) & 255
+        elif ft == 3:
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                line[x] = (line[x] + ((a + prev[x]) >> 1)) & 255
+        elif ft == 4:
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                c = prev[x - bpp] if x >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[x] = (line[x] + pr) & 255
+        out = bytearray(stride)
+        cache = {}
+        for x in range(0, stride, bpp):
+            r, g, b = line[x], line[x + 1], line[x + 2]
+            key = (r, g, b)
+            got = cache.get(key)
+            if got is None:
+                got = map_rgb(r, g, b, theme, neutral_boost=0.30, keep_white=True)
+                cache[key] = got
+            out[x], out[x + 1], out[x + 2] = got
+            if bpp == 4:
+                out[x + 3] = line[x + 3]
+        rows.append(out)
+        prev = line
+    comp = zlib.compress(b"".join(b"\x00" + bytes(r) for r in rows), 9)
+
+    def chunk(t, b):
+        return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6 if bpp == 4 else 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b"")
+
+
+def recolor_with_map(text, mapping):
+    if not mapping:
+        return text
+    rx = re.compile("|".join(re.escape(k) for k in mapping), re.I)
+    low = {k.lower(): v for k, v in mapping.items()}
+    return rx.sub(lambda m: low.get(m.group(0).lower(), m.group(0)), text)
+
+
+# --------------------------------------------------------------------------
+# GTK accent CSS (imported by gtk-3.0/gtk.css and gtk-4.0/gtk.css)
+# --------------------------------------------------------------------------
+
+def gtk_css(theme):
+    sc = theme["gtk_scheme"]
+    body = (
+        "@define-color theme_fg_color %(fg_color)s;\n"
+        "@define-color theme_text_color %(fg_color)s;\n"
+        "@define-color theme_bg_color %(bg_color)s;\n"
+        "@define-color theme_base_color %(base_color)s;\n"
+        "@define-color theme_selected_bg_color %(selected_bg_color)s;\n"
+        "@define-color theme_selected_fg_color %(selected_fg_color)s;\n"
+        "@define-color theme_hovering_selected_bg_color %(accent)s;\n"
+        "@define-color theme_view_active_decoration_color %(accent)s;\n"
+        "@define-color theme_view_hover_decoration_color %(accent)s;\n"
+        "@define-color theme_tooltip_bg_color %(tooltip_bg_color)s;\n"
+        "@define-color theme_tooltip_fg_color %(tooltip_fg_color)s;\n"
+        "@define-color accent_color %(accent)s;\n"
+        "@define-color accent_bg_color %(accent)s;\n"
+        "@define-color accent_fg_color %(accent_text)s;\n"
+        "@define-color link_color %(link_color)s;\n"
+        "selection, *:selected, treeview.view:selected, iconview:selected {\n"
+        "    background-color: %(selected_bg_color)s;\n"
+        "    color: %(selected_fg_color)s;\n"
+        "}\n"
+        "link, *:link { color: %(link_color)s; }\n"
+        "entry:focus, spinbutton:focus, combobox:focus { border-color: %(accent)s; }\n"
+        "button:checked, button:checked:hover, switch:checked, check:checked, radio:checked {\n"
+        "    background-color: %(accent)s;\n"
+        "    color: %(accent_text)s;\n"
+        "}\n"
+        "progressbar progress, levelbar block.filled { background-color: %(accent)s; }\n"
+    ) % sc
+    return "/* sabyOS %s: GTK accent colors (generated by sabyos-theme). */\n" % theme["name"] + body
+
+
+def gtk_scheme_line(theme):
+    sc = theme["gtk_scheme"]
+    order = ("bg_color", "fg_color", "base_color", "text_color", "selected_bg_color",
+             "selected_fg_color", "tooltip_bg_color", "tooltip_fg_color")
+    return "\\n".join("%s:%s" % (k, sc[k]) for k in order)
+
+
+# --------------------------------------------------------------------------
+# per-user config files
+# --------------------------------------------------------------------------
+
+def apply_appletsrc(text, theme, tid):
+    wall = theme["wallpaper_plasma"]
+    text = re.sub(r"(?m)^wallpaperplugin=.*$", "wallpaperplugin=org.kde.image", text)
+    text = re.sub(r"(?m)^Image=file:///usr/share/wallpapers/.*$", "Image=file://" + wall, text)
+    # drop old sabyOS animated wallpaper groups if a previous version wrote one
+    text = re.sub(r"(?m)^\[Containments\]\[\d+\]\[Wallpaper\]\[org\.sabyos\.dexpink\]\[General\]\n(?:[^\[\n][^\n]*\n)*\n?", "", text)
+    return text
+
+
+def apply_user_files(home, theme, tid=None, uid=None, gid=None):
+    tid = tid or theme["id"]
+    cfg = os.path.join(home, ".config")
+
+    def put(rel, text, mode=0o644):
+        write_text(os.path.join(cfg, rel), text, mode, uid, gid)
+
+    # --- KDE / Plasma ---
+    path = os.path.join(cfg, "kdeglobals")
+    text = read_text(path) or ""
+    text = ini_set(text, [
+        ("General", "ColorScheme", theme["color_scheme"]),
+        ("KDE", "ColorScheme", theme["color_scheme"]),
+        ("UiSettings", "ColorScheme", theme["color_scheme"]),
+        ("Icons", "Theme", theme["icon_theme"]),
+    ])
+    put("kdeglobals", text)
+
+    path = os.path.join(cfg, "plasmarc")
+    text = read_text(path) or ""
+    put("plasmarc", ini_set(text, [("Theme", "name", theme["plasma_theme"])]))
+
+    path = os.path.join(cfg, "kscreenlockerrc")
+    text = read_text(path) or ""
+    lock = "file://" + theme["wallpaper_plasma_low"]
+    text = ini_set(text, [
+        ("Greeter][Wallpaper][org.kde.image][General", "Image", lock),
+        ("Greeter][Wallpaper][org.kde.image][General", "PreviewImage", lock),
+    ])
+    put("kscreenlockerrc", text)
+
+    path = os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc")
+    if os.path.isfile(path):
+        old = read_text(path) or ""
+        put("plasma-org.kde.plasma.desktop-appletsrc", apply_appletsrc(old, theme, tid))
+
+    # --- GTK ---
+    for ver in ("gtk-3.0", "gtk-4.0"):
+        path = os.path.join(cfg, ver, "settings.ini")
+        text = read_text(path)
+        if text is None:
+            text = ("[Settings]\ngtk-application-prefer-dark-theme=1\n"
+                    "gtk-theme-name=Breeze-Dark\ngtk-icon-theme-name=Papirus-Dark\n"
+                    "gtk-font-name=Ubuntu 10\n")
+        text = ini_set(text, [
+            ("Settings", "gtk-theme-name", theme["openbox_theme"]),
+            ("Settings", "gtk-icon-theme-name", theme["icon_theme"]),
+        ])
+        put(ver + "/settings.ini", text)
+        put(ver + "/gtk.css",
+            '@import url("file:///usr/share/sabyos/gtk-sharp.css");\n'
+            '@import url("file:///usr/share/sabyos/theme-gtk.css");\n')
+
+    path = os.path.join(cfg, "gtk-2.0", "gtkrc")
+    text = read_text(path)
+    if text is None:
+        text = ('gtk-theme-name="Breeze-Dark"\ngtk-icon-theme-name="Papirus-Dark"\n'
+                'gtk-font-name="Ubuntu 10"\ngtk-application-prefer-dark-theme=1\n')
+    text = re.sub(r'(?m)^gtk-theme-name=.*$', 'gtk-theme-name="%s"' % theme["openbox_theme"], text)
+    text = re.sub(r'(?m)^gtk-icon-theme-name=.*$', 'gtk-icon-theme-name="%s"' % theme["icon_theme"], text)
+    scheme = 'gtk_color_scheme = "%s"' % gtk_scheme_line(theme)
+    if re.search(r"(?m)^gtk_color_scheme\s*=", text):
+        text = re.sub(r"(?m)^gtk_color_scheme\s*=.*$", lambda _m: scheme, text)
+    else:
+        text = text.rstrip("\n") + "\n" + scheme + "\n"
+    put("gtk-2.0/gtkrc", text)
+
+    # --- LXDE user overrides (only when the user already has them) ---
+    path = os.path.join(cfg, "pcmanfm", "LXDE", "pcmanfm.conf")
+    if os.path.isfile(path):
+        put("pcmanfm/LXDE/pcmanfm.conf", update_pcmanfm(read_text(path) or "", theme))
+    path = os.path.join(cfg, "lxpanel", "LXDE", "panels", "panel")
+    if os.path.isfile(path):
+        put("lxpanel/LXDE/panels/panel", update_lxpanel(read_text(path) or "", theme))
+    path = os.path.join(cfg, "lxsession", "LXDE", "desktop.conf")
+    if os.path.isfile(path):
+        put("lxsession/LXDE/desktop.conf", update_lxsession(read_text(path) or "", theme))
+    path = os.path.join(cfg, "openbox", "lxde-rc.xml")
+    if os.path.isfile(path):
+        put("openbox/lxde-rc.xml", update_openbox(text=None, theme=theme, content=read_text(path) or ""))
+    # marker + icon cache
+    put("sabyos/theme", tid + "\n")
+    cache = os.path.join(home, ".cache", "icon-cache.kcache")
+    try:
+        os.unlink(cache)
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------------
+# shared config text updaters
+# --------------------------------------------------------------------------
+
+def update_pcmanfm(text, theme):
+    return ini_set(text, [
+        ("desktop", "wallpaper_mode", "crop"),
+        ("desktop", "wallpaper", theme["wallpaper_lxde"]),
+        ("desktop", "desktop_bg", theme["desktop_bg"]),
+        ("desktop", "desktop_fg", theme["desktop_fg"]),
+        ("desktop", "desktop_shadow", "#000000"),
+    ])
+
+
+def update_lxpanel(text, theme):
+    text = re.sub(r"(?m)^(\s*)tintcolor=.*$", lambda m: m.group(1) + "tintcolor=" + theme["panel_bg"], text)
+    text = re.sub(r"(?m)^(\s*)fontcolor=.*$", lambda m: m.group(1) + "fontcolor=" + theme["panel_fg"], text)
+    return text
+
+
+def update_lxsession(text, theme):
+    return ini_set(text, [("GTK", "sNet/IconThemeName", theme["icon_theme"])])
+
+
+def update_openbox(text=None, theme=None, content=None):
+    src = content if content is not None else (text or "")
+    return re.sub(r"(<theme>.*?<name>)[^<]*(</name>)",
+                  lambda m: m.group(1) + theme["openbox_theme"] + m.group(2),
+                  src, count=1, flags=re.S)
+
+
+# --------------------------------------------------------------------------
+# generators
+# --------------------------------------------------------------------------
+
+def generate_icon_theme(tid, force=False):
+    theme = info(tid)
+    name = theme["icon_theme"]
+    src = T.root("usr/share/icons/Papirus-Dark")
+    dst = T.root("usr/share/icons/" + name)
+    stamp_file = os.path.join(dst, ".sabyos-stamp")
+    stamp = "%s:%s" % (ICON_STAMP, tid)
+    if not force and read_text(stamp_file) is not None and read_text(stamp_file).strip() == stamp:
+        return False
+    if not os.path.isdir(src):
+        log("  skip icon theme %s: %s is missing" % (name, src))
+        return False
+    tmp = dst + ".sabyos-tmp"
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    shutil.copytree(src, tmp, symlinks=True)
+    for dirpath, _dirnames, filenames in os.walk(tmp):
+        places = os.path.basename(dirpath) == "places"
+        for fn in filenames:
+            if not fn.endswith(".svg"):
+                continue
+            p = os.path.join(dirpath, fn)
+            if os.path.islink(p):
+                continue
+            txt = read_text(p)
+            if txt is None:
+                continue
+            new = recolor_svg(txt, theme)
+            if new != txt:
+                write_text(p, new)
+        if places:
+            tpl = os.path.join(dirpath, "folder-green.svg")
+            folder = os.path.join(dirpath, "folder.svg")
+            if os.path.isfile(tpl) and os.path.isfile(folder):
+                txt = read_text(tpl) or ""
+                write_text(folder, HEX_RE.sub(lambda _m: theme["folder_color"], txt))
+    # tinted app icons + extra index.theme directories
+    apps_src = T.theme_asset(tid, "app-icons")
+    added = []
+    if os.path.isdir(apps_src):
+        for size in sorted(os.listdir(apps_src)):
+            sdir = os.path.join(apps_src, size, "apps")
+            if not os.path.isdir(sdir):
+                continue
+            ddir = os.path.join(tmp, size, "apps")
+            os.makedirs(ddir, exist_ok=True)
+            for fn in os.listdir(sdir):
+                if fn.endswith(".png"):
+                    shutil.copyfile(os.path.join(sdir, fn), os.path.join(ddir, fn))
+                    os.chmod(os.path.join(ddir, fn), 0o644)
+            added.append(size + "/apps")
+    idx_path = os.path.join(tmp, "index.theme")
+    idx = read_text(idx_path) or ""
+    idx = re.sub(r"(?m)^Name=.*$", "Name=" + name, idx, count=1)
+    idx = re.sub(r"(?m)^Comment=.*$", "Comment=sabyOS %s icon theme" % theme["name"], idx, count=1)
+    idx = re.sub(r"(?m)^Inherits=.*$", "Inherits=hicolor", idx, count=1)
+    idx = re.sub(r"(?m)^FollowsColorScheme=.*$", "FollowsColorScheme=false", idx, count=1)
+    hicolor_idx = read_text(T.root("usr/share/icons/hicolor/index.theme")) or ""
+    hblocks = {b[0]: b[1] for b in parse_ini(hicolor_idx) if b[0]}
+    m = re.search(r"(?m)^Directories=(.*)$", idx)
+    dirs = m.group(1).split(",") if m else []
+    extra_sections = []
+    for d in added:
+        if d not in dirs:
+            dirs.append(d)
+        size = int(d.split("x")[0])
+        if ("[" + d + "]") not in idx:
+            lines = hblocks.get(d) or ["Size=%d" % size, "Context=Applications", "Type=Fixed"]
+            extra_sections.append("[" + d + "]\n" + "\n".join(lines) + "\n")
+    if m:
+        idx = idx[:m.start()] + "Directories=" + ",".join(dirs) + idx[m.end():]
+    if extra_sections:
+        idx = idx.rstrip("\n") + "\n\n" + "\n".join(extra_sections)
+    write_text(idx_path, idx)
+    for cache in ("icon-theme.cache",):
+        try:
+            os.unlink(os.path.join(tmp, cache))
+        except OSError:
+            pass
+    write_text(os.path.join(tmp, ".sabyos-stamp"), stamp + "\n")
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.replace(tmp, dst)
+    gtk_cache = shutil.which("gtk-update-icon-cache")
+    if gtk_cache:
+        subprocess.run([gtk_cache, "-q", "-f", "-t", dst], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log("  icon theme %s ready" % name)
+    return True
+
+
+def generate_gtk_theme(tid, force=False):
+    theme = info(tid)
+    name = theme["openbox_theme"]
+    src = T.root("usr/share/themes/Breeze-Dark")
+    dst = T.root("usr/share/themes/" + name)
+    stamp_file = os.path.join(dst, ".sabyos-gtk-stamp")
+    stamp = "%s:%s" % (GTK_STAMP, tid)
+    if not force and read_text(stamp_file) is not None and read_text(stamp_file).strip() == stamp:
+        return False
+    if not os.path.isdir(src):
+        return False
+    tmp = dst + ".sabyos-gtk-tmp"
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    os.makedirs(tmp)
+    ob = os.path.join(dst, "openbox-3")
+    if os.path.isdir(ob):
+        shutil.copytree(ob, os.path.join(tmp, "openbox-3"))
+    for dirpath, _dirnames, filenames in os.walk(src):
+        rel = os.path.relpath(dirpath, src)
+        outdir = tmp if rel == "." else os.path.join(tmp, rel)
+        os.makedirs(outdir, exist_ok=True)
+        for fn in filenames:
+            sp = os.path.join(dirpath, fn)
+            dp = os.path.join(outdir, fn)
+            if fn.endswith((".css", ".ini", ".rc", ".txt", ".theme")):
+                txt = read_text(sp) or ""
+                write_text(dp, recolor_css(txt, theme))
+            elif fn.endswith(".svg"):
+                txt = read_text(sp) or ""
+                write_text(dp, recolor_svg(txt, theme))
+            elif fn.endswith(".png"):
+                try:
+                    with open(sp, "rb") as fh:
+                        data = fh.read()
+                    write_bytes(dp, recolor_png(data, theme))
+                except Exception:
+                    shutil.copyfile(sp, dp)
+            else:
+                shutil.copyfile(sp, dp)
+            os.chmod(dp, 0o644)
+    write_text(os.path.join(tmp, "index.theme"),
+               "[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\nComment=sabyOS %s GTK theme\n"
+               "Encoding=UTF-8\n\n[X-GNOME-Metatheme]\nGtkTheme=%s\nIconTheme=%s\n"
+               "CursorTheme=breeze_cursors\n" % (theme["name"], theme["name"], name, theme["icon_theme"]))
+    write_text(os.path.join(tmp, ".sabyos-gtk-stamp"), stamp + "\n")
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.replace(tmp, dst)
+    log("  GTK theme %s ready" % name)
+    return True
+
+
+def generate_plasma_theme(tid, force=False):
+    theme = info(tid)
+    name = theme["plasma_theme"]
+    dst = T.root("usr/share/plasma/desktoptheme/" + name)
+    stamp_file = os.path.join(dst, ".sabyos-stamp")
+    stamp = "%s:%s" % (PLASMA_STAMP, tid)
+    if not force and read_text(stamp_file) is not None and read_text(stamp_file).strip() == stamp:
+        return False
+    if not force and os.path.isdir(dst) and not os.path.exists(stamp_file):
+        # built by tools/theme-setup.sh (Saby Dark Green) - just mark it
+        write_text(stamp_file, stamp + "\n")
+        return False
+    src = T.root("usr/share/plasma/desktoptheme/default")
+    if not os.path.isdir(src):
+        return False
+    tmp = dst + ".sabyos-tmp"
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    shutil.copytree(src, tmp, symlinks=True)
+    mapping = theme["plasma_recolor"]
+    for dirpath, _dirnames, filenames in os.walk(tmp):
+        for fn in filenames:
+            p = os.path.join(dirpath, fn)
+            if os.path.islink(p):
+                continue
+            if fn.endswith(".svg"):
+                txt = read_text(p)
+                if txt is not None:
+                    write_text(p, recolor_with_map(txt, mapping))
+            elif fn.endswith(".svgz"):
+                try:
+                    with gzip.open(p, "rb") as fh:
+                        txt = fh.read().decode("utf-8", "replace")
+                    new = recolor_with_map(txt, mapping)
+                    with open(p, "wb") as fh:
+                        fh.write(gzip.compress(new.encode("utf-8"), 9, mtime=0))
+                except Exception:
+                    pass
+    write_text(os.path.join(tmp, "metadata.json"),
+               '{\n  "KPlugin": {\n    "Authors": [{"Name": "sabyOS"}],\n    "Description": "%s",\n'
+               '    "Id": "%s",\n    "License": "GPL",\n    "Name": "%s"\n  },\n  "X-Plasma-API": "5.0"\n}\n'
+               % (theme["plasma_desc"], name, theme["plasma_name"]))
+    colors = T.root("usr/share/color-schemes/" + theme["color_scheme"] + ".colors")
+    if os.path.isfile(colors):
+        shutil.copyfile(colors, os.path.join(tmp, "colors"))
+    write_text(os.path.join(tmp, ".sabyos-stamp"), stamp + "\n")
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.replace(tmp, dst)
+    log("  Plasma theme %s ready" % name)
+    return True
+
+
+def ensure_generated(tid):
+    generate_icon_theme(tid)
+    generate_gtk_theme(tid)
+    generate_plasma_theme(tid)
+
+
+def generate_all():
+    for tid in T.THEME_IDS:
+        ensure_generated(tid)
+    theme = info(T.normalize(read_text(T.root("etc/sabyos/theme")) or T.DEFAULT_ID))
+    write_text(T.root("usr/share/sabyos/theme-gtk.css"), gtk_css(theme))
+
+
+# --------------------------------------------------------------------------
+# system / user apply
+# --------------------------------------------------------------------------
+
+def apply_system_files(theme):
+    tid = theme["id"]
+    write_text(T.root("usr/share/sabyos/theme-gtk.css"), gtk_css(theme))
+
+    # LXDE system defaults
+    for rel, fn in (
+        ("etc/xdg/lxpanel/LXDE/panels/panel", lambda t: update_lxpanel(t, theme)),
+        ("etc/xdg/pcmanfm/LXDE/pcmanfm.conf", lambda t: update_pcmanfm(t, theme)),
+        ("etc/xdg/lxsession/LXDE/desktop.conf", lambda t: update_lxsession(t, theme)),
+        ("etc/xdg/openbox/LXDE/rc.xml", lambda t: update_openbox(theme=theme, content=t)),
+    ):
+        p = T.root(rel)
+        txt = read_text(p)
+        if txt is not None:
+            write_text(p, fn(txt))
+
+    # system GTK defaults
+    for ver in ("gtk-3.0", "gtk-4.0"):
+        p = T.root("etc/%s/settings.ini" % ver)
+        txt = read_text(p)
+        if txt is not None:
+            write_text(p, ini_set(txt, [("Settings", "gtk-theme-name", theme["openbox_theme"]),
+                                        ("Settings", "gtk-icon-theme-name", theme["icon_theme"])]))
+    p = T.root("etc/gtk-2.0/gtkrc")
+    txt = read_text(p)
+    if txt is not None:
+        txt = re.sub(r'(?m)^gtk-theme-name=.*$', 'gtk-theme-name="%s"' % theme["openbox_theme"], txt)
+        txt = re.sub(r'(?m)^gtk-icon-theme-name=.*$', 'gtk-icon-theme-name="%s"' % theme["icon_theme"], txt)
+        write_text(p, txt)
+
+    # SDDM theme files (Main.qml stays; theme.conf + images come from the theme dir)
+    src = T.theme_asset(tid, "sddm")
+    dst = T.root("usr/share/sddm/themes/sabyos")
+    if os.path.isdir(src) and os.path.isdir(dst):
+        for fn in sorted(os.listdir(src)):
+            sp = os.path.join(src, fn)
+            if os.path.isfile(sp):
+                shutil.copyfile(sp, os.path.join(dst, fn))
+                os.chmod(os.path.join(dst, fn), 0o644)
+
+    # Plymouth theme
+    conf_rel = "etc/plymouth/plymouthd.conf"
+    conf_path = T.root(conf_rel)
+    old = read_text(conf_path) or "[Daemon]\n"
+    new = ini_set(old, [("Daemon", "Theme", theme["plymouth_theme"])])
+    if old != new:
+        write_text(conf_path, new)
+        if os.path.isfile(T.root("etc/sabyos/installed")):
+            upd = shutil.which("update-initramfs") or "/usr/sbin/update-initramfs"
+            if os.path.exists(upd):
+                subprocess.run([upd, "-u", "-k", "all"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=300)
+
+    # skeleton for new users
+    skel = T.root("etc/skel")
+    if os.path.isdir(skel):
+        apply_user_files(skel, theme, tid)
+
+    # existing users
+    homedir = T.root("home")
+    if os.path.isdir(homedir):
+        try:
+            entries = os.listdir(homedir)
+        except OSError:
+            entries = []
+        for name in entries:
+            home = os.path.join(homedir, name)
+            if name == "lost+found" or not os.path.isdir(home) or os.path.islink(home):
+                continue
+            try:
+                st = os.stat(home)
+            except OSError:
+                continue
+            if st.st_uid < 1000:
+                continue
+            apply_user_files(home, theme, tid, st.st_uid, st.st_gid)
+
+    # KDE icon caches (system wide + tmp)
+    for d in ("/var/tmp", T.root("var/tmp"), T.root("tmp")):
+        if os.path.isdir(d):
+            for name in os.listdir(d):
+                if name.startswith("kdecache-"):
+                    try:
+                        cache = os.path.join(d, name, "icon-cache.kcache")
+                        if os.path.isfile(cache):
+                            os.unlink(cache)
+                    except OSError:
+                        pass
+
+
+def system_apply(theme_id, quiet=False):
+    tid = T.normalize(theme_id)
+    theme = info(tid)
+    write_text(T.root("etc/sabyos/theme"), tid + "\n")
+    ensure_generated(tid)
+    apply_system_files(theme)
+    if not quiet:
+        log("Theme set to %s (%s)" % (theme["name"], tid))
+
+
+def refresh(theme_id=None):
+    tid = T.normalize(theme_id) if theme_id else T.current_id()
+    theme = info(tid)
+    env = dict(os.environ)
+    disp = env.get("DISPLAY", ":0")
+    env.setdefault("DISPLAY", disp)
+
+    def has(proc):
+        return subprocess.run(["pgrep", "-x", proc], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+
+    # clear the user's KDE icon cache
+    cache = os.path.expanduser("~/.cache/icon-cache.kcache")
+    try:
+        os.unlink(cache)
+    except OSError:
+        pass
+
+    if shutil.which("xsetroot"):
+        subprocess.run(["xsetroot", "-solid", theme["desktop_bg"]], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Plasma
+    if has("plasmashell"):
+        for cmd in (["plasma-apply-colorscheme", theme["color_scheme"]],
+                    ["plasma-apply-desktoptheme", theme["plasma_theme"]],
+                    ["plasma-apply-wallpaperimage", theme["wallpaper_plasma"]]):
+            if shutil.which(cmd[0]):
+                subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["kbuildsycoca5", "--noincremental"], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # restart the shell so every panel icon uses the new theme
+        subprocess.run(["pkill", "-x", "plasmashell"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.2)
+        try:
+            subprocess.Popen(["plasmashell"], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            pass
+
+    # LXDE
+    if has("lxpanel") or subprocess.run(["pgrep", "-f", "lxpanel"], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL).returncode == 0:
+        if shutil.which("lxpanelctl"):
+            subprocess.run(["lxpanelctl", "restart"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if has("openbox"):
+        if shutil.which("openbox"):
+            subprocess.run(["openbox", "--reconfigure"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if has("pcmanfm"):
+        subprocess.run(["pkill", "-x", "pcmanfm"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+        if shutil.which("pcmanfm"):
+            try:
+                subprocess.Popen(["pcmanfm", "--desktop", "--profile", "LXDE"], env=env,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                pass
+    log("Refreshed: %s" % theme["name"])
+
+
+def user_apply(theme_id=None):
+    tid = T.normalize(theme_id) if theme_id else T.current_id()
+    theme = info(tid)
+    home = os.path.expanduser("~")
+    apply_user_files(home, theme, tid, os.getuid(), os.getgid())
+    log("Theme for %s: %s" % (home, theme["name"]))
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__.strip())
+        return 2
+    cmd = argv[1]
+    arg = argv[2] if len(argv) > 2 else None
+    if cmd == "status":
+        print(T.current_id())
+    elif cmd == "system-apply":
+        system_apply(arg)
+    elif cmd == "generate":
+        ensure_generated(T.normalize(arg))
+    elif cmd == "generate-all":
+        generate_all()
+    elif cmd == "ensure":
+        system_apply(T.current_id(), quiet=True)
+    elif cmd == "user-apply":
+        user_apply(arg)
+    elif cmd == "refresh":
+        refresh(arg)
+    elif cmd in ("name", "label"):
+        print(info(arg)["name"])
+    else:
+        print(__doc__.strip())
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

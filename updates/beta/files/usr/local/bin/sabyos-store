@@ -7,6 +7,50 @@ one-click install with a progress log, an Installed view, and buttons for the
 sabyOS Update app and Discover for the full Flathub catalog. Install work is
 done by sabyos-store-helper through sabyos-admin-run (sudo or pkexec).
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import hashlib
 import html as html_mod
 import json
@@ -680,7 +724,7 @@ def app_pixmap(app, size):
     if qicon.isNull():
         qicon = QtGui.QIcon.fromTheme("system-software-install")
     if qicon.isNull():
-        qicon = QtGui.QIcon("/usr/share/icons/hicolor/64x64/apps/sabyos-store.png")
+        qicon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos-store", 64))
     return qicon.pixmap(size, size)
 
 
@@ -896,66 +940,66 @@ def can_uninstall_kind(app):
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
-QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
-QFrame#sidebar { background: #091710; border-right: 1px solid #1c3a2b; }
-QLabel#storeTitle { font-size: 16pt; font-weight: 600; color: #f0fcf5; }
-QLabel#storeSub { color: #7fbf9f; font-size: 9pt; }
+QMainWindow, QWidget#root { background: @bg; color: @text; }
+QFrame#sidebar { background: @bg_log; border-right: 1px solid @border; }
+QLabel#storeTitle { font-size: 16pt; font-weight: 600; color: @text_bright; }
+QLabel#storeSub { color: @text_sub; font-size: 9pt; }
 QListWidget#nav { background: transparent; border: none; outline: none; }
 QListWidget#nav::item {
-    color: #c4dfd2; padding: 10px 12px; margin: 2px 8px; border-radius: 4px;
+    color: @text_sub; padding: 10px 12px; margin: 2px 8px; border-radius: 4px;
 }
 QListWidget#nav::item:selected {
-    background: #174a33; color: #f4fff9; border-left: 3px solid #2be879;
+    background: @selection_bg; color: @selection_text; border-left: 3px solid @accent;
 }
-QListWidget#nav::item:hover:!selected { background: #10271c; }
-QLabel#sideNote { color: #6f9b85; font-size: 8.5pt; }
+QListWidget#nav::item:hover:!selected { background: @bg_card_hover; }
+QLabel#sideNote { color: @text_muted; font-size: 8.5pt; }
 QLineEdit {
-    background: #0e1e16; color: #e8f6ee; border: 1px solid #2a4d3b;
+    background: @bg_field; color: @text; border: 1px solid @border_input;
     border-radius: 4px; padding: 9px 12px;
 }
-QLineEdit:focus { border-color: #2be879; }
+QLineEdit:focus { border-color: @accent; }
 QPushButton {
-    background-color: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background-color: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 4px; padding: 7px 14px;
 }
-QPushButton:hover { background-color: #173b2a; border-color: #2be879; }
-QPushButton:pressed { background-color: #1b6b46; }
+QPushButton:hover { background-color: @button_hover_bg; border-color: @accent; }
+QPushButton:pressed { background-color: @selection_bg; }
 QPushButton#primary {
-    background-color: #2be879; color: #04110b; border: 1px solid #2be879;
+    background-color: @accent; color: @accent_text; border: 1px solid @accent;
     font-weight: 600;
 }
-QPushButton#primary:hover { background-color: #54f294; border-color: #54f294; }
+QPushButton#primary:hover { background-color: @accent_hover; border-color: @accent_hover; }
 QPushButton#installedBtn {
-    background-color: #0c1913; color: #7cf2ae; border: 1px solid #1f4030;
+    background-color: @bg_card; color: @good; border: 1px solid @border;
 }
-QPushButton:disabled { color: #5d7c6b; background-color: #0a1510; border-color: #173023; }
+QPushButton:disabled { color: @text_disabled; background-color: @bg_log; border-color: @border_disabled; }
 QFrame#hero {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 #0b2418, stop:0.55 #145a38, stop:1 #1c8a54);
-    border: 1px solid #2be879; border-radius: 6px;
+        stop:0 @border_soft, stop:0.55 @bg_header2, stop:1 @accent);
+    border: 1px solid @accent; border-radius: 6px;
 }
-QLabel#heroTitle { font-size: 22pt; font-weight: 600; color: #f4fff9; }
-QLabel#heroSub { font-size: 11pt; color: #c6eed9; }
+QLabel#heroTitle { font-size: 22pt; font-weight: 600; color: @selection_text; }
+QLabel#heroSub { font-size: 11pt; color: @text_card_title; }
 QLabel#heroBadge {
-    background: #07110c; color: #7cf2ae; border: 1px solid #2be879;
+    background: @bg; color: @good; border: 1px solid @accent;
     border-radius: 10px; padding: 4px 10px; font-size: 8.5pt; font-weight: 600;
 }
-QLabel#sectionTitle { font-size: 15pt; font-weight: 600; color: #e8f6ee; }
-QLabel#muted { color: #8fb8a3; }
+QLabel#sectionTitle { font-size: 15pt; font-weight: 600; color: @text; }
+QLabel#muted { color: @text_muted; }
 QFrame#card {
-    background: #0c1a13; border: 1px solid #1d3b2c; border-radius: 6px;
+    background: @bg_card; border: 1px solid @border; border-radius: 6px;
 }
-QFrame#card:hover { border-color: #2be879; background: #0f2118; }
-QLabel#appName { font-size: 11pt; font-weight: 600; color: #f0fcf5; }
-QLabel#appMeta { color: #7fb59b; font-size: 8.5pt; }
-QLabel#appDesc { color: #b5d6c4; font-size: 9pt; }
+QFrame#card:hover { border-color: @accent; background: @bg_card_hover; }
+QLabel#appName { font-size: 11pt; font-weight: 600; color: @text_bright; }
+QLabel#appMeta { color: @text_muted; font-size: 8.5pt; }
+QLabel#appDesc { color: @text_sub; font-size: 9pt; }
 QScrollArea { border: none; background: transparent; }
-QScrollBar:vertical { background: #07110c; width: 10px; }
-QScrollBar::handle:vertical { background: #28513c; border-radius: 4px; min-height: 24px; }
-QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar:vertical { background: @bg; width: 10px; }
+QScrollBar::handle:vertical { background: @border_soft; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: @accent; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-QStatusBar { background: #091710; color: #8fb8a3; }
-QProgressDialog { background: #0c1a13; color: #e8f6ee; }
+QStatusBar { background: @bg_log; color: @text_muted; }
+QProgressDialog { background: @bg_card; color: @text; }
 """
 
 CATALOG = [
@@ -1293,7 +1337,7 @@ class AppCard(QtWidgets.QFrame):
         if qicon.isNull():
             qicon = QtGui.QIcon.fromTheme("system-software-install")
         if qicon.isNull():
-            qicon = QtGui.QIcon("/usr/share/icons/hicolor/64x64/apps/sabyos-store.png")
+            qicon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos-store", 64))
         icon.setPixmap(qicon.pixmap(48, 48))
         icon.setAlignment(Qt.AlignCenter)
         top.addWidget(icon)
@@ -1322,11 +1366,10 @@ class AppCard(QtWidgets.QFrame):
         if self.on_open is not None:
             details = QtWidgets.QPushButton("Details")
             details.setObjectName("installedBtn")
-            details.setStyleSheet(
-                "QPushButton { background-color: #10241a; color: #c4dfd2; "
-                "border: 1px solid #28513c; border-radius: 4px; padding: 7px 14px; }"
-                "QPushButton:hover { background-color: #173b2a; color: #f4fff9; "
-                "border-color: #2be879; }")
+            details.setStyleSheet(_sabyos_theme.qss("QPushButton { background-color: @button_bg; color: @text_sub; "
+                "border: 1px solid @border_soft; border-radius: 4px; padding: 7px 14px; }"
+                "QPushButton:hover { background-color: @button_hover_bg; color: @selection_text; "
+                "border-color: @accent; }"))
             details.clicked.connect(lambda: self.on_open(self.app))
             bottom.addWidget(details)
         button_text = app.get("button_label") or ("Installed" if installed else "Install")
@@ -1338,20 +1381,18 @@ class AppCard(QtWidgets.QFrame):
         # style, where a window-level stylesheet can leave QPushButton text
         # and fill with the same dark color.
         if installed:
-            self.button.setStyleSheet(
-                "QPushButton { background-color: #0c1913; color: #7cf2ae; "
-                "border: 1px solid #1f4030; border-radius: 4px; padding: 7px 14px; }"
-                "QPushButton:disabled { background-color: #0c1913; color: #7cf2ae; "
-                "border: 1px solid #1f4030; }")
+            self.button.setStyleSheet(_sabyos_theme.qss("QPushButton { background-color: @bg_card; color: @good; "
+                "border: 1px solid @border; border-radius: 4px; padding: 7px 14px; }"
+                "QPushButton:disabled { background-color: @bg_card; color: @good; "
+                "border: 1px solid @border; }"))
         else:
-            self.button.setStyleSheet(
-                "QPushButton { background-color: #2be879; color: #04110b; "
-                "border: 1px solid #2be879; border-radius: 4px; padding: 7px 14px; "
+            self.button.setStyleSheet(_sabyos_theme.qss("QPushButton { background-color: @accent; color: @accent_text; "
+                "border: 1px solid @accent; border-radius: 4px; padding: 7px 14px; "
                 "font-weight: 600; }"
-                "QPushButton:hover { background-color: #54f294; border-color: #54f294; }"
-                "QPushButton:pressed { background-color: #20b85f; }"
-                "QPushButton:disabled { background-color: #173b2a; color: #c6eed9; "
-                "border-color: #2be879; }")
+                "QPushButton:hover { background-color: @accent_hover; border-color: @accent_hover; }"
+                "QPushButton:pressed { background-color: @accent_pressed; }"
+                "QPushButton:disabled { background-color: @button_hover_bg; color: @text_card_title; "
+                "border-color: @accent; }"))
         self.button.clicked.connect(lambda: self.on_install(self.app))
         bottom.addWidget(self.button)
         layout.addLayout(bottom)
@@ -1372,10 +1413,10 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("sabyOS Store")
         self.resize(1160, 740)
         self.setMinimumSize(900, 600)
-        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos-store.png")
+        icon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos-store", 256))
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(_sabyos_theme.qss(STYLE))
         self.current_cat = "Featured"
         self.packages, self.flatpaks = installed_set()
         self.busy = False
@@ -1411,7 +1452,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         brand_row.setContentsMargins(16, 0, 12, 4)
         brand_row.setSpacing(10)
         logo = QtWidgets.QLabel()
-        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        pix = QtGui.QPixmap(_sabyos_theme.icon_path("sabyos", 64))
         if not pix.isNull():
             logo.setPixmap(pix.scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         brand_row.addWidget(logo)
@@ -1524,7 +1565,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.grid_host = QtWidgets.QWidget()
-        self.grid_host.setStyleSheet("background: transparent;")
+        self.grid_host.setStyleSheet(_sabyos_theme.qss("background: transparent;"))
         self.grid = QtWidgets.QGridLayout(self.grid_host)
         self.grid.setContentsMargins(0, 0, 6, 8)
         self.grid.setSpacing(12)
@@ -2095,20 +2136,20 @@ class StoreWindow(QtWidgets.QMainWindow):
 
 
 PRIMARY_QSS = (
-    "QPushButton { background-color: #2be879; color: #04110b; "
-    "border: 1px solid #2be879; border-radius: 4px; padding: 8px 18px; font-weight: 600; }"
-    "QPushButton:hover { background-color: #54f294; border-color: #54f294; }"
-    "QPushButton:pressed { background-color: #20b85f; }"
-    "QPushButton:disabled { background-color: #173b2a; color: #c6eed9; border-color: #2be879; }")
+    "QPushButton { background-color: @accent; color: @accent_text; "
+    "border: 1px solid @accent; border-radius: 4px; padding: 8px 18px; font-weight: 600; }"
+    "QPushButton:hover { background-color: @accent_hover; border-color: @accent_hover; }"
+    "QPushButton:pressed { background-color: @accent_pressed; }"
+    "QPushButton:disabled { background-color: @button_hover_bg; color: @text_card_title; border-color: @accent; }")
 DANGER_QSS = (
-    "QPushButton { background-color: #3a1218; color: #ffb3bd; "
-    "border: 1px solid #7a2634; border-radius: 4px; padding: 8px 18px; }"
-    "QPushButton:hover { background-color: #561a24; color: #ffd7dd; border-color: #ff6b7a; }"
-    "QPushButton:disabled { background-color: #1b1013; color: #8a5c64; border-color: #3a2228; }")
+    "QPushButton { background-color: @danger_bg; color: @danger_fg; "
+    "border: 1px solid @danger_border; border-radius: 4px; padding: 8px 18px; }"
+    "QPushButton:hover { background-color: @danger_bg_hover; color: @danger_fg_hover; border-color: @err_border; }"
+    "QPushButton:disabled { background-color: @danger_bg_off; color: @danger_fg_off; border-color: @danger_border_off; }")
 SECONDARY_QSS = (
-    "QPushButton { background-color: #10241a; color: #e8f6ee; "
-    "border: 1px solid #28513c; border-radius: 4px; padding: 8px 16px; }"
-    "QPushButton:hover { background-color: #173b2a; border-color: #2be879; }")
+    "QPushButton { background-color: @button_bg; color: @text; "
+    "border: 1px solid @border_soft; border-radius: 4px; padding: 8px 16px; }"
+    "QPushButton:hover { background-color: @button_hover_bg; border-color: @accent; }")
 
 
 class AppDetailDialog(QtWidgets.QDialog):
@@ -2125,7 +2166,7 @@ class AppDetailDialog(QtWidgets.QDialog):
         self.setWindowTitle(app["name"])
         self.resize(880, 720)
         self.setMinimumSize(700, 520)
-        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        self.setStyleSheet(_sabyos_theme.qss("QDialog { background: @bg; }\n" + STYLE))
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(10)
@@ -2167,7 +2208,7 @@ class AppDetailDialog(QtWidgets.QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QtWidgets.QWidget()
-        body.setStyleSheet("background: transparent;")
+        body.setStyleSheet(_sabyos_theme.qss("background: transparent;"))
         bl = QtWidgets.QVBoxLayout(body)
         bl.setContentsMargins(0, 4, 10, 8)
         bl.setSpacing(8)
@@ -2198,35 +2239,35 @@ class AppDetailDialog(QtWidgets.QDialog):
         actions.setSpacing(8)
         if special:
             open_btn = QtWidgets.QPushButton("Open")
-            open_btn.setStyleSheet(PRIMARY_QSS)
+            open_btn.setStyleSheet(_sabyos_theme.qss(PRIMARY_QSS))
             open_btn.clicked.connect(self._special_open)
             actions.addWidget(open_btn)
         elif installed:
             if store.can_open(app):
                 open_btn = QtWidgets.QPushButton("Open")
-                open_btn.setStyleSheet(PRIMARY_QSS)
+                open_btn.setStyleSheet(_sabyos_theme.qss(PRIMARY_QSS))
                 open_btn.clicked.connect(self._open)
                 actions.addWidget(open_btn)
             if store.can_uninstall(app):
                 uninstall_btn = QtWidgets.QPushButton("Uninstall")
-                uninstall_btn.setStyleSheet(DANGER_QSS)
+                uninstall_btn.setStyleSheet(_sabyos_theme.qss(DANGER_QSS))
                 uninstall_btn.clicked.connect(self._uninstall)
                 actions.addWidget(uninstall_btn)
         else:
             install_btn = QtWidgets.QPushButton("Install")
-            install_btn.setStyleSheet(PRIMARY_QSS)
+            install_btn.setStyleSheet(_sabyos_theme.qss(PRIMARY_QSS))
             install_btn.clicked.connect(self._install)
             actions.addWidget(install_btn)
         actions.addStretch(1)
         homepage = app.get("homepage") or ""
         if homepage.startswith("https://"):
             hp_btn = QtWidgets.QPushButton("Project page")
-            hp_btn.setStyleSheet(SECONDARY_QSS)
+            hp_btn.setStyleSheet(_sabyos_theme.qss(SECONDARY_QSS))
             hp_btn.clicked.connect(
                 lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(homepage)))
             actions.addWidget(hp_btn)
         close_btn = QtWidgets.QPushButton("Close")
-        close_btn.setStyleSheet(SECONDARY_QSS)
+        close_btn.setStyleSheet(_sabyos_theme.qss(SECONDARY_QSS))
         close_btn.clicked.connect(self.accept)
         actions.addWidget(close_btn)
         layout.addLayout(actions)
@@ -2272,8 +2313,7 @@ class AppDetailDialog(QtWidgets.QDialog):
             label = QtWidgets.QLabel()
             label.setPixmap(shown)
             label.setAlignment(Qt.AlignLeft)
-            label.setStyleSheet(
-                "background: #0c1a13; border: 1px solid #1d3b2c; "
+            label.setStyleSheet("background: @bg_card; border: 1px solid @border; "
                 "border-radius: 6px; padding: 4px;")
             self.shots_box.addWidget(label)
         if self.shots_box.count() == 0:
@@ -2331,7 +2371,7 @@ class WineManagerDialog(QtWidgets.QDialog):
         self.store = store
         self.setWindowTitle("Wine version installer")
         self.resize(660, 520)
-        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        self.setStyleSheet(_sabyos_theme.qss("QDialog { background: @bg; }\n" + STYLE))
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(10)
@@ -2349,7 +2389,7 @@ class WineManagerDialog(QtWidgets.QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.host = QtWidgets.QWidget()
-        self.host.setStyleSheet("background: transparent;")
+        self.host.setStyleSheet(_sabyos_theme.qss("background: transparent;"))
         self.rows = QtWidgets.QVBoxLayout(self.host)
         self.rows.setContentsMargins(0, 0, 6, 4)
         self.rows.setSpacing(10)
@@ -2497,7 +2537,7 @@ class WinLayerDialog(QtWidgets.QDialog):
         self.store = store
         self.setWindowTitle("Windows Compatibility Layer")
         self.resize(700, 560)
-        self.setStyleSheet("QDialog { background: #07110c; }\n" + STYLE)
+        self.setStyleSheet(_sabyos_theme.qss("QDialog { background: @bg; }\n" + STYLE))
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(10)
@@ -2516,7 +2556,7 @@ class WinLayerDialog(QtWidgets.QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.host = QtWidgets.QWidget()
-        self.host.setStyleSheet("background: transparent;")
+        self.host.setStyleSheet(_sabyos_theme.qss("background: transparent;"))
         self.rows = QtWidgets.QVBoxLayout(self.host)
         self.rows.setContentsMargins(0, 0, 6, 4)
         self.rows.setSpacing(10)

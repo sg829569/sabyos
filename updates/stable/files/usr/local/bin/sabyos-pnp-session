@@ -1,0 +1,7 @@
+#!/bin/sh
+# Start the sabyOS Plug and Play screen only in a live boot session.
+# On an installed system nothing happens.
+if grep -qw 'boot=live' /proc/cmdline 2>/dev/null || [ -d /run/live ] || [ -d /lib/live/mount ]; then
+    exec /usr/local/bin/sabyos-pnp gui
+fi
+exit 0

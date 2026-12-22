@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Dex Pink
+Description=sabyOS Dex Pink boot screen: pink logo, wallpaper and spinning dots
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/dex-pink
+ScriptFile=/usr/share/plymouth/themes/dex-pink/dex-pink.script

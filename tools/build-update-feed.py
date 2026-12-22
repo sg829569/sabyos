@@ -36,6 +36,44 @@ EXCLUDE_PREFIXES = (
 )
 EXCLUDE_PARTS = ("__pycache__",)
 
+HOTFIX4 = (
+    ' Hotfix 4 (update 1.6.0.3): force fullscreen for apps that can'
+    'not resize or maximize. New sabyos-force-fullscreen tool saves'
+    ' a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force'
+    ') and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes m'
+    'atching open windows fullscreen at once; commands: add [patter'
+    'n] (no pattern = active window), add-pre, remove, apply, clear'
+    ', list. The Windows version of Super Smash Flash 2 gets a rule'
+    ' for SSF2 and Super Smash Flash 2 from its launcher, and sabyo'
+    's-windows-app has a new --fullscreen flag for any Windows prog'
+    'ram. Task Manager is now a C++ (Qt5) program with no Python or'
+    ' psutil.'
+)
+
+HOTFIX5 = (
+    ' Hotfix 4 also rewrites the Plug and Play driver helper (sabyo'
+    's-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot'
+    ': it shows the computer specs and detected hardware, matches d'
+    'evices by PCI vendor and class (no laptop or PC model list) an'
+    'd downloads the missing Linux driver and firmware packages fro'
+    'm the online Debian archive (or keeps them in RAM on live boot'
+    '). Windows .sys/.inf files cannot load in the Linux kernel, so'
+    ' the same hardware gets its Linux driver instead.'
+)
+
+HOTFIX6 = (
+    ' Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 s'
+    'tyle layout: a left sidebar with search, user name and categor'
+    'ies (Accounts, Personalization, Apps, System, Mouse, Update & '
+    'security, About, Log) and pages with rounded cards, blue accen'
+    't controls and a dark Windows 11 color scheme. New Update on s'
+    'tartup option in Settings > Update & security: when it is on, '
+    'the boot service checks for updates and installs them automati'
+    'cally (sabyos-update --apply) without showing a notification; '
+    'the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc'
+    '/sabyos/update.conf.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -57,7 +95,17 @@ NOTES = (
     "installed apps; the Installed tab lists installed Debian packages, "
     "extensions and community apps and Search finds every curated app; the "
     "SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be "
-    "chosen; and includes all 1.5.1 and earlier features."
+    "chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) "
+    "and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby "
+    "Green now uses green and dark green icons (SabyGreen icon theme) and a "
+    "green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons "
+    "(DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and "
+    "desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM "
+    "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
+    "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
+    "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + " Includes "
+    "all 1.5.1 and earlier features."
 )
 
 
@@ -100,9 +148,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.1"
+    version = "1.6.0.4"
     codename = "Green Bloom"
-    released = "2026-12-21"
+    released = "2026-12-22"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

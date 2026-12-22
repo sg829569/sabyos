@@ -6,6 +6,50 @@ from the Start menu, or with: sabyos-settings
 The sudo toggle uses /usr/local/bin/sabyos-sudo-password through sabyos-admin-run.
 The click mode uses /usr/local/bin/sabyos-click-mode for the current user.
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import os
 import shutil
 import signal
@@ -39,46 +83,77 @@ OnlyShowIn=KDE;LXDE;
 
 STYLE = """
 * { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
-QMainWindow, QWidget#root { background: #07110c; color: #e8f6ee; }
+QMainWindow, QWidget#root { background: @bg; color: @text; }
 QFrame#header {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #0d2c1d, stop:0.55 #145a38, stop:1 #1f8f58);
-    border-bottom: 1px solid #2be879;
+        stop:0 @bg_header1, stop:0.55 @bg_header2, stop:1 @bg_header3);
+    border-bottom: 1px solid @accent;
 }
-QLabel#title { font-size: 20pt; font-weight: 600; color: #f2fff8; }
-QLabel#subtitle { color: #b9e6cf; font-size: 10pt; }
+QLabel#title { font-size: 20pt; font-weight: 600; color: @text_bright; }
+QLabel#subtitle { color: @text_sub; font-size: 10pt; }
 QFrame#card {
-    background: #0c1a13; border: 1px solid #1e4030; border-radius: 8px;
+    background: @bg_card; border: 1px solid @border; border-radius: 8px;
 }
-QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: #d9ffe9; }
-QLabel#muted { color: #94bfa8; }
-QLabel#statusGood { font-size: 12pt; font-weight: 600; color: #7cf2ae; }
-QLabel#statusWarn { font-size: 12pt; font-weight: 600; color: #ffd27a; }
+QLabel#cardTitle { font-size: 12pt; font-weight: 600; color: @text_card_title; }
+QLabel#muted { color: @text_muted; }
+QLabel#statusGood { font-size: 12pt; font-weight: 600; color: @good; }
+QLabel#statusWarn { font-size: 12pt; font-weight: 600; color: @warn; }
 QRadioButton {
-    color: #e8f6ee; spacing: 10px; padding: 8px 6px; background: transparent;
+    color: @text; spacing: 10px; padding: 8px 6px; background: transparent;
 }
 QRadioButton::indicator { width: 18px; height: 18px; }
-QRadioButton:hover { color: #ffffff; }
+QRadioButton:hover { color: @item_selected_text; }
 QPushButton {
-    background: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
     border-radius: 5px; padding: 9px 18px;
 }
-QPushButton:hover { background: #173b2a; border-color: #2be879; }
+QPushButton:hover { background: @button_hover_bg; border-color: @accent; }
 QPushButton#primary {
-    background: #2be879; color: #04110b; border: 1px solid #2be879;
+    background: @accent; color: @accent_text; border: 1px solid @accent;
     font-weight: 600;
 }
-QPushButton#primary:hover { background: #54f294; }
-QPushButton:disabled { color: #5d7c6b; background: #0a1510; border-color: #173023; }
+QPushButton#primary:hover { background: @accent_hover; }
+QPushButton:disabled { color: @text_disabled; background: @bg_field; border-color: @border_disabled; }
 QPlainTextEdit {
-    background: #050d09; color: #c8efd9; border: 1px solid #1e4030;
+    background: @bg_log; color: @text_log; border: 1px solid @border;
     border-radius: 5px;
 }
-QScrollBar:vertical { background: #07110c; width: 10px; margin: 0; }
-QScrollBar::handle:vertical { background: #2a5942; border-radius: 4px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #2be879; }
+QScrollBar:vertical { background: @bg; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: @scroll; border-radius: 4px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: @accent; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+"""
+
+
+WIN11_CSS = """
+QWidget#root { background: #202020; }
+QFrame#header { background: #202020; }
+QWidget#w11content, QWidget#w11page { background: #202020; }
+QFrame#w11side { background: #1c1c1c; border-right: 1px solid #2e2e2e; }
+QLabel#w11brand { font-size: 15pt; font-weight: 700; color: #ffffff; padding: 4px 8px 0 8px; }
+QLabel#w11user { font-size: 9pt; color: #b8b8b8; padding: 0 8px 6px 8px; }
+QLineEdit#w11search { background: #2d2d2d; border: 1px solid #3d3d3d; border-radius: 5px; padding: 7px 10px; color: #ffffff; }
+QListWidget#w11nav { background: transparent; border: none; color: #f0f0f0; outline: 0; }
+QListWidget#w11nav::item { padding: 10px 8px; border-radius: 5px; margin: 1px 0; }
+QListWidget#w11nav::item:hover { background: #2a2a2a; }
+QListWidget#w11nav::item:selected { background: #333333; color: #ffffff; }
+QLabel#w11head { font-size: 17pt; font-weight: 700; color: #ffffff; }
+QLabel#w11sub { font-size: 9.5pt; color: #b8b8b8; }
+QFrame#card { background: #2b2b2b; border: 1px solid #363636; border-radius: 8px; }
+QLabel#cardTitle { font-size: 12.5pt; font-weight: 600; color: #ffffff; }
+QLabel#statusGood { color: #6ccb5f; }
+QLabel#muted { color: #c5c5c5; }
+QRadioButton, QCheckBox { color: #f0f0f0; spacing: 8px; padding: 3px 0; }
+QRadioButton::indicator { width: 18px; height: 18px; border-radius: 10px; border: 1.5px solid #9a9a9a; background: #1c1c1c; }
+QRadioButton::indicator:checked { border: 5px solid #60cdff; background: #1c1c1c; }
+QCheckBox::indicator { width: 18px; height: 18px; border-radius: 4px; border: 1.5px solid #9a9a9a; background: #1c1c1c; }
+QCheckBox::indicator:checked { background: #60cdff; border-color: #60cdff; }
+QPushButton { background: #2d2d2d; color: #ffffff; border: 1px solid #454545; border-radius: 4px; padding: 7px 16px; }
+QPushButton:hover { background: #383838; }
+QPushButton#primary { background: #60cdff; color: #00212e; border: none; font-weight: 600; }
+QPushButton#primary:disabled { background: #3a3a3a; color: #8a8a8a; border: none; }
+QPlainTextEdit { background: #1c1c1c; color: #e0e0e0; border: 1px solid #363636; border-radius: 6px; }
 """
 
 
@@ -104,12 +179,12 @@ class SettingsWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("sabyOS Settings")
-        self.resize(740, 720)
-        self.setMinimumSize(640, 560)
-        icon = QtGui.QIcon("/usr/share/icons/hicolor/256x256/apps/sabyos.png")
+        self.resize(1000, 700)
+        self.setMinimumSize(880, 600)
+        icon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos", 256))
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(_sabyos_theme.qss(STYLE) + WIN11_CSS)
         self.busy = False
         self.pending_callback = None
 
@@ -125,7 +200,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
         hl = QtWidgets.QHBoxLayout(header)
         hl.setContentsMargins(22, 16, 22, 16)
         logo = QtWidgets.QLabel()
-        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+        pix = QtGui.QPixmap(_sabyos_theme.icon_path("sabyos", 64))
         if not pix.isNull():
             logo.setPixmap(pix.scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         hl.addWidget(logo)
@@ -134,23 +209,28 @@ class SettingsWindow(QtWidgets.QMainWindow):
         title = QtWidgets.QLabel("sabyOS Settings")
         title.setObjectName("title")
         titles.addWidget(title)
-        sub = QtWidgets.QLabel("Sudo password, Windows apps, swap, desktop version, updates and clicks")
+        sub = QtWidgets.QLabel("Sudo password, desktop theme, Windows apps, swap, desktop version, updates and clicks")
         sub.setObjectName("subtitle")
         titles.addWidget(sub)
         hl.addLayout(titles, 1)
         outer.addWidget(header)
+        self._outer = outer
+        self._header = header
 
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: #07110c; border: none; } "
-                             "QScrollArea > QWidget > QWidget { background: #07110c; }")
+        scroll.setStyleSheet(_sabyos_theme.qss("QScrollArea { background: @bg; border: none; } "
+                             "QScrollArea > QWidget > QWidget { background: @bg; }"))
         body_widget = QtWidgets.QWidget()
         body = QtWidgets.QVBoxLayout(body_widget)
         body.setContentsMargins(20, 18, 20, 18)
         body.setSpacing(12)
         scroll.setWidget(body_widget)
         outer.addWidget(scroll, 1)
+        self._scroll = scroll
+        self._body_widget = body_widget
+        self._body = body
 
         card = QtWidgets.QFrame()
         card.setObjectName("card")
@@ -195,6 +275,44 @@ class SettingsWindow(QtWidgets.QMainWindow):
         row.addWidget(self.apply_btn)
         cl.addLayout(row)
         body.addWidget(card)
+
+        # Desktop theme card (Saby Green / Dex Pink).
+        theme_card = QtWidgets.QFrame()
+        theme_card.setObjectName("card")
+        tcl = QtWidgets.QVBoxLayout(theme_card)
+        tcl.setContentsMargins(18, 16, 18, 16)
+        tcl.setSpacing(8)
+        tt = QtWidgets.QLabel("Desktop theme")
+        tt.setObjectName("cardTitle")
+        tcl.addWidget(tt)
+        self.theme_status = QtWidgets.QLabel("Current theme: Saby Green")
+        self.theme_status.setObjectName("statusGood")
+        self.theme_status.setWordWrap(True)
+        tcl.addWidget(self.theme_status)
+        self.green_radio = QtWidgets.QRadioButton("Saby Green - green icons, green wallpaper")
+        self.pink_radio = QtWidgets.QRadioButton("Dex Pink - DexPatch pink style: pink icons, wallpaper and apps")
+        self.green_radio.setToolTip(
+            "Classic sabyOS green desktop: green and dark green icons, green apps and the green wallpaper.")
+        self.pink_radio.setToolTip(
+            "Dex Pink: plum and hot pink desktop, pink icons, the Dex Pink wallpaper, pink login screen, "
+            "boot splash and pink sabyOS apps.")
+        tcl.addWidget(self.green_radio)
+        tcl.addWidget(self.pink_radio)
+        self.theme_hint = QtWidgets.QLabel(
+            "Works on KDE Plasma and LXDE: window colors, panel, icons, wallpaper, lock screen, "
+            "login screen, boot splash, GTK apps, neofetch and sabyOS apps. Open windows reload for a moment.")
+        self.theme_hint.setObjectName("muted")
+        self.theme_hint.setWordWrap(True)
+        tcl.addWidget(self.theme_hint)
+        trow = QtWidgets.QHBoxLayout()
+        trow.addStretch(1)
+        self.theme_apply_btn = QtWidgets.QPushButton("Apply theme")
+        self.theme_apply_btn.setObjectName("primary")
+        self.theme_apply_btn.setEnabled(False)
+        self.theme_apply_btn.clicked.connect(self.apply_theme)
+        trow.addWidget(self.theme_apply_btn)
+        tcl.addLayout(trow)
+        body.addWidget(theme_card)
 
         # Windows app runner card.
         runner_card = QtWidgets.QFrame()
@@ -362,6 +480,12 @@ class SettingsWindow(QtWidgets.QMainWindow):
             "Check the update channel in the background when the PC starts.")
         ucl.addWidget(self.update_login_check)
         ucl.addWidget(self.update_boot_check)
+        self.update_startup_check = QtWidgets.QCheckBox(
+            "Update on startup (download and install updates when the computer starts)")
+        self.update_startup_check.setToolTip(
+            "At boot, sabyOS checks for updates and installs them without asking. "
+            "Use this to keep the computer up to date without checking each time.")
+        ucl.addWidget(self.update_startup_check)
         update_hint = QtWidgets.QLabel(
             "When an update is found, sabyOS shows a notification at the top right "
             "(like Windows 11). Click Open sabyOS Update to download and install it. "
@@ -431,6 +555,8 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
         self.password_radio.toggled.connect(self._selection_changed)
         self.nopass_radio.toggled.connect(self._selection_changed)
+        self.green_radio.toggled.connect(self._theme_selection_changed)
+        self.pink_radio.toggled.connect(self._theme_selection_changed)
         self.wine_radio.toggled.connect(self._runner_selection_changed)
         self.sabywine_radio.toggled.connect(self._runner_selection_changed)
         self.compat_radio.toggled.connect(self._runner_selection_changed)
@@ -441,20 +567,147 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.swap_file_radio.toggled.connect(self._swap_selection_changed)
         self.update_login_check.toggled.connect(self._update_selection_changed)
         self.update_boot_check.toggled.connect(self._update_selection_changed)
+        self.update_startup_check.toggled.connect(self._update_selection_changed)
         self.version_check.toggled.connect(self._version_selection_changed)
         self.current_mode = None
+        self.current_theme = "saby-green"
         self.current_runner = "wine"
         self.current_click = "double"
         self.current_swap = "none"
         self.current_update_login = True
         self.current_update_boot = True
+        self.current_update_startup = False
         self.current_version_badge = False
         self.refresh_state()
+        self.refresh_theme()
         self.refresh_runner()
         self.refresh_click_mode()
         self.refresh_swap()
         self.refresh_update_setting()
         self.refresh_version_badge()
+        self._build_win11()
+
+    def _build_win11(self):
+        import getpass
+        import socket
+        body_widget = self._body_widget
+        body = self._body
+        cards = [w for w in body_widget.findChildren(QtWidgets.QFrame)
+                 if w.objectName() == "card" and w.parent() is body_widget]
+        others = []
+        for i in range(body.count()):
+            w = body.itemAt(i).widget()
+            if w is not None and w not in cards:
+                others.append(w)
+        self._header.hide()
+        self._outer.removeWidget(self._scroll)
+        self._scroll.hide()
+        content = QtWidgets.QWidget()
+        content.setObjectName("w11content")
+        cl = QtWidgets.QHBoxLayout(content)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        side = QtWidgets.QFrame()
+        side.setObjectName("w11side")
+        side.setFixedWidth(236)
+        sl = QtWidgets.QVBoxLayout(side)
+        sl.setContentsMargins(10, 16, 10, 12)
+        sl.setSpacing(8)
+        brand = QtWidgets.QLabel("Settings")
+        brand.setObjectName("w11brand")
+        sl.addWidget(brand)
+        try:
+            who = "%s@%s" % (getpass.getuser(), socket.gethostname())
+        except Exception:
+            who = "sabyOS"
+        user_lbl = QtWidgets.QLabel(who)
+        user_lbl.setObjectName("w11user")
+        sl.addWidget(user_lbl)
+        self._w11_search = QtWidgets.QLineEdit()
+        self._w11_search.setObjectName("w11search")
+        self._w11_search.setPlaceholderText("Find a setting")
+        self._w11_search.setClearButtonEnabled(True)
+        sl.addWidget(self._w11_search)
+        self._w11_list = QtWidgets.QListWidget()
+        self._w11_list.setObjectName("w11nav")
+        self._w11_list.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self._w11_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        sl.addWidget(self._w11_list, 1)
+        cl.addWidget(side)
+        stack = QtWidgets.QStackedWidget()
+        self._w11_stack = stack
+        cl.addWidget(stack, 1)
+        friendly = {
+            "Sudo password": "Accounts",
+            "Desktop theme": "Personalization",
+            "Run Windows apps with": "Apps",
+            "Updates and notifications": "Update & security",
+        }
+        entries = []
+        for card in cards:
+            title = "Settings"
+            for lab in card.findChildren(QtWidgets.QLabel):
+                if lab.objectName() == "cardTitle":
+                    title = lab.text()
+                    break
+            short = friendly.get(title)
+            if short is None:
+                if "Swap" in title:
+                    short = "System"
+                elif "click" in title.lower():
+                    short = "Mouse"
+                elif "version" in title.lower():
+                    short = "About"
+                else:
+                    short = title
+            entries.append((short, title, card))
+        for short, title, card in entries:
+            page = QtWidgets.QWidget()
+            page.setObjectName("w11page")
+            pl = QtWidgets.QVBoxLayout(page)
+            pl.setContentsMargins(34, 26, 34, 26)
+            pl.setSpacing(14)
+            head = QtWidgets.QLabel(short)
+            head.setObjectName("w11head")
+            pl.addWidget(head)
+            sub = QtWidgets.QLabel(title)
+            sub.setObjectName("w11sub")
+            pl.addWidget(sub)
+            card.setParent(page)
+            pl.addWidget(card)
+            pl.addStretch(1)
+            stack.addWidget(page)
+            self._w11_list.addItem("  " + short)
+        if others:
+            page = QtWidgets.QWidget()
+            page.setObjectName("w11page")
+            pl = QtWidgets.QVBoxLayout(page)
+            pl.setContentsMargins(34, 26, 34, 26)
+            pl.setSpacing(12)
+            head = QtWidgets.QLabel("Log")
+            head.setObjectName("w11head")
+            pl.addWidget(head)
+            for w in others:
+                w.setParent(page)
+                pl.addWidget(w)
+            pl.addStretch(1)
+            stack.addWidget(page)
+            self._w11_list.addItem("  Log")
+        self._outer.addWidget(content, 1)
+        self._w11_search.textChanged.connect(self._w11_filter)
+        self._w11_list.currentRowChanged.connect(self._w11_page)
+        if self._w11_list.count():
+            self._w11_list.setCurrentRow(0)
+
+    def _w11_filter(self, text):
+        needle = (text or "").strip().lower()
+        for i in range(self._w11_list.count()):
+            item = self._w11_list.item(i)
+            item.setHidden(bool(needle) and needle not in item.text().strip().lower())
+
+    def _w11_page(self, row):
+        if row >= 0:
+            self._w11_stack.setCurrentIndex(row)
 
     def _run(self, args, callback):
         try:
@@ -802,33 +1055,42 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self._run([AUTOCHECK_HELPER, "status"], self._got_update_status)
 
     def _got_update_status(self, code, output):
-        login, boot = True, True
+        login, boot, startup = True, True, False
         for line in (output or "").splitlines():
             line = line.strip().lower()
             if line.startswith("login="):
                 login = line.split("=", 1)[1] in ("1", "on", "true", "yes")
             elif line.startswith("boot="):
                 boot = line.split("=", 1)[1] in ("1", "on", "true", "yes")
+            elif line.startswith("startup="):
+                startup = line.split("=", 1)[1] in ("1", "on", "true", "yes")
         self.current_update_login = login
         self.current_update_boot = boot
+        self.current_update_startup = startup
         self.update_login_check.blockSignals(True)
         self.update_boot_check.blockSignals(True)
+        self.update_startup_check.blockSignals(True)
         self.update_login_check.setChecked(login)
         self.update_boot_check.setChecked(boot)
+        self.update_startup_check.setChecked(startup)
         self.update_login_check.blockSignals(False)
         self.update_boot_check.blockSignals(False)
+        self.update_startup_check.blockSignals(False)
         parts = []
         if login:
             parts.append("sign in")
         if boot:
             parts.append("boot")
+        if startup:
+            parts.append("update on startup")
         state = " and ".join(parts) if parts else "Off"
         self.update_status.setText("Current setting: " + state)
         self.update_apply_btn.setEnabled(False)
 
     def _update_selection_changed(self):
         changed = (self.update_login_check.isChecked() != self.current_update_login or
-                   self.update_boot_check.isChecked() != self.current_update_boot)
+                   self.update_boot_check.isChecked() != self.current_update_boot or
+                   self.update_startup_check.isChecked() != self.current_update_startup)
         self.update_apply_btn.setEnabled(not self.busy and changed)
 
     def apply_update_setting(self):
@@ -836,8 +1098,10 @@ class SettingsWindow(QtWidgets.QMainWindow):
             return
         want_login = self.update_login_check.isChecked()
         want_boot = self.update_boot_check.isChecked()
+        want_startup = self.update_startup_check.isChecked()
         if (want_login == self.current_update_login and
-                want_boot == self.current_update_boot):
+                want_boot == self.current_update_boot and
+                want_startup == self.current_update_startup):
             return
         parts = []
         if want_login:
@@ -845,10 +1109,12 @@ class SettingsWindow(QtWidgets.QMainWindow):
         if want_boot:
             parts.append("when the computer starts")
         label = " and ".join(parts) if parts else "Off"
+        extra = ("\n\nUpdate on startup: sabyOS will download and install updates "
+                 "by itself when the computer starts." if want_startup else "")
         answer = QtWidgets.QMessageBox.question(
-            self, "Change update check setting",
+            self, "Change update setting",
             "Search for sabyOS updates %s?\n\n"
-            "A notification opens when an update is found." % label,
+            "A notification opens when an update is found.%s" % (label, extra),
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.No)
         if answer != QtWidgets.QMessageBox.Yes:
@@ -856,7 +1122,8 @@ class SettingsWindow(QtWidgets.QMainWindow):
             return
         args = [AUTOCHECK_HELPER, "set",
                 "login=" + ("on" if want_login else "off"),
-                "boot=" + ("on" if want_boot else "off")]
+                "boot=" + ("on" if want_boot else "off"),
+                "startup=" + ("on" if want_startup else "off")]
         sudo = _sudo_nopasswd()
         stdin_data = None
         if sudo:
@@ -984,6 +1251,115 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.append_log("Desktop version badge: " + ("On" if want else "Off"))
         self.refresh_version_badge()
 
+    # --- Desktop theme (Saby Green / Dex Pink) ---
+    def refresh_theme(self):
+        theme = _sabyos_theme.current()
+        tid = theme.get("id", "saby-green")
+        self.current_theme = tid
+        self.green_radio.blockSignals(True)
+        self.pink_radio.blockSignals(True)
+        if tid == "dex-pink":
+            self.pink_radio.setChecked(True)
+        else:
+            self.green_radio.setChecked(True)
+        self.green_radio.blockSignals(False)
+        self.pink_radio.blockSignals(False)
+        self.theme_status.setText("Current theme: %s" % theme.get("name", "Saby Green"))
+        self.theme_apply_btn.setEnabled(False)
+
+    def selected_theme(self):
+        return "dex-pink" if self.pink_radio.isChecked() else "saby-green"
+
+    def _theme_selection_changed(self, _checked=False):
+        self.theme_apply_btn.setEnabled(not self.busy and self.selected_theme() != self.current_theme)
+
+    def apply_theme(self):
+        if self.busy:
+            return
+        want = self.selected_theme()
+        if want == self.current_theme:
+            return
+        label = "Dex Pink" if want == "dex-pink" else "Saby Green"
+        answer = QtWidgets.QMessageBox.question(
+            self, "Change desktop theme",
+            "Change the desktop theme to %s?\n\n"
+            "KDE Plasma and LXDE, the icons, wallpaper, login screen, boot splash and "
+            "sabyOS apps will use the new theme. You may need to enter your password." % label,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.refresh_theme()
+            return
+        helper = "/usr/local/bin/sabyos-theme"
+        if not os.path.isfile(helper):
+            self.append_log("The theme helper /usr/local/bin/sabyos-theme is missing. Run sabyos-update.")
+            self.refresh_theme()
+            return
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if sudo:
+            cmd = [sudo, "-n", helper, "system-apply", want]
+        else:
+            sudo = _sudo_path()
+            if not sudo:
+                self.append_log("sudo is not installed. Run: sudo sabyos-theme system-apply %s" % want)
+                self.refresh_theme()
+                return
+            try:
+                import pwd
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto change the desktop theme:" % user,
+                QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                self.append_log("Cancelled. The theme was not changed.")
+                self.refresh_theme()
+                return
+            cmd = [sudo, "-S", "-p", "", helper, "system-apply", want]
+            stdin_data = password + "\n"
+        self.busy = True
+        self.theme_apply_btn.setEnabled(False)
+        self.theme_status.setText("Applying theme... This can take a few seconds.")
+        self.append_log("$ sudo sabyos-theme system-apply %s" % want)
+        self.theme_proc = QtCore.QProcess(self)
+        self.theme_proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.theme_proc.finished.connect(self._theme_finished)
+        self.theme_proc.errorOccurred.connect(self._theme_error)
+        self.theme_proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.theme_proc.waitForStarted(2000):
+                self.theme_proc.write(stdin_data.encode("utf-8"))
+                self.theme_proc.closeWriteChannel()
+
+    def _theme_finished(self, code, _status):
+        data = bytes(self.theme_proc.readAllStandardOutput()).decode("utf-8", "replace").strip()
+        shown = []
+        for line in data.splitlines():
+            line = line.strip()
+            if not line or "incorrect password" in line.lower() or "sudo: " in line.lower():
+                continue
+            shown.append(line)
+        if shown:
+            self.append_log("\n".join(shown[-12:]))
+        self.busy = False
+        if code == 0:
+            self.current_theme = self.selected_theme()
+            self.setStyleSheet(_sabyos_theme.qss(STYLE) + WIN11_CSS)
+            self.append_log("Theme applied. Reloading the desktop...")
+            self.refresh_proc = QtCore.QProcess(self)
+            self.refresh_proc.start(helper, ["refresh"])
+        else:
+            self.append_log("The theme was not changed.")
+        self.refresh_theme()
+
+    def _theme_error(self, _err):
+        self.busy = False
+        self.append_log("Could not start the administrator helper. Run sabyos-check-deps to check the system.")
+        self.refresh_theme()
+
     def append_log(self, text):
         text = (text or "").strip()
         if text:
@@ -995,6 +1371,10 @@ def main():
     if install_shift_wheel is not None:
         install_shift_wheel(app)
     app.setApplicationName("sabyOS Settings")
+    try:
+        _sabyos_theme.apply_qt_icon_theme()
+    except Exception:
+        pass
     app.setFont(QtGui.QFont("Ubuntu", 10))
     window = SettingsWindow()
     window.show()

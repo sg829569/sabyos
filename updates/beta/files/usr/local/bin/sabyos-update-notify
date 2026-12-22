@@ -6,6 +6,50 @@ shows a top-right toast in KDE Plasma and LXDE. "Open sabyOS Update" starts
 the update app; "Later" closes the toast. Each new version is shown once per
 user. Works without a notification daemon, so it works in LXDE too.
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import json
 import os
 import sys
@@ -81,32 +125,32 @@ class UpdateToast(QtWidgets.QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setFixedWidth(390)
         self.setObjectName("toast")
-        self.setStyleSheet("""
+        self.setStyleSheet(_sabyos_theme.qss("""
             QWidget#toast {
-                background-color: #0b1a13;
-                border: 1px solid #2be879;
+                background-color: @bg_card;
+                border: 1px solid @accent;
                 border-radius: 8px;
             }
-            QLabel { background: transparent; color: #e8f6ee; font-family: "Ubuntu"; }
-            QLabel#toastTitle { color: #f2fff8; font-size: 11.5pt; font-weight: 700; }
-            QLabel#toastMeta { color: #8fb8a3; font-size: 8.5pt; }
-            QLabel#toastBody { color: #cfe8db; font-size: 9.5pt; }
+            QLabel { background: transparent; color: @text; font-family: "Ubuntu"; }
+            QLabel#toastTitle { color: @text_bright; font-size: 11.5pt; font-weight: 700; }
+            QLabel#toastMeta { color: @text_muted; font-size: 8.5pt; }
+            QLabel#toastBody { color: @text_sub; font-size: 9.5pt; }
             QPushButton#openBtn {
-                background-color: #2be879; color: #04110b; border: 1px solid #2be879;
+                background-color: @accent; color: @accent_text; border: 1px solid @accent;
                 border-radius: 4px; padding: 7px 14px; font-weight: 600;
             }
-            QPushButton#openBtn:hover { background-color: #54f294; }
+            QPushButton#openBtn:hover { background-color: @accent_hover; }
             QPushButton#laterBtn {
-                background-color: #10241a; color: #e8f6ee; border: 1px solid #28513c;
+                background-color: @button_bg; color: @text; border: 1px solid @border_soft;
                 border-radius: 4px; padding: 7px 14px;
             }
-            QPushButton#laterBtn:hover { border-color: #2be879; }
+            QPushButton#laterBtn:hover { border-color: @accent; }
             QPushButton#closeBtn {
-                background: transparent; color: #8fb8a3; border: none;
+                background: transparent; color: @text_muted; border: none;
                 font-size: 14pt; padding: 0px 4px;
             }
-            QPushButton#closeBtn:hover { color: #ffffff; }
-        """)
+            QPushButton#closeBtn:hover { color: @item_selected_text; }
+        """))
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 12, 14)
         outer.setSpacing(8)
@@ -115,9 +159,9 @@ class UpdateToast(QtWidgets.QWidget):
         top.setSpacing(10)
         icon = QtWidgets.QLabel()
         icon.setFixedSize(38, 38)
-        pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos-update.png")
+        pix = QtGui.QPixmap(_sabyos_theme.icon_path("sabyos-update", 64))
         if pix.isNull():
-            pix = QtGui.QPixmap("/usr/share/icons/hicolor/64x64/apps/sabyos.png")
+            pix = QtGui.QPixmap(_sabyos_theme.icon_path("sabyos", 64))
         if not pix.isNull():
             icon.setPixmap(pix.scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         top.addWidget(icon)

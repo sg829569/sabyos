@@ -6,6 +6,50 @@ the desktop. It stays below normal app windows (like a desktop widget) and
 does not take focus or show a taskbar button. It runs only when the user
 turns it on in sabyOS Settings > Desktop version.
 """
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "codename": "Green Bloom",
+                    "description": "", "icon_theme": "SabyGreen", "color_scheme": "SabyDarkGreen",
+                    "plasma_theme": "saby-dark-green", "tagline": "", "footer": ""}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
 import os
 import signal
 import sys
@@ -71,26 +115,28 @@ class VersionBadge(QtWidgets.QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setObjectName("versionBadge")
-        self.setStyleSheet("""
+        self.setStyleSheet(_sabyos_theme.qss("""
             QWidget#versionBadge {
-                background-color: #07110c;
-                border: 1px solid #2be879;
+                background-color: @bg;
+                border: 1px solid @accent;
             }
             QLabel { background: transparent; }
             QLabel#verTitle {
-                color: #7cf2ae; font-family: "Ubuntu"; font-size: 14pt; font-weight: 700;
+                color: @good; font-family: "Ubuntu"; font-size: 14pt; font-weight: 700;
             }
             QLabel#verSub {
-                color: #a9cdb9; font-family: "Ubuntu"; font-size: 8.5pt;
+                color: @text_muted; font-family: "Ubuntu"; font-size: 8.5pt;
             }
-        """)
+        """))
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(16, 9, 16, 9)
         layout.setSpacing(1)
         title = QtWidgets.QLabel("sabyOS " + version)
         title.setObjectName("verTitle")
         layout.addWidget(title)
-        sub_text = (codename + "  ·  Debian 12") if codename else "Debian 12"
+        theme = _sabyos_theme.current()
+        theme_code = theme.get("codename") or codename
+        sub_text = (theme_code + "  ·  Debian 12") if theme_code else "Debian 12"
         sub = QtWidgets.QLabel(sub_text)
         sub.setObjectName("verSub")
         layout.addWidget(sub)

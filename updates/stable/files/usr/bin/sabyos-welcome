@@ -5,13 +5,22 @@ VERSION="$(. /etc/sabyos-release 2>/dev/null; printf '%s' "$SABYOS_VERSION")"
 BASE="$(. /etc/sabyos-release 2>/dev/null; printf '%s' "$SABYOS_BASE")"
 [ -n "$BASE" ] || BASE="Debian 12 (bookworm)"
 KERNEL="$(uname -r)"
-TEXT="sabyOS $VERSION (Green Bloom)
+if [ "$(cat /etc/sabyos/theme 2>/dev/null)" = "dex-pink" ]; then
+    CODENAME="Dex Pink"
+    THEMENAME="Dex Pink"
+    EDITION="Dex Pink Edition"
+else
+    CODENAME="Green Bloom"
+    THEMENAME="Saby Dark Green"
+    EDITION="Dark Green Edition"
+fi
+TEXT="sabyOS $VERSION ($CODENAME)
 
 Base:      $BASE
-Desktop:   KDE Plasma 5.27
-Theme:     Saby Dark Green
+Desktop:   KDE Plasma 5.27 / LXDE
+Theme:     $THEMENAME
 Kernel:    $KERNEL
-Build:     Dark Green Edition
+Build:     $EDITION
 
 sabyOS is a Debian 12 based live system with an installable
 Windows 11 inspired desktop.

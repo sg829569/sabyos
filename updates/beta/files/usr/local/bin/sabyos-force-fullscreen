@@ -1,0 +1,347 @@
+#!/bin/bash
+# sabyOS "Force fullscreen" for apps that cannot be resized or maximized
+# (for example the Windows version of Super Smash Flash 2).
+#
+# It saves a rule per app and writes it to both window managers:
+#   KDE Plasma: ~/.config/kwinrulesrc  (window rule: Fullscreen = Force)
+#   LXDE:       ~/.config/openbox/lxde-rc.xml (fullscreen = yes)
+# The rule also applies to the window that is already open.
+#
+# Usage:
+#   sabyos-force-fullscreen list
+#   sabyos-force-fullscreen add [PATTERN...]      (no pattern = active window)
+#   sabyos-force-fullscreen add-pre PATTERN...    (add rules without a window)
+#   sabyos-force-fullscreen remove [PATTERN...]   (no pattern = active window)
+#   sabyos-force-fullscreen apply                 (fullscreen matching windows now)
+#   sabyos-force-fullscreen clear                 (remove all force-fullscreen rules)
+#
+# PATTERN is a text piece of the window class or the window title.
+set -u
+RULES=()
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sabyos"
+CONF="$CONF_DIR/force-fullscreen.conf"
+KDE_CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+KWINRC="$KDE_CFG/kwinrulesrc"
+OB_RC="${XDG_CONFIG_HOME:-$HOME/.config}/openbox/lxde-rc.xml"
+OB_SYS=/etc/xdg/openbox/LXDE/rc.xml
+NOW=/usr/local/bin/sabyos-fullscreen-now
+PREFIX="sabyos-fullscreen"
+
+usage() {
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+xml_escape() {
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
+}
+
+load_rules() {
+    RULES=()
+    [ -f "$CONF" ] || return 0
+    while IFS= read -r line; do
+        line="${line%%#*}"
+        line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -n "$line" ] || continue
+        dup=0
+        if [ "${#RULES[@]}" -gt 0 ]; then
+            for r in "${RULES[@]}"; do [ "$r" = "$line" ] && dup=1 && break; done
+        fi
+        [ "$dup" = 0 ] && RULES+=("$line")
+    done < "$CONF"
+}
+
+save_rules() {
+    mkdir -p "$CONF_DIR"
+    {
+        echo "# sabyOS force-fullscreen rules: one window class/title text per line."
+        echo "# Edit with: sabyos-force-fullscreen add|remove|list|clear"
+        if [ "${#RULES[@]}" -gt 0 ]; then for r in "${RULES[@]}"; do [ -n "$r" ] && echo "$r"; done; fi
+    } > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+}
+
+# Remove our rule groups from kwinrulesrc and write the current ones.
+rebuild_kwin() {
+    mkdir -p "$KDE_CFG"
+    [ -f "$KWINRC" ] || : > "$KWINRC"
+    local tmp="$KWINRC.sabyos-tmp"
+    # 1. Drop our old groups.
+    awk -v p="[$PREFIX" '
+        /^\[/ { skip = (index($0, p) == 1) ? 1 : 0 }
+        !skip { print }
+    ' "$KWINRC" > "$tmp.clean"
+    # 2. Read the other rule ids from [General] rules=...
+    local other_ids="" in_gen=0 line
+    local existing_count=""
+    while IFS= read -r line; do
+        case "$line" in
+            "[General]") in_gen=1; continue ;;
+            \[*\]) in_gen=0; continue ;;
+        esac
+        if [ "$in_gen" = 1 ]; then
+            case "$line" in
+                rules=*)
+                    IFS=',' read -ra ids <<< "${line#rules=}"
+                    for id in "${ids[@]}"; do
+                        id="$(printf '%s' "$id" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+                        [ -n "$id" ] || continue
+                        case "$id" in "$PREFIX"*) continue ;; esac
+                        other_ids="${other_ids:+$other_ids,}$id"
+                    done
+                    ;;
+                count=*) existing_count="${line#count=}" ;;
+            esac
+        fi
+    done < "$tmp.clean"
+    local other_count=0
+    if [ -n "$other_ids" ]; then
+        other_count="$(printf '%s' "$other_ids" | awk -F, '{print NF}')"
+    elif [ -n "$existing_count" ] && [ "$existing_count" -eq "$existing_count" ] 2>/dev/null; then
+        other_count="$existing_count"
+    fi
+    # 3. Build our rules (two per pattern: window class match + title match).
+    local our_ids="" rules_block="" i=0 n=0 pat
+    for pat in "${RULES[@]}"; do
+        [ -n "$pat" ] || continue
+        i=$((i + 1))
+        local cid="${PREFIX}-${i}-c" tid="${PREFIX}-${i}-t"
+        our_ids="${our_ids:+$our_ids,}$cid,$tid"
+        rules_block+=$'\n'"[$cid]"$'\n'
+        rules_block+="Description=sabyOS force fullscreen: $pat"$'\n'
+        rules_block+="fullscreen=true"$'\n'"fullscreenrule=2"$'\n'"types=1"$'\n'
+        rules_block+="wmclass=$pat"$'\n'"wmclasscomplete=false"$'\n'"wmclassmatch=2"$'\n'
+        rules_block+=$'\n'"[$tid]"$'\n'
+        rules_block+="Description=sabyOS force fullscreen (title): $pat"$'\n'
+        rules_block+="fullscreen=true"$'\n'"fullscreenrule=2"$'\n'"types=1"$'\n'
+        rules_block+="title=$pat"$'\n'"titlematch=2"$'\n'
+        n=$((n + 1))
+    done
+    local all_ids="${other_ids:+$other_ids,}$our_ids"
+    local total=$((other_count + i * 2))
+    # 4. Put the new [General] count/rules in the cleaned file.
+    awk -v total="$total" -v ids="$all_ids" '
+        BEGIN { done = 0; in_gen = 0; has_gen = 0 }
+        /^\[General\]$/ { in_gen = 1; has_gen = 1; print; next }
+        /^\[/ {
+            if (in_gen && !done) {
+                print "count=" total
+                print "rules=" ids
+                done = 1
+            }
+            in_gen = 0
+            print
+            next
+        }
+        in_gen && (/^count=/ || /^rules=/) { next }
+        { print }
+        END {
+            if (in_gen && !done) {
+                print "count=" total
+                print "rules=" ids
+            } else if (!has_gen) {
+                print ""
+                print "[General]"
+                print "count=" total
+                print "rules=" ids
+            }
+        }
+    ' "$tmp.clean" > "$tmp"
+    printf '%s' "$rules_block" >> "$tmp"
+    mv "$tmp" "$KWINRC"
+    rm -f "$tmp.clean"
+    if pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin_wayland >/dev/null 2>&1; then
+        for q in qdbus qdbus-qt5 qdbus6; do
+            if command -v "$q" >/dev/null 2>&1; then
+                "$q" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+                break
+            fi
+        done
+    fi
+}
+
+# Write our rules into the Openbox LXDE config (user copy) and reload Openbox.
+rebuild_openbox() {
+    local rc="$OB_RC"
+    if [ ! -f "$rc" ]; then
+        [ -f "$OB_SYS" ] || return 0
+        mkdir -p "$(dirname "$rc")"
+        cp "$OB_SYS" "$rc" || return 0
+    fi
+    local tmp="$rc.sabyos-tmp"
+    awk -v p="<!-- sabyos-fullscreen:" '
+        index($0, p) == 1 { skip = 1; next }
+        skip && $0 ~ /<!-- \/sabyos-fullscreen -->/ { skip = 0; next }
+        !skip { print }
+    ' "$rc" > "$tmp.clean"
+    local block="" pat esc var
+    for pat in "${RULES[@]}"; do
+        [ -n "$pat" ] || continue
+        esc="$(xml_escape "$pat")"
+        block+="  <!-- sabyos-fullscreen:$esc -->"$'\n'
+        # Openbox window matching is case-sensitive: add common case variants.
+        local seen=""
+        for var in "$esc" "$(printf '%s' "$esc" | tr '[:upper:]' '[:lower:]')" "$(printf '%s' "$esc" | tr '[:lower:]' '[:upper:]')" "$(printf '%s' "$esc" | sed 's/^\(.\)\(.*\)$/\U\1\E\2/')"; do
+            case "|$seen|" in *"|$var|"*) continue ;; esac
+            seen="${seen}|$var"
+            block+="  <application class=\"*$var*\"><fullscreen>yes</fullscreen></application>"$'\n'
+            block+="  <application name=\"*$var*\"><fullscreen>yes</fullscreen></application>"$'\n'
+        done
+        block+="  <!-- /sabyos-fullscreen -->"$'\n'
+    done
+    awk -v block="$block" '
+        /<\/applications>/ {
+            if (!done) { printf "%s", block; done = 1 }
+        }
+        { print }
+    ' "$tmp.clean" > "$tmp"
+    if ! grep -q '</applications>' "$tmp"; then
+        cp "$tmp.clean" "$tmp"
+    fi
+    mv "$tmp" "$rc"
+    rm -f "$tmp.clean"
+    if pgrep -x openbox >/dev/null 2>&1 && command -v openbox >/dev/null 2>&1; then
+        openbox --reconfigure >/dev/null 2>&1 || true
+    fi
+}
+
+apply_now() {
+    [ -x "$NOW" ] || return 0
+    if [ "${#RULES[@]}" -eq 0 ]; then
+        return 0
+    fi
+    "$NOW" "${RULES[@]}" 2>/dev/null | tail -1
+}
+
+active_window_info() {
+    local wid cls title
+    wid="$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | sed -n 's/.*\(0x[0-9a-fA-F]*\).*/\1/p')"
+    [ -n "$wid" ] || return 1
+    cls="$(xprop -id "$wid" WM_CLASS 2>/dev/null | sed -n 's/.*= //p')"
+    title="$(xprop -id "$wid" _NET_WM_NAME WM_NAME 2>/dev/null | sed -n 's/^[^=]*= //p' | head -1)"
+    ACTIVE_WID="$wid"
+    ACTIVE_CLASS="$(printf '%s' "$cls" | sed -e 's/.*, *"\([^"]*\)".*/\1/' -e 's/^"//' -e 's/"$//')"
+    ACTIVE_CLASS2="$(printf '%s' "$cls" | sed -e 's/^[^"]*"\([^"]*\)".*/\1/')"
+    ACTIVE_TITLE="$(printf '%s' "$title" | sed -e 's/^"//' -e 's/"$//')"
+    [ -n "$ACTIVE_CLASS$ACTIVE_TITLE" ]
+}
+
+active_patterns() {
+    # Fill ACTIVE_PATS from the active window (class, class without .exe, title).
+    ACTIVE_PATS=()
+    active_window_info || return 1
+    local c="$ACTIVE_CLASS" c2="$ACTIVE_CLASS2" t="$ACTIVE_TITLE"
+    [ -n "$c" ] || c="$c2"
+    if [ -n "$c" ]; then
+        ACTIVE_PATS+=("$c")
+        local base="${c%.exe}"
+        [ "$base" != "$c" ] && [ -n "$base" ] && ACTIVE_PATS+=("$base")
+    fi
+    case "$t" in
+        ""|"Untitled"|"Unknown"|"Wine"|"wine"|"Default IME"|"sabyOS"|"Task Manager") ;;
+        *) [ -n "$t" ] && ACTIVE_PATS+=("$t") ;;
+    esac
+    [ "${#ACTIVE_PATS[@]}" -gt 0 ]
+}
+
+add_patterns() {
+    local pat
+    for pat in "$@"; do
+        pat="$(printf '%s' "$pat" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -n "$pat" ] || continue
+        local dup=0 r
+        if [ "${#RULES[@]}" -gt 0 ]; then
+            for r in "${RULES[@]}"; do
+                [ "$r" = "$pat" ] && dup=1 && break
+            done
+        fi
+        if [ "$dup" = 0 ]; then RULES+=("$pat"); echo "Rule added: $pat"; else echo "Rule already exists: $pat"; fi
+    done
+    save_rules
+    rebuild_kwin
+    rebuild_openbox
+}
+
+cmd="${1:-list}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+    -h|--help|help)
+        usage
+        ;;
+    list)
+        load_rules
+        echo "Force-fullscreen rules:"
+        if [ "${#RULES[@]}" -eq 0 ]; then
+            echo "  (none)"
+        else
+            for r in "${RULES[@]}"; do echo "  - $r"; done
+        fi
+        if [ -n "${DISPLAY:-}" ] && active_window_info; then
+            echo "Active window: class=\"$ACTIVE_CLASS\" title=\"$ACTIVE_TITLE\""
+            echo "Use 'sabyos-force-fullscreen add' to force the active window fullscreen."
+        fi
+        ;;
+    add-pre)
+        load_rules
+        [ $# -gt 0 ] || { echo "add-pre needs at least one pattern" >&2; exit 2; }
+        add_patterns "$@"
+        apply_now >/dev/null 2>&1 || true
+        ;;
+    add)
+        load_rules
+        if [ $# -gt 0 ]; then
+            add_patterns "$@"
+        else
+            if ! active_patterns; then
+                echo "No active window found. Pass a pattern: sabyos-force-fullscreen add <text>" >&2
+                exit 1
+            fi
+            echo "Window: class=\"$ACTIVE_CLASS\" title=\"$ACTIVE_TITLE\""
+            add_patterns "${ACTIVE_PATS[@]}"
+        fi
+        apply_now
+        ;;
+    remove)
+        load_rules
+        if [ $# -gt 0 ]; then
+            REMOVE_PATS=("$@")
+        else
+            if ! active_patterns; then
+                echo "No active window found. Pass a pattern: sabyos-force-fullscreen remove <text>" >&2
+                exit 1
+            fi
+            REMOVE_PATS=("${ACTIVE_PATS[@]}")
+        fi
+        NEW_RULES=()
+        if [ "${#RULES[@]}" -gt 0 ]; then
+            for r in "${RULES[@]}"; do
+                drop=0
+                for p in "${REMOVE_PATS[@]}"; do [ "$r" = "$p" ] && drop=1 && break; done
+                [ "$drop" = 0 ] && NEW_RULES+=("$r")
+                [ "$drop" = 0 ] || echo "Rule removed: $r"
+            done
+        fi
+        RULES=()
+        [ "${#NEW_RULES[@]}" -gt 0 ] && RULES=("${NEW_RULES[@]}")
+        save_rules
+        rebuild_kwin
+        rebuild_openbox
+        if [ -x "$NOW" ]; then "$NOW" --remove "${REMOVE_PATS[@]}" 2>/dev/null | tail -1; fi
+        ;;
+    clear)
+        RULES=()
+        save_rules
+        rebuild_kwin
+        rebuild_openbox
+        echo "All force-fullscreen rules removed."
+        ;;
+    apply)
+        load_rules
+        apply_now
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac
+exit 0

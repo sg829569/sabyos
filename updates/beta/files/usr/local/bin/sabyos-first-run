@@ -1,6 +1,7 @@
 #!/bin/sh
 # Apply the sabyOS desktop layout once per user, so the centered Windows 11
-# style panel and green wallpaper appear even if Plasma skipped the defaults.
+# style panel and the active theme wallpaper (Saby Green or Dex Pink) appear
+# even if Plasma skipped the defaults.
 MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/sabyos-first-run.done"
 [ -e "$MARKER" ] && exit 0
 
@@ -11,9 +12,11 @@ if command -v plasma-apply-lookandfeel >/dev/null 2>&1; then
     plasma-apply-lookandfeel --apply org.sabyos.desktop --resetLayout >/dev/null 2>&1 || true
 fi
 
-# Wallpaper fallback for existing desktops.
-if command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
-    plasma-apply-wallpaperimage /usr/share/wallpapers/sabyOS/contents/images/3840x2160.png >/dev/null 2>&1 || true
+# Re-apply the saved desktop theme (colors, icons, wallpaper, panels) after the
+# look-and-feel reset, then reload Plasma so it shows the active theme.
+if command -v sabyos-theme >/dev/null 2>&1; then
+    sabyos-theme user-apply >/dev/null 2>&1 || true
+    sabyos-theme refresh >/dev/null 2>&1 || true
 fi
 
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"

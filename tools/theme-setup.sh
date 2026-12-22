@@ -75,6 +75,12 @@ if [ -f /etc/locale.gen ]; then
     locale-gen >/dev/null 2>&1 || true
 fi
 
+echo "[sabyos] generating the Saby Green and Dex Pink icon, GTK and Plasma themes..."
+if [ -x /usr/local/bin/sabyos-theme ]; then
+    /usr/local/bin/sabyos-theme generate-all || true
+    /usr/local/bin/sabyos-theme system-apply saby-green || true
+fi
+
 echo "[sabyos] selecting Plymouth theme and rebuilding the initramfs..."
 if command -v plymouth-set-default-theme >/dev/null 2>&1; then
     plymouth-set-default-theme sabyos >/dev/null 2>&1 || true
