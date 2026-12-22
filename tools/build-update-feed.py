@@ -101,6 +101,17 @@ HOTFIX7 = (
     's the light xcompmgr compositor on LXDE. KWin keeps its compositor'
     ' on for transparent windows (WindowsBlockCompositing=false), also'
     ' on 4 GB machines with the light XRender backend.'
+    ' Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer na'
+    'me. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname'
+    ' changes (systemd path unit), so sudo no longer prints "unable to re'
+    'solve host" after a hostname change. sabyos-lowram.service is enabl'
+    'ed on installed systems. The Dex Pink animated wallpaper is re-enc'
+    'oded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at '
+    '30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no he'
+    'avy dither noise. More of the UI follows the active theme now: GTK'
+    ' checkbox, radio, scrollbar, entry and combo images, the KDE boot '
+    'splash, the Plasma look-and-feel defaults, and the Firefox welcome'
+    ' and home page.'
 )
 
 NOTES = (
@@ -177,7 +188,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.5"
+    version = "1.6.0.6"
     codename = "Green Bloom"
     released = "2026-12-22"
     if os.path.isdir(files_dir):

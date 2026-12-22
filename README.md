@@ -34,6 +34,16 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 7 (sabyOS 1.6.0.6):** `/etc/hosts` now follows the computer name.
+A new `sabyos-hostname-hosts` helper runs at boot and when `/etc/hostname`
+changes, so `sudo` no longer prints "unable to resolve host" after a hostname
+change; `sabyos-lowram.service` is enabled on installed systems. The Dex Pink
+animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080,
+all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors
+and no heavy dither noise. More of the UI follows the theme now: GTK
+checkbox/radio/scrollbar/entry images, the KDE boot splash, the Plasma
+look-and-feel defaults and the Firefox welcome/home page.
+
 **No web app and no browser wrapper.** sabyOS is a native Linux system. Every
 part of the desktop, the apps, the Store, the installer and the updater are
 normal Linux programs. Nothing runs in a web page.

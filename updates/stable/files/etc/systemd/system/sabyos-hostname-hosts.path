@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch /etc/hostname for sabyOS /etc/hosts update
+
+[Path]
+PathChanged=/etc/hostname
+Unit=sabyos-hostname-hosts.service
+
+[Install]
+WantedBy=paths.target

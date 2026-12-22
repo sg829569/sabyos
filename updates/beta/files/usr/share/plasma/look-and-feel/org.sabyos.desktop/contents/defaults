@@ -15,7 +15,7 @@ taskbarFont=Ubuntu,10,-1,5,50,0,0,0,0,0
 smallestReadableFont=Ubuntu,9,-1,5,50,0,0,0,0,0
 
 [kdeglobals][Icons]
-Theme=Papirus-Dark
+Theme=SabyGreen
 
 [kdeglobals][UiSettings]
 ColorScheme=SabyDarkGreen
@@ -51,4 +51,4 @@ slidingpopupsEnabled=false
 Theme=org.sabyos.desktop
 
 [Wallpaper]
-Image=/usr/share/wallpapers/sabyOS/contents/images/3840x2160.png
+Image=/usr/share/wallpapers/sabyOS/contents/images/1920x1080.png

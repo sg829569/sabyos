@@ -145,3 +145,19 @@ Hotfix 6 (update 1.6.0.5)
   (WindowsBlockCompositing=false), also on 4 GB machines with XRender.
 - Unity apps get a 4-core CPU topology on CPUs with more than 4 threads,
   which fixes low frame rates in many Unity games.
+
+Hotfix 7 (update 1.6.0.6)
+-------------------------
+- /etc/hosts now follows the computer name. The new
+  /usr/local/bin/sabyos-hostname-hosts helper runs at boot and when
+  /etc/hostname changes (sabyos-hostname-hosts.service and .path), so sudo
+  no longer prints "unable to resolve host" after a hostname change.
+  sabyos-lowram.service (which runs sabyos-installed-fix) is now enabled on
+  installed systems.
+- The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440
+  GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB).
+  The colors are clean and there is no heavy dither noise.
+- More of the UI follows the active theme: GTK checkbox, radio, scrollbar,
+  entry and combo images (these were blue in Breeze-Dark), the KDE boot
+  splash (Splash.qml), the Plasma look-and-feel defaults, and the Firefox
+  welcome/home page (/usr/share/sabyos/welcome.html).

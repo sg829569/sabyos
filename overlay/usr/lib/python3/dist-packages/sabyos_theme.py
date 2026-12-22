@@ -79,6 +79,12 @@ THEMES = {
             "osd_bg": "#0f2119", "osd_bg2": "#07110c",
         },
         "plymouth_theme": "sabyos",
+        "splash": {
+            "bg": "#050A08", "grad_top": "#081812", "grad_mid": "#050C09",
+            "grad_bottom": "#020504", "glow": "#1C6B45", "title": "#ECFBF2",
+            "tagline": "#7FC9A2", "dot": "#43F08A", "footer": "#5D8B73",
+            "logo": "/usr/share/pixmaps/sabyos-logo.png",
+        },
         # App palette tokens (green defaults, same values as 1.6.0 apps).
         "colors": {
             "bg": "#07110c", "bg_card": "#0c1a13", "bg_card_hover": "#0f2118",
@@ -166,6 +172,12 @@ THEMES = {
             "osd_bg": "#3a1028", "osd_bg2": "#200815",
         },
         "plymouth_theme": "dex-pink",
+        "splash": {
+            "bg": "#120310", "grad_top": "#2A0A1F", "grad_mid": "#180512",
+            "grad_bottom": "#0B0209", "glow": "#8A1F5E", "title": "#FFF0F8",
+            "tagline": "#F5BBD8", "dot": "#FF529E", "footer": "#C088A8",
+            "logo": "/usr/share/sabyos/themes/dex-pink/sddm/logo-dexpink.png",
+        },
         # App palette tokens (DexPatch pink).
         "colors": {
             "bg": "#2a0a1f", "bg_card": "#3a1028", "bg_card_hover": "#4a1634",

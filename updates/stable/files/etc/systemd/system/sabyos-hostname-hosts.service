@@ -1,0 +1,12 @@
+[Unit]
+Description=sabyOS hostname in /etc/hosts
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-hostname-hosts
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

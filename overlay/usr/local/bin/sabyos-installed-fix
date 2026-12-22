@@ -707,6 +707,13 @@ def ensure_login_sessions():
 
 def ensure_hostname_hosts():
     """Make the current hostname resolve to 127.0.1.1 so sudo has no warning."""
+    helper = "/usr/local/bin/sabyos-hostname-hosts"
+    if os.path.isfile(helper):
+        try:
+            subprocess.run([helper], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        except Exception:
+            pass
     host_file = "/etc/hostname"
     hosts = "/etc/hosts"
     try:
@@ -758,6 +765,39 @@ def ensure_hostname_hosts():
         os.replace(tmp, hosts)
     except OSError:
         pass
+
+
+def ensure_hostname_units():
+    """Enable the units that keep /etc/hosts in sync and run boot repairs.
+
+    sabyos-hostname-hosts.service runs on boot, sabyos-hostname-hosts.path
+    watches /etc/hostname (for hostnamectl), and sabyos-lowram.service runs
+    sabyos-installed-fix and the low RAM setup on every boot.
+    """
+    links = (
+        ("/etc/systemd/system/sabyos-hostname-hosts.service",
+         "/etc/systemd/system/multi-user.target.wants/sabyos-hostname-hosts.service"),
+        ("/etc/systemd/system/sabyos-hostname-hosts.path",
+         "/etc/systemd/system/paths.target.wants/sabyos-hostname-hosts.path"),
+        ("/etc/systemd/system/sabyos-lowram.service",
+         "/etc/systemd/system/multi-user.target.wants/sabyos-lowram.service"),
+    )
+    changed = False
+    for unit, link in links:
+        try:
+            if os.path.isfile(unit) and not os.path.lexists(link):
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(unit, link)
+                changed = True
+        except OSError:
+            pass
+    if changed and os.path.isdir("/run/systemd/system"):
+        try:
+            subprocess.run(["systemctl", "daemon-reload"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=30)
+        except Exception:
+            pass
 
 
 def ensure_browser_alternatives():
@@ -864,7 +904,7 @@ def main():
         return 0
     # Fix the hostname first so sudo never prints "unable to resolve host".
     _safe_call(ensure_hostname_hosts)
-    for func in (ensure_desktop_theme, ensure_boot_flow, ensure_recovery_menu, ensure_update_boot_enabled,
+    for func in (ensure_hostname_units, ensure_desktop_theme, ensure_boot_flow, ensure_recovery_menu, ensure_update_boot_enabled,
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,

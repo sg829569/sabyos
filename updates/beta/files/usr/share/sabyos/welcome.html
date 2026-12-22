@@ -4,49 +4,50 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sabyOS 1.6.0 — Welcome</title>
+<link rel="stylesheet" href="welcome-theme.css">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; font-family: "Ubuntu", "DejaVu Sans", sans-serif;
-    color: #e8f6ee;
+    color: var(--text);
     background:
-      radial-gradient(900px 600px at 78% 22%, rgba(43,232,121,.34), transparent 62%),
-      radial-gradient(700px 500px at 8% 92%, rgba(18,120,74,.24), transparent 65%),
-      linear-gradient(135deg, #07130e, #050c09 55%, #020504);
+      radial-gradient(900px 600px at 78% 22%, var(--glow1), transparent 62%),
+      radial-gradient(700px 500px at 8% 92%, var(--glow2), transparent 65%),
+      linear-gradient(135deg, var(--bg1), var(--bg2) 55%, var(--bg3));
     display: flex; align-items: flex-start; justify-content: center; padding: 34px 24px;
   }
   .card {
-    width: min(980px, 100%); background: rgba(9,20,15,.86);
-    border: 1px solid #27513c; border-radius: 0; padding: 36px 42px;
+    width: min(980px, 100%); background: var(--card-bg);
+    border: 1px solid var(--card-border); border-radius: 0; padding: 36px 42px;
     box-shadow: 0 30px 80px rgba(0,0,0,.55);
   }
   .brand { display: flex; align-items: center; gap: 22px; margin-bottom: 20px; }
   .mark {
-    width: 80px; height: 80px; border-radius: 0; background: #0b1c15;
-    border: 2px solid #2be879; display: grid; place-items: center;
-    color: #4df393; font-size: 48px; font-weight: 800; line-height: 1;
+    width: 80px; height: 80px; border-radius: 0; background: var(--mark-bg);
+    border: 2px solid var(--accent); display: grid; place-items: center;
+    color: var(--accent-hover); font-size: 48px; font-weight: 800; line-height: 1;
   }
-  h1 { margin: 0; font-size: 36px; letter-spacing: .5px; }
-  .sub { margin: 4px 0 0; color: #7cf2ae; letter-spacing: 2.4px; font-size: 12px; text-transform: uppercase; }
-  h2 { margin: 26px 0 10px; color: #c8f3dc; font-size: 17px; font-weight: 600; }
-  p { color: #b5d6c4; line-height: 1.65; font-size: 15px; margin: 0 0 16px; }
+  h1 { margin: 0; font-size: 36px; letter-spacing: .5px; color: var(--text-bright); }
+  .sub { margin: 4px 0 0; color: var(--accent-soft); letter-spacing: 2.4px; font-size: 12px; text-transform: uppercase; }
+  h2 { margin: 26px 0 10px; color: var(--text-bright); font-size: 17px; font-weight: 600; }
+  p { color: var(--text-sub); line-height: 1.65; font-size: 15px; margin: 0 0 16px; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 20px 0 8px; }
   .tile {
-    display: block; text-decoration: none; color: #e8f6ee; background: #0e1e17;
-    border: 1px solid #224533; border-radius: 0; padding: 16px 18px;
+    display: block; text-decoration: none; color: var(--text); background: var(--tile-bg);
+    border: 1px solid var(--tile-border); border-radius: 0; padding: 16px 18px;
     transition: border-color .15s, background .15s, transform .15s;
   }
-  .tile:hover { border-color: #2be879; background: #143024; transform: translateY(-2px); }
-  .tile b { display: block; font-size: 15px; margin-bottom: 5px; color: #dff8ea; }
-  .tile span { font-size: 12.5px; color: #93b4a2; line-height: 1.45; display: block; }
+  .tile:hover { border-color: var(--accent); background: var(--tile-hover-bg); transform: translateY(-2px); }
+  .tile b { display: block; font-size: 15px; margin-bottom: 5px; color: var(--text-bright); }
+  .tile span { font-size: 12.5px; color: var(--text-muted); line-height: 1.45; display: block; }
   .tips {
-    margin: 18px 0 0; padding: 16px 20px; background: #0b1a13;
-    border-left: 3px solid #2be879; color: #b5d6c4; font-size: 14px; line-height: 1.6;
+    margin: 18px 0 0; padding: 16px 20px; background: var(--tips-bg);
+    border-left: 3px solid var(--accent); color: var(--text-sub); font-size: 14px; line-height: 1.6;
   }
-  .tips b { color: #7cf2ae; }
-  .foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid #1e3a2c; color: #6f9b85; font-size: 12.5px; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #2be879; margin-right: 8px; }
+  .tips b { color: var(--accent-soft); }
+  .foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--tile-border); color: var(--text-muted); font-size: 12.5px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
   @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .card { padding: 26px 22px; } }
 </style>
 </head>
@@ -56,21 +57,21 @@
       <div class="mark">S</div>
       <div>
         <h1>sabyOS</h1>
-        <p class="sub">Version 1.6.0 · Green Bloom</p>
+        <p class="sub">Version 1.6.0 · Saby Green / Dex Pink</p>
       </div>
     </div>
     <p>Welcome to <strong>sabyOS 1.6.0</strong>, a Debian 12 desktop with a
-       Windows 11 inspired layout and a dark green theme. Choose
-       <strong>KDE Plasma</strong> or <strong>LXDE (Low-end gaming)</strong> at
-       boot, at the lock screen, or in the installer. On 4 GB RAM, LXDE and the
-       new 2 GB disk swap file give games more room.</p>
+       Windows 11 inspired layout and a dark theme. Choose <strong>KDE Plasma</strong>
+       or <strong>LXDE (Low-end gaming)</strong> at boot, at the lock screen, or in
+       the installer. On 4 GB RAM, LXDE and the new 2 GB disk swap file give games
+       more room.</p>
 
     <div class="grid">
       <a class="tile" href="sabyos://store">
         <b>sabyOS Store</b><span>Install LXDE, Wine 12, Winetricks, PlayOnLinux and more with one click.</span>
       </a>
       <a class="tile" href="sabyos://settings">
-        <b>sabyOS Settings</b><span>Desktop version badge, update checks, swap, sudo password and Windows app runner.</span>
+        <b>sabyOS Settings</b><span>Change the theme, swap, sudo password, update checks and Windows app runner.</span>
       </a>
       <a class="tile" href="sabyos://update">
         <b>sabyOS Update</b><span>Check for hotfixes, download with rollback, or switch stable/beta channel.</span>
@@ -79,7 +80,7 @@
         <b>Install sabyOS</b><span>Put the system on this computer's disk. Choose KDE Plasma, LXDE, or both.</span>
       </a>
       <a class="tile" href="sabyos://settings">
-        <b>New: Desktop version</b><span>Show sabyOS 1.6.0 on the desktop in KDE Plasma and LXDE.</span>
+        <b>Theme</b><span>Use Saby Green or Dex Pink. The desktop, icons, login screen, boot splash and apps follow it.</span>
       </a>
       <a class="tile" href="https://www.debian.org/doc/">
         <b>Documentation</b><span>Debian 12 user guide and manuals.</span>
