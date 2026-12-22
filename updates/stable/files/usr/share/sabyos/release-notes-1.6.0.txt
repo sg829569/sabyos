@@ -180,3 +180,16 @@ Hotfix 8 (update 1.6.0.7)
   sabyos-play-sound startup or sabyos-play-sound shutdown.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.7.
+
+Hotfix 9 (update 1.6.0.8)
+-------------------------
+- New richer startup and shutdown sounds. They are rendered with sampled
+  instruments (acoustic piano, orchestral harp, celesta, glockenspiel,
+  strings, choir, French horn and flute) through FluidSynth and the free
+  FluidR3_GM SoundFont, not only simple waveform synthesis. Startup is 8.2 s
+  and shutdown is 7.0 s, with a soft air layer and hall reverb. The shutdown
+  sound is also used for logoff and KDE logout. All audio is an original
+  sabyOS composition; no Microsoft audio is used. Preview them with
+  sabyos-play-sound startup or sabyos-play-sound shutdown.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.8.

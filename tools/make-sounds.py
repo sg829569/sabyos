@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Generate original Longhorn-style chime sounds and a fast tune for sabyOS.
 
-All audio is new synthesized waveform data. No Microsoft or third-party audio
-files are used. The system sounds use slow-attack choir and string pads,
-warm electric-piano notes, glassy inharmonic bells, a wide stereo room echo
-and long soft tails. The Crazy Error app uses its own fast original chiptune.
+The startup and shutdown/logoff chimes are original compositions rendered
+with the sampled instruments of the free FluidR3_GM SoundFont through
+FluidSynth (piano, harp, celesta, glockenspiel, strings, choir, horn, flute),
+plus a soft shaped air layer. They do not use any Microsoft audio. Other
+system chimes and the Crazy Error loop are new synthesized waveform data.
+
+For startup/shutdown, install `fluidsynth` and `fluid-soundfont-gm` (or set
+FLUIDSYNTH and SABYOS_SOUNDFONT to the binary and .sf2 file). No third-party
+audio file is copied into sabyOS; only the newly rendered chimes are shipped.
 
 Run: python3 tools/make-sounds.py /tmp/sounds-wav
 """
@@ -12,7 +17,9 @@ import math
 import os
 import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import wave
 
 SR = 44100
@@ -183,40 +190,375 @@ C5, Cs5, D5, E5, F5, Fs5, G5, Gs5, A5, B5, C6, Cs6, D6, E6, Fs6, A6 = (
     987.77, 1046.50, 1108.73, 1174.66, 1318.51, 1479.98, 1760.0)
 
 
+def _note_num(name):
+    """Convert a note name like D4, F#5 or A#3 to a MIDI note number."""
+    if isinstance(name, int):
+        return name
+    names = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+    i = 1
+    accidental = 0
+    while i < len(name) and name[i] in "#b":
+        accidental += 1 if name[i] == "#" else -1
+        i += 1
+    return 12 * (int(name[i:]) + 1) + names[name[0]] + accidental
+
+
+def _vlq(value):
+    """Encode one MIDI variable-length quantity."""
+    value = max(0, int(value))
+    out = [value & 0x7F]
+    value >>= 7
+    while value:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    return bytes(reversed(out))
+
+
+def _write_midi(path, parts, total_seconds, tick=480):
+    """Write a format-1 MIDI file. At 60 BPM, one tick is 1/480 second."""
+    tempo = 1000000  # microseconds per quarter note: 60 BPM
+    tempo_track = bytearray()
+    tempo_track += _vlq(0) + b"\xff\x51\x03" + tempo.to_bytes(3, "big")
+    tempo_track += _vlq(0) + b"\xff\x58\x04\x04\x02\x18\x08"
+    tempo_track += _vlq(int(round(total_seconds * tick))) + b"\xff\x2f\x00"
+
+    def make_track(part):
+        ch = part["channel"]
+        ev = []
+        ev.append((0, 0, bytes([0xC0 | ch, part.get("program", 0)])))
+        for cc, key, default in ((7, "volume", 100), (10, "pan", 64),
+                                 (91, "reverb", 115), (93, "chorus", 0),
+                                 (11, "expression", 127)):
+            ev.append((0, 0, bytes([0xB0 | ch, cc, part.get(key, default)])))
+        for t, cc, val in part.get("cc", []):
+            ev.append((max(0, int(round(t * tick))), 0,
+                       bytes([0xB0 | ch, cc, max(0, min(127, int(val)))])))
+        humanize = part.get("humanize", 0.008)
+        for idx, (t, dur, name, vel) in enumerate(part.get("notes", [])):
+            if humanize:
+                h = ((idx * 2654435761 + ch * 97531 + 12345) & 0xFFFFFFFF) / 2**32 - 0.5
+                t = max(0.0, t + h * humanize)
+                vj = int((((idx * 40503 + ch * 97) % 17) - 8) * 0.55)
+                vel = max(1, min(127, vel + vj))
+            note = _note_num(name)
+            on = max(0, int(round(t * tick)))
+            off = max(on + 24, int(round((t + dur) * tick)))
+            ev.append((on, 2, bytes([0x90 | ch, note, vel])))
+            ev.append((off, 1, bytes([0x80 | ch, note, 0])))
+        ev.sort(key=lambda item: (item[0], item[1], item[2]))
+        trk = bytearray()
+        last = 0
+        for tk, _, data in ev:
+            trk += _vlq(max(0, tk - last)) + data
+            last = max(last, tk)
+        end_tick = int(round(total_seconds * tick))
+        trk += _vlq(max(0, end_tick - last)) + b"\xff\x2f\x00"
+        return b"MTrk" + struct.pack(">I", len(trk)) + trk
+
+    header = b"MThd" + struct.pack(">IHHH", 6, 1, 1 + len(parts), tick)
+    with open(path, "wb") as fh:
+        fh.write(header)
+        fh.write(b"MTrk" + struct.pack(">I", len(tempo_track)) + tempo_track)
+        for part in parts:
+            fh.write(make_track(part))
+
+
+def _render_fluidsynth(mid_path, wav_path, gain=0.55):
+    """Render a MIDI file with FluidSynth and the FluidR3_GM SoundFont."""
+    fs = os.environ.get("FLUIDSYNTH") or shutil.which("fluidsynth")
+    if not fs or not os.path.isfile(fs):
+        raise SystemExit("fluidsynth not found. Install fluidsynth and fluid-soundfont-gm, "
+                         "or set FLUIDSYNTH and SABYOS_SOUNDFONT.")
+    sf2 = os.environ.get("SABYOS_SOUNDFONT", "/usr/share/sounds/sf2/FluidR3_GM.sf2")
+    if not os.path.isfile(sf2):
+        raise SystemExit("SoundFont not found: %s (install fluid-soundfont-gm or set "
+                         "SABYOS_SOUNDFONT)." % sf2)
+    cmd = [fs, "-ni", "-q", "-F", wav_path, "-O", "s16", "-T", "wav",
+           "-r", str(SR), "-g", str(gain), "-R", "1", "-C", "0",
+           "-o", "synth.reverb.room-size=0.84",
+           "-o", "synth.reverb.damp=0.30",
+           "-o", "synth.reverb.width=1.0",
+           "-o", "synth.reverb.level=0.62", sf2, mid_path]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not os.path.isfile(wav_path):
+        raise SystemExit("fluidsynth failed (%d): %s" % (proc.returncode, proc.stderr[-800:]))
+
+
+def _finish_sampled(in_wav, out_wav, duration, air, peak_level, fade_out):
+    """Mix the soft air layer, trim, fade and normalize a rendered 16-bit WAV."""
+    with wave.open(in_wav, "rb") as w:
+        if w.getnchannels() != 2 or w.getsampwidth() != 2 or w.getframerate() != SR:
+            raise SystemExit("unexpected FluidSynth output format")
+        nf = w.getnframes()
+        raw = w.readframes(nf)
+    values = struct.unpack("<%dh" % (nf * 2), raw)
+    left = [values[i] / 32768.0 for i in range(0, len(values), 2)]
+    right = [values[i] / 32768.0 for i in range(1, len(values), 2)]
+    total = int(round(duration * SR))
+    if len(left) < total:
+        pad = total - len(left)
+        left.extend([0.0] * pad)
+        right.extend([0.0] * pad)
+    else:
+        left = left[:total]
+        right = right[:total]
+    for spec in (air or []):
+        add_air(left, right, spec[0], spec[1], spec[2], spec[3], spec[4],
+                spec[5], spec[6], spec[7] if len(spec) > 7 else 7)
+    fade_in = min(total, int(0.012 * SR))
+    for i in range(fade_in):
+        k = i / float(max(1, fade_in))
+        left[i] *= k
+        right[i] *= k
+    fade_n = min(total, int(fade_out * SR))
+    for i in range(fade_n):
+        k = 0.5 * (1.0 + math.cos(math.pi * i / float(max(1, fade_n - 1))))
+        idx = total - fade_n + i
+        left[idx] *= k
+        right[idx] *= k
+    peak = max(1e-9, max(max(abs(v) for v in left), max(abs(v) for v in right)))
+    scale = peak_level / peak
+    frames = bytearray()
+    energy = 0.0
+    for i in range(total):
+        l = max(-1.0, min(1.0, left[i] * scale))
+        r = max(-1.0, min(1.0, right[i] * scale))
+        energy += l * l + r * r
+        frames += struct.pack("<hh", int(l * 32767), int(r * 32767))
+    with wave.open(out_wav, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(bytes(frames))
+    rms = math.sqrt(energy / (2.0 * total))
+    print("wrote", out_wav, "%.2fs peak %.3f rms %.4f" % (total / SR, peak_level, rms))
+
+
+def _startup_parts():
+    pad_cc = [(0.0, 11, 30), (1.2, 11, 78), (2.6, 11, 105),
+              (4.7, 11, 108), (6.2, 11, 86), (7.9, 11, 30)]
+    parts = []
+
+    def add(channel, program, volume, pan, notes, reverb=115, cc=None, humanize=0.008):
+        parts.append({"channel": channel, "program": program, "volume": volume,
+                      "pan": pan, "reverb": reverb, "cc": cc or [],
+                      "notes": notes, "humanize": humanize})
+
+    # Acoustic grand piano: gentle D-Lydian melody and soft left-hand chords.
+    add(0, 0, 108, 58, [
+        (0.32, 1.00, "A4", 64), (0.74, 1.00, "D5", 70),
+        (1.18, 0.95, "E5", 64), (1.60, 1.25, "F#5", 74),
+        (2.14, 0.80, "E5", 60), (2.46, 0.88, "G#5", 66),
+        (2.84, 0.90, "F#5", 66), (3.26, 0.90, "E5", 62),
+        (3.68, 1.00, "D5", 68), (4.26, 0.80, "C#5", 62),
+        (4.66, 0.95, "D5", 72), (5.10, 0.95, "F#5", 74),
+        (5.50, 1.00, "A5", 76), (5.90, 0.65, "G#5", 62),
+        (6.16, 0.66, "F#5", 62), (6.46, 2.60, "D5", 68),
+        (6.50, 2.40, "D6", 48),
+        (0.36, 2.00, "D3", 43), (0.36, 2.00, "A3", 41),
+        (2.45, 1.85, "E3", 40), (2.45, 1.85, "B3", 38),
+        (4.85, 2.35, "D3", 44), (4.85, 2.35, "A3", 41),
+        (4.90, 2.25, "F#4", 38),
+    ])
+    # Orchestral harp arpeggios.
+    harp = []
+    for i, n in enumerate(["D3", "A3", "D4", "F#4", "A4", "D5", "E5", "F#5"]):
+        harp.append((0.12 + i * 0.29, 1.15, n, 52 + (i % 3) * 4))
+    for i, n in enumerate(["E3", "B3", "E4", "G#4", "B4", "E5", "G#5", "B5"]):
+        harp.append((2.52 + i * 0.29, 1.15, n, 48 + (i % 3) * 4))
+    for i, n in enumerate(["D3", "A3", "D4", "F#4", "A4", "D5", "F#5", "A5", "D6"]):
+        harp.append((4.92 + i * 0.28, 1.25, n, 50 + (i % 3) * 4))
+    add(1, 46, 96, 78, harp)
+    # Glockenspiel and celesta sparkles.
+    add(2, 9, 82, 42, [
+        (1.38, 0.55, "D6", 44), (2.18, 0.50, "A5", 40),
+        (3.34, 0.60, "E6", 42), (4.30, 0.65, "F#6", 40),
+        (5.42, 0.65, "A6", 38), (6.48, 0.80, "D6", 42),
+        (7.00, 1.00, "A6", 32),
+    ])
+    add(3, 8, 78, 86, [
+        (0.60, 0.60, "A5", 38), (2.58, 0.65, "B5", 36),
+        (3.86, 0.65, "F#6", 34), (5.18, 0.70, "D6", 36),
+        (6.82, 0.90, "F#6", 34), (7.34, 1.00, "D6", 32),
+    ])
+    # Choir aahs, voice oohs, slow strings and string ensemble.
+    add(4, 52, 88, 64, [
+        (0.25, 2.50, "D4", 50), (0.30, 2.45, "F#4", 46),
+        (0.35, 2.40, "A4", 44),
+        (2.60, 2.45, "E4", 48), (2.65, 2.40, "G#4", 44),
+        (2.70, 2.35, "B4", 42),
+        (5.00, 2.95, "F#4", 50), (5.05, 2.90, "A4", 47),
+        (5.10, 2.85, "D5", 44),
+    ], reverb=128, cc=pad_cc)
+    add(5, 53, 82, 52, [
+        (0.10, 2.70, "A3", 46), (0.15, 2.65, "E4", 42),
+        (2.45, 2.65, "B3", 44), (2.50, 2.60, "E4", 42),
+        (4.90, 3.00, "A3", 46), (4.95, 2.95, "D4", 44),
+        (5.60, 2.40, "A4", 38),
+    ], reverb=128, cc=pad_cc)
+    add(6, 49, 102, 70, [
+        (0.00, 2.75, "D3", 58), (0.00, 2.75, "A3", 54),
+        (0.05, 2.70, "E4", 50), (0.08, 2.65, "F#4", 52),
+        (0.20, 2.50, "C#5", 44),
+        (2.40, 2.70, "E3", 56), (2.40, 2.70, "G#3", 52),
+        (2.45, 2.65, "B3", 50), (2.50, 2.60, "C#4", 46),
+        (2.55, 2.60, "E4", 48),
+        (4.80, 3.15, "D3", 60), (4.80, 3.15, "A3", 56),
+        (4.85, 3.10, "C#4", 48), (4.90, 3.05, "E4", 52),
+        (4.95, 3.00, "F#4", 54),
+    ], reverb=122, cc=pad_cc, humanize=0.004)
+    add(7, 48, 98, 58, [
+        (0.60, 2.00, "A4", 46), (1.10, 1.70, "D5", 44),
+        (2.70, 2.20, "B4", 44), (3.20, 1.90, "E5", 46),
+        (5.00, 2.90, "A4", 46), (5.50, 2.70, "D5", 48),
+        (6.20, 2.40, "F#5", 42),
+    ], reverb=124, cc=pad_cc, humanize=0.005)
+    # Contrabass, cello, French horn and a very soft flute line.
+    add(8, 43, 92, 64, [
+        (0.00, 2.90, "D2", 58), (2.40, 2.70, "D2", 55),
+        (4.80, 3.20, "D2", 62),
+    ], reverb=85, humanize=0.004)
+    add(10, 42, 90, 60, [
+        (0.00, 2.80, "A2", 52), (2.40, 2.60, "B2", 50),
+        (4.80, 3.20, "A2", 54),
+    ], reverb=95, humanize=0.004)
+    add(11, 60, 72, 68, [
+        (0.05, 2.70, "D3", 44), (0.05, 2.70, "A3", 40),
+        (2.45, 2.50, "E3", 40), (2.45, 2.50, "B3", 38),
+        (4.90, 3.00, "D3", 44), (4.90, 3.00, "A3", 40),
+    ], reverb=122, humanize=0.005)
+    add(12, 72, 68, 72, [
+        (5.25, 2.40, "A5", 34), (6.35, 1.80, "F#5", 30),
+    ], reverb=126, humanize=0.005)
+    return parts
+
+
+def _shutdown_parts():
+    pad_cc = [(0.0, 11, 82), (1.4, 11, 112), (3.0, 11, 96),
+              (4.6, 11, 80), (5.6, 11, 100), (7.2, 11, 25)]
+    parts = []
+
+    def add(channel, program, volume, pan, notes, reverb=115, cc=None, humanize=0.008):
+        parts.append({"channel": channel, "program": program, "volume": volume,
+                      "pan": pan, "reverb": reverb, "cc": cc or [],
+                      "notes": notes, "humanize": humanize})
+
+    add(0, 0, 108, 58, [
+        (0.26, 0.85, "A5", 76), (0.60, 0.85, "F#5", 72),
+        (0.94, 0.90, "E5", 68), (1.28, 1.15, "D5", 74),
+        (1.78, 0.90, "A4", 66), (2.12, 0.90, "F#4", 64),
+        (2.46, 0.95, "E4", 62), (2.82, 1.35, "D4", 66),
+        (0.28, 1.60, "D3", 44), (0.28, 1.60, "A3", 42),
+        (1.80, 1.40, "B2", 40), (1.80, 1.40, "F#3", 38),
+        (4.78, 2.40, "D3", 52), (4.86, 2.35, "A3", 54),
+        (4.94, 2.30, "D4", 56), (5.02, 2.25, "F#4", 56),
+        (5.10, 2.18, "A4", 52), (5.22, 2.10, "D5", 50),
+    ])
+    harp = []
+    for i, n in enumerate(["A4", "F#4", "E4", "D4", "A3", "F#3", "D3"]):
+        harp.append((0.10 + i * 0.20, 1.00, n, 56 - i * 2))
+    for i, n in enumerate(["B4", "F#4", "D4", "B3", "F#3", "D3", "B2"]):
+        harp.append((1.78 + i * 0.20, 1.00, n, 54 - i * 2))
+    for i, n in enumerate(["A4", "G4", "E4", "D4", "B3", "G3", "D3"]):
+        harp.append((3.30 + i * 0.20, 1.00, n, 52 - i * 2))
+    for i, n in enumerate(["D3", "A3", "D4", "F#4", "A4", "D5", "F#5", "A5"]):
+        harp.append((4.82 + i * 0.20, 1.05, n, 48 + i * 2))
+    add(1, 46, 96, 78, harp)
+    add(2, 9, 82, 42, [
+        (1.55, 0.55, "A5", 38), (3.50, 0.60, "E6", 36),
+        (4.90, 0.70, "D6", 42), (6.02, 1.00, "A6", 30),
+    ])
+    add(3, 8, 78, 86, [
+        (0.70, 0.55, "D6", 36), (2.60, 0.55, "F#6", 34),
+        (3.90, 0.55, "B5", 32), (5.35, 0.70, "F#6", 34),
+        (6.30, 0.90, "D6", 32),
+    ])
+    add(4, 52, 88, 64, [
+        (0.10, 1.75, "A3", 46), (0.12, 1.73, "D4", 48),
+        (0.15, 1.70, "F#4", 44),
+        (1.78, 1.70, "B3", 46), (1.80, 1.68, "D4", 44),
+        (1.82, 1.66, "F#4", 42),
+        (3.30, 1.70, "G3", 44), (3.32, 1.68, "B3", 46),
+        (3.34, 1.66, "D4", 42),
+        (4.80, 2.30, "A3", 46), (4.82, 2.28, "D4", 44),
+        (4.84, 2.26, "F#4", 42),
+    ], reverb=128, cc=pad_cc)
+    add(5, 53, 82, 52, [
+        (0.08, 1.80, "D3", 42), (1.76, 1.75, "B3", 40),
+        (3.28, 1.70, "G3", 40), (4.78, 2.30, "A3", 42),
+        (5.70, 1.70, "D4", 38),
+    ], reverb=128, cc=pad_cc)
+    add(6, 49, 102, 70, [
+        (0.00, 1.95, "D3", 54), (0.00, 1.95, "A3", 52),
+        (0.05, 1.90, "C#4", 46), (0.08, 1.88, "E4", 48),
+        (0.10, 1.85, "F#4", 50),
+        (1.72, 1.90, "B2", 52), (1.72, 1.90, "F#3", 50),
+        (1.76, 1.86, "A3", 48), (1.80, 1.82, "D4", 50),
+        (3.24, 1.88, "G2", 52), (3.24, 1.88, "D3", 50),
+        (3.28, 1.84, "B3", 48), (3.32, 1.80, "E4", 46),
+        (3.36, 1.75, "A4", 42),
+        (4.76, 2.40, "D3", 56), (4.76, 2.40, "A3", 52),
+        (4.80, 2.36, "D4", 50), (4.84, 2.32, "F#4", 52),
+        (4.90, 2.25, "A4", 46),
+    ], reverb=122, cc=pad_cc, humanize=0.004)
+    add(7, 48, 98, 58, [
+        (0.10, 1.60, "F#4", 44), (1.85, 1.50, "F#4", 42),
+        (3.38, 1.40, "B4", 40), (4.86, 2.20, "A4", 44),
+        (5.30, 2.00, "D5", 42), (5.90, 1.80, "F#5", 38),
+    ], reverb=124, cc=pad_cc, humanize=0.005)
+    add(8, 43, 92, 64, [
+        (0.00, 1.90, "D2", 56), (1.72, 1.90, "B1", 52),
+        (3.24, 1.80, "G1", 50), (4.76, 2.40, "D2", 56),
+    ], reverb=85, humanize=0.004)
+    add(10, 42, 90, 60, [
+        (0.00, 1.80, "A2", 50), (1.72, 1.80, "B2", 48),
+        (3.24, 1.70, "D3", 48), (4.76, 2.30, "A2", 50),
+    ], reverb=95, humanize=0.004)
+    add(11, 60, 72, 68, [
+        (0.00, 1.80, "D3", 42), (0.00, 1.80, "A3", 38),
+        (1.74, 1.70, "B3", 38),
+        (3.26, 1.65, "G3", 38), (3.26, 1.65, "D4", 34),
+        (4.78, 2.20, "D3", 42), (4.78, 2.20, "A3", 38),
+    ], reverb=122, humanize=0.005)
+    add(12, 72, 68, 72, [
+        (4.86, 1.90, "D5", 30),
+    ], reverb=126, humanize=0.005)
+    return parts
+
+
+def write_sampled_startup_shutdown(out):
+    """Render the startup and shutdown/logoff chimes with sampled instruments."""
+    startup_wav = os.path.join(out, "startup.wav")
+    shutdown_wav = os.path.join(out, "shutdown.wav")
+    logoff_wav = os.path.join(out, "logoff.wav")
+    with tempfile.TemporaryDirectory(prefix="sabyos-sounds-") as tmp:
+        startup_mid = os.path.join(tmp, "startup.mid")
+        startup_raw = os.path.join(tmp, "startup-raw.wav")
+        _write_midi(startup_mid, _startup_parts(), 8.3)
+        _render_fluidsynth(startup_mid, startup_raw, gain=0.52)
+        _finish_sampled(
+            startup_raw, startup_wav, 8.2,
+            [(0.0, 8.2, 0.032, 180.0, 2600.0, 2.2, 3.4, 17),
+             (4.6, 3.4, 0.016, 1200.0, 5200.0, 1.4, 2.2, 31)],
+            peak_level=0.76, fade_out=1.75)
+
+        shutdown_mid = os.path.join(tmp, "shutdown.mid")
+        shutdown_raw = os.path.join(tmp, "shutdown-raw.wav")
+        _write_midi(shutdown_mid, _shutdown_parts(), 7.1)
+        _render_fluidsynth(shutdown_mid, shutdown_raw, gain=0.52)
+        _finish_sampled(
+            shutdown_raw, shutdown_wav, 7.0,
+            [(0.0, 7.0, 0.035, 2400.0, 160.0, 0.3, 3.2, 29),
+             (0.0, 6.5, 0.018, 400.0, 120.0, 0.8, 2.5, 41)],
+            peak_level=0.68, fade_out=1.85)
+    shutil.copyfile(shutdown_wav, logoff_wav)
+    print("wrote", logoff_wav, "(copy of shutdown)")
+
+
 def write_system_sounds(out):
-    # Startup (about 7.3 s): original Longhorn-beta-style sound. A soft airy
-    # swell opens into a dreamy D-Lydian (D-E-F#-G#-A-B-C#) choir and string
-    # pad, with glassy bells, warm piano and a long hall tail. No Microsoft
-    # or third-party audio is used.
-    write_wav(os.path.join(out, "startup.wav"), 5.95,
-              [(A4, 0.18, 4.5, 0.26, "piano", -0.12, 2.4),
-               (A4, 0.18, 4.4, 0.12, "glass", 0.15, 2.8),
-               (D5, 0.62, 4.4, 0.29, "bell", 0.10, 2.5),
-               (D5, 0.62, 4.2, 0.15, "glass", -0.16, 2.8),
-               (E5, 1.06, 4.2, 0.21, "glass", 0.08, 3.0),
-               (Fs5, 1.38, 4.2, 0.30, "piano", -0.10, 2.6),
-               (Fs5, 1.38, 4.0, 0.14, "glass", 0.18, 2.9),
-               (Gs5, 1.84, 3.7, 0.19, "glass", 0.06, 3.2),
-               (A5, 2.22, 4.0, 0.31, "bell", 0.08, 2.6),
-               (A5, 2.22, 3.8, 0.16, "glass", -0.18, 2.9),
-               (Cs6, 2.78, 3.2, 0.13, "glass", 0.14, 3.3),
-               (D6, 3.12, 3.4, 0.20, "bell", 0.0, 2.9),
-               (E6, 3.64, 2.9, 0.12, "glass", -0.10, 3.4),
-               (Fs6, 3.98, 2.8, 0.085, "glass", 0.12, 3.6),
-               (A6, 4.34, 2.5, 0.055, "glass", -0.08, 3.8),
-               (D6, 4.84, 2.2, 0.060, "piano", 0.10, 3.3)],
-              [(D2, 0.0, 5.95, 0.17, 0.0, 1.1, "pad"),
-               (A2, 0.04, 5.91, 0.13, -0.18, 1.0, "pad"),
-               (D3, 0.10, 5.80, 0.13, 0.22, 1.0, "choir"),
-               (Fs3, 0.28, 5.65, 0.12, -0.22, 0.95, "choir"),
-               (A3, 0.55, 5.40, 0.11, 0.18, 0.95, "choir"),
-               (Cs4, 0.95, 5.00, 0.075, -0.12, 0.9, "choir"),
-               (E4, 1.35, 4.60, 0.070, 0.14, 0.9, "choir"),
-               (Gs4, 2.10, 4.00, 0.055, -0.16, 0.9, "choir"),
-               (A4, 2.70, 3.20, 0.050, 0.14, 0.9, "choir"),
-               (D5, 3.30, 2.60, 0.038, -0.10, 1.0, "pad")],
-              tail=1.35, peak=0.62,
-              air=[(0.0, 6.7, 0.055, 240.0, 2800.0, 1.9, 3.2, 17)])
+    # Startup, shutdown and logoff are rendered with sampled instruments by
+    # write_sampled_startup_shutdown(). No Microsoft audio is used.
+    write_sampled_startup_shutdown(out)
     # Logon (about 4.5 s): short warm rising D-major four-note greeting.
     write_wav(os.path.join(out, "logon.wav"), 3.35,
               [(D4, 0.06, 2.5, 0.26, "piano", -0.15, 2.6),
@@ -231,35 +573,6 @@ def write_system_sounds(out):
                (D3, 0.12, 3.20, 0.12, 0.22, 1.0, "choir"),
                (A3, 0.38, 2.90, 0.095, -0.20, 0.95, "choir"),
                (Fs4, 0.95, 2.40, 0.065, 0.14, 0.9, "choir")], tail=1.10, peak=0.40)
-    # Shutdown / logoff (about 6 s): original Longhorn-beta-style sound. A
-    # soft descending D-major motif (A5-F#5-E5-D5-A4-F#4-D4) with glassy
-    # bells, warm piano, a fading choir and a gentle falling air sweep.
-    shutdown_path = os.path.join(out, "shutdown.wav")
-    write_wav(shutdown_path, 4.60,
-              [(A5, 0.10, 3.8, 0.26, "glass", 0.12, 2.9),
-               (A5, 0.10, 3.6, 0.11, "bell", -0.12, 2.5),
-               (Fs5, 0.56, 3.8, 0.27, "piano", -0.12, 2.6),
-               (Fs5, 0.56, 3.6, 0.12, "glass", 0.12, 2.8),
-               (E5, 1.02, 3.6, 0.21, "glass", 0.08, 3.0),
-               (D5, 1.42, 3.8, 0.29, "bell", 0.10, 2.7),
-               (D5, 1.42, 3.6, 0.12, "piano", -0.12, 2.5),
-               (A4, 1.96, 3.4, 0.25, "glass", -0.08, 2.8),
-               (A4, 1.96, 3.2, 0.11, "bell", 0.16, 2.7),
-               (Fs4, 2.52, 3.0, 0.18, "piano", 0.08, 2.7),
-               (D4, 3.04, 2.8, 0.18, "piano", -0.05, 2.5),
-               (D4, 3.04, 2.6, 0.075, "glass", 0.07, 3.0),
-               (D5, 3.48, 2.2, 0.050, "glass", 0.0, 3.5)],
-              [(D2, 0.0, 4.60, 0.16, 0.0, 1.1, "pad"),
-               (A2, 0.06, 4.50, 0.12, -0.16, 1.0, "pad"),
-               (D3, 0.14, 4.35, 0.12, 0.22, 1.0, "choir"),
-               (Fs3, 0.42, 4.00, 0.10, -0.20, 0.95, "choir"),
-               (A3, 0.84, 3.55, 0.085, 0.16, 0.95, "choir"),
-               (Cs4, 1.35, 3.00, 0.060, -0.12, 0.9, "choir")],
-              tail=1.45, peak=0.42,
-              air=[(0.0, 5.4, 0.050, 2500.0, 220.0, 0.35, 3.2, 29)])
-    logoff_path = os.path.join(out, "logoff.wav")
-    shutil.copyfile(shutdown_path, logoff_path)
-    print("wrote", logoff_path, "(copy of shutdown)")
     # Notification (about 2.1 s): three soft sparkling glass notes.
     write_wav(os.path.join(out, "notify.wav"), 1.42,
               [(E5, 0.02, 0.95, 0.30, "glass", -0.15, 4.1),

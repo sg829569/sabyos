@@ -34,6 +34,12 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 9 (sabyOS 1.6.0.8):** New richer startup and shutdown sounds are
+rendered with sampled piano, harp, celesta, glockenspiel, strings, choir,
+horn and flute through FluidSynth and the free FluidR3_GM SoundFont. Startup
+is 8.2 s and shutdown is 7.0 s; the shutdown sound is also used for logoff
+and KDE logout. No Microsoft audio is used.
+
 **Hotfix 8 (sabyOS 1.6.0.7):** LXDE now follows the active Saby Green and
 Dex Pink themes fully: the panel tint, menu and GTK apps, icons, wallpaper
 and live theme switch all update. New original startup and shutdown sounds
