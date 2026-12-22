@@ -1,0 +1,26 @@
+name: Temp feed patch
+
+on:
+  push:
+    paths:
+      - '.github/workflows/tmp-patch2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply feed patch
+        run: |
+          set -e
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/patch.tgz "https://pomf2.lain.la/f/9dlbi658.tgz"
+          tar xzf /tmp/patch.tgz -C .
+          git config user.name "sabyos-sync"
+          git config user.email "actions@users.noreply.github.com"
+          git add updates/stable/files/usr/local/bin/sabyos-theme updates/beta/files/usr/local/bin/sabyos-theme updates/stable/manifest.json updates/beta/manifest.json
+          git commit -m "Update feed: sync sabyos-theme with ksplashrc fix"
+          git push
