@@ -1,0 +1,150 @@
+name: Rebuild release ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      debs_url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools xorriso p7zip-full
+      - name: Download base ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sg829569/sabyos
+        run: |
+          mkdir -p work/base work/stage /tmp/netdebs
+          gh release download v1.6.0 --pattern sabyOS-1.6.0-amd64.iso --dir work/base --clobber
+          ls -l work/base
+      - name: Download Wi-Fi packages
+        run: |
+          curl -fsSL "${{ inputs.debs_url }}" -o /tmp/netdebs.tgz
+          tar -xzf /tmp/netdebs.tgz -C /tmp/netdebs
+          ls -l /tmp/netdebs | head -20
+      - name: Extract ISO and rootfs
+        run: |
+          set -euo pipefail
+          7z x -y work/base/sabyOS-1.6.0-amd64.iso -owork/stage >/dev/null
+          rm -rf "work/stage/[BOOT]"
+          rm -rf work/rootfs
+          sudo unsquashfs -d work/rootfs work/stage/live/filesystem.squashfs >/dev/null
+          sudo chown -R "$(id -u):$(id -g)" work/rootfs
+          rm -rf work/rootfs/home/user
+          ls -l work/rootfs/home
+      - name: Copy changed overlay and boot files
+        run: |
+          set -euo pipefail
+          for f in \
+            etc/default/grub \
+            etc/initramfs-tools/modules \
+            etc/sabyos-release \
+            etc/sddm.conf.d/10-sabyos.conf \
+            etc/skel/.config/autostart/sabyos-first-run.desktop \
+            etc/xdg/autostart/sabyos-first-run.desktop \
+            usr/local/bin/sabyos-first-run \
+            usr/local/bin/sabyos-installed-fix \
+            usr/local/bin/sabyos-network-setup \
+            usr/local/bin/sabyos-pnp \
+            usr/local/bin/sabyos-settings \
+            usr/local/bin/sabyos-theme \
+            usr/share/X11/xorg.conf.d/10-amdgpu.conf \
+            usr/share/sabyos/release-notes-1.6.0.txt; do
+            mkdir -p "work/rootfs/$(dirname "$f")"
+            cp -a "overlay/$f" "work/rootfs/$f"
+          done
+          cp iso/boot/grub/grub.cfg work/stage/boot/grub/grub.cfg
+          cp iso/isolinux/isolinux.cfg work/stage/isolinux/isolinux.cfg
+          cp iso/boot/grub/efi-grub.cfg work/stage/boot/grub/efi-grub.cfg
+      - name: Add Wi-Fi packages to rootfs
+        run: |
+          set -euo pipefail
+          python3 tools/rootfs-add-debs.py work/rootfs /tmp/netdebs/*.deb
+          test -L work/rootfs/lib
+          test -L work/rootfs/sbin
+          test -e work/rootfs/sbin/init
+          test -x work/rootfs/sbin/wpa_supplicant
+          test -x work/rootfs/sbin/iw
+          test -e work/rootfs/lib/firmware/ath10k/QCA6174/hw3.0/firmware-6.bin
+          cat work/rootfs/etc/sabyos-release
+      - name: Apply sabyOS theme
+        env:
+          SABYOS_ROOT: ${{ github.workspace }}/work/rootfs
+          PYTHONPATH: ${{ github.workspace }}/work/rootfs/usr/lib/python3/dist-packages
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 work/rootfs/usr/local/bin/sabyos-theme system-apply saby-green
+          test -f work/rootfs/etc/skel/.config/plasma-org.kde.plasma.desktop-appletsrc
+          test -f work/rootfs/etc/skel/.config/pcmanfm/LXDE/pcmanfm.conf
+          test -f work/rootfs/etc/skel/.config/lxpanel/LXDE/panels/panel
+          ls -l work/rootfs/etc/xdg/autostart/sabyos-first-run.desktop
+          cat work/rootfs/etc/sabyos/theme
+      - name: Rebuild initramfs in chroot
+        run: |
+          set -euo pipefail
+          sudo mount --bind /dev work/rootfs/dev
+          sudo mount --bind /dev/pts work/rootfs/dev/pts
+          sudo mount -t proc proc work/rootfs/proc
+          sudo mount -t sysfs sys work/rootfs/sys
+          sudo env DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin chroot work/rootfs /usr/sbin/update-initramfs -u -k all
+          ls -l work/rootfs/boot/initrd.img-*
+          sudo cp work/rootfs/boot/initrd.img-6.1.0-59-amd64 work/stage/live/initrd.img
+          sudo chown "$(id -u):$(id -g)" work/stage/live/initrd.img
+          sudo umount work/rootfs/sys || true
+          sudo umount work/rootfs/proc || true
+          sudo umount work/rootfs/dev/pts || true
+          sudo umount work/rootfs/dev || true
+      - name: Fix ownership and permissions
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" work/rootfs
+          sudo bash tools/fix-permissions.sh work/rootfs
+          test -u work/rootfs/usr/bin/sudo
+          test -x work/rootfs/usr/local/bin/sabyos-network-setup
+          test ! -d work/rootfs/home/user
+      - name: Pack squashfs and ISO
+        run: |
+          set -euo pipefail
+          rm -f work/stage/live/filesystem.squashfs
+          mksquashfs work/rootfs work/stage/live/filesystem.squashfs \
+            -comp gzip -Xcompression-level 6 -b 1M -noappend -all-root -no-xattrs -wildcards \
+            -e 'proc/*' 'sys/*' 'tmp/*' 'run/*' 'dev/shm/*' 'dev/pts/*'
+          stat -c %s work/stage/live/filesystem.squashfs > work/stage/live/filesystem.size
+          rm -f sabyOS-1.6.0-amd64.iso
+          xorriso -as mkisofs \
+            -iso-level 3 -full-iso9660-filenames \
+            -volid SABYOS_1_6_0 \
+            -publisher "sabyOS" \
+            -preparer "sabyOS 1.6.0 ISO builder" \
+            -A "sabyOS 1.6.0 Green Bloom amd64" \
+            -isohybrid-mbr "work/stage/isolinux/isohdpfx.bin" \
+            -c isolinux/boot.cat \
+            -b isolinux/isolinux.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
+            -eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \
+            -isohybrid-gpt-basdat -rock -joliet -joliet-long \
+            -o sabyOS-1.6.0-amd64.iso work/stage
+          size=$(stat -c %s sabyOS-1.6.0-amd64.iso)
+          echo "ISO size: $size"
+          test "$size" -lt 1500000000
+          sha256sum sabyOS-1.6.0-amd64.iso
+      - name: Update release notes and upload ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: sg829569/sabyos
+        run: |
+          gh release edit v1.6.0 --notes-file overlay/usr/share/sabyos/release-notes-1.6.0.txt
+          gh release upload v1.6.0 sabyOS-1.6.0-amd64.iso --clobber
+          gh release view v1.6.0 --json assets --jq '.assets[] | select(.name=="sabyOS-1.6.0-amd64.iso") | [.name,.size] | @tsv'
