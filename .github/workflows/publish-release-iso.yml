@@ -1,0 +1,36 @@
+name: Publish release ISO (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download ISO and verify
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 10 -C - -o sabyOS-1.6.0-amd64.iso "${{ inputs.url }}"
+          echo "76954f83cb71d71df473c54c0c6fbcf8704fefd6473c84a7789aad033ad658b0  sabyOS-1.6.0-amd64.iso" | sha256sum -c -
+          SIZE=$(stat -c %s sabyOS-1.6.0-amd64.iso)
+          echo "ISO size: $SIZE"
+          test "$SIZE" -lt 1500000000
+          sha256sum sabyOS-1.6.0-amd64.iso
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          gh release edit v1.6.0 --repo "${{ github.repository }}" --notes-file overlay/usr/share/sabyos/release-notes-1.6.0.txt
+          gh release upload v1.6.0 sabyOS-1.6.0-amd64.iso --repo "${{ github.repository }}" --clobber
+          gh release view v1.6.0 --repo "${{ github.repository }}" --json assets --jq '.assets[] | "asset: \(.name) \(.size) bytes"'
