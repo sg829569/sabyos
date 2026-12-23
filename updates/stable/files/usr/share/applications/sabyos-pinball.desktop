@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=3D Pinball for Windows - Space Cadet
+GenericName=Space Cadet Pinball
+Comment=The original Windows 98/XP Space Cadet Pinball game (runs with Wine)
+Exec=/usr/local/bin/sabyos-pinball
+Icon=applications-games
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=pinball;space;cadet;3d;windows;98;xp;game;
+StartupNotify=true

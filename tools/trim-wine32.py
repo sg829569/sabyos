@@ -37,6 +37,9 @@ SEEDS = [
     "svchost.exe", "conhost.exe", "start.exe", "regsvr32.exe",
     "cmd.exe", "notepad.exe", "msiexec.exe", "winecfg.exe",
     "setupapi.dll", "ole32.dll", "combase.dll", "user32.dll", "gdi32.dll",
+    # GUI driver and the DLLs behind advapi32/plugplay forwards
+    "winex11.drv", "cryptbase.dll", "newdev.dll", "apisetschema.dll",
+    "winepath.exe",
     # .NET and script stubs, MSXML and common controls v6
     "mscoree.dll", "msxml3.dll", "msxml6.dll", "comctl32_v6.dll",
     "vbscript.dll", "jscript.dll",

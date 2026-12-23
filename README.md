@@ -34,6 +34,16 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 11 (sabyOS 1.6.0.10):** Added the original Microsoft **3D Pinball for
+Windows - Space Cadet** from Windows 98/XP. The exact Windows XP SP3 game
+files are in `/usr/share/sabyos/games/pinball` and open from the Start menu
+or Desktop as **3D Pinball for Windows - Space Cadet**. The `sabyos-pinball`
+launcher is a shell script with no Python; it copies the game to the user's
+folder and runs `PINBALL.EXE` with 32-bit Wine. Wine 11's trimmed 32-bit
+runtime now keeps `winex11.drv`, `cryptbase.dll`, `newdev.dll`,
+`apisetschema.dll` and `winepath.exe`, so 32-bit GUI Windows programs start
+in the standard 32-bit profile.
+
 **Hotfix 10 (sabyOS 1.6.0.9):** Fixed the live KDE Plasma theme bug where the
 default blue Breeze panel and wallpaper appeared. The live user now starts
 from a complete `/etc/skel`, and `sabyos-theme` copies missing skeleton and

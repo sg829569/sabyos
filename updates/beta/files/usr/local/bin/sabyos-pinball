@@ -1,0 +1,37 @@
+#!/bin/bash
+# sabyOS 3D Pinball for Windows - Space Cadet.
+# Starts the original Windows 98/XP Space Cadet Pinball files with Wine.
+# The game files are in /usr/share/sabyos/games/pinball. This launcher uses
+# only shell commands (no Python).
+set -u
+
+GAME_SRC="/usr/share/sabyos/games/pinball"
+if [ ! -f "$GAME_SRC/PINBALL.EXE" ]; then
+    echo "The Space Cadet Pinball files are missing from $GAME_SRC." >&2
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "Space Cadet Pinball" --error "The Space Cadet Pinball files are missing from:\n$GAME_SRC" >/dev/null 2>&1 &
+    fi
+    exit 1
+fi
+
+if [ ! -x /usr/local/bin/sabyos-windows-app ]; then
+    echo "The sabyOS Windows app launcher is missing." >&2
+    exit 1
+fi
+
+# PINBALL.EXE reads its data files from the same folder. Copy the folder to
+# the user's home so the game can keep user files there and each user has
+# their own copy.
+GAME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sabyos/pinball"
+mkdir -p "$GAME_DIR" || exit 1
+cp -an "$GAME_SRC/." "$GAME_DIR/" 2>/dev/null || true
+if [ ! -f "$GAME_DIR/PINBALL.EXE" ]; then
+    echo "Could not copy the Space Cadet Pinball files to $GAME_DIR." >&2
+    exit 1
+fi
+chmod -R u+rwX "$GAME_DIR" 2>/dev/null || true
+
+# Space Cadet is a 32-bit Windows program. Run it with standard Wine.
+# Pass the Unix path directly: Wine opens it without a winepath conversion.
+exec /usr/local/bin/sabyos-win-runner --runner wine --arch win32 -- \
+    "$GAME_DIR/PINBALL.EXE" "$@"

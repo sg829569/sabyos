@@ -224,3 +224,20 @@ Hotfix 10 (update 1.6.0.9)
   works as a fallback.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.9.
+
+Hotfix 11 (update 1.6.0.10)
+---------------------------
+- New built-in game: the original Microsoft 3D Pinball for Windows - Space
+  Cadet from Windows 98/XP. The exact Windows XP SP3 game files (PINBALL.EXE,
+  PINBALL.DAT, FONT.DAT, sounds and table.bmp) are installed in
+  /usr/share/sabyos/games/pinball. Open it from the Start menu or the Desktop
+  as "3D Pinball for Windows - Space Cadet".
+- The new sabyos-pinball launcher is a shell script with no Python. It copies
+  the game files to the user's home folder and starts PINBALL.EXE with 32-bit
+  Wine (the standard Wine profile).
+- Wine 11 32-bit runtime fix. The ISO now keeps the 32-bit GUI driver
+  winex11.drv, cryptbase.dll, newdev.dll, apisetschema.dll and winepath.exe.
+  This lets 32-bit GUI Windows programs, including Space Cadet, start in
+  the standard 32-bit profile.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.10.

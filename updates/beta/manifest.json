@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0.9",
+  "version": "1.6.0.10",
   "channel": "beta",
   "codename": "Green Bloom",
-  "released": "2026-12-22",
-  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Hotfix 8 (update 1.6.0.7): LXDE now follows the active Saby Green and Dex Pink themes fully: LXSession sets the GTK and icon theme names, LXPanel uses the theme tint and font colors, GTK 2 rc/widget files and neutral PNG assets are recolored, the icon theme inherits nuoveXT2 and hicolor with fallback icons, and refresh restarts LXPanel and PCManFM and sets the theme wallpaper. New original synthesized Longhorn-beta-style startup and shutdown sounds replace the old startup and shutdown / logoff sounds; no Microsoft or third-party audio files are used. Hotfix 9 (update 1.6.0.8): new richer startup and shutdown sounds are rendered with sampled instruments (piano, harp, celesta, glockenspiel, strings, choir, horn and flute) through FluidSynth and the free FluidR3_GM SoundFont instead of simple waveform synthesis. Startup is 8.2 s and shutdown is 7.0 s; the shutdown sound is also used for logoff and KDE logout. No Microsoft audio is used. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.8. Hotfix 10 (update 1.6.0.9): fixed the live KDE Plasma theme bug. The live user home now starts from a complete /etc/skel, and sabyos-theme copies missing skeleton and LXDE files into existing homes, so the sabyOS panel layout, wallpaper, icons and Desktop icons appear at login. Wi-Fi works now: the image includes wpa_supplicant, iw, rfkill, libnl and the missing Wi-Fi firmware, and sabyOS Settings has a new Network & Wi-Fi page to turn Wi-Fi on or off, scan networks, connect with a password, see Ethernet/IP status and install missing Wi-Fi support. sabyos-pnp detects missing firmware files and repairs them. AMD Picasso/Raven laptops get a graphics boot fix: amd_iommu=off, early amdgpu in the initramfs, the modesetting Xorg driver and a software-rendered SDDM login screen. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.9. Includes all 1.5.1 and earlier features.",
+  "released": "2026-12-23",
+  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Hotfix 8 (update 1.6.0.7): LXDE now follows the active Saby Green and Dex Pink themes fully: LXSession sets the GTK and icon theme names, LXPanel uses the theme tint and font colors, GTK 2 rc/widget files and neutral PNG assets are recolored, the icon theme inherits nuoveXT2 and hicolor with fallback icons, and refresh restarts LXPanel and PCManFM and sets the theme wallpaper. New original synthesized Longhorn-beta-style startup and shutdown sounds replace the old startup and shutdown / logoff sounds; no Microsoft or third-party audio files are used. Hotfix 9 (update 1.6.0.8): new richer startup and shutdown sounds are rendered with sampled instruments (piano, harp, celesta, glockenspiel, strings, choir, horn and flute) through FluidSynth and the free FluidR3_GM SoundFont instead of simple waveform synthesis. Startup is 8.2 s and shutdown is 7.0 s; the shutdown sound is also used for logoff and KDE logout. No Microsoft audio is used. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.8. Hotfix 10 (update 1.6.0.9): fixed the live KDE Plasma theme bug. The live user home now starts from a complete /etc/skel, and sabyos-theme copies missing skeleton and LXDE files into existing homes, so the sabyOS panel layout, wallpaper, icons and Desktop icons appear at login. Wi-Fi works now: the image includes wpa_supplicant, iw, rfkill, libnl and the missing Wi-Fi firmware, and sabyOS Settings has a new Network & Wi-Fi page to turn Wi-Fi on or off, scan networks, connect with a password, see Ethernet/IP status and install missing Wi-Fi support. sabyos-pnp detects missing firmware files and repairs them. AMD Picasso/Raven laptops get a graphics boot fix: amd_iommu=off, early amdgpu in the initramfs, the modesetting Xorg driver and a software-rendered SDDM login screen. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.9. Hotfix 11 (update 1.6.0.10): added the original Microsoft 3D Pinball for Windows - Space Cadet from Windows 98/XP (exact Windows XP SP3 files, verified SHA-1 checksums). The game files are in /usr/share/sabyos/games/pinball and open from the Start menu or the Desktop as \"3D Pinball for Windows - Space Cadet\". sabyos-pinball is a shell launcher with no Python: it copies the game to the user folder and runs PINBALL.EXE with 32-bit Wine. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.10. Includes all 1.5.1 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -50,7 +50,7 @@
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "21b777bf4169155f5e7eeff055b9d73f1a6936c2ef2961d44f944b15866ebf66",
+      "sha256": "7fbcc5c20558dba97f98fd3e322a5a8db011ecc60ced1e7d8ecb082693c3fb94",
       "mode": "0644"
     },
     {
@@ -372,6 +372,12 @@
       "mode": "0755"
     },
     {
+      "path": "etc/skel/Desktop/sabyos-pinball.desktop",
+      "url": "files/etc/skel/Desktop/sabyos-pinball.desktop",
+      "sha256": "c55dc253331fd475b5202d11615ea9e4433ec33994b48397695ab1647f6c0987",
+      "mode": "0644"
+    },
+    {
       "path": "etc/skel/Desktop/sabyos-store.desktop",
       "url": "files/etc/skel/Desktop/sabyos-store.desktop",
       "sha256": "58829703cc3cd0eaaa0f869999ed9377966b5a1e872af9dcf0d449703116ff19",
@@ -642,6 +648,36 @@
       "mode": "0644"
     },
     {
+      "path": "opt/wine-stable/lib/wine/i386-windows/apisetschema.dll",
+      "url": "files/opt/wine-stable/lib/wine/i386-windows/apisetschema.dll",
+      "sha256": "cbfe03b2a3f4e899329cdc3b8dee728964f017f91e5e4ab294100de33125127e",
+      "mode": "0644"
+    },
+    {
+      "path": "opt/wine-stable/lib/wine/i386-windows/cryptbase.dll",
+      "url": "files/opt/wine-stable/lib/wine/i386-windows/cryptbase.dll",
+      "sha256": "1c1aee89f413cfca98f9663cb440de10e91be9122a764639df7b4efb734b6e8b",
+      "mode": "0644"
+    },
+    {
+      "path": "opt/wine-stable/lib/wine/i386-windows/newdev.dll",
+      "url": "files/opt/wine-stable/lib/wine/i386-windows/newdev.dll",
+      "sha256": "90c5e07757c709cc7cde9f7176f5cd155d09b6d95b4846820fccb38a523552b1",
+      "mode": "0644"
+    },
+    {
+      "path": "opt/wine-stable/lib/wine/i386-windows/winepath.exe",
+      "url": "files/opt/wine-stable/lib/wine/i386-windows/winepath.exe",
+      "sha256": "8011e81aac6980875de1bd294aeb00ed324d26a7fb9a1e281dab0607f3f19ce3",
+      "mode": "0644"
+    },
+    {
+      "path": "opt/wine-stable/lib/wine/i386-windows/winex11.drv",
+      "url": "files/opt/wine-stable/lib/wine/i386-windows/winex11.drv",
+      "sha256": "6c0a869ffe6e6e9d5457971c2e67c8cf069fe3466d72498a6cf32f5c7f02bbb3",
+      "mode": "0644"
+    },
+    {
       "path": "usr/bin/sabyos-welcome",
       "url": "files/usr/bin/sabyos-welcome",
       "sha256": "26ebdf08ef235030c116a64b55a27d4aaf19aafa8b25e0f9fd7ed45b132f4c07",
@@ -849,6 +885,12 @@
       "path": "usr/local/bin/sabyos-network-setup",
       "url": "files/usr/local/bin/sabyos-network-setup",
       "sha256": "f03878281472ef1825cf01ed8b18283695258b90bc2c6a00a331eb36813e3ea1",
+      "mode": "0755"
+    },
+    {
+      "path": "usr/local/bin/sabyos-pinball",
+      "url": "files/usr/local/bin/sabyos-pinball",
+      "sha256": "52f7819ecea32d39ba76d8273dcf34e292b64e39f251b16dbe50b0125083949e",
       "mode": "0755"
     },
     {
@@ -1179,6 +1221,12 @@
       "path": "usr/share/applications/sabyos-lock.desktop",
       "url": "files/usr/share/applications/sabyos-lock.desktop",
       "sha256": "a9682314b6d04a230a856a798f7d99b270f2b9215137ddd3d150aaee07b4d185",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/applications/sabyos-pinball.desktop",
+      "url": "files/usr/share/applications/sabyos-pinball.desktop",
+      "sha256": "94c1706adf3060fefdb80a948a746306bbb66b5244b2a2aaae0b4218b984c0cf",
       "mode": "0644"
     },
     {
@@ -1754,7 +1802,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "8439a0b5a5949e508b6f3da783733debb1253d10412b48d3d4517aebd40f1687",
+      "sha256": "a3cd080d835bc4c68ed9cf40a534aaf05e2658b5f7d24a7422134144c10a4885",
       "mode": "0644"
     },
     {
@@ -1881,6 +1929,408 @@
       "path": "usr/share/sabyos/firefox-extension/icons/icon96.png",
       "url": "files/usr/share/sabyos/firefox-extension/icons/icon96.png",
       "sha256": "c22ae84b3a0fcce2e9431716b008ef31af274fe6d59587b037ecaa9fbe1f2275",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/FONT.DAT",
+      "url": "files/usr/share/sabyos/games/pinball/FONT.DAT",
+      "sha256": "ba89418be9aed5d7f5bc197c00fab4cacf3aff23a1ddc0de134010414acf2d0b",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/PINBALL.DAT",
+      "url": "files/usr/share/sabyos/games/pinball/PINBALL.DAT",
+      "sha256": "42defd5d2a339a3953fe643716aff4e35b2cea7a3e54505c82d1e78d5325bc04",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/PINBALL.EXE",
+      "url": "files/usr/share/sabyos/games/pinball/PINBALL.EXE",
+      "sha256": "2bbc8234685fe2f6324040af6ea20123cf00c4a56882ce0d9074f0beefac67bc",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/PINBALL.MID",
+      "url": "files/usr/share/sabyos/games/pinball/PINBALL.MID",
+      "sha256": "b030f95b0d3b7b582a8c030ce548e11ab9457e2281f615af1e291401ffb0be41",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/PINBALL2.MID",
+      "url": "files/usr/share/sabyos/games/pinball/PINBALL2.MID",
+      "sha256": "9f575c7e2b0af4802b25281a29541455f5c03e810cc5016226f93746358c0169",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND1.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND1.WAV",
+      "sha256": "6b2b9e2bdd1ca7854c44d93f86167b6f54fbd0cd702aee47a46b5807a74d4571",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND104.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND104.WAV",
+      "sha256": "f38173fe132752208196194c4a37390f7ba0024ca0e69e38c49b3f1546550c06",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND105.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND105.WAV",
+      "sha256": "61f8dcdba2b0313b078db1982cbc2f7763c5c5287a796341644d87fb5515a051",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND108.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND108.WAV",
+      "sha256": "b5c15daa4ddb807c193fdd3c52e8d0a14afdbcaf51a6e7bafa999f76df027d76",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND111.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND111.WAV",
+      "sha256": "0fb48d73a1dd8070388f11410d8844eb570507f19d0c5d6108176664844f1cb2",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND112.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND112.WAV",
+      "sha256": "0ebb658081295dd5421fbcb9d8418786bf0566a0393e1dc78a0cf82205bb0af3",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND12.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND12.WAV",
+      "sha256": "9902227bb6cedede8636c99688391d1a0a77428193e3a12dd7fb12401a598d5a",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND13.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND13.WAV",
+      "sha256": "0f537e4c5c1b5c48185c9c02cfa101dafad9111d20bfbfc3ad4bfefe82978818",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND131.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND131.WAV",
+      "sha256": "74b86b262c3dbb8e366d859786f434eb603ae20a3c5098187effb03a41c5e6de",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND136.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND136.WAV",
+      "sha256": "b734733533d4b0179d9c3cc2d14449d33576e9ef11ca419391a9c44dee6d5c20",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND14.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND14.WAV",
+      "sha256": "f6bd098350ad28571427ae7535da76ec13def5a0d24cd33a4259fc93177861bf",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND16.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND16.WAV",
+      "sha256": "4552eada8e87c3c6dc448f61749ab10e218d786addf62d3abc6df982bdb4b17e",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND17.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND17.WAV",
+      "sha256": "6e3be18204f5ab9874e86b70896012d416057b4c14dda492929539f11d31c990",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND18.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND18.WAV",
+      "sha256": "12c46563839b43ea562d7ed581b0ee20e8069f3109435ef33a72e24f429e6336",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND181.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND181.WAV",
+      "sha256": "26fec6a697974a63d7c61afb56a9f5fdbdb416e100e093d9c344c17f6299345e",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND19.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND19.WAV",
+      "sha256": "297892c4fc6a854675e2243863a7b3f9be9b7ba17cfdf6932deeb6e5a9b78977",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND20.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND20.WAV",
+      "sha256": "d9967a5ec4104c9e470e02163e07e0f34b313578d302c9a849972f81f328ecfe",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND21.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND21.WAV",
+      "sha256": "2029fdff1153308e251d9c12c4eed3904147e3940fd01549814cd9672b849c42",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND22.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND22.WAV",
+      "sha256": "1b5b2e369409d2fab0f2bcc38de99b340f6c7f6dc8f40b4103afe57a0dbebb2a",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND24.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND24.WAV",
+      "sha256": "501c4ad9d6a8600c3b206c5bbefe5fc0e27eb15cc3f14b767ae57c0bf04a0339",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND240.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND240.WAV",
+      "sha256": "9f23780634d86c4e5d4fa24a369c1ad674112a55013c705a540350f3b70d36f9",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND243.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND243.WAV",
+      "sha256": "49998ec981bb7c20d2b299cfc99af3f43113d3464d6b9245091bee3b69528d4e",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND25.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND25.WAV",
+      "sha256": "89b018e05246cad3ec1ebd8ce0b33619e45049244f255fa1a9786c3000522d5f",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND26.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND26.WAV",
+      "sha256": "1a6fbd0dd59a2a1b60617d6359ba2270e55b0b6b806b16b3997d902edb342091",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND27.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND27.WAV",
+      "sha256": "a56953cf0ff543930fe3d32787b330ff7339e2f8e93b2fff9389cd6a799439e2",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND28.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND28.WAV",
+      "sha256": "75df525487b896b9b54e34280dedaab92de9db32645911efe49fc0d5d2e60c3a",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND29.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND29.WAV",
+      "sha256": "82752afe3c0ff97a44a14537a04dc2b4a3268029c870aa3d6b7c99bd75f4e09e",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND3.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND3.WAV",
+      "sha256": "81832bc5b34359bc87173dc234cbb30ea23aa541814809ad16eb1ba9bd7335af",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND30.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND30.WAV",
+      "sha256": "2dc3ed509cb16722208e430c74aa7aaae5dd9eeab78b8e07ff3d85feec87d2fc",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND34.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND34.WAV",
+      "sha256": "7d840d49e32c8d4338ddfafff85f0cc05abc9824f56279a3bbcad1d91dadd73b",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND35.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND35.WAV",
+      "sha256": "53d3a97f9f0fe2573dab3dfb5d8272d8c4479c1a2b08ab3d228fdfc0bc0c67ec",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND36.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND36.WAV",
+      "sha256": "95b24b62d7e99e92227a41808b9d4489e82cad0a13d93d1d89458aea837fa81f",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND38.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND38.WAV",
+      "sha256": "ee9b2af62332f4c3cee322305a71514f4d1fb9e27934c59fe14f1df02d9c5cae",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND39.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND39.WAV",
+      "sha256": "f179ef987a8f1046e039853a70736a321b99806d9313ca1eb9545be8600fe140",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND4.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND4.WAV",
+      "sha256": "83ef8fa7563a5ef1e2d138e7f4878ce0cac0bf74e17251910c2237e355115df0",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND42.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND42.WAV",
+      "sha256": "7c4b053ed4b725d1ac4cf4e78fcc196a00d759f1cfb9fbb77d321e9e9c208ff9",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND43.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND43.WAV",
+      "sha256": "1c194db61e7d19febf3f714cdfed0253d5f5d10ebca43c6d6afc974d33e5f8e4",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND45.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND45.WAV",
+      "sha256": "260bb8f813f271f4b1dbc0abbe20b8a23fbc8d710047609e94ef9d3665591aac",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND49.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND49.WAV",
+      "sha256": "45e9471c6bee296f231de1645c5c538b58493110c9aa9a28c7ffe01ca3f95019",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND49D.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND49D.WAV",
+      "sha256": "0d43ac8a5991e426b3cbb7b95893bd05e59b2df8054d16cab0530b26195302a8",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND5.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND5.WAV",
+      "sha256": "e0d2932bdf94581ccb0b5c38421755299db01d0f594f59c5696c1f466ac86d06",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND50.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND50.WAV",
+      "sha256": "4f20e2a9926e0422e970d080bb87631d961993e8080e725d47cb561679191ac9",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND528.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND528.WAV",
+      "sha256": "047f84940741466d7e322651a73dc237a82bd15df99a5dca11bb5394c5dea138",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND53.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND53.WAV",
+      "sha256": "d6ec9cf630b991d4a8b5a4065d6bf6688f051db0365d41d7598c1089a37ba26b",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND54.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND54.WAV",
+      "sha256": "e622e340fc0e41e1d05223e06cc59765aa1ccaf0956eb9c320a4f43d07d75965",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND55.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND55.WAV",
+      "sha256": "5e88cbd94dc5089703b76fddb5fbfe5dae9a01f353f73e7cc942486733c27414",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND560.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND560.WAV",
+      "sha256": "b58eb770edd2d79984cb2969a5de8e5c06a3b743c7da5b7ce0a30ba88679f157",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND563.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND563.WAV",
+      "sha256": "19cd370a9f58fa01761ca1e45fae4901055c62ad9d7563642df5c483a2872a9a",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND57.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND57.WAV",
+      "sha256": "39ea0686bab814af4a5948a324d572510cfa44e6cad0864ad8f2b8374cd811b4",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND58.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND58.WAV",
+      "sha256": "0bfe131b571e699e3664ca1e81041d6034a99526e1b7a1b6295ced21345c16e3",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND6.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND6.WAV",
+      "sha256": "75302e43a7c17ad28c2453921b205f3f5f33d51ab2c2d591b562b878ac77ae6b",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND65.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND65.WAV",
+      "sha256": "3e99e9254694893ae78728c6a8a55c5f435600480ed402c82240f67881f6443a",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND68.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND68.WAV",
+      "sha256": "a2e556a065b7a6ec4ff18d78cc750c1bf043678d4e0afe184033472c5598f146",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND7.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND7.WAV",
+      "sha256": "7a9ecebe58055fe42c4af7f9b3b319439f85c3cd745d1e245ad4db19c0e34783",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND713.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND713.WAV",
+      "sha256": "292605cfdf32af50de7179aca4ca3b89ba7d576278b22ebd7b43b38d372bc81c",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND735.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND735.WAV",
+      "sha256": "818a768c131235701b66c73f7c18bad23f5ae67e66adfe1b3d39818d6107ba4e",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND8.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND8.WAV",
+      "sha256": "1c457b41c4b5f7a35e6b539caec28520515b297eb1e23069173e7cdc5c0ae61c",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND827.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND827.WAV",
+      "sha256": "551b9e899cd45c0ad8401e48c714bf2ab749a733b2964e9a701b613e6694aa95",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND9.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND9.WAV",
+      "sha256": "2b48a5c3ba88b0af5b8abc2a833e2d36d63ee4ceae893b396481884eed931aa1",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/SOUND999.WAV",
+      "url": "files/usr/share/sabyos/games/pinball/SOUND999.WAV",
+      "sha256": "d8e4b015f88edff148d97e96887a2ebeb117ac6fb788e6fd896199379eed75a6",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/table.bmp",
+      "url": "files/usr/share/sabyos/games/pinball/table.bmp",
+      "sha256": "60eba96654a1fcb4fa984a862a8a1d9aebfdfbcbe1c19daf5f16e10468f3656b",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/sabyos/games/pinball/wavemix.inf",
+      "url": "files/usr/share/sabyos/games/pinball/wavemix.inf",
+      "sha256": "bf36d27869f1a95dd07e36651e0a1f7f62441900a4dfa7f6ed4595cf54586b9d",
       "mode": "0644"
     },
     {
