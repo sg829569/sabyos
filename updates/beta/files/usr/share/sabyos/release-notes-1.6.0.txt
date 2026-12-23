@@ -338,12 +338,13 @@ this error.
 
 Hotfix 19 (update 1.6.0.18)
 ---------------------------
-- Windows protection in the installer. "Erase disk" is now blocked when any
-  disk has Windows on it (NTFS with Windows or bootmgr, an EFI system
-  partition with /EFI/Microsoft, or a Windows drive mounted by sabyOS). The
-  installer shows a message and stops before it changes any disk. Keep
-  Windows with "Install alongside", or use "Manual partitioning" to delete
-  the Windows partitions on purpose.
+- Windows protection in the installer. "Erase disk" and "Replace a
+  partition" are now blocked when any disk has Windows on it (NTFS with
+  Windows or bootmgr, an EFI system partition with /EFI/Microsoft, or a
+  Windows drive mounted by sabyOS). The installer shows a message and stops
+  before it changes any disk. Use "Manual partitioning" to keep Windows
+  (create the sabyOS partitions in free space) or to delete the Windows
+  partitions on purpose.
 - New pre-install check (the sabyos-preflight job) runs before partitioning
   and stops the installer before any disk change when the live system is not
   complete: broken package database, failed apt dependency check or live

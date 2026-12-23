@@ -66,9 +66,10 @@ Notes:
   and the `sabyos-components` job checks `/usr/bin/wget`. Installed systems
   from older ISOs get it from apt in the background (`sabyos-installed-fix`).
 - **Installer preflight**: the `sabyos-preflight` Calamares job runs before
-  `partition` in `etc/calamares/settings.conf`. It blocks "Erase disk" when
-  a disk has Windows on it and checks the live system (dpkg, apt, tools,
-  kernel modules, initramfs hooks, live image) before any disk change.
+  `partition` in `etc/calamares/settings.conf`. It blocks "Erase disk" and
+  "Replace a partition" when a disk has Windows on it and checks the live
+  system (dpkg, apt, tools, kernel modules, initramfs hooks, live image)
+  before any disk change.
 
 - **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
   Wine 12 (unstable) is not in the ISO because of the 1.5 GB size limit. The

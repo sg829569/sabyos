@@ -35,10 +35,10 @@ transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
 **Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
-`Erase disk` is now blocked before any disk is changed when a disk has
-Windows on it: the installer shows a message and tells the user to choose
-`Install alongside`, use `Manual partitioning`, or disconnect the Windows
-disk. A new pre-install check (`sabyos-preflight`, before the `partition`
+`Erase disk` and `Replace a partition` are now blocked before any disk is
+changed when a disk has Windows on it: the installer shows a message and
+tells the user to use `Manual partitioning` (or `Install alongside` when it
+is shown), or disconnect the Windows disk. A new pre-install check (`sabyos-preflight`, before the `partition`
 job) also stops before any disk change when the live system is not complete
 (package database, apt checks, installer tools, kernel and initramfs modules,
 Plymouth `details`/`text` themes, live image). `wget` is back in the ISO and

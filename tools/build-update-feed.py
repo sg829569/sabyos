@@ -245,11 +245,12 @@ HOTFIX18 = (
 
 HOTFIX19 = (
     ' Hotfix 19 (update 1.6.0.18): Windows protection in the installer. '
-    '"Erase disk" is blocked before any disk changes when a disk has Windows '
-    'on it (NTFS with Windows or bootmgr, an EFI system partition with '
-    '/EFI/Microsoft, or a mounted Windows drive). The installer tells the '
-    'user to choose "Install alongside", use "Manual partitioning", or '
-    'disconnect the Windows disk. A new sabyos-preflight job runs before '
+    '"Erase disk" and "Replace a partition" are blocked before any disk '
+    'changes when a disk has Windows on it (NTFS with Windows or bootmgr, an '
+    'EFI system partition with /EFI/Microsoft, or a mounted Windows drive). '
+    'The installer tells the user to use "Manual partitioning" (or "Install '
+    'alongside" when shown) or disconnect the Windows disk. A new '
+    'sabyos-preflight job runs before '
     'partitioning and stops before any disk change when the live system is '
     'not complete (package database, apt checks, live package removal test, '
     'installer tools, kernel and initramfs modules, Plymouth details/text '

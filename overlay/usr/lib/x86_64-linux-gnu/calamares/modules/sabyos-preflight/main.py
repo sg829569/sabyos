@@ -4,11 +4,14 @@
 This job runs before the partition job, so it can stop the installer before
 any disk is changed.
 
-1. Windows protection: when "Erase disk" is selected, it looks for a Windows
-   installation on every disk (NTFS partitions with Windows or bootmgr, EFI
-   system partitions with /EFI/Microsoft, and the Windows drive that
-   sabyos-find-windows already mounted). If Windows is found, the job fails
-   with an explanation and the disk is not touched.
+1. Windows protection: when "Erase disk" or "Replace a partition" is
+   selected, it looks for a Windows installation on every disk (NTFS
+   partitions with Windows or bootmgr, EFI system partitions with
+   /EFI/Microsoft, and the Windows drive that sabyos-find-windows already
+   mounted). If Windows is found, the job fails with an explanation and the
+   disk is not touched. "Erase disk" is hidden by Calamares when a Windows
+   partition is mounted, but "Replace a partition" stays available and can
+   overwrite a Windows partition, so both choices are blocked.
 2. Live system check: it tests the things that made earlier installs fail
    after partitioning: dpkg database, apt dependency check, simulated purge of
    the live packages, required tools, the running kernel and its modules,
@@ -220,33 +223,41 @@ def _install_choice():
 
 
 def windows_guard(choice):
-    """Return an error tuple when Erase disk would delete Windows."""
-    if choice != "erase":
+    """Return an error tuple when a destructive choice would delete Windows."""
+    if choice not in ("erase", "replace"):
         return None
     disks = find_windows_disks()
     mounted = _mounted_windows_drive()
     if not disks and not mounted:
         return None
+    action = "Erase disk" if choice == "erase" else "Replace a partition"
     lines = [
         "sabyOS stopped the installation before it changed any disk. "
         "Your Windows installation and your files are still on the disk.",
         "",
-        "You selected \"Erase disk\", but this computer has Windows installed"
+        "You selected \"%s\", but this computer has Windows installed" % action
         + (" on: " + ", ".join(disks) if disks else "") + ".",
-        "\"Erase disk\" deletes the whole selected disk, including Windows and "
-        "all files on it.",
     ]
+    if choice == "erase":
+        lines.append("\"Erase disk\" deletes the whole selected disk, including "
+                     "Windows and all files on it.")
+    else:
+        lines.append("\"Replace a partition\" formats the selected partition. "
+                     "If that partition belongs to Windows, Windows and its "
+                     "files are gone.")
     if mounted:
         lines.append("sabyOS mounted the Windows drive at: " + mounted)
     lines += [
         "",
         "How to continue:",
-        "1. To keep Windows, close the installer, start it again and choose "
-        "\"Install alongside\" instead of \"Erase disk\".",
+        "1. To keep Windows, close the installer and start it again. Choose "
+        "\"Manual partitioning\" and create the sabyOS partitions in the free "
+        "space without deleting the Windows partitions. If \"Install "
+        "alongside\" is shown on the partitioning page, you can choose it too.",
         "2. If you really want to remove Windows, choose \"Manual partitioning\" "
         "and delete the Windows partitions there. You can see what you delete.",
-        "3. If Windows is on a disk that you do not want to sabyOS to touch, "
-        "shut down the PC, disconnect that disk, and start the installer again.",
+        "3. If Windows is on a disk that sabyOS must not touch, shut down the "
+        "PC, disconnect that disk, and start the installer again.",
     ]
     return ("Windows protection: no disk was changed", "\n".join(lines))
 
