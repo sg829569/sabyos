@@ -472,6 +472,7 @@ def run():
         ("usr/bin/kdialog", ["kdialog"]),
         ("usr/bin/flatpak", ["flatpak"]),
         ("usr/bin/apt-get", ["apt"]),
+        ("usr/bin/wget", ["wget"]),
         ("usr/bin/dolphin", ["dolphin"]),
         ("usr/bin/gnome-software", ["gnome-software", "gnome-software-plugin-flatpak"]),
         ("usr/bin/synaptic-pkexec", ["synaptic"]),

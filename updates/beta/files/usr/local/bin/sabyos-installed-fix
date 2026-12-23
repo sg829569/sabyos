@@ -16,6 +16,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 
 INSTALLED_MARKER = "/etc/sabyos/installed"
 INSTALLER_PATHS = [
@@ -996,6 +997,48 @@ def ensure_low_ram_swap():
             pass
 
 
+def ensure_wget():
+    """Install wget on older installed systems that still miss it.
+
+    wget was not in the rootfs of sabyOS 1.6.0.17 and older, so commands that
+    call wget reported a missing dependency. New ISOs include the package.
+    Installed systems install it from apt in the background (at most one try
+    per day). The boot does not wait for it.
+    """
+    if os.path.exists("/usr/bin/wget"):
+        return
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    marker = "/var/lib/sabyos/wget-install-tried"
+    try:
+        if (os.path.exists(marker)
+                and (time.time() - os.path.getmtime(marker)) < 86400):
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    command = (
+        "%s -o APT::Sandbox::User=root update >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -y --no-install-recommends install wget "
+        ">/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, apt, marker)
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
 def _safe_call(func, *args):
     try:
         return func(*args)
@@ -1012,7 +1055,7 @@ def main():
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,
-                 ensure_low_ram_swap):
+                 ensure_wget, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

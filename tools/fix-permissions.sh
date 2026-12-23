@@ -45,5 +45,6 @@ chmod +x "$ROOT"/usr/local/bin/sabyos-* "$ROOT"/usr/local/bin/winget \
          "$ROOT"/usr/sbin/bootloader-config \
          "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py \
          "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-choices/main.py \
+         "$ROOT"/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-preflight/main.py \
          2>/dev/null || true
 exit 0

@@ -49,10 +49,26 @@ apt-get install -y --no-install-recommends \
   lxde-core lxpanel pcmanfm lxsession openbox lxde-common lxde-icon-theme \
   lxterminal lxrandr lxsession-logout lxmenu-data suckless-tools \
   winehq-stable wine-stable wine-stable-amd64 wine-stable-i386 \
-  flatpak zram-tools curl
+  flatpak zram-tools curl wget
 ```
 
 Notes:
+
+- **Kernel**: the ISO ships the newest Debian 12 backports kernel,
+  `linux-image-6.12.95+deb12-amd64` and `linux-image-amd64`
+  (6.12.95-1~bpo12+1) from `bookworm-backports`. Remove the old
+  `linux-image-6.1.0-59-amd64` package and `/lib/modules/6.1.0-59-amd64`,
+  run `depmod -a 6.12.95+deb12-amd64`, then run
+  `update-initramfs -c -k 6.12.95+deb12-amd64` inside the chroot. The 6.12
+  kernel tree already has `drm_display_helper`, `cec` and `rc-core`, so no
+  overlay kernel modules are needed.
+- **wget**: `wget` is in the package list. `sabyos-check-deps` requires it
+  and the `sabyos-components` job checks `/usr/bin/wget`. Installed systems
+  from older ISOs get it from apt in the background (`sabyos-installed-fix`).
+- **Installer preflight**: the `sabyos-preflight` Calamares job runs before
+  `partition` in `etc/calamares/settings.conf`. It blocks "Erase disk" when
+  a disk has Windows on it and checks the live system (dpkg, apt, tools,
+  kernel modules, initramfs hooks, live image) before any disk change.
 
 - **Wine 11**: `winehq-stable` installs Wine 11.0.0.0 to `/opt/wine-stable`.
   Wine 12 (unstable) is not in the ISO because of the 1.5 GB size limit. The

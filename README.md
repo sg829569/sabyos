@@ -34,6 +34,17 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
+`Erase disk` is now blocked before any disk is changed when a disk has
+Windows on it: the installer shows a message and tells the user to choose
+`Install alongside`, use `Manual partitioning`, or disconnect the Windows
+disk. A new pre-install check (`sabyos-preflight`, before the `partition`
+job) also stops before any disk change when the live system is not complete
+(package database, apt checks, installer tools, kernel and initramfs modules,
+Plymouth `details`/`text` themes, live image). `wget` is back in the ISO and
+in `sabyos-check-deps`; installed systems install it once in the background.
+The kernel is updated to `6.12.95+deb12-amd64` from Debian 12 backports.
+
 **Hotfix 18 (sabyOS 1.6.0.17):** Fixed the installer error `Command
 update-initramfs finished with exit code 1` (the plymouth hook failed). The
 installer cleanup step removed the base Plymouth themes `details` and `text`,

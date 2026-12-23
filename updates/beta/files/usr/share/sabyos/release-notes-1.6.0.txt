@@ -335,3 +335,29 @@ initramfs step and theme changes on the installed system now finish without
 this error.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.17.
+
+Hotfix 19 (update 1.6.0.18)
+---------------------------
+- Windows protection in the installer. "Erase disk" is now blocked when any
+  disk has Windows on it (NTFS with Windows or bootmgr, an EFI system
+  partition with /EFI/Microsoft, or a Windows drive mounted by sabyOS). The
+  installer shows a message and stops before it changes any disk. Keep
+  Windows with "Install alongside", or use "Manual partitioning" to delete
+  the Windows partitions on purpose.
+- New pre-install check (the sabyos-preflight job) runs before partitioning
+  and stops the installer before any disk change when the live system is not
+  complete: broken package database, failed apt dependency check or live
+  package removal test, missing installer tools, missing kernel or modules,
+  incomplete amdgpu initramfs dependencies, missing Plymouth details/text
+  themes, or a missing or incomplete live filesystem image.
+- wget is now included in the ISO again (package wget 1.21.3-1+deb12u1).
+  Commands that call wget no longer report a missing dependency.
+  sabyos-check-deps and the installer component check now verify wget.
+  Installed systems get wget from apt in the background once after the
+  update.
+- Linux kernel updated to 6.12.95+deb12-amd64 (linux-image-amd64
+  6.12.95-1~bpo12+1 from Debian 12 backports). The old 6.1.0-59 kernel, its
+  modules and boot files are removed. The initramfs is rebuilt with amdgpu
+  and its dependencies (drm_display_helper, cec, rc-core).
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.18.

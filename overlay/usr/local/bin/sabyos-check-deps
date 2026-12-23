@@ -14,7 +14,7 @@ import sys
 
 REQUIRED_COMMANDS = [
     "bash", "python3", "sudo", "pkexec", "konsole", "kdialog", "flatpak",
-    "apt-get", "dpkg", "dpkg-query", "curl", "dolphin", "plasma-discover", "xdg-open",
+    "apt-get", "dpkg", "dpkg-query", "curl", "wget", "dolphin", "plasma-discover", "xdg-open",
     "x-www-browser",
     # sabyOS Storage Space (Recovery mode) disk tools.
     "sfdisk", "partx", "partprobe", "lsblk", "blkid", "resize2fs",
