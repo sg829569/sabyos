@@ -3,10 +3,14 @@ title-text: ""
 desktop-image: "background.png"
 desktop-color: "#050A08"
 terminal-font: "Unifont Regular 16"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
 title-color: "#e8f6ee"
 message-color: "#e8f6ee"
 message-bg-color: "#0a1510"
-bottom-bar: false
 
 + label {
     top = 86%

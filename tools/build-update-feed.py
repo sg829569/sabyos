@@ -161,6 +161,16 @@ HOTFIX11 = (
     '/etc/sabyos-release are version 1.6.0.10.'
 )
 
+HOTFIX12 = (
+    ' Hotfix 12 (update 1.6.0.11): fixed the GRUB boot menu theme error '
+    '(theme.txt property value invalid) and the black terminal box that '
+    'covered the boot menu; the theme now uses a full-screen terminal. The '
+    'live boot entries no longer start the Plymouth splash, so SDDM starts '
+    'directly; this fixes the black screen with a blinking cursor on AMD '
+    'Picasso/Raven laptops when booting without Safe graphics. Stable and '
+    'beta update feeds and /etc/sabyos-release are version 1.6.0.11.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -191,7 +201,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -235,7 +245,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.10"
+    version = "1.6.0.11"
     codename = "Green Bloom"
     released = "2026-12-23"
     if os.path.isdir(files_dir):

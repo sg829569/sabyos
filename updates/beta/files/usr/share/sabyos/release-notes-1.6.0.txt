@@ -241,3 +241,16 @@ Hotfix 11 (update 1.6.0.10)
   the standard 32-bit profile.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.10.
+
+Hotfix 12 (update 1.6.0.11)
+---------------------------
+- Fixed the GRUB boot menu theme error ("theme.txt: property value invalid;
+enclose literal values in quotes"). The theme now sets a full-screen
+terminal box, so the black terminal window no longer covers the boot menu.
+- Fixed the black screen with a blinking text cursor on AMD Picasso/Raven
+laptops when booting without Safe graphics. The live boot entries no longer
+start the Plymouth splash; SDDM starts directly after the kernel, so the
+splash cannot hold the graphics device. amd_iommu=off and early amdgpu stay
+in place, and the Safe graphics entry still works.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.11.

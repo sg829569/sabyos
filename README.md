@@ -34,6 +34,13 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 12 (sabyOS 1.6.0.11):** Fixed the GRUB boot menu theme error
+(`theme.txt: property value invalid; enclose literal values in quotes`) and
+the black terminal box that covered the boot menu; the theme now uses a
+full-screen terminal. The live boot entries no longer start the Plymouth
+splash, so SDDM starts directly; this fixes the black screen with a blinking
+text cursor on AMD Picasso/Raven laptops when booting without Safe graphics.
+
 **Hotfix 11 (sabyOS 1.6.0.10):** Added the original Microsoft **3D Pinball for
 Windows - Space Cadet** from Windows 98/XP. The exact Windows XP SP3 game
 files are in `/usr/share/sabyos/games/pinball` and open from the Start menu
