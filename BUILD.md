@@ -59,9 +59,12 @@ Notes:
   (6.12.95-1~bpo12+1) from `bookworm-backports`. Remove the old
   `linux-image-6.1.0-59-amd64` package and `/lib/modules/6.1.0-59-amd64`,
   run `depmod -a 6.12.95+deb12-amd64`, then run
-  `update-initramfs -c -k 6.12.95+deb12-amd64` inside the chroot. The 6.12
-  kernel tree already has `drm_display_helper`, `cec` and `rc-core`, so no
-  overlay kernel modules are needed.
+  `update-initramfs -c -k 6.12.95+deb12-amd64` inside the chroot. Point
+  `/vmlinuz` to `boot/vmlinuz-6.12.95+deb12-amd64`, remove the dangling
+  `/vmlinuz.old` symlink and remove the left-over
+  `/usr/share/bug/linux-image-6.1.0-59-amd64` folder. The 6.12 kernel tree
+  already has `drm_display_helper`, `cec` and `rc-core`, so no overlay kernel
+  modules are needed.
 - **wget**: `wget` is in the package list. `sabyos-check-deps` requires it
   and searches `/usr/sbin` and `/sbin` too (disk tools), and the
   `sabyos-components` job checks `/usr/bin/wget`. Installed systems from
