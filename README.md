@@ -34,6 +34,13 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 18 (sabyOS 1.6.0.17):** Fixed the installer error `Command
+update-initramfs finished with exit code 1` (the plymouth hook failed). The
+installer cleanup step removed the base Plymouth themes `details` and `text`,
+and the Debian initramfs hook always copies both of them. The installer now
+keeps both base themes, so the initramfs step and theme changes on the
+installed system finish without this error.
+
 **Hotfix 17 (sabyOS 1.6.0.16):** Fixed the installer error `Package Manager
 error ... returned error code 100` at the end of the installation, when the
 installer removes the live-boot packages. The package database in the ISO

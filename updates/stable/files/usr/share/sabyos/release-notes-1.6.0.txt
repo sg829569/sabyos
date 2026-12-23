@@ -323,3 +323,15 @@ use the correct architecture names. The installer now finishes, and the
 installed system has a complete package database for future updates.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.16.
+
+Hotfix 18 (update 1.6.0.17)
+---------------------------
+- Fixed the installer error "Command update-initramfs finished with exit
+code 1" (the plymouth hook failed). The installer cleanup step removed the
+base Plymouth themes details and text, and the Debian initramfs hook always
+copies both of them.
+- The installer now keeps the details and text Plymouth themes. The
+initramfs step and theme changes on the installed system now finish without
+this error.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.17.

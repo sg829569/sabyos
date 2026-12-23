@@ -195,7 +195,9 @@ def _shrink_installed(root):
         ("usr/share/wallpapers", ("sabyOS", "DexPink")),
         ("usr/share/backgrounds", ("sabyos", "dex-pink")),
         ("usr/share/sddm/themes", ("sabyos",)),
-        ("usr/share/plymouth/themes", ("sabyos", "dex-pink")),
+        # Keep "details" and "text": the Debian plymouth initramfs hook
+        # copies both of them for every theme and fails without them.
+        ("usr/share/plymouth/themes", ("sabyos", "dex-pink", "details", "text")),
         ("usr/share/themes", ("SabyGreen", "DexPink", "Breeze", "Breeze-Dark", "Default")),
     ):
         d = os.path.join(base, folder)
