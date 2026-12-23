@@ -1,0 +1,30 @@
+name: sync main
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball URL
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and apply tarball
+        run: |
+          curl -fsSL -o sync.tgz "${{ github.event.inputs.url }}"
+          tar -xzf sync.tgz
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Hotfix 17 (1.6.0.16): repair dpkg status so the installer finishes"
+          git push origin main
