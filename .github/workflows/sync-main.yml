@@ -1,0 +1,43 @@
+name: Sync main (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and apply changed files
+        run: |
+          set -euo pipefail
+          curl -fsSL -o sync.tgz "${{ inputs.url }}"
+          tar -xzf sync.tgz -C .
+          if [ -f .sync-deletes.txt ]; then
+            while IFS= read -r p; do
+              [ -n "$p" ] && rm -f -- "$p"
+            done < .sync-deletes.txt
+            rm -f .sync-deletes.txt
+          fi
+          rm -f sync.tgz
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Hotfix 19 (1.6.0.18): installer Windows protection, wget package, kernel 6.12.95"
+          git push
