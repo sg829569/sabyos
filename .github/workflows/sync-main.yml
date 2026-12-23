@@ -1,0 +1,24 @@
+name: Sync main from tarball
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and apply tarball
+        run: |
+          set -e
+          curl -fsSL "${{ inputs.url }}" -o /tmp/sync.tgz
+          tar -xzf /tmp/sync.tgz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; else git commit -m "Fix GRUB theme and live boot black screen (Hotfix 12)"; git push; fi
