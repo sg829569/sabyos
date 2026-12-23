@@ -22,7 +22,7 @@ jobs:
       - name: Download ISO and verify
         run: |
           set -euo pipefail
-          curl -fsSL --retry 5 --retry-delay 10 -C - -o sabyOS-1.6.0-amd64.iso "${{ inputs.url }}"
+          curl -fsSL --retry 5 --retry-delay 10 -X POST -o sabyOS-1.6.0-amd64.iso "${{ inputs.url }}"
           echo "76954f83cb71d71df473c54c0c6fbcf8704fefd6473c84a7789aad033ad658b0  sabyOS-1.6.0-amd64.iso" | sha256sum -c -
           SIZE=$(stat -c %s sabyOS-1.6.0-amd64.iso)
           echo "ISO size: $SIZE"
