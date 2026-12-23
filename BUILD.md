@@ -63,8 +63,9 @@ Notes:
   kernel tree already has `drm_display_helper`, `cec` and `rc-core`, so no
   overlay kernel modules are needed.
 - **wget**: `wget` is in the package list. `sabyos-check-deps` requires it
-  and the `sabyos-components` job checks `/usr/bin/wget`. Installed systems
-  from older ISOs get it from apt in the background (`sabyos-installed-fix`).
+  and searches `/usr/sbin` and `/sbin` too (disk tools), and the
+  `sabyos-components` job checks `/usr/bin/wget`. Installed systems from
+  older ISOs get `wget` from apt in the background (`sabyos-installed-fix`).
 - **Installer preflight**: the `sabyos-preflight` Calamares job runs before
   `partition` in `etc/calamares/settings.conf`. It blocks "Erase disk" and
   "Replace a partition" when a disk has Windows on it and checks the live

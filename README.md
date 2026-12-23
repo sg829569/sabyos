@@ -42,7 +42,9 @@ is shown), or disconnect the Windows disk. A new pre-install check (`sabyos-pref
 job) also stops before any disk change when the live system is not complete
 (package database, apt checks, installer tools, kernel and initramfs modules,
 Plymouth `details`/`text` themes, live image). `wget` is back in the ISO and
-in `sabyos-check-deps`; installed systems install it once in the background.
+in `sabyos-check-deps`; `sabyos-check-deps` now also finds disk tools in
+`/usr/sbin` and `/sbin` (no false "Missing items" on installed systems).
+Installed systems install `wget` once in the background.
 The kernel is updated to `6.12.95+deb12-amd64` from Debian 12 backports.
 
 **Hotfix 18 (sabyOS 1.6.0.17):** Fixed the installer error `Command

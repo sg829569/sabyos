@@ -46,6 +46,12 @@ def check_command(cmd):
         return os.path.isfile(cmd) and os.access(cmd, os.X_OK)
     if shutil.which(cmd) is not None:
         return True
+    # Disk tools live in /usr/sbin and /sbin. Desktop users often do not have
+    # these folders in PATH, so search them here too.
+    for folder in ("/usr/sbin", "/sbin", "/usr/local/sbin"):
+        path = os.path.join(folder, cmd)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return True
     # KDE keeps some helper programs in its libexec folder.
     for folder in ("/usr/lib/x86_64-linux-gnu/libexec", "/usr/libexec",
                    "/usr/lib/qt5/bin", "/usr/lib/x86_64-linux-gnu/qt5/bin"):

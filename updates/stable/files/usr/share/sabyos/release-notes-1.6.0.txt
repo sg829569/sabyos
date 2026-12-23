@@ -354,8 +354,10 @@ Hotfix 19 (update 1.6.0.18)
 - wget is now included in the ISO again (package wget 1.21.3-1+deb12u1).
   Commands that call wget no longer report a missing dependency.
   sabyos-check-deps and the installer component check now verify wget.
-  Installed systems get wget from apt in the background once after the
-  update.
+  sabyos-check-deps also searches /usr/sbin and /sbin now, so it no longer
+  reports the disk tools sfdisk, partprobe, blkid, resize2fs, e2fsck and
+  dumpe2fs as missing on installed systems. Installed systems get wget from
+  apt in the background once after the update.
 - Linux kernel updated to 6.12.95+deb12-amd64 (linux-image-amd64
   6.12.95-1~bpo12+1 from Debian 12 backports). The old 6.1.0-59 kernel, its
   modules and boot files are removed. The initramfs is rebuilt with amdgpu
