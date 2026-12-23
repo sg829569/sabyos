@@ -287,3 +287,14 @@ mode).
 the app with SABYOS_OVERLAY_MODE=shape.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.13.
+
+Hotfix 15 (update 1.6.0.14)
+---------------------------
+- Live boot now shows the full boot log on screen again. All live GRUB and
+BIOS boot entries no longer pass quiet, and they pass loglevel=7 and
+systemd.show_status=1. Kernel messages and the systemd service start and
+stop lines stay visible, so you can see where the boot stops.
+- Plymouth stays off (nosplash plymouth.enable=0). The boot menu and the
+desktops are unchanged.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.14.

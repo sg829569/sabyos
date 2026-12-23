@@ -34,6 +34,13 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 15 (sabyOS 1.6.0.14):** Live boot now shows the full boot log on
+screen again. All live GRUB and BIOS entries no longer pass `quiet`, and they
+pass `loglevel=7` and `systemd.show_status=1`. Kernel messages and the systemd
+service start lines stay visible, so you can see where the boot stops on
+hardware where the login screen still does not appear. Plymouth stays off
+(`nosplash plymouth.enable=0`).
+
 **Hotfix 14 (sabyOS 1.6.0.13):** Better support for Mate Engine X and other
 Unity desktop pets with a transparent window under Wine/Proton. Overlay
 Unity apps start with `-job-worker-count 2` (idle Unity job workers spin
