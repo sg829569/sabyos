@@ -208,6 +208,17 @@ HOTFIX15 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.14.'
 )
 
+HOTFIX16 = (
+    ' Hotfix 16 (update 1.6.0.15): fixed the AMD graphics driver (amdgpu) on '
+    'the live ISO. The image was missing two kernel modules that amdgpu '
+    'needs (cec.ko and rc-core.ko, used by drm_display_helper), so '
+    'drm_display_helper and amdgpu failed with "Unknown symbol drm_dp_..." '
+    'messages and SDDM did not show the login screen on AMD Picasso/Raven '
+    'laptops. Both modules are back in the root file system and in the '
+    'initramfs, and the module dependencies are rebuilt. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.15.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -238,7 +249,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -282,7 +293,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.14"
+    version = "1.6.0.15"
     codename = "Green Bloom"
     released = "2026-12-23"
     if os.path.isdir(files_dir):

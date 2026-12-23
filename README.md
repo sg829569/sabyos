@@ -34,6 +34,14 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 16 (sabyOS 1.6.0.15):** Fixed the AMD graphics driver (`amdgpu`)
+on the live ISO. Two kernel modules that `amdgpu` needs (`cec.ko` and
+`rc-core.ko`, used by `drm_display_helper`) were missing from the image, so
+`drm_display_helper` and `amdgpu` failed to load with `Unknown symbol
+drm_dp_...` messages and SDDM did not show the login screen on AMD
+Picasso/Raven laptops. Both modules are back in the root file system and the
+initramfs, and the module dependencies are rebuilt.
+
 **Hotfix 15 (sabyOS 1.6.0.14):** Live boot now shows the full boot log on
 screen again. All live GRUB and BIOS entries no longer pass `quiet`, and they
 pass `loglevel=7` and `systemd.show_status=1`. Kernel messages and the systemd

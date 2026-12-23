@@ -298,3 +298,15 @@ stop lines stay visible, so you can see where the boot stops.
 desktops are unchanged.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.14.
+
+Hotfix 16 (update 1.6.0.15)
+---------------------------
+- Fixed the AMD graphics driver (amdgpu) on the live ISO. The image was
+missing two kernel modules that amdgpu needs: cec.ko and rc-core.ko.
+drm_display_helper could not load without them, and then amdgpu failed
+with "Unknown symbol drm_dp_..." messages. SDDM did not show the login
+screen on AMD Picasso/Raven laptops.
+- Both kernel modules are back in the file system and in the initramfs.
+The kernel module dependencies are rebuilt.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.15.
