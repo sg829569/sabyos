@@ -1,10 +1,26 @@
 #!/bin/bash
-# sabyOS LXDE compositor. It gives transparent windows (Unity desktop pets
-# and other overlay apps under Wine/Proton) the real desktop behind them
-# instead of a black box. Light mode: no shadows and no fades.
+# sabyOS compositor helper for transparent windows (Unity desktop pets and
+# other overlay apps under Wine/Proton).
+#   KDE Plasma: make sure KWin compositing is on and that apps cannot block it.
+#   LXDE / other X11: start the light xcompmgr (no shadows, no fades).
 set -u
 # Plasma has its own compositor (KWin). Do not start a second one.
 if pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin >/dev/null 2>&1; then
+    # Transparent overlay windows need KWin compositing. "Allow applications
+    # to block compositing" must be off, or a 3D app can turn compositing off
+    # and the window gets a black box in place of transparency.
+    if command -v kwriteconfig5 >/dev/null 2>&1; then
+        kwriteconfig5 --file kwinrc --group Compositing --key Enabled true >/dev/null 2>&1 || true
+        kwriteconfig5 --file kwinrc --group Compositing --key WindowsBlockCompositing false >/dev/null 2>&1 || true
+    fi
+    if command -v qdbus >/dev/null 2>&1; then
+        qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+        _active="$(qdbus org.kde.KWin /Compositor org.freedesktop.DBus.Properties.Get org.kde.kwin.Compositing active 2>/dev/null | tr -d '[:space:]')"
+        if [ "$_active" != "true" ] && [ "$_active" != "1" ]; then
+            qdbus org.kde.KWin /Compositor org.kde.kwin.Compositing.resume >/dev/null 2>&1 || \
+                qdbus org.kde.KWin /Compositor resume >/dev/null 2>&1 || true
+        fi
+    fi
     exit 0
 fi
 # Only an X11 session needs this.

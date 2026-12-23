@@ -16,8 +16,10 @@
 # or the shared profile for combined WoW64 builds).
 # --overlay (or SABYOS_OVERLAY=1) is for apps with a transparent window,
 # for example Unity desktop pets such as Mate Engine. It uses GE-Proton
-# when it is installed, enables layered window alpha and starts the LXDE
-# compositor. Unity apps that are not overlays get the 4-core CPU topology.
+# when it is installed, enables layered window alpha, asks Unity to use two
+# job workers and starts the compositor helper. Unity apps that are not
+# overlays get the 4-core CPU topology. Set SABYOS_OVERLAY_MODE=shape to use
+# the XShape transparency mode instead of the alpha mode.
 # The default runner is saved in ~/.config/sabyos/windows-runner by Settings.
 set -u
 
@@ -183,6 +185,25 @@ show_error() {
     fi
 }
 
+is_unity_dir() {
+    [ -n "${1:-}" ] && ls "$1" 2>/dev/null | grep -qix 'UnityPlayer\.dll'
+}
+
+# Return true only when Vulkan has a real device. Software renderers such as
+# llvmpipe/lavapipe (common in VMware with vmwgfx, in QEMU, and with the
+# "Safe graphics" boot entry) are rejected: DXVK is far too slow on them.
+vulkan_usable() {
+    [ "${SABYOS_FORCE_DXVK:-0}" = "1" ] && return 0
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
+    command -v vulkaninfo >/dev/null 2>&1 || return 1
+    local out devices
+    out="$(timeout 12 vulkaninfo --summary 2>/dev/null)" || return 1
+    devices="$(printf '%s\n' "$out" | sed -n 's/.*[Dd]eviceName[[:space:]]*=[[:space:]]*//p')"
+    [ -n "$devices" ] || return 1
+    printf '%s\n' "$devices" | grep -Eiv 'llvmpipe|lavapipe|swiftshader|softpipe|software' | grep -q . || return 1
+    return 0
+}
+
 # LiberNT NT mode: run the program in a LiberNT QEMU virtual machine.
 if [ "$ENGINE" = "libernt" ]; then
     LIB_FILE=""
@@ -253,15 +274,40 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         export STORE="${STORE:-none}"
         export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
         if [ "$OVERLAY" = "1" ]; then
-            # Real per-pixel alpha for layered 3D windows; optional in GE-Proton.
-            export WINE_LAYERED_OVERLAY_ALPHA="${WINE_LAYERED_OVERLAY_ALPHA:-1}"
-            export WINE_LAYERED_OVERLAY_INPUT_SHAPE="${WINE_LAYERED_OVERLAY_INPUT_SHAPE:-1}"
+            if [ "${SABYOS_OVERLAY_MODE:-alpha}" = "shape" ]; then
+                # XShape fallback: harder edges, but it also works without a
+                # compositor and is more stable on some graphics drivers.
+                export WINE_LAYERED_OVERLAY_SHAPE="${WINE_LAYERED_OVERLAY_SHAPE:-1}"
+                export WINE_LAYERED_OVERLAY_ALPHA="${WINE_LAYERED_OVERLAY_ALPHA:-0}"
+                export WINE_LAYERED_OVERLAY_INPUT_SHAPE="${WINE_LAYERED_OVERLAY_INPUT_SHAPE:-0}"
+            else
+                # Real per-pixel alpha for layered 3D windows (GE-Proton 11-12+).
+                export WINE_LAYERED_OVERLAY_ALPHA="${WINE_LAYERED_OVERLAY_ALPHA:-1}"
+                export WINE_LAYERED_OVERLAY_INPUT_SHAPE="${WINE_LAYERED_OVERLAY_INPUT_SHAPE:-1}"
+                # Re-read the click-through area less often (200 ms instead of
+                # 100 ms). This lowers the load on slow graphics and CPUs.
+                export WINE_LAYERED_OVERLAY_SHAPE_INTERVAL="${WINE_LAYERED_OVERLAY_SHAPE_INTERVAL:-200}"
+            fi
             export WINE_LAYERED_OVERLAY_DIRECT="${WINE_LAYERED_OVERLAY_DIRECT:-1}"
             export mesa_glthread="${mesa_glthread:-true}"
             /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
-            echo "=== overlay mode: layered window transparency enabled ===" >>"$LOG" 2>&1 || true
+            echo "=== overlay mode: layered window transparency enabled (${SABYOS_OVERLAY_MODE:-alpha}) ===" >>"$LOG" 2>&1 || true
+            if ! vulkan_usable; then
+                echo "=== overlay mode: no hardware Vulkan (Safe graphics boot?) ===" >>"$LOG" 2>&1 || true
+                show_error "Transparent app needs 3D graphics" "sabyOS found no hardware Vulkan graphics. Transparent 3D apps such as Mate Engine need the normal boot entry (Live - KDE Plasma). In Safe graphics mode they are slow and can crash."
+            fi
+            if is_unity_dir "$UNITY_DIR"; then
+                # Unity starts one job worker per CPU thread and the idle ones
+                # spin under Wine. Two workers keep the frame rate and remove
+                # the lag.
+                case " ${PROTON_ARGS[*]:-} " in
+                    *" -job-worker-count"*) ;;
+                    *) PROTON_ARGS+=(-job-worker-count 2)
+                       echo "=== Unity overlay app: -job-worker-count 2 ===" >>"$LOG" 2>&1 || true ;;
+                esac
+            fi
         fi
-        if [ -n "$UNITY_DIR" ] && ls "$UNITY_DIR" 2>/dev/null | grep -qix 'UnityPlayer\.dll' && \
+        if [ "$OVERLAY" != "1" ] && is_unity_dir "$UNITY_DIR" && \
            [ "$(nproc 2>/dev/null || echo 1)" -gt 4 ]; then
             # Unity games get slow with more than 4 logical CPU cores.
             export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-4:0,1,2,3}"
@@ -327,22 +373,6 @@ if [ "$ARCH" = "win32" ] && wine_is_wow64; then
     COMBINED_ARCH=1
 fi
 
-# Return true only when Vulkan has a real device. Software renderers such as
-# llvmpipe/lavapipe (common in VMware with vmwgfx and in QEMU) are rejected so
-# the Compatibility Layer falls back to WineD3D instead of loading DXVK DLLs
-# that cannot start or are far too slow.
-vulkan_usable() {
-    [ "${SABYOS_FORCE_DXVK:-0}" = "1" ] && return 0
-    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
-    command -v vulkaninfo >/dev/null 2>&1 || return 1
-    local out devices
-    out="$(timeout 12 vulkaninfo --summary 2>/dev/null)" || return 1
-    devices="$(printf '%s\n' "$out" | sed -n 's/.*[Dd]eviceName[[:space:]]*=[[:space:]]*//p')"
-    [ -n "$devices" ] || return 1
-    printf '%s\n' "$devices" | grep -Eiv 'llvmpipe|lavapipe|swiftshader|softpipe|software' | grep -q . || return 1
-    return 0
-}
-
 HOME="${HOME:-/tmp}"
 if [ "$RUNNER" = "compat" ]; then
     if [ "$ARCH" = "win32" ]; then
@@ -375,27 +405,22 @@ echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
 if [ "$OVERLAY" = "1" ]; then
     # Transparent windows need a running X compositor. On LXDE this starts
-    # xcompmgr; Plasma uses KWin and the helper exits there.
+    # xcompmgr; on Plasma it makes sure KWin compositing is on.
     /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
     export mesa_glthread="${mesa_glthread:-true}"
     if [ "$ENGINE" != "ge-proton" ]; then
         echo "Note: transparent windows need GE-Proton 11-12 or newer (Store > Extensions > Windows Compatibility Layer). With the current engine the window background can stay black." >&2
         echo "=== overlay mode without GE-Proton: layered transparency is not available ===" >>"$LOG" 2>&1 || true
+        show_error "Transparent windows need GE-Proton" "This app uses a transparent window, but GE-Proton 11-19 is not installed. Install it in sabyOS Store > Extensions > Windows Compatibility Layer. Without it the window background stays black and the app can crash."
     fi
 fi
-if [ -n "$UNITY_DIR" ] && ls "$UNITY_DIR" 2>/dev/null | grep -qix 'UnityPlayer\.dll' && \
+if [ "$OVERLAY" != "1" ] && is_unity_dir "$UNITY_DIR" && \
    [ "$(nproc 2>/dev/null || echo 1)" -gt 4 ]; then
     # Unity games get slow with more than 4 logical CPU cores.
     export WINE_CPU_TOPOLOGY="${WINE_CPU_TOPOLOGY:-4:0,1,2,3}"
     echo "=== Unity app: CPU topology limited to 4 cores ===" >>"$LOG" 2>&1 || true
 fi
 
-LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
-if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
-    LOG_DIR="${TMPDIR:-/tmp}"
-fi
-LOG="$LOG_DIR/wine.log"
-: >"$LOG" 2>/dev/null || true
 if [ "$COMBINED_ARCH" = "1" ]; then
     echo "Combined Wine 12 WoW64 runtime: 32-bit program runs in the shared 64-bit profile $WINEPREFIX." >>"$LOG" 2>&1 || true
 fi
@@ -566,6 +591,16 @@ case "${1:-}" in
         esac
         ;;
 esac
+
+if [ "$OVERLAY" = "1" ] && is_unity_dir "$UNITY_DIR"; then
+    # Unity overlay apps (desktop pets) use two job workers instead of one per
+    # CPU thread. Idle workers spin under Wine and make the app lag.
+    case " $* " in
+        *" -job-worker-count"*) ;;
+        *) set -- "$@" -job-worker-count 2
+           echo "=== Unity overlay app: -job-worker-count 2 ===" >>"$LOG" 2>&1 || true ;;
+    esac
+fi
 
 if [ -t 1 ] || [ -t 2 ]; then
     "$WINE_CMD" "$@" 2>&1 | tee -a "$LOG"

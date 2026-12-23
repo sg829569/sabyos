@@ -171,6 +171,33 @@ HOTFIX12 = (
     'beta update feeds and /etc/sabyos-release are version 1.6.0.11.'
 )
 
+HOTFIX13 = (
+    ' Hotfix 13 (update 1.6.0.12): fixed the boot hang where the boot log '
+    'stopped at "Starting plymouth-quit-wait.service" and "Starting '
+    'plymouth-quit.service". Removing splash was not enough because Debian '
+    'starts Plymouth unless the kernel command line has nosplash or '
+    'plymouth.enable=0. All live boot entries in GRUB and BIOS now pass '
+    'nosplash plymouth.enable=0, so Plymouth does not start and SDDM starts '
+    'directly. This fixes the black screen with a blinking cursor on AMD '
+    'Picasso/Raven laptops. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.12.'
+)
+
+HOTFIX14 = (
+    ' Hotfix 14 (update 1.6.0.13): better support for Mate Engine X and '
+    'other Unity desktop pets with a transparent window under Wine/Proton. '
+    'Overlay Unity apps start with -job-worker-count 2 (idle Unity job '
+    'workers spin under Wine and make the app lag), the click-through area is '
+    'updated every 200 ms instead of every 100 ms, and overlay apps are no '
+    'longer limited to 4 CPUs. sabyos-compositor turns KWin compositing on '
+    'and sets "Allow applications to block compositing" to off on KDE Plasma '
+    '(on LXDE it still starts xcompmgr). sabyOS shows a message when GE-Proton '
+    'is not installed or when it runs without hardware Vulkan (Safe graphics '
+    'mode). SABYOS_OVERLAY_MODE=shape selects the XShape mode when the alpha '
+    'mode crashes. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.13.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -201,7 +228,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -245,7 +272,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.11"
+    version = "1.6.0.13"
     codename = "Green Bloom"
     released = "2026-12-23"
     if os.path.isdir(files_dir):

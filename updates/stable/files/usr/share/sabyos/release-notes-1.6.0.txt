@@ -254,3 +254,36 @@ splash cannot hold the graphics device. amd_iommu=off and early amdgpu stay
 in place, and the Safe graphics entry still works.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.11.
+
+Hotfix 13 (update 1.6.0.12)
+---------------------------
+- Fixed the boot hang after the boot log stops at "Starting
+plymouth-quit-wait.service" and "Starting plymouth-quit.service" on AMD
+Picasso/Raven laptops. Removing splash in Hotfix 12 was not enough: Debian
+starts Plymouth unless the kernel command line has nosplash or
+plymouth.enable=0. The boot then waits for Plymouth to exit, and Plymouth can
+hang on the AMD graphics driver before the login screen starts.
+- All live boot entries (GRUB and BIOS) now pass nosplash plymouth.enable=0.
+Plymouth does not start, and SDDM starts directly. The Safe graphics and Text
+mode entries also disable Plymouth.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.12.
+
+Hotfix 14 (update 1.6.0.13)
+---------------------------
+- Better support for Mate Engine X and other Unity desktop pets with a
+transparent window under Wine/Proton.
+- Faster overlay mode. sabyOS starts overlay Unity apps with
+-job-worker-count 2 (Unity starts one job worker per CPU thread and the idle
+workers spin under Wine), updates the click-through area every 200 ms instead
+of every 100 ms, and no longer limits overlay apps to 4 CPUs.
+- Transparency on KDE Plasma. sabyos-compositor now turns KWin compositing on
+and sets "Allow applications to block compositing" to off before the app
+starts. On LXDE it still starts xcompmgr.
+- Clear messages when transparency or 3D speed is not possible: when GE-Proton
+is not installed, or when sabyOS runs without hardware Vulkan (Safe graphics
+mode).
+- Optional XShape mode for drivers where the alpha overlay mode crashes: run
+the app with SABYOS_OVERLAY_MODE=shape.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.13.

@@ -34,6 +34,27 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 14 (sabyOS 1.6.0.13):** Better support for Mate Engine X and other
+Unity desktop pets with a transparent window under Wine/Proton. Overlay
+Unity apps start with `-job-worker-count 2` (idle Unity job workers spin
+under Wine and make the app lag), the click-through area is updated every
+200 ms instead of every 100 ms, and overlay apps are no longer limited to 4
+CPUs. `sabyos-compositor` turns KWin compositing on and sets "Allow
+applications to block compositing" to off on KDE Plasma (on LXDE it still
+starts xcompmgr). sabyOS shows a message when GE-Proton is not installed or
+when it runs without hardware Vulkan (Safe graphics mode), and
+`SABYOS_OVERLAY_MODE=shape` selects the XShape mode when the alpha mode
+crashes.
+
+**Hotfix 13 (sabyOS 1.6.0.12):** Fixed the boot hang where the boot log
+stopped at `Starting plymouth-quit-wait.service` and `Starting
+plymouth-quit.service`. Removing `splash` was not enough: Debian starts
+Plymouth unless the kernel command line has `nosplash` or
+`plymouth.enable=0`. All live boot entries in GRUB and BIOS now pass
+`nosplash plymouth.enable=0`, so Plymouth does not start and SDDM starts
+directly. This fixes the black screen with a blinking cursor on AMD
+Picasso/Raven laptops.
+
 **Hotfix 12 (sabyOS 1.6.0.11):** Fixed the GRUB boot menu theme error
 (`theme.txt: property value invalid; enclose literal values in quotes`) and
 the black terminal box that covered the boot menu; the theme now uses a
