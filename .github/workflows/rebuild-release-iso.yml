@@ -34,6 +34,7 @@ jobs:
           K=6.1.0-59-amd64
           M1=usr/lib/modules/$K/kernel/drivers/media/cec/core/cec.ko
           M2=usr/lib/modules/$K/kernel/drivers/media/rc/rc-core.ko
+          sudo install -d "work/rootfs/$(dirname "$M1")" "work/rootfs/$(dirname "$M2")"
           sudo install -m 644 "overlay/$M1" "work/rootfs/$M1"
           sudo install -m 644 "overlay/$M2" "work/rootfs/$M2"
           sudo install -m 644 overlay/etc/sabyos-release work/rootfs/etc/sabyos-release
@@ -42,6 +43,7 @@ jobs:
           sudo install -m 755 overlay/usr/local/bin/sabyos-compositor work/rootfs/usr/local/bin/sabyos-compositor
           sudo rm -rf work/initrd work/initrd-check
           sudo unmkinitramfs "work/rootfs/boot/initrd.img-$K" work/initrd
+          sudo install -d "work/initrd/$(dirname "$M1")" "work/initrd/$(dirname "$M2")"
           sudo install -m 644 "overlay/$M1" "work/initrd/$M1"
           sudo install -m 644 "overlay/$M2" "work/initrd/$M2"
           sudo depmod -a -b work/initrd "$K"
