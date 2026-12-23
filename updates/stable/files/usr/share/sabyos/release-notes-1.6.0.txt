@@ -310,3 +310,16 @@ screen on AMD Picasso/Raven laptops.
 The kernel module dependencies are rebuilt.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.15.
+
+Hotfix 17 (update 1.6.0.16)
+---------------------------
+- Fixed the installer error "Package Manager error ... returned error code
+100" at the end of the installation, when the installer removes the
+live-boot packages. The package database in the ISO had lost the amd64
+entries for 36 core libraries (for example libc6). apt-get remove then
+failed with "Unmet dependencies".
+- All missing amd64 package entries are back, and the package control files
+use the correct architecture names. The installer now finishes, and the
+installed system has a complete package database for future updates.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.16.

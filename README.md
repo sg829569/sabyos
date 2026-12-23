@@ -34,6 +34,14 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 17 (sabyOS 1.6.0.16):** Fixed the installer error `Package Manager
+error ... returned error code 100` at the end of the installation, when the
+installer removes the live-boot packages. The package database in the ISO
+had lost the amd64 entries for 36 core libraries (for example `libc6`), so
+`apt-get remove` failed with `Unmet dependencies`. The missing entries are
+back, the package control files have the correct architecture names, and
+`tools/rootfs-add-debs.py` now keeps entries for all architectures.
+
 **Hotfix 16 (sabyOS 1.6.0.15):** Fixed the AMD graphics driver (`amdgpu`)
 on the live ISO. Two kernel modules that `amdgpu` needs (`cec.ko` and
 `rc-core.ko`, used by `drm_display_helper`) were missing from the image, so

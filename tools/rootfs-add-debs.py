@@ -23,6 +23,13 @@ def deb_field(deb, field):
     return out.strip()
 
 
+def deb_field_opt(deb, field):
+    try:
+        return deb_field(deb, field)
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def md5_file(path):
     digest = hashlib.md5()
     with open(path, "rb") as fh:
@@ -52,12 +59,19 @@ def parse_stanza(block):
     return fields
 
 
+def status_key(pkg, arch):
+    # Multiarch packages have one stanza per architecture. Keying only by
+    # package name made the i386 stanza overwrite the amd64 stanza.
+    return (pkg, arch or "")
+
+
 def status_packages(text):
     pkgs = {}
     for block in split_status(text):
-        pkg = parse_stanza(block).get("Package")
+        fields = parse_stanza(block)
+        pkg = fields.get("Package")
         if pkg:
-            pkgs[pkg] = block
+            pkgs[status_key(pkg, fields.get("Architecture", ""))] = block
     return pkgs
 
 
@@ -109,10 +123,14 @@ def merge_tree(src, dst):
 def install_deb(root, deb, status_text, pkgs):
     pkg = deb_field(deb, "Package")
     ver = deb_field(deb, "Version")
+    arch = deb_field_opt(deb, "Architecture")
+    multi = deb_field_opt(deb, "Multi-Arch")
+    key = status_key(pkg, arch)
+    info_name = pkg + ":" + arch if multi == "same" and arch != "all" else pkg
     with tempfile.TemporaryDirectory() as extract_tmp:
         subprocess.run(["dpkg-deb", "-x", deb, extract_tmp], check=True)
         merge_tree(extract_tmp, root)
-    existing = pkgs.get(pkg)
+    existing = pkgs.get(key)
     if existing:
         fields = parse_stanza(existing)
         if (fields.get("Status") == "install ok installed"
@@ -143,23 +161,23 @@ def install_deb(root, deb, status_text, pkgs):
         stanza = "\n".join(stanza_lines)
         info_dir = os.path.join(root, "var/lib/dpkg/info")
         os.makedirs(info_dir, exist_ok=True)
-        with open(os.path.join(info_dir, pkg + ".list"), "w",
+        with open(os.path.join(info_dir, info_name + ".list"), "w",
                   encoding="utf-8") as fh:
             for path in file_list(deb, root):
                 fh.write(path + "\n")
         for name in ("md5sums", "conffiles", "shlibs", "symbols", "triggers"):
             src = os.path.join(tmp, name)
             if os.path.isfile(src):
-                dst = os.path.join(info_dir, pkg + "." + name)
+                dst = os.path.join(info_dir, info_name + "." + name)
                 shutil.copyfile(src, dst)
                 os.chmod(dst, 0o644)
         for name in ("preinst", "postinst", "prerm", "postrm", "config"):
             src = os.path.join(tmp, name)
             if os.path.isfile(src):
-                dst = os.path.join(info_dir, pkg + "." + name)
+                dst = os.path.join(info_dir, info_name + "." + name)
                 shutil.copyfile(src, dst)
                 os.chmod(dst, 0o755)
-    pkgs[pkg] = stanza
+    pkgs[key] = stanza
     print("registered %s %s" % (pkg, ver))
     return status_text, pkgs
 
