@@ -1,0 +1,30 @@
+name: sync-main
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Sync from tarball
+        run: |
+          set -euo pipefail
+          curl -fsSL "${{ inputs.url }}" -o /tmp/sync.tgz
+          tar -xzf /tmp/sync.tgz -C .
+          git config user.name "sabyOS Bot"
+          git config user.email "sabyos@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Hotfix 20: rebuild update feeds for the fixed Store helper and recovery CLI"
+          python3 tools/verify-update-feed.py
+          git push origin HEAD:main
