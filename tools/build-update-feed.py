@@ -327,6 +327,42 @@ HOTFIX21 = (
     'feeds and /etc/sabyos-release are version 1.6.0.20.'
 )
 
+HOTFIX22 = (
+    ' Hotfix 22 (update 1.6.0.21): sabyOS Store app installs no longer fail '
+    'when the computer clock is wrong. The old ISO had no NTP client, so the '
+    'clock could stay behind (for example after Windows kept the hardware '
+    'clock in local time). apt then refused the bookworm-updates and '
+    'bookworm-backports Release files with "Release file ... is not valid yet '
+    '(invalid for another 46min 20s)" and the Store showed "Install failed". '
+    'New /usr/local/bin/sabyos-clock helper and sabyos-clock.service sync the '
+    'time from an HTTPS time server at every boot, keep the hardware clock in '
+    'UTC and turn on systemd-timesyncd (included in new ISOs; older installed '
+    'systems install it in the background). The service does not hold the '
+    'login screen. The Store helper and sabyOS Update see this apt error, '
+    'sync the clock and try the package list update again; as a last fallback '
+    'they repeat it with -o Acquire::Check-Date=false. The Store error text '
+    'asks to check the computer clock too; run sabyos-clock status or sudo '
+    'sabyos-clock fix to check or correct the time by hand. Less memory used '
+    'at idle on computers with 8 GB RAM or less: Low RAM mode writes the '
+    'light desktop settings system-wide (/etc/xdg/kwinrc, kded5rc, '
+    'baloofilerc) and as user service masks (/etc/systemd/user), so they also '
+    'work for the live user; KWin keeps the compositor on with the light '
+    'XRender backend and no effect animations, the global-menu bridge and '
+    'Baloo indexer and runner stay off, and PackageKit and ModemManager are '
+    'stopped at idle (PackageKit starts again when an app store asks for it). '
+    'Low RAM mode now uses the real kded5 module names, so the optional '
+    'global menu, Baloo search, Apper, proxy scout, timezone watcher, remote '
+    'notifier and free-space notifier modules are off (about 10 MB less RAM; '
+    'Bluetooth stays on). The apt PackageKit hook now notifies PackageKit '
+    'only when it is already running, so apt and dpkg at boot do not start it '
+    'on low-RAM systems. sabyOS Store loads the 64,000-package Debian 12 list '
+    'only when it is needed (search, the Debian 12 repo tab, Debian '
+    'categories or Installed); on the featured page it used 153 MB in the '
+    '8 GB QEMU test instead of 464 MB, and 230 MB with the Debian list '
+    'loaded. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.21.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -357,7 +393,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -401,7 +437,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.20"
+    version = "1.6.0.21"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

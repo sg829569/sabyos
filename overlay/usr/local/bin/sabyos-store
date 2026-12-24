@@ -251,13 +251,12 @@ def parse_packages_stream(path, source_name):
     return apps
 
 
-def parse_translation_long_desc(path):
-    """Return {package: long description} from a Debian Translation-en.xz file.
+def apply_translation_long_desc(path, by_id):
+    """Fill long descriptions from a Debian Translation-en.xz file.
 
-    The Debian 12 Packages files carry only the one-line description. The
-    longer description for each package is in Translation-en (Description-en).
+    The text goes straight into the package dicts in by_id. The translation
+    file is never kept as a second dictionary, which saves about 45 MB of RAM.
     """
-    result = {}
     state = {"pkg": None, "lines": None}
     in_desc = False
 
@@ -265,11 +264,13 @@ def parse_translation_long_desc(path):
         pkg = state["pkg"]
         lines = state["lines"]
         if pkg and lines is not None and len(lines) > 1:
-            text = _format_long_desc(lines[1:])
-            if text:
-                if len(text) > 700:
-                    text = text[:697].rstrip() + "..."
-                result[pkg] = text
+            app = by_id.get(pkg)
+            if app is not None and not app.get("long_desc"):
+                text = _format_long_desc(lines[1:])
+                if text:
+                    if len(text) > 700:
+                        text = text[:697].rstrip() + "..."
+                    app["long_desc"] = text
         state["pkg"] = None
         state["lines"] = None
 
@@ -304,8 +305,7 @@ def parse_translation_long_desc(path):
                     state["lines"] = [value.strip()]
             flush()
     except (OSError, lzma.LZMAError, EOFError):
-        return result
-    return result
+        pass
 
 
 def _download_repo_file(url, path, label, errors):
@@ -346,7 +346,8 @@ def load_debian_repo(force=False):
                 continue
         # Longer descriptions for the details page (Debian Packages has only
         # the short line; the full text is in the English translation file).
-        long_map = {}
+        # They are written into the package dicts directly, without a second
+        # 64,000-entry dict in memory.
         tpath = os.path.join(REPO_CACHE, "bookworm-%s-Translation-en.xz" % component)
         turl = url.replace("/binary-amd64/Packages.xz", "/i18n/Translation-en.xz")
         tstale = (not os.path.isfile(tpath)
@@ -354,23 +355,24 @@ def load_debian_repo(force=False):
                   or time.time() - os.path.getmtime(tpath) > REPO_MAX_AGE)
         if tstale:
             _download_repo_file(turl, tpath, component + " translations", errors)
-        if os.path.isfile(tpath):
-            long_map = parse_translation_long_desc(tpath)
         source_name = "Debian 12 repo" if component == "main" else "Debian 12 (%s)" % component
+        by_id = {}
         for app in parse_packages_stream(path, source_name):
             if app["id"] in seen:
                 continue
             seen.add(app["id"])
-            if not app.get("long_desc"):
-                app["long_desc"] = long_map.get(app["id"], "")
-            result.append(app)
+            by_id[app["id"]] = app
+        if os.path.isfile(tpath):
+            apply_translation_long_desc(tpath, by_id)
+        result.extend(by_id.values())
+        del by_id
     if not result:
         raise RuntimeError(errors[-1] if errors else "The Debian package list is empty.")
     return result
 
 
 class RepoLoader(QtCore.QThread):
-    loaded = QtCore.pyqtSignal(list, str)
+    loaded = QtCore.pyqtSignal(object, str)
 
     def __init__(self, force=False, parent=None):
         super().__init__(parent)
@@ -595,6 +597,15 @@ class CommunityLoader(QtCore.QThread):
             self.loaded.emit(apps, themes, note)
         except Exception as exc:
             self.loaded.emit([], [], str(exc))
+
+
+def _trim_memory():
+    """Give freed package-list memory back to the system (glibc)."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -1827,7 +1838,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText("Search apps, games and tools")
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.build_grid)
+        self.search.textChanged.connect(self._search_changed)
         top.addWidget(self.search, 1)
         refresh_btn = QtWidgets.QPushButton("Refresh")
         refresh_btn.clicked.connect(self.refresh_installed)
@@ -1875,17 +1886,24 @@ class StoreWindow(QtWidgets.QMainWindow):
 
         self.status = self.statusBar()
         self.status.showMessage(
-            "sabyOS Store  •  %d featured apps  •  loading Debian 12 repo..." % len(CATALOG))
+            "sabyOS Store  •  %d featured apps  •  Debian 12 packages load when you search"
+            % len(CATALOG))
         self.select_category(0)
-        self.start_repo_load(False)
         self.start_community_load()
 
     def start_repo_load(self, force=False):
+        """Load the full Debian package list only when it is needed.
+
+        The Store opens on the light featured page (about 100 MB RAM). The
+        64,000-package Debian 12 list is loaded on first use (the Debian 12
+        repo tab, categories that show Debian apps, Installed or a search).
+        """
         if self.repo_thread is not None and self.repo_thread.isRunning():
             return
         if not force and self.debian_apps:
-            self.build_grid()
             return
+        if force:
+            self.debian_apps = []
         self.status.showMessage("Loading the Debian 12 package list...")
         self.repo_thread = RepoLoader(force, self)
         self.repo_thread.loaded.connect(self._repo_loaded)
@@ -1901,8 +1919,8 @@ class StoreWindow(QtWidgets.QMainWindow):
         else:
             self.repo_error = error or "The Debian package list is not available."
             self.status.showMessage("Debian 12 repo could not load: " + self.repo_error)
-        if self.current_cat == "Debian 12 repo" or self.search.text().strip():
-            self.build_grid()
+        self.build_grid()
+        _trim_memory()
 
     def start_community_load(self):
         if self.community_thread is not None and self.community_thread.isRunning():
@@ -1945,7 +1963,8 @@ class StoreWindow(QtWidgets.QMainWindow):
     def refresh_installed(self):
         self.packages, self.flatpaks = installed_set()
         self.build_grid()
-        self.start_repo_load(True)
+        if self.debian_apps:
+            self.start_repo_load(True)
 
     def is_installed(self, app):
         kind = app["kind"]
@@ -1993,11 +2012,19 @@ class StoreWindow(QtWidgets.QMainWindow):
             return os.path.isfile(os.path.join(SYSTEM_THEMES_DIR, app["id"], "theme.json"))
         return app["id"] in (self.packages if kind == "apt" else self.flatpaks)
 
+    def _search_changed(self):
+        if self.search.text().strip() and not self.debian_apps:
+            self.start_repo_load()
+        self.build_grid()
+
     def select_category(self, row):
         if row < 0:
             return
         self.current_cat = NAV[row][0]
         self.section_title.setText(self.current_cat)
+        if self.current_cat in ("Debian 12 repo", "Apps", "Games", "Creativity",
+                                "Developer", "System", "Installed"):
+            self.start_repo_load()
         self.build_grid()
 
     def _matches(self, app, query):
@@ -2735,7 +2762,7 @@ class StoreWindow(QtWidgets.QMainWindow):
             self.status.showMessage("Install failed for %s." % app["name"])
             QtWidgets.QMessageBox.warning(
                 self, "Install failed",
-                "Could not finish %s.\n\n%s\n\nCheck your Internet connection and try again."
+                "Could not finish %s.\n\n%s\n\nCheck your Internet connection and the computer clock, then try again."
                 % (app["name"], tail[-1500:]))
 
 

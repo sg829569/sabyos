@@ -1,0 +1,14 @@
+[Unit]
+Description=sabyOS clock sync (system time and RTC in UTC)
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/bin/sabyos-clock
+
+[Service]
+Type=oneshot
+Environment=SABYOS_CLOCK_TRIES=5 SABYOS_CLOCK_DELAY=3
+ExecStart=/usr/local/bin/sabyos-clock fix
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

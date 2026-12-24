@@ -147,6 +147,34 @@ disks are mounted read-only (also when they are dirty or hibernated) and are
 not changed. New **Chromebook install check** app (`sabyos-chromebook`) and
 the section **Install sabyOS on a Chromebook** below.
 
+**Hotfix 22 (sabyOS 1.6.0.21):** Fixed the **sabyOS Store "Install failed"**
+message that shows Debian apt errors such as `Release file for
+http://deb.debian.org/debian/dists/bookworm-updates/InRelease is not valid
+yet (invalid for another 46min 20s)`. The old ISO had no NTP client, so the
+computer clock could be wrong and apt refused the Debian Release files.
+New `sabyos-clock` helper and `sabyos-clock.service` sync the time from an
+HTTPS time server at every boot, keep the hardware clock in UTC and turn on
+`systemd-timesyncd` (included in new ISOs; older installed systems install
+it in the background). The clock service has no start order against SDDM, so
+it never holds the login screen. The Store helper and sabyOS Update now see
+this apt error, sync the clock and try the package list update again; as a
+last fallback they use `-o Acquire::Check-Date=false`. Check the clock with
+`sabyos-clock status` or correct it with `sudo sabyos-clock fix`. **Lower
+RAM use at idle on computers with 8 GB RAM or less:** Low RAM mode now puts
+the light KDE settings in `/etc/xdg` and masks optional user services in
+`/etc/systemd/user`, so they also apply to the live user and before the
+first login. KWin keeps its compositor on with the light XRender backend
+and no animations; the global-menu bridge, Baloo indexer and runner stay
+off; PackageKit and ModemManager stop at idle (PackageKit starts again when
+an app store needs it). The apt PackageKit hook now notifies PackageKit only
+when it is already running, so apt and dpkg at boot do not start it. Low RAM
+mode also turns off the optional kded5 modules with their real names (global
+menu, Baloo search, Apper, proxy scout, timezone watcher, remote and
+free-space notifiers). sabyOS Store now loads the 64,000-package Debian 12
+list only on a search, the Debian 12 repo tab, Debian categories or
+Installed; in the 8 GB QEMU test it used 153 MB on the featured page instead
+of 464 MB, and 230 MB with the Debian list loaded.
+
 **Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
 `Erase disk` and `Replace a partition` are now blocked before any disk is
 changed when a disk has Windows on it: the installer shows a message and
@@ -953,8 +981,14 @@ normal Linux programs. Nothing runs in a web page.
   daemon and Bluetooth. Under 5 GB it also stops daily update timers, apt
   timers, PackageKit, unattended-upgrades, motd-news, ModemManager, Avahi,
   cups-browsed and NetworkManager-wait-online, and turns off the KDE time
-  zone watcher; the Update app still works on demand. There is no zram swap
-  in RAM
+  zone watcher; the Update app still works on demand. **Hotfix 22:** on all
+  low-RAM machines (8 GB and less) the light settings are written to
+  `/etc/xdg` for every user, `plasma-gmenudbusmenuproxy` and the Baloo user
+  services are masked, KWin uses the XRender backend without animations,
+  PackageKit and ModemManager are stopped at idle, the apt hook no longer
+  starts PackageKit, optional kded5 modules stay off, and sabyOS Store
+  loads the Debian package list only when needed. There is no zram
+  swap in RAM
 - **Swap memory setting**: in **sabyOS Settings > Swap memory** choose **No
   swap** or **Swap file on disk** (2 GB on the installed disk only). Installed
   PCs with 4 GB RAM or less use the disk swap file by default; larger PCs use
@@ -1402,6 +1436,11 @@ Not tested end-to-end yet:
 - Installing sabyOS on a real Chromebook with MrChromebox firmware, and
   booting sabyOS from a USB stick made by the Chromebook Recovery Utility
   on a real Chromebook
+- The Hotfix 22 clock fix on the real laptop (the clock service and the
+  Store retry were checked in QEMU with a clock that was 49 minutes behind;
+  the real laptop was not available)
+- Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
+  real drivers and background apps can differ)
 
 ## Project layout
 

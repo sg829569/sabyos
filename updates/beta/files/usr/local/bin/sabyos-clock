@@ -1,0 +1,210 @@
+#!/bin/sh
+# sabyOS clock helper.
+#
+# sabyOS images before Hotfix 22 had no NTP client. Windows also keeps the
+# hardware clock in local time, so the clock can be wrong after an install.
+# When the clock is behind, apt refuses Debian Release files with
+# "Release file ... is not valid yet" and app installs fail.
+#
+# Usage:
+#   sabyos-clock status     show the time, RTC mode and time sync state
+#   sabyos-clock http-time  print the time from an HTTPS server (Unix seconds)
+#   sabyos-clock sync       set the system time from an HTTPS server date
+#   sabyos-clock fix        sync + RTC in UTC + turn on systemd-timesyncd
+#
+# Environment:
+#   SABYOS_CLOCK_TRIES  number of network tries (default 3)
+#   SABYOS_CLOCK_DELAY  seconds between tries (default 2)
+#   SABYOS_CLOCK_URLS   time server URLs (default Debian and GitHub)
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+LOG=/var/log/sabyos-clock.log
+LAST=/var/lib/sabyos/clock-last-sync
+URLS="${SABYOS_CLOCK_URLS:-https://deb.debian.org/debian/ https://security.debian.org/ https://github.com/}"
+TRIES="${SABYOS_CLOCK_TRIES:-3}"
+DELAY="${SABYOS_CLOCK_DELAY:-2}"
+
+case "$TRIES" in ''|*[!0-9]*) TRIES=3 ;; esac
+case "$DELAY" in ''|*[!0-9]*) DELAY=2 ;; esac
+[ "$TRIES" -ge 1 ] || TRIES=1
+
+log_line() {
+    if [ "$(id -u)" = "0" ] && [ -d /var/log ]; then
+        if [ -f "$LOG" ]; then
+            size="$(wc -c < "$LOG" 2>/dev/null || echo 0)"
+            size="$(printf '%s' "$size" | tr -d ' ')"
+            if [ "${size:-0}" -gt 65536 ] 2>/dev/null; then
+                tail -n 200 "$LOG" > "$LOG.tmp" 2>/dev/null || true
+                [ -s "$LOG.tmp" ] && mv "$LOG.tmp" "$LOG" 2>/dev/null || rm -f "$LOG.tmp"
+            fi
+        fi
+        printf '%s clock: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$LOG" 2>/dev/null || true
+    fi
+}
+
+# Read the HTTP Date header from the first server that answers. Print
+# "<unix seconds> <url>" and return 0, or return 1 when no server answers.
+http_time() {
+    for url in $URLS; do
+        hdr="$(curl -fsSIL --connect-timeout 4 --max-time 8 "$url" 2>/dev/null \
+            | tr -d '\r' \
+            | awk '
+                tolower($1) == "date:" { sub(/^[^:]*:[ \t]*/, ""); d = $0 }
+                END { if (d != "") print d }')"
+        [ -n "$hdr" ] || continue
+        case "$hdr" in
+            *GMT*|*UTC*) ;;
+            *) continue ;;
+        esac
+        epoch="$(LC_ALL=C date -u -d "$hdr" +%s 2>/dev/null || true)"
+        case "$epoch" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        # Sanity check: after 2024-01-01 and before 2100-01-01.
+        if [ "$epoch" -lt 1704067200 ] || [ "$epoch" -gt 4102444800 ]; then
+            continue
+        fi
+        printf '%s %s\n' "$epoch" "$url"
+        return 0
+    done
+    return 1
+}
+
+# One sync try. Returns 0 when the time is right (or already correct), 1 when
+# no server answered, 2 when not root, 3 when the time could not be set.
+sync_once() {
+    res="$(http_time)" || return 1
+    epoch="${res%% *}"
+    url="${res#* }"
+    now="$(date -u +%s)"
+    diff=$((epoch - now))
+    if [ "$diff" -lt 0 ]; then
+        adiff=$((0 - diff))
+    else
+        adiff=$diff
+    fi
+    if [ "$adiff" -lt 2 ]; then
+        return 0
+    fi
+    if [ "$(id -u)" != "0" ]; then
+        echo "The computer clock is off by ${diff} seconds. Run this command with sudo to correct it." >&2
+        return 2
+    fi
+    if ! date -u -s "@$epoch" >/dev/null 2>&1; then
+        echo "Could not set the system clock." >&2
+        return 3
+    fi
+    hwclock --systohc --utc >/dev/null 2>&1 || true
+    mkdir -p /var/lib/sabyos 2>/dev/null || true
+    date -u '+%Y-%m-%dT%H:%M:%SZ' > "$LAST" 2>/dev/null || true
+    echo "The computer clock had the wrong time (off by ${diff} seconds). sabyOS set it from $url."
+    log_line "set system clock (was off by ${diff} s, source $url)"
+    return 0
+}
+
+do_sync() {
+    i=1
+    while :; do
+        sync_once
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            return 0
+        fi
+        if [ "$rc" = 2 ] || [ "$rc" = 3 ]; then
+            return "$rc"
+        fi
+        if [ "$i" -ge "$TRIES" ]; then
+            break
+        fi
+        i=$((i + 1))
+        sleep "$DELAY"
+    done
+    echo "No time server answered. The computer clock was not changed." >&2
+    return 1
+}
+
+have_timesyncd() {
+    [ -e /usr/lib/systemd/systemd-timesyncd ] || [ -e /lib/systemd/systemd-timesyncd ]
+}
+
+do_fix() {
+    sync_once
+    rc=$?
+    i=1
+    while [ "$rc" = 1 ] && [ "$i" -lt "$TRIES" ]; do
+        i=$((i + 1))
+        sleep "$DELAY"
+        sync_once
+        rc=$?
+    done
+    if [ "$rc" = 1 ]; then
+        echo "No time server answered. The computer clock was not changed." >&2
+    fi
+    if [ "$rc" = 0 ] && [ "$(id -u)" = "0" ]; then
+        # Keep the hardware clock in UTC, as Linux expects. Windows often
+        # leaves it in local time.
+        if command -v timedatectl >/dev/null 2>&1; then
+            timedatectl set-local-rtc 0 >/dev/null 2>&1 || true
+        fi
+        hwclock --systohc --utc >/dev/null 2>&1 || true
+    fi
+    # Turn on systemd-timesyncd when the package is installed (Hotfix 22
+    # images include it; older installed systems install it in the background).
+    if [ "$(id -u)" = "0" ] && have_timesyncd && [ -d /run/systemd/system ]; then
+        timedatectl set-ntp true >/dev/null 2>&1 || true
+        systemctl enable systemd-timesyncd.service >/dev/null 2>&1 || true
+        systemctl start systemd-timesyncd.service >/dev/null 2>&1 || true
+    fi
+    # Never fail the boot service: a computer without a network still boots.
+    return 0
+}
+
+do_status() {
+    echo "System time: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+    if command -v timedatectl >/dev/null 2>&1; then
+        local_rtc="$(timedatectl show -p LocalRTC --value 2>/dev/null || true)"
+        if [ -n "$local_rtc" ]; then
+            echo "RTC in local time: $local_rtc"
+        fi
+        synced="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)"
+        if [ -n "$synced" ]; then
+            echo "Clock synced by NTP: $synced"
+        fi
+    fi
+    if have_timesyncd; then
+        echo "systemd-timesyncd: installed"
+    else
+        echo "systemd-timesyncd: not installed (the sabyOS clock service syncs the time at boot)"
+    fi
+    if [ -f "$LAST" ]; then
+        echo "Last clock sync: $(cat "$LAST" 2>/dev/null)"
+    fi
+    if [ -d /run/systemd/system ]; then
+        echo "sabyos-clock.service: $(systemctl is-active sabyos-clock.service 2>/dev/null || true)"
+    fi
+}
+
+case "${1:-status}" in
+    status)
+        do_status
+        ;;
+    http-time)
+        res="$(http_time)" || { echo "No time server answered." >&2; exit 1; }
+        printf '%s\n' "${res%% *}"
+        ;;
+    sync)
+        do_sync
+        ;;
+    fix)
+        do_fix
+        ;;
+    -h|--help|help)
+        echo "Usage: sabyos-clock status | http-time | sync | fix"
+        ;;
+    *)
+        echo "Usage: sabyos-clock status | http-time | sync | fix" >&2
+        exit 2
+        ;;
+esac

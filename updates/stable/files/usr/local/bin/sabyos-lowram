@@ -66,6 +66,17 @@ else
     echo "[sabyos] Light desktop mode is on. Turning off desktop effects and file indexing."
 fi
 
+# System-wide masks for optional Plasma user services (Hotfix 22). XDG
+# autostart files in ~/.config do not stop services that plasma-workspace
+# starts directly, and the live user has no ~/.config folder at boot.
+# The global-menu bridge, Baloo indexer and its runner are not needed on a
+# low-RAM desktop. Normal menus, copy/paste and file browsing still work.
+mkdir -p /etc/systemd/user 2>/dev/null || true
+for unit in plasma-gmenudbusmenuproxy.service kde-baloo.service \
+            plasma-baloorunner.service; do
+    ln -sfn /dev/null "/etc/systemd/user/$unit" 2>/dev/null || true
+done
+
 # LXDE low-end gaming tuning for existing user profiles: no Openbox iconify
 # animation, no PCManFM thumbnails, and no thumbnail/preview workers.
 for home in /home/*; do
@@ -107,6 +118,17 @@ elif command -v balooctl >/dev/null 2>&1; then
 fi
 systemctl --user mask baloo_file.service >/dev/null 2>&1 || true
 
+# PackageKit and ModemManager are not needed while the user is not installing
+# apps or using mobile broadband. Stop them on every low-RAM system (8 GB and
+# less) so they do not hold memory at idle (about 40 MB). PackageKit still
+# starts on demand when an app store asks for it.
+for svc in packagekit.service packagekit-offline-update.service \
+           packagekit-timer.timer; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+done
+systemctl stop ModemManager.service >/dev/null 2>&1 || true
+systemctl mask --runtime ModemManager.service >/dev/null 2>&1 || true
+
 # On 4 GB machines and smaller, keep the session lighter still. Stop the
 # background update check, package refresh and PackageKit jobs until the user
 # asks for updates or installs an app. On very small machines also stop the
@@ -129,10 +151,6 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
                cups-browsed.service NetworkManager-wait-online.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
-    done
-    for svc in packagekit.service packagekit-offline-update.service \
-               packagekit-timer.timer; do
-        systemctl stop "$svc" >/dev/null 2>&1 || true
     done
     if grep -qw 'boot=live' /proc/cmdline 2>/dev/null; then
         rm -rf /var/cache/PackageKit /var/lib/PackageKit \
@@ -192,19 +210,19 @@ values = {
         "theme": "Breeze",
     },
 }
-if mem_kb < 5000000:
-    # 4 GB machines: keep the compositor on, because transparent windows
-    # (Unity desktop pets and overlay apps) need it. The XRender backend
-    # uses much less memory than OpenGL and has no effect animations.
-    values["Compositing"].update({
-        "Enabled": "true", "AnimationSpeed": "0", "Backend": "XRender",
-        "AllowTearing": "false", "WindowsBlockCompositing": "false",
-        "GLCore": "false", "OpenGLIsUnsafe": "true",
-    })
-    values["Windows"] = {
-        "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",
-        "AutoRaise": "false", "ElectricBorders": "None",
-    }
+# Low-RAM machines (8 GB and less): keep the compositor on, because
+# transparent windows (Unity desktop pets and overlay apps) need it. The
+# XRender backend uses much less memory than OpenGL and has no effect
+# animations.
+values["Compositing"].update({
+    "Enabled": "true", "AnimationSpeed": "0", "Backend": "XRender",
+    "AllowTearing": "false", "WindowsBlockCompositing": "false",
+    "GLCore": "false", "OpenGLIsUnsafe": "true",
+})
+values["Windows"] = {
+    "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",
+    "AutoRaise": "false", "ElectricBorders": "None",
+}
 for group, keys in values.items():
     if not cp.has_section(group):
         cp.add_section(group)
@@ -287,27 +305,38 @@ Hidden=true
 NoDisplay=true
 EOF
     done
-    # Mask the Baloo user services so they cannot start by D-Bus activation.
+    # Mask the optional user services so they cannot start by D-Bus activation.
     mkdir -p "$cfg/systemd/user"
     ln -sfn /dev/null "$cfg/systemd/user/kde-baloo.service"
     ln -sfn /dev/null "$cfg/systemd/user/plasma-baloorunner.service"
-    # Disable kded modules that are not needed on a low-RAM desktop. The
-    # indexer, Bluetooth tray bridge and printer bridge start only when
-    # a program asks for them.
+    ln -sfn /dev/null "$cfg/systemd/user/plasma-gmenudbusmenuproxy.service"
+    # Disable kded5 modules that are not needed on a low-RAM desktop. The
+    # names must be the real kded5 module names (the old kded_* names did not
+    # match any module, so the modules still loaded). The file indexer and
+    # search, global menu bridge, Apper update helper, proxy scout, timezone
+    # watcher, remote notifier and free-space notifier are left out. The
+    # Bluetooth, network, display, touchpad, keyboard, theme, tray and
+    # Task Manager modules stay on. This saves about 10 MB of RAM.
     cat > "$cfg/kded5rc" <<'EOF'
-[Module-kded_baloo]
+[Module-appmenu]
 autoload=false
 
-[Module-kded_bluez]
+[Module-baloosearchmodule]
 autoload=false
 
-[Module-kded_printmanager]
+[Module-kded_apperd]
 autoload=false
 
-[Module-kded_proxies]
+[Module-proxyscout]
 autoload=false
 
-[Module-kded_ktimezoned]
+[Module-ktimezoned]
+autoload=false
+
+[Module-remotenotifier]
+autoload=false
+
+[Module-freespacenotifier]
 autoload=false
 EOF
     # A virtual machine does not need the battery/power daemon or Bluetooth.
@@ -322,6 +351,19 @@ NoDisplay=true
 EOF
     fi
     fix_home_owner "$home" "$cfg"
+done
+
+# Give the same light settings to the whole system (Hotfix 22), so they also
+# apply to the live user and to new users before their first login. User
+# files in ~/.config still override these when the user changes a setting.
+for pair in "kwinrc:/etc/xdg/kwinrc" "kded5rc:/etc/xdg/kded5rc" \
+            "baloofilerc:/etc/xdg/baloofilerc"; do
+    src="/etc/skel/.config/${pair%%:*}"
+    dst="${pair#*:}"
+    if [ -f "$src" ]; then
+        mkdir -p "$(dirname "$dst")" 2>/dev/null || true
+        install -m 644 "$src" "$dst" 2>/dev/null || true
+    fi
 done
 
 if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then

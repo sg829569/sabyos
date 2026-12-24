@@ -49,7 +49,7 @@ apt-get install -y --no-install-recommends \
   lxde-core lxpanel pcmanfm lxsession openbox lxde-common lxde-icon-theme \
   lxterminal lxrandr lxsession-logout lxmenu-data suckless-tools \
   winehq-stable wine-stable wine-stable-amd64 wine-stable-i386 \
-  flatpak zram-tools curl wget
+  flatpak zram-tools curl wget systemd-timesyncd
 ```
 
 Notes:
@@ -247,6 +247,7 @@ Enable the sabyOS services inside the chroot:
 systemctl enable sabyos-lowram.service sabyos-windows-drive.service \
                  sabyos-audio-init.service sabyos-pnp.service \
                  sabyos-pnp-online.service zramswap.service \
+                 sabyos-clock.service \
                  sabyos-update-check-boot.service open-vm-tools.service
 systemctl enable --now sabyos-update-check.timer   # in a booted system
 ```
@@ -300,6 +301,23 @@ and the new singing-dot startup/shutdown sounds. The live boot entries
 entries pass `sabyos.pnp=0`; `sabyos-pnp.service` has no
 `Before=display-manager.service` and has no start order against SDDM
 (`After=local-fs.target systemd-udev-trigger.service` only).
+
+**Hotfix 22 (1.6.0.21) files for a rebuild:** install `systemd-timesyncd`
+in the chroot (the old ISO had no NTP client) and copy these overlay files
+into `work/rootfs`: `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`,
+`etc/systemd/system/sabyos-clock.service`,
+`etc/systemd/system/multi-user.target.wants/sabyos-clock.service` (symlink),
+`usr/local/bin/sabyos-clock` (mode 755), `usr/local/bin/sabyos-lowram`,
+`usr/local/bin/sabyos-store-helper`, `usr/local/bin/sabyos-store`,
+`usr/local/bin/sabyos-update` and `usr/local/bin/sabyos-installed-fix`. Run
+`systemctl enable sabyos-clock.service` in the chroot; no live boot menu
+change is needed. The clock service syncs the time from an HTTPS server
+(`sabyos-clock fix`), keeps the RTC in UTC and turns on
+`systemd-timesyncd`; it has no start order against SDDM. The Store helper
+and `sabyos-update --full` sync the clock on a Release-file date error and
+repeat `apt-get update` with `-o Acquire::Check-Date=false` as a last
+fallback.
 
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack

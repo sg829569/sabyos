@@ -114,7 +114,38 @@ ensure_apt_lists() {
     fi
     if [ "$lists_ok" != "1" ]; then
         echo "Updating Debian package lists..."
-        apt-get update -o APT::Sandbox::User=root || return $?
+        out="$(apt-get update -o APT::Sandbox::User=root 2>&1)"
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            return 0
+        fi
+        printf '%s\n' "$out"
+        case "$out" in
+            *"not valid yet"*|*"is not valid"*|*"has expired"*|*"Release file"*|*"Check-Date"*)
+                # A wrong computer clock makes apt refuse Debian Release files
+                # ("Release file ... is not valid yet"). Sync the clock, then
+                # try again. The last try skips the date check so an install
+                # still works when the clock cannot be synced right now.
+                echo "The computer clock may be wrong. Syncing the clock..."
+                if [ -x /usr/local/bin/sabyos-clock ]; then
+                    SABYOS_CLOCK_TRIES=2 SABYOS_CLOCK_DELAY=1 \
+                        /usr/local/bin/sabyos-clock fix 2>&1 || true
+                fi
+                if out="$(apt-get update -o APT::Sandbox::User=root 2>&1)"; then
+                    return 0
+                fi
+                printf '%s\n' "$out"
+                echo "Trying the package list update again without the Release file date check..."
+                if ! out="$(apt-get update -o APT::Sandbox::User=root \
+                    -o Acquire::Check-Date=false 2>&1)"; then
+                    printf '%s\n' "$out"
+                    return 1
+                fi
+                ;;
+            *)
+                return "$rc"
+                ;;
+        esac
     fi
     return 0
 }

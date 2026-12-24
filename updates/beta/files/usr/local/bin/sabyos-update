@@ -1185,16 +1185,42 @@ def do_delete_backups():
     return 0
 
 
+def _sync_clock():
+    """Sync the computer clock before apt update (wrong clock breaks apt)."""
+    helper = "/usr/local/bin/sabyos-clock"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    env = dict(os.environ)
+    env["SABYOS_CLOCK_TRIES"] = "2"
+    env["SABYOS_CLOCK_DELAY"] = "1"
+    try:
+        subprocess.call([helper, "fix"], env=env)
+    except OSError:
+        pass
+
+
 def do_full():
     if not require_root("installing system package updates"):
         return 1
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
-    for cmd in (["apt-get", "update"], ["apt-get", "-y", "upgrade"]):
-        code = subprocess.call(cmd, env=env)
+    code = subprocess.call(["apt-get", "update"], env=env)
+    if code != 0:
+        print("Package list update failed. Syncing the computer clock and trying again...",
+              file=sys.stderr)
+        _sync_clock()
+        code = subprocess.call(["apt-get", "update"], env=env)
+        if code != 0:
+            print("Trying again without the Release file date check...", file=sys.stderr)
+            code = subprocess.call(["apt-get", "update",
+                                    "-o", "Acquire::Check-Date=false"], env=env)
         if code != 0:
             print("System package update failed.", file=sys.stderr)
             return code
+    code = subprocess.call(["apt-get", "-y", "upgrade"], env=env)
+    if code != 0:
+        print("System package update failed.", file=sys.stderr)
+        return code
     print("System package updates are installed.")
     return 0
 

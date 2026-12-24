@@ -628,18 +628,23 @@ def ensure_packagekit_available():
     hook = "/etc/apt/apt.conf.d/20packagekit"
     stock = (
         "// THIS FILE IS USED TO INFORM PACKAGEKIT THAT THE UPDATE-INFO MIGHT HAVE CHANGED\n\n"
+        "// sabyOS: only notify PackageKit when it is already running (saves RAM).\n"
         "// Whenever dpkg is called we might have different updates\n"
         "// i.e. if an user removes a package that had an update\n"
         "DPkg::Post-Invoke {\n"
         "\"/usr/bin/test -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service && "
-        "/usr/bin/test -S /var/run/dbus/system_bus_socket && /usr/bin/gdbus call --system --dest "
+        "/usr/bin/test -S /var/run/dbus/system_bus_socket && "
+        "/usr/bin/systemctl is-active --quiet packagekit.service && "
+        "/usr/bin/gdbus call --system --dest "
         "org.freedesktop.PackageKit --object-path /org/freedesktop/PackageKit --timeout 4 --method "
         "org.freedesktop.PackageKit.StateHasChanged cache-update > /dev/null; /bin/echo > /dev/null\";\n"
         "};\n\n"
         "// When APT's cache is updated (i.e. apt-cache update)\n"
         "APT::Update::Post-Invoke-Success {\n"
         "\"/usr/bin/test -e /usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service && "
-        "/usr/bin/test -S /var/run/dbus/system_bus_socket && /usr/bin/gdbus call --system --dest "
+        "/usr/bin/test -S /var/run/dbus/system_bus_socket && "
+        "/usr/bin/systemctl is-active --quiet packagekit.service && "
+        "/usr/bin/gdbus call --system --dest "
         "org.freedesktop.PackageKit --object-path /org/freedesktop/PackageKit --timeout 4 --method "
         "org.freedesktop.PackageKit.StateHasChanged cache-update > /dev/null; /bin/echo > /dev/null\";\n"
         "};\n")
@@ -886,6 +891,8 @@ def ensure_hostname_units():
          "/etc/systemd/system/paths.target.wants/sabyos-hostname-hosts.path"),
         ("/etc/systemd/system/sabyos-lowram.service",
          "/etc/systemd/system/multi-user.target.wants/sabyos-lowram.service"),
+        ("/etc/systemd/system/sabyos-clock.service",
+         "/etc/systemd/system/multi-user.target.wants/sabyos-clock.service"),
     )
     changed = False
     for unit, link in links:
@@ -1026,10 +1033,71 @@ def ensure_wget():
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
     command = (
-        "%s -o APT::Sandbox::User=root update >/dev/null 2>&1; "
-        "%s -o APT::Sandbox::User=root -y --no-install-recommends install wget "
+        "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y --no-install-recommends install wget "
         ">/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
         % (apt, apt, marker)
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
+def ensure_time_sync():
+    """Turn on automatic time sync on installed systems (Hotfix 22).
+
+    ISOs before Hotfix 22 had no NTP client, so the clock could be wrong and
+    apt refused Debian Release files with "not valid yet". The new
+    sabyos-clock.service syncs the time from an HTTPS server at every boot
+    and keeps the hardware clock in UTC. When systemd-timesyncd is not
+    installed, add it once in the background (at most one try per day).
+    """
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    clock = "/usr/local/bin/sabyos-clock"
+    have_clock = os.path.isfile(clock) and os.access(clock, os.X_OK)
+    have_timesyncd = (os.path.exists("/usr/lib/systemd/systemd-timesyncd")
+                      or os.path.exists("/lib/systemd/systemd-timesyncd"))
+    if have_timesyncd:
+        if os.path.isdir("/run/systemd/system"):
+            for cmd in (["timedatectl", "set-ntp", "true"],
+                        ["systemctl", "enable", "systemd-timesyncd.service"],
+                        ["systemctl", "start", "systemd-timesyncd.service"]):
+                try:
+                    subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=15)
+                except Exception:
+                    pass
+        return
+    marker = "/var/lib/sabyos/timesyncd-install-tried"
+    try:
+        if (os.path.exists(marker)
+                and (time.time() - os.path.getmtime(marker)) < 86400):
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    sync_cmd = (clock + " fix >/dev/null 2>&1; ") if have_clock else ""
+    command = (
+        "%s"
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y "
+        "--no-install-recommends install systemd-timesyncd >/dev/null 2>&1; "
+        "systemctl enable --now systemd-timesyncd.service >/dev/null 2>&1; "
+        "mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (sync_cmd, apt, apt, marker)
     )
     try:
         subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
@@ -1123,7 +1191,7 @@ def main():
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,
-                 ensure_wget, ensure_low_ram_swap):
+                 ensure_wget, ensure_time_sync, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

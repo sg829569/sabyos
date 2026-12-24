@@ -480,3 +480,53 @@ Hotfix 21 (update 1.6.0.20)
   hardware may not work yet.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.20.
+
+Hotfix 22 (update 1.6.0.21)
+---------------------------
+- sabyOS Store app installs no longer fail when the computer clock is wrong.
+  The old ISO had no NTP client, so the clock could stay behind (for example
+  after Windows kept the hardware clock in local time). apt then refused the
+  bookworm-updates and bookworm-backports Release files with "Release file
+  ... is not valid yet (invalid for another 46min 20s)" and the Store showed
+  "Install failed".
+  * New /usr/local/bin/sabyos-clock helper and sabyos-clock.service. At
+    every boot the service sets the time from an HTTPS time server (Debian
+    archive), keeps the hardware clock in UTC and turns on
+    systemd-timesyncd. New ISOs include systemd-timesyncd; older installed
+    systems install it in the background once. The service does not hold
+    the login screen.
+  * The Store helper and sabyOS Update now look for this apt error. When
+    they see it, they sync the clock with sabyos-clock and try the package
+    list update again. As a last fallback they repeat it with
+    -o Acquire::Check-Date=false, so an install still works when the clock
+    cannot be synced at that moment.
+  * The Store "Install failed" text now also asks to check the computer
+    clock. Run "sabyos-clock status" to see the clock state, and
+    "sudo sabyos-clock fix" to correct the time by hand.
+- Less memory used at idle on computers with 8 GB RAM or less.
+  * Low RAM mode now writes the light desktop settings for the whole system
+    (/etc/xdg/kwinrc, kded5rc, baloofilerc) and as user service masks
+    (/etc/systemd/user), so they also work for the live user and before the
+    first login. KWin keeps the compositor on with the light XRender backend
+    and no effect animations; the global-menu bridge, Baloo indexer and
+    Baloo runner stay off.
+  * PackageKit and ModemManager are stopped at idle on all low-RAM systems
+    (8 GB and less). PackageKit starts again when an app store asks for it.
+    The existing extra trims on 4 GB and smaller machines stay.
+  * kded5 in Low RAM mode now uses the real module names (appmenu,
+    baloosearchmodule, kded_apperd, proxyscout, ktimezoned, remotenotifier,
+    freespacenotifier), so these optional modules are really off (about
+    10 MB less RAM). The Bluetooth module stays on.
+  * The apt hook /etc/apt/apt.conf.d/20packagekit now tells PackageKit
+    about package changes only when PackageKit is already running. apt and
+    dpkg at boot no longer start PackageKit, so it stays stopped on low-RAM
+    systems until an app store opens.
+  * sabyOS Store loads the Debian 12 package list (64,494 packages) only
+    when it is needed: a search, the Debian 12 repo tab, categories with
+    Debian apps or Installed. The featured page and curated installs work
+    without it. In the 8 GB QEMU test the Store used 153 MB instead of
+    464 MB on the featured page, and 230 MB instead of 464 MB after the
+    Debian list was loaded. Long descriptions are read straight into the
+    package entries and freed memory is returned to the system.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.21.
