@@ -1,0 +1,36 @@
+name: Sync main (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          tar -tzf /tmp/sync.tgz | grep -q '^overlay/etc/sabyos-release$'
+          tar -xzf /tmp/sync.tgz -C .
+          git status --short | head -50
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 21 (1.6.0.20): Plug and Play boot fix, Windows file rescue, Chromebook guide"
+          git push origin HEAD:main
