@@ -22,9 +22,10 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
-          tar -tzf /tmp/sync.tgz | grep -q '^overlay/etc/sabyos-release$'
           tar -xzf /tmp/sync.tgz -C .
-          git status --short | head -50
+          test -f overlay/etc/sabyos-release
+          grep -q 'SABYOS_VERSION=1.6.0.20' overlay/etc/sabyos-release
+          git status --short | head -50 || true
       - name: Commit and push
         run: |
           set -euo pipefail
