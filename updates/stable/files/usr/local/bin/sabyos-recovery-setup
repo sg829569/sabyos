@@ -3,8 +3,8 @@
 # sabyos-lowram.service). When the kernel command line has sabyos.recovery=1,
 # it prepares the graphical recovery session:
 #   - auto-login the main user on the LXDE desktop (or KDE Plasma),
-#   - allow the storage app to run as admin during this boot only,
-#   - open the sabyos-storage app from the desktop autostart.
+#   - allow the recovery apps to run as admin during this boot only,
+#   - open sabyOS Recovery (sabyos-recovery) from the desktop autostart.
 # On every normal boot it removes the recovery settings again.
 set -u
 
@@ -53,14 +53,14 @@ Relogin=false
 EOF
 chmod 644 "$SDDM_REC" 2>/dev/null || true
 
-# Let the recovery desktop start the storage app with admin rights during this
+# Let the recovery desktop start the recovery apps with admin rights during this
 # recovery boot only. Removed on the next normal boot.
 mkdir -p /etc/sudoers.d 2>/dev/null || true
 TMP=$(mktemp /etc/sudoers.d/.sabyos-recovery.XXXXXX) || exit 0
 cat > "$TMP" <<EOF
-# sabyOS Recovery mode: storage app admin rights during recovery boot only.
-Defaults:$USER_NAME env_keep += "DISPLAY XAUTHORITY LANG"
-$USER_NAME ALL=(ALL:ALL) NOPASSWD: /usr/local/bin/sabyos-storage, /usr/local/bin/sabyos-storage *
+# sabyOS Recovery mode: recovery apps admin rights during recovery boot only.
+Defaults:$USER_NAME env_keep += "DISPLAY XAUTHORITY LANG QT_AUTO_SCREEN_SCALE_FACTOR"
+$USER_NAME ALL=(ALL:ALL) NOPASSWD: /usr/local/bin/sabyos-recovery, /usr/local/bin/sabyos-recovery *, /usr/local/bin/sabyos-storage, /usr/local/bin/sabyos-storage *
 EOF
 if [ -x /usr/sbin/visudo ]; then
     if ! /usr/sbin/visudo -cqf "$TMP" >/dev/null 2>&1; then

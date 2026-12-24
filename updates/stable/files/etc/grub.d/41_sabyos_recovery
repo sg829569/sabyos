@@ -3,8 +3,8 @@ set -e
 
 # sabyOS Recovery menu entry for installed systems.
 # It starts the installed sabyOS kernel with sabyos.recovery=1. Recovery mode
-# auto-logins and opens the sabyOS Storage Space app to expand or retract
-# storage space.
+# auto-logins and opens sabyOS Recovery (sabyos-recovery) to repair sabyOS,
+# Windows and partition tables, and to expand or retract storage space.
 
 prefix="/usr"
 exec_prefix="/usr"
@@ -48,7 +48,7 @@ fi
 [ -n "$root_uuid" ] || exit 0
 
 cat <<EOF
-menuentry 'sabyOS Recovery (expand or retract storage space)' --class sabyos --class os \$menuentry_id_option 'sabyos-recovery' {
+menuentry 'sabyOS Recovery (repair sabyOS, Windows and partitions)' --class sabyos --class os \$menuentry_id_option 'sabyos-recovery' {
 	load_video
 	insmod gzio
 	if [ x\$grub_platform = xxen ]; then insmod xzio; insmod lzopio; fi

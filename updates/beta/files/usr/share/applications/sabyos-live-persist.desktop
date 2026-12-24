@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Live USB persistence (keep changes)
+Comment=Keep files, settings and updates on the live USB without writing the ISO again
+Exec=/usr/local/bin/sabyos-live-persist interactive
+Icon=drive-removable-media
+Terminal=true
+Categories=System;Settings;

@@ -1,0 +1,659 @@
+#!/usr/bin/python3
+"""sabyOS Media: a light viewer for pictures, music and videos.
+
+Pictures are drawn by Qt (PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, SVG).
+Audio and video files play with ffplay (FFmpeg). The picture viewer and the
+controls are in this one window. Video tries to show inside the window; if the
+graphics driver does not let it, the video opens in its own small window.
+
+Usage:
+  sabyos-media [FILE ...]     open the viewer with the first file
+  sabyos-media --info FILE    print details about a media file (no window)
+  sabyos-media --help         show this help
+"""
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".gif", ".webp",
+             ".tif", ".tiff", ".ico", ".ppm", ".pgm", ".pbm", ".svg", ".svgz", ".xpm")
+AUDIO_EXT = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav", ".m4a", ".aac",
+             ".wma", ".mka", ".mid", ".midi", ".aif", ".aiff", ".amr", ".ape", ".wv")
+VIDEO_EXT = (".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv", ".flv",
+             ".mpg", ".mpeg", ".3gp", ".ogv", ".ts", ".m2ts", ".vob", ".divx",
+             ".rm", ".rmvb", ".asf", ".mts")
+MEDIA_EXT = IMAGE_EXT + AUDIO_EXT + VIDEO_EXT
+
+APP_NAME = "sabyOS Media"
+
+
+def find_tool(name):
+    """Find ffplay / ffprobe even when PATH is short."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for folder in ("/usr/bin", "/usr/local/bin", "/bin", "/snap/bin"):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def media_kind(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext in IMAGE_EXT:
+        return "image"
+    if ext in AUDIO_EXT:
+        return "audio"
+    if ext in VIDEO_EXT:
+        return "video"
+    return "unknown"
+
+
+def human_size(num):
+    try:
+        num = float(num)
+    except (TypeError, ValueError):
+        return "?"
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return ("%d %s" if unit == "B" else "%.1f %s") % (num, unit)
+        num /= 1024.0
+    return "?"
+
+
+def human_time(seconds):
+    try:
+        seconds = int(float(seconds))
+    except (TypeError, ValueError):
+        return "0:00"
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return "%d:%02d:%02d" % (hours, minutes, secs)
+    return "%d:%02d" % (minutes, secs)
+
+
+def probe(path):
+    """Read duration, tags and stream sizes with ffprobe."""
+    info = {"duration": 0.0, "title": "", "artist": "", "width": 0, "height": 0,
+            "codec": "", "type": media_kind(path)}
+    ffprobe = find_tool("ffprobe")
+    if not ffprobe:
+        return info
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries",
+             "format=duration:format_tags=title,artist:stream=codec_type,codec_name,width,height",
+             "-of", "json", path],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        data = json.loads(proc.stdout.decode("utf-8", "replace") or "{}")
+    except Exception:
+        return info
+    fmt = data.get("format") or {}
+    tags = fmt.get("tags") or {}
+    info["duration"] = float(fmt.get("duration") or 0.0)
+    info["title"] = str(tags.get("title") or tags.get("TITLE") or "")
+    info["artist"] = str(tags.get("artist") or tags.get("ARTIST") or "")
+    has_video = False
+    for stream in data.get("streams") or []:
+        if stream.get("codec_type") == "video" and not has_video:
+            has_video = True
+            info["width"] = int(stream.get("width") or 0)
+            info["height"] = int(stream.get("height") or 0)
+            info["codec"] = stream.get("codec_name") or ""
+        elif stream.get("codec_type") == "audio" and not info["codec"]:
+            info["codec"] = stream.get("codec_name") or ""
+    if has_video and media_kind(path) != "image":
+        info["type"] = "video"
+    elif info["duration"] and media_kind(path) not in ("image", "video"):
+        info["type"] = "audio"
+    return info
+
+
+def print_info(path):
+    if not os.path.isfile(path):
+        print("File not found: %s" % path)
+        return 1
+    info = probe(path)
+    print("File:      %s" % os.path.basename(path))
+    print("Type:      %s" % info["type"])
+    print("Size:      %s" % human_size(os.path.getsize(path)))
+    if info["width"] and info["height"]:
+        print("Size (px): %dx%d" % (info["width"], info["height"]))
+    if info["duration"]:
+        print("Length:    %s" % human_time(info["duration"]))
+    if info["codec"]:
+        print("Codec:     %s" % info["codec"])
+    if info["title"]:
+        print("Title:     %s" % info["title"])
+    if info["artist"]:
+        print("Artist:    %s" % info["artist"])
+    if info["type"] in ("audio", "video") and not find_tool("ffplay"):
+        print("Note:      ffplay (FFmpeg) is not installed, so this file cannot play.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# GUI
+# ---------------------------------------------------------------------------
+
+def run_gui(paths):
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    try:
+        import sabyos_theme as _theme
+    except Exception:
+        _theme = None
+
+    class MediaWindow(QtWidgets.QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle(APP_NAME)
+            self.resize(1000, 700)
+            self.setMinimumSize(640, 420)
+            self.setAcceptDrops(True)
+            self.files = []
+            self.index = -1
+            self.mode = "none"
+            self.image = None
+            self.zoom = 0.0
+            self.proc = None
+            self.embedded = False
+            self.paused = False
+            self.start_time = 0.0
+            self.duration = 0.0
+            self.temp_playlist = ""
+            self._build_ui()
+            self._timer = QtCore.QTimer(self)
+            self._timer.setInterval(250)
+            self._timer.timeout.connect(self._tick)
+
+        # ---- look -------------------------------------------------------
+        def _build_ui(self):
+            central = QtWidgets.QWidget()
+            self.setCentralWidget(central)
+            root = QtWidgets.QVBoxLayout(central)
+            root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(0)
+
+            self.stack = QtWidgets.QStackedWidget()
+            root.addWidget(self.stack, 1)
+
+            # Page 0: pictures.
+            self.image_label = QtWidgets.QLabel()
+            self.image_label.setAlignment(QtCore.Qt.AlignCenter)
+            self.image_label.setMinimumSize(200, 150)
+            self.image_label.setStyleSheet("background-color: #06100b; color: #9fc7b0;")
+            self.image_label.setText("Open a picture, music file or video.\n\nFile > Open, or drag a file here.")
+            self.image_label.installEventFilter(self)
+            self.stack.addWidget(self.image_label)
+
+            # Page 1: audio and video.
+            self.player_page = QtWidgets.QWidget()
+            pl = QtWidgets.QVBoxLayout(self.player_page)
+            pl.setContentsMargins(0, 0, 0, 0)
+            pl.setSpacing(0)
+            self.video_holder = QtWidgets.QWidget()
+            vh = QtWidgets.QVBoxLayout(self.video_holder)
+            vh.setContentsMargins(0, 0, 0, 0)
+            self.video_frame = QtWidgets.QFrame()
+            self.video_frame.setStyleSheet("background-color: #000000;")
+            self.video_frame.setMinimumHeight(240)
+            vh.addWidget(self.video_frame)
+            pl.addWidget(self.video_holder, 1)
+            self.audio_card = QtWidgets.QWidget()
+            ac = QtWidgets.QVBoxLayout(self.audio_card)
+            ac.setAlignment(QtCore.Qt.AlignCenter)
+            ac.setSpacing(8)
+            self.audio_title = QtWidgets.QLabel("")
+            self.audio_title.setAlignment(QtCore.Qt.AlignCenter)
+            self.audio_title.setStyleSheet("font-size: 16pt; font-weight: 600;")
+            self.audio_meta = QtWidgets.QLabel("")
+            self.audio_meta.setAlignment(QtCore.Qt.AlignCenter)
+            ac.addWidget(self.audio_title)
+            ac.addWidget(self.audio_meta)
+            pl.addWidget(self.audio_card, 1)
+            self.stack.addWidget(self.player_page)
+
+            # Controls under the view.
+            controls = QtWidgets.QHBoxLayout()
+            controls.setContentsMargins(10, 6, 10, 6)
+            controls.setSpacing(6)
+            self.prev_btn = QtWidgets.QPushButton("Previous")
+            self.next_btn = QtWidgets.QPushButton("Next")
+            self.play_btn = QtWidgets.QPushButton("Pause")
+            self.stop_btn = QtWidgets.QPushButton("Stop")
+            self.fit_btn = QtWidgets.QPushButton("Fit window")
+            self.zoom_in_btn = QtWidgets.QPushButton("Zoom +")
+            self.zoom_out_btn = QtWidgets.QPushButton("Zoom -")
+            self.rotate_btn = QtWidgets.QPushButton("Rotate")
+            self.time_label = QtWidgets.QLabel("")
+            self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            self.slider.setRange(0, 1000)
+            self.slider.setMaximumWidth(320)
+            self.slider.sliderReleased.connect(self._seek)
+            self.prev_btn.clicked.connect(lambda: self.step(-1))
+            self.next_btn.clicked.connect(lambda: self.step(1))
+            self.play_btn.clicked.connect(self.toggle_pause)
+            self.stop_btn.clicked.connect(self.stop_media)
+            self.fit_btn.clicked.connect(self.fit_image)
+            self.zoom_in_btn.clicked.connect(lambda: self.set_zoom(1.25))
+            self.zoom_out_btn.clicked.connect(lambda: self.set_zoom(0.8))
+            self.rotate_btn.clicked.connect(self.rotate_image)
+            self.controls = controls
+            for widget in (self.prev_btn, self.next_btn, self.play_btn, self.stop_btn,
+                           self.time_label, self.slider, self.fit_btn, self.zoom_in_btn,
+                           self.zoom_out_btn, self.rotate_btn):
+                controls.addWidget(widget)
+            controls.addStretch(1)
+            root.addLayout(controls)
+
+            # Playlist / file list at the bottom.
+            self.list = QtWidgets.QListWidget()
+            self.list.setMaximumHeight(118)
+            self.list.itemActivated.connect(self._list_activated)
+            self.list.itemClicked.connect(self._list_activated)
+            root.addWidget(self.list)
+
+            self.status = self.statusBar()
+            self.status.showMessage("Ready")
+
+            menu = self.menuBar().addMenu("&File")
+            act_open = QtWidgets.QAction("&Open file...", self)
+            act_open.setShortcut("Ctrl+O")
+            act_open.triggered.connect(self.open_dialog)
+            menu.addAction(act_open)
+            act_folder = QtWidgets.QAction("Open &folder...", self)
+            act_folder.triggered.connect(self.open_folder_dialog)
+            menu.addAction(act_folder)
+            menu.addSeparator()
+            act_quit = QtWidgets.QAction("&Quit", self)
+            act_quit.setShortcut("Ctrl+Q")
+            act_quit.triggered.connect(self.close)
+            menu.addAction(act_quit)
+            view = self.menuBar().addMenu("&View")
+            for label, key, slot in (("Zoom in", "Ctrl++", lambda: self.set_zoom(1.25)),
+                                     ("Zoom out", "Ctrl+-", lambda: self.set_zoom(0.8)),
+                                     ("Fit to window", "Ctrl+0", self.fit_image),
+                                     ("Rotate right", "Ctrl+R", self.rotate_image),
+                                     ("Next file", "Right", lambda: self.step(1)),
+                                     ("Previous file", "Left", lambda: self.step(-1))):
+                act = QtWidgets.QAction(label, self)
+                act.setShortcut(key)
+                act.triggered.connect(slot)
+                view.addAction(act)
+            helpm = self.menuBar().addMenu("&Help")
+            about = QtWidgets.QAction("&About sabyOS Media", self)
+            about.triggered.connect(self.about)
+            helpm.addAction(about)
+            if _theme is not None:
+                try:
+                    self.setStyleSheet(_theme.qss(""))
+                except Exception:
+                    pass
+            self._show_controls()
+
+        def _show_controls(self):
+            is_image = self.mode == "image"
+            for widget in (self.fit_btn, self.zoom_in_btn, self.zoom_out_btn, self.rotate_btn):
+                widget.setVisible(is_image)
+            is_media = self.mode in ("audio", "video")
+            for widget in (self.play_btn, self.stop_btn, self.slider, self.time_label):
+                widget.setVisible(is_media)
+            self.play_btn.setText("Resume" if self.paused else "Pause")
+
+        # ---- files ------------------------------------------------------
+        def set_files(self, paths, play_index=0):
+            paths = [os.path.abspath(p) for p in paths if os.path.isfile(p)]
+            self.files = paths
+            self.list.clear()
+            for path in paths:
+                self.list.addItem(os.path.basename(path))
+            if paths:
+                self.open_index(min(play_index, len(paths) - 1))
+            else:
+                self.status.showMessage("No media files found.")
+
+        def set_folder(self, folder, play_path=None):
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError:
+                return
+            paths = [os.path.join(folder, n) for n in names
+                     if os.path.splitext(n)[1].lower() in MEDIA_EXT
+                     and os.path.isfile(os.path.join(folder, n))]
+            if not paths:
+                self.status.showMessage("No pictures, music or videos in this folder.")
+                return
+            index = 0
+            if play_path:
+                target = os.path.abspath(play_path)
+                if target in [os.path.abspath(p) for p in paths]:
+                    index = [os.path.abspath(p) for p in paths].index(target)
+                else:
+                    paths.insert(0, target)
+            self.set_files(paths, index)
+
+        def open_dialog(self):
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Open a picture, music file or video", os.path.expanduser("~"),
+                "Media files (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg *.ico *.tif *.tiff "
+                "*.mp3 *.ogg *.opus *.flac *.wav *.m4a *.aac *.mp4 *.mkv *.webm *.avi *.mov *.wmv *.flv *.ogv);;"
+                "Pictures (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg *.ico *.tif *.tiff);;"
+                "Audio (*.mp3 *.ogg *.opus *.flac *.wav *.m4a *.aac);;"
+                "Video (*.mp4 *.mkv *.webm *.avi *.mov *.wmv *.flv *.ogv);;All files (*)")
+            if path:
+                self.set_folder(os.path.dirname(path), path)
+
+        def open_folder_dialog(self):
+            folder = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Open a folder", os.path.expanduser("~"))
+            if folder:
+                self.set_folder(folder)
+
+        def _list_activated(self, item):
+            row = self.list.row(item)
+            if 0 <= row < len(self.files) and row != self.index:
+                self.open_index(row)
+
+        def step(self, delta):
+            if not self.files:
+                return
+            self.open_index((self.index + delta) % len(self.files))
+
+        def open_index(self, index):
+            self.stop_media()
+            self.index = index
+            self.list.setCurrentRow(index)
+            path = self.files[index]
+            kind = media_kind(path)
+            self.setWindowTitle("%s - %s" % (os.path.basename(path), APP_NAME))
+            if kind in ("unknown", "image"):
+                if self.show_image(path):
+                    return
+                # Unknown image type or Qt cannot read it: try ffplay as video.
+                kind = "video" if find_tool("ffplay") else "image"
+            if kind in ("audio", "video"):
+                if not find_tool("ffplay"):
+                    QtWidgets.QMessageBox.warning(
+                        self, APP_NAME,
+                        "ffplay (FFmpeg) is not installed.\n\nPictures still work. "
+                        "To play music and videos, install FFmpeg:\n    sudo apt-get install ffmpeg")
+                    self.mode = "none"
+                    self._show_controls()
+                    return
+                self.play_media(path, kind)
+
+        # ---- pictures ---------------------------------------------------
+        def show_image(self, path):
+            reader = QtGui.QImageReader(path)
+            reader.setAutoTransform(True)
+            image = reader.read()
+            if image.isNull():
+                return False
+            self.image = image
+            self.mode = "image"
+            self.zoom = 0.0
+            self._orig_image = image
+            self.stack.setCurrentIndex(0)
+            self._show_controls()
+            self._draw_image()
+            self.status.showMessage("%s  •  %dx%d  •  %s" % (
+                os.path.basename(path), image.width(), image.height(),
+                human_size(os.path.getsize(path))))
+            return True
+
+        def _draw_image(self):
+            if self.image is None:
+                return
+            target = self.image_label.size()
+            if self.zoom <= 0:
+                pix = QtGui.QPixmap.fromImage(self.image).scaled(
+                    target, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+            else:
+                w = max(1, int(self.image.width() * self.zoom))
+                h = max(1, int(self.image.height() * self.zoom))
+                pix = QtGui.QPixmap.fromImage(self.image).scaled(
+                    w, h, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+            self.image_label.setPixmap(pix)
+
+        def fit_image(self):
+            self.zoom = 0.0
+            self._draw_image()
+
+        def set_zoom(self, factor):
+            if self.mode != "image" or self.image is None:
+                return
+            if self.zoom <= 0:
+                base = min(self.image_label.width() / max(1, self.image.width()),
+                           self.image_label.height() / max(1, self.image.height()))
+                self.zoom = max(0.05, base)
+            self.zoom = max(0.05, min(20.0, self.zoom * factor))
+            self._draw_image()
+
+        def rotate_image(self):
+            if self.mode != "image" or self.image is None:
+                return
+            transform = QtGui.QTransform().rotate(90)
+            self.image = self.image.transformed(transform)
+            self._draw_image()
+
+        def eventFilter(self, obj, event):
+            if obj is self.image_label and event.type() == QtCore.QEvent.Resize and self.mode == "image":
+                self._draw_image()
+            if obj is self.image_label and event.type() == QtCore.QEvent.Wheel and self.mode == "image":
+                self.set_zoom(1.15 if event.angleDelta().y() > 0 else 0.85)
+                return True
+            return super().eventFilter(obj, event)
+
+        # ---- audio and video ---------------------------------------------
+        def play_media(self, path, kind, start=0.0, embedded=True):
+            self.stop_media()
+            ffplay = find_tool("ffplay")
+            info = probe(path)
+            self.info = info
+            self.duration = info["duration"]
+            self.mode = kind
+            self.paused = False
+            self.audio_title.setText(info["title"] or os.path.basename(path))
+            meta = os.path.basename(path)
+            if info["artist"]:
+                meta += "  •  " + info["artist"]
+            if info["duration"]:
+                meta += "  •  " + human_time(info["duration"])
+            if info["width"] and kind == "video":
+                meta += "  •  %dx%d" % (info["width"], info["height"])
+            self.audio_meta.setText(meta)
+            self.stack.setCurrentIndex(1)
+            is_video = kind == "video"
+            self.video_holder.setVisible(is_video)
+            self.audio_card.setVisible(not is_video)
+            self._show_controls()
+            args = [ffplay, "-autoexit", "-loglevel", "error"]
+            if not is_video:
+                args.append("-nodisp")
+            env = dict(os.environ)
+            self.embedded = False
+            if is_video and embedded:
+                self.video_frame.setAttribute(QtCore.Qt.WA_NativeWindow)
+                self.video_frame.show()
+                QtWidgets.QApplication.processEvents()
+                wid = int(self.video_frame.winId())
+                w = max(320, self.video_frame.width())
+                h = max(240, self.video_frame.height())
+                args += ["-x", str(w), "-y", str(h)]
+                env["SDL_VIDEODRIVER"] = "x11"
+                env["SDL_WINDOWID"] = str(wid)
+                self.embedded = True
+            if start > 0:
+                args += ["-ss", "%.2f" % start]
+            args.append(path)
+            self.video_holder.setVisible(is_video)
+            try:
+                self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, env=env,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             start_new_session=True)
+            except OSError as exc:
+                self.proc = None
+                QtWidgets.QMessageBox.warning(self, APP_NAME, "Could not start ffplay: %s" % exc)
+                return
+            self.start_offset = start
+            self.start_time = time.time()
+            self.pause_time = 0.0
+            self._timer.start()
+            if self.embedded:
+                # If embedding fails, ffplay stops at once with an error. Then
+                # play in its own window so the user can still watch the video.
+                def check_embed():
+                    if self.proc is not None and self.proc.poll() is not None and self.proc.returncode != 0:
+                        self.play_media(path, kind, start=start, embedded=False)
+                QtCore.QTimer.singleShot(1300, check_embed)
+            self.status.showMessage("Playing %s" % os.path.basename(path))
+
+        def _elapsed(self):
+            if self.paused:
+                return self.start_offset + self.pause_time
+            return self.start_offset + (time.time() - self.start_time)
+
+        def _tick(self):
+            if self.proc is None:
+                return
+            if self.proc.poll() is not None:
+                code = self.proc.returncode
+                self.proc = None
+                self._timer.stop()
+                if self.paused:
+                    return
+                if code == 1 and self.embedded and self.mode == "video":
+                    path = self.files[self.index] if 0 <= self.index < len(self.files) else ""
+                    if path:
+                        self.play_media(path, self.mode, embedded=False)
+                    return
+                self.time_label.setText("")
+                if self.duration:
+                    self.slider.setValue(self.slider.maximum())
+                self.status.showMessage("Finished: %s" % (
+                    os.path.basename(self.files[self.index]) if 0 <= self.index < len(self.files) else ""))
+                return
+            elapsed = self._elapsed()
+            if self.paused:
+                return
+            if self.duration > 0:
+                self.time_label.setText("%s / %s" % (human_time(elapsed), human_time(self.duration)))
+                if not self.slider.isSliderDown():
+                    self.slider.setValue(int(min(1.0, elapsed / self.duration) * self.slider.maximum()))
+            else:
+                self.time_label.setText(human_time(elapsed))
+
+        def toggle_pause(self):
+            if self.proc is None:
+                return
+            if self.paused:
+                os.kill(self.proc.pid, signal.SIGCONT)
+                self.paused = False
+                self.start_time = time.time()
+            else:
+                self.pause_time = self._elapsed() - self.start_offset
+                os.kill(self.proc.pid, signal.SIGSTOP)
+                self.paused = True
+            self.play_btn.setText("Resume" if self.paused else "Pause")
+
+        def _seek(self):
+            if self.mode not in ("audio", "video") or not self.files or not (0 <= self.index < len(self.files)):
+                return
+            if not self.duration:
+                return
+            target = self.slider.value() / float(self.slider.maximum()) * self.duration
+            self.play_media(self.files[self.index], self.mode, start=max(0.0, target - 0.3))
+
+        def stop_media(self):
+            self._timer.stop()
+            if self.proc is not None:
+                self.paused = False
+                try:
+                    os.kill(self.proc.pid, signal.SIGCONT)
+                except OSError:
+                    pass
+                try:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+                self.proc = None
+            self.slider.setValue(0)
+            self.time_label.setText("")
+
+        # ---- misc -------------------------------------------------------
+        def dragEnterEvent(self, event):
+            if event.mimeData().hasUrls():
+                event.acceptProposedAction()
+
+        def dropEvent(self, event):
+            urls = event.mimeData().urls()
+            paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+            if not paths:
+                return
+            if len(paths) == 1 and os.path.isdir(paths[0]):
+                self.set_folder(paths[0])
+            else:
+                self.set_folder(os.path.dirname(paths[0]), paths[0])
+
+        def about(self):
+            QtWidgets.QMessageBox.information(
+                self, "About " + APP_NAME,
+                "sabyOS Media\n\nA light viewer for pictures, music and videos.\n"
+                "Pictures: PNG, JPEG, GIF, WebP, BMP, TIFF, SVG and more (Qt).\n"
+                "Audio and video: FFmpeg (ffplay).\n\n"
+                "Open a file with File > Open, or drag it into this window.\n"
+                "Keys: Left/Right = previous/next, Ctrl+O = open, Ctrl+0 = fit, "
+                "Ctrl+ + / - = zoom, Ctrl+R = rotate.")
+
+        def closeEvent(self, event):
+            self.stop_media()
+            super().closeEvent(event)
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyos-media")
+    win = MediaWindow()
+    if paths:
+        paths = [os.path.abspath(p) for p in paths if os.path.isfile(p)]
+        if len(paths) == 1:
+            win.set_folder(os.path.dirname(paths[0]), paths[0])
+        else:
+            win.set_files(paths, 0)
+    win.show()
+    return app.exec_()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="sabyos-media",
+        description="sabyOS Media: a light viewer for pictures, music and videos.")
+    parser.add_argument("files", nargs="*", help="media files to open")
+    parser.add_argument("--info", metavar="FILE", help="print details about a media file (no window)")
+    args = parser.parse_args(argv)
+    if args.info:
+        return print_info(args.info)
+    files = [f for f in args.files if os.path.isfile(f)]
+    missing = [f for f in args.files if not os.path.exists(f)]
+    for path in missing:
+        print("File not found: %s" % path, file=sys.stderr)
+    if not files and args.files:
+        return 1
+    return run_gui(files)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

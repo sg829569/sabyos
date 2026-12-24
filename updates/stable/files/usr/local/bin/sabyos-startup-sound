@@ -1,9 +1,21 @@
 #!/bin/bash
-# Play the sabyOS Longhorn-style startup sound after the desktop is ready.
+# Play the sabyOS startup sound as soon as the desktop session starts.
+# The old version waited 4 seconds; now it only waits a short moment for the
+# sound server socket (PulseAudio or PipeWire) so the sound starts at once.
 set -u
 if [ -r "$HOME/.config/sabyos/sounds.conf" ] && grep -q '^startup=false' "$HOME/.config/sabyos/sounds.conf" 2>/dev/null; then
     exit 0
 fi
-sleep 4
+# Wait at most 1 second for the sound server socket during login.
+i=0
+while [ "$i" -lt 20 ]; do
+    if [ -S "/run/user/$(id -u)/pulse/native" ] || [ -S "/run/user/$(id -u)/pipewire-0" ] \
+        || [ -S "/tmp/pulse-socket" ] || pgrep -x pipewire >/dev/null 2>&1 \
+        || pgrep -x pulseaudio >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.05
+    i=$((i + 1))
+done
 logger -t sabyos-sounds "playing startup sound" 2>/dev/null || true
 /usr/local/bin/sabyos-play-sound startup

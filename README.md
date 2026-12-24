@@ -34,6 +34,33 @@ light xcompmgr compositor on LXDE. Plasma keeps its compositor on for
 transparent windows, also on 4 GB machines with the XRender backend. Unity
 apps get a 4-core CPU topology on CPUs with more than 4 threads.
 
+**Hotfix 20 (sabyOS 1.6.0.19):** New startup and shutdown sounds made with
+a "singing dot" epicycle instrument (a pen dot that draws turning circles:
+height is pitch, sideways speed is loudness; no Microsoft or third-party
+audio). Startup is faster: no 4-second sleep before the startup sound, 2-second
+boot menu (live and installed), shorter first-run wait. The dpkg bug "apt
+thinks libc6 is missing" is not in the ISO (fixed in Hotfix 17); the boot
+fix now also repairs missing stanzas in `/var/lib/dpkg/status` from
+`status-old` on older installed systems. Bigger recovery: the installer saves
+the partition table of every disk before partitioning, and the new **sabyOS
+Recovery** app (`sabyos-recovery`, in the Recovery boot entries) restores a
+saved partition table, clears the Windows NTFS dirty flag and adds the
+Windows UEFI boot entry, repairs the sabyOS GRUB boot loader, and starts
+TestDisk and PhotoRec. **OS customization:** any colors, any wallpaper, your
+own startup/shutdown sounds; new `sabyos-theme` commands (`new`, `export`,
+`import`, `import-url`, `install`, `remove`); new **Customization** tab in
+sabyOS Store with **Create a theme**, **Apply**, **Share** and community
+themes; the sabyOS Community repo has a `themes/` section with three example
+themes and `docs/THEMES.md`. **Debian 13 (Trixie) tools:** new
+`sabyos-debian13` app makes a separate Debian 13 chroot in
+`/opt/sabyos-debian13` with its own C library and packages, so Debian 13
+never tangles with Debian 12 (`debootstrap` is in the ISO; optional installer
+item). New **sabyOS Media** viewer for pictures, music and videos (live
+desktop, installer item, and `sabyos-media_1.6.0_all.deb` in the Community
+store). **Live USB persistence:** new "keep changes on USB" boot entries and
+`sabyos-live-persist` helper; with persistence on, `sabyos-update` updates the
+live USB without writing the ISO again.
+
 **Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
 `Erase disk` and `Replace a partition` are now blocked before any disk is
 changed when a disk has Windows on it: the installer shows a message and

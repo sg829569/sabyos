@@ -477,8 +477,81 @@ def parse_community_payload(data):
     return apps, errors
 
 
+# --- OS customization (theme store section, version 1.6.0.19) -------------
+THEME_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{1,48}$")
+THEME_SHARE_URL = "https://github.com/sg829569/sabyos-community/issues/new"
+THEME_GUIDE_URL = "https://github.com/sg829569/sabyos-community/blob/main/docs/THEMES.md"
+SYSTEM_THEMES_DIR = "/usr/share/sabyos/themes"
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _safe_color(value, fallback):
+    value = str(value or "").strip()
+    return value if HEX_COLOR_RE.match(value) else fallback
+
+
+def parse_community_themes(data):
+    """Return theme entries from the community index (themes list)."""
+    themes = []
+    if not isinstance(data, dict) or not isinstance(data.get("themes"), list):
+        return themes
+    seen = set()
+    for entry in data["themes"]:
+        if not isinstance(entry, dict):
+            continue
+        tid = str(entry.get("id") or "").strip().lower()
+        name = " ".join(str(entry.get("name") or "").split())
+        desc = " ".join(str(entry.get("description") or "").split())
+        url = str(entry.get("manifest") or entry.get("manifest_url") or entry.get("ref") or "").strip()
+        sha = str(entry.get("sha256") or "").strip().lower()
+        if (not THEME_ID_RE.match(tid) or tid in seen or not name or not desc
+                or not url.startswith("https://") or not re.match(r"^[0-9a-f]{64}$", sha)):
+            continue
+        preview = str(entry.get("preview") or entry.get("preview_url") or "").strip()
+        themes.append({
+            "id": tid, "kind": "theme", "name": name[:60], "cat": "Customization",
+            "desc": desc[:300],
+            "long_desc": " ".join(str(entry.get("long_description") or "").split())[:2000],
+            "author": " ".join(str(entry.get("author") or "Community").split())[:60],
+            "version": str(entry.get("version") or "1.0")[:20],
+            "base": str(entry.get("base") or "saby-green")[:20],
+            "accent": _safe_color(entry.get("accent"), "#2be879"),
+            "background": _safe_color(entry.get("background"), "#07110c"),
+            "text": _safe_color(entry.get("text"), "#e8f6ee"),
+            "manifest_url": url, "sha256": sha,
+            "preview_url": preview if preview.startswith("https://") else "",
+            "icon": "preferences-desktop-theme", "featured": False,
+            "source": "Community theme", "size": "Theme",
+        })
+        seen.add(tid)
+    return themes
+
+
+def parse_community_index(data):
+    apps, errors = parse_community_payload(data)
+    return apps, parse_community_themes(data), errors
+
+
+def _load_community_raw(raw, local, cache):
+    data = json.loads(raw)
+    apps, themes, bad = parse_community_index(data)
+    if not local:
+        try:
+            tmp = cache + ".part"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(raw)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+    msg = ("Skipped %d invalid community entries." % len(bad)) if bad else ""
+    return apps, themes, msg
+
+
 def load_community_repo():
-    """Load the sabyOS Community index (download, cache or bundled copy)."""
+    """Load the sabyOS Community index (download, cache or bundled copy).
+
+    Returns (apps, themes, message).
+    """
     os.makedirs(REPO_CACHE, exist_ok=True)
     cache = os.path.join(REPO_CACHE, "community.json")
     errors = []
@@ -490,49 +563,38 @@ def load_community_repo():
                 with open(url, encoding="utf-8") as fh:
                     raw = fh.read()
             else:
-                req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/3.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/4.0"})
                 with urllib.request.urlopen(req, timeout=20) as response:
                     raw = response.read().decode("utf-8", "replace")
-            data = json.loads(raw)
-            apps, bad = parse_community_payload(data)
-            if not local:
-                try:
-                    tmp = cache + ".part"
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        fh.write(raw)
-                    os.replace(tmp, cache)
-                except OSError:
-                    pass
-            msg = ("Skipped %d invalid community entries." % len(bad)) if bad else ""
-            return apps, msg
+            return _load_community_raw(raw, local, cache)
         except Exception as exc:
             errors.append(str(exc))
     if os.path.isfile(cache):
         try:
             with open(cache, encoding="utf-8") as fh:
-                apps, _bad = parse_community_payload(json.load(fh))
-            return apps, "Using the saved community copy (" + errors[-1] + ")"
+                apps, themes, _bad = _load_community_raw(fh.read(), True, cache)
+            return apps, themes, "Using the saved community copy (" + errors[-1] + ")"
         except Exception:
             pass
     if os.path.isfile(COMMUNITY_FALLBACK):
         try:
             with open(COMMUNITY_FALLBACK, encoding="utf-8") as fh:
-                apps, _bad = parse_community_payload(json.load(fh))
-            return apps, errors[-1] if errors else ""
+                apps, themes, _bad = _load_community_raw(fh.read(), True, cache)
+            return apps, themes, errors[-1] if errors else ""
         except Exception:
             pass
     raise RuntimeError(errors[-1] if errors else "The community index is not available.")
 
 
 class CommunityLoader(QtCore.QThread):
-    loaded = QtCore.pyqtSignal(list, str)
+    loaded = QtCore.pyqtSignal(list, list, str)
 
     def run(self):
         try:
-            apps, note = load_community_repo()
-            self.loaded.emit(apps, note)
+            apps, themes, note = load_community_repo()
+            self.loaded.emit(apps, themes, note)
         except Exception as exc:
-            self.loaded.emit([], str(exc))
+            self.loaded.emit([], [], str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +997,8 @@ def can_uninstall_kind(app):
         return True
     if kind == "community-deb":
         return bool(_community_deb_package(app.get("id", "")))
+    if kind == "theme":
+        return os.path.isfile(os.path.join(SYSTEM_THEMES_DIR, app.get("id", ""), "theme.json"))
     return False
 
 
@@ -1277,6 +1341,7 @@ DETAILS = {
 NAV = [
     ("Featured", "starred"),
     ("Extensions", "preferences-desktop"),
+    ("Customization", "preferences-desktop-theme"),
     ("Community", "system-users"),
     ("Debian 12 repo", "system-software-install"),
     ("Apps", "applications-internet"),
@@ -1407,6 +1472,240 @@ class AppCard(QtWidgets.QFrame):
         self.button.setEnabled(False)
 
 
+class ThemeCard(QtWidgets.QFrame):
+    """A theme card in the Store Customization tab."""
+
+    def __init__(self, store, theme, installed):
+        super().__init__()
+        self.store = store
+        self.theme = theme
+        self.app = theme
+        self.installed = installed
+        self.setObjectName("card")
+        self.setMinimumHeight(188)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(7)
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(10)
+        self.thumb = QtWidgets.QLabel()
+        self.thumb.setFixedSize(84, 52)
+        self.thumb.setAlignment(Qt.AlignCenter)
+        self.thumb.setStyleSheet(_sabyos_theme.qss(
+            "background-color: @bg_log; border: 1px solid @border_soft; border-radius: 4px;"))
+        self.thumb.setPixmap(self._swatch())
+        top.addWidget(self.thumb)
+        titles = QtWidgets.QVBoxLayout()
+        titles.setSpacing(2)
+        title = QtWidgets.QLabel(theme.get("name", theme["id"]))
+        title.setObjectName("appTitle")
+        titles.addWidget(title)
+        base = theme.get("base") or "saby-green"
+        meta = QtWidgets.QLabel("Theme  •  by %s  •  base %s" % (theme.get("author") or "Community", base))
+        meta.setObjectName("appMeta")
+        titles.addWidget(meta)
+        top.addLayout(titles, 1)
+        layout.addLayout(top)
+        desc = QtWidgets.QLabel(theme.get("desc") or "Custom sabyOS theme.")
+        desc.setObjectName("appDesc")
+        desc.setWordWrap(True)
+        layout.addWidget(desc, 1)
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.addStretch(1)
+        if installed:
+            apply_btn = QtWidgets.QPushButton("Apply")
+            apply_btn.setStyleSheet(_sabyos_theme.qss(
+                "QPushButton { background-color: @accent; color: @accent_text; "
+                "border: 1px solid @accent; border-radius: 4px; padding: 7px 14px; font-weight: 600; }"
+                "QPushButton:hover { background-color: @accent_hover; border-color: @accent_hover; }"))
+            apply_btn.clicked.connect(lambda: self.store.apply_theme(self.theme))
+            bottom.addWidget(apply_btn)
+            if theme.get("local"):
+                share_btn = QtWidgets.QPushButton("Share")
+                share_btn.setToolTip("Save this theme as a .sabytheme file and share it on GitHub")
+                share_btn.setStyleSheet(_sabyos_theme.qss(
+                    "QPushButton { background-color: @button_bg; color: @text; "
+                    "border: 1px solid @border_soft; border-radius: 4px; padding: 7px 14px; }"
+                    "QPushButton:hover { background-color: @button_hover_bg; border-color: @accent; }"))
+                share_btn.clicked.connect(lambda: self.store.share_theme(self.theme))
+                bottom.addWidget(share_btn)
+                if theme.get("system"):
+                    rm_btn = QtWidgets.QPushButton("Remove")
+                    rm_btn.setStyleSheet(_sabyos_theme.qss(
+                        "QPushButton { background-color: @danger_bg; color: @danger_fg; "
+                        "border: 1px solid @danger_border; border-radius: 4px; padding: 7px 14px; }"
+                        "QPushButton:hover { background-color: @danger_bg_hover; color: @danger_fg_hover; }"))
+                    rm_btn.clicked.connect(lambda: self.store.remove_theme(self.theme))
+                    bottom.addWidget(rm_btn)
+        else:
+            self.button = QtWidgets.QPushButton("Install")
+            self.button.setStyleSheet(_sabyos_theme.qss(
+                "QPushButton { background-color: @accent; color: @accent_text; "
+                "border: 1px solid @accent; border-radius: 4px; padding: 7px 14px; font-weight: 600; }"
+                "QPushButton:hover { background-color: @accent_hover; border-color: @accent_hover; }"))
+            self.button.clicked.connect(lambda: self.store.install_theme(self.theme))
+            bottom.addWidget(self.button)
+        layout.addLayout(bottom)
+        if theme.get("preview_url") or theme.get("preview_path"):
+            QtCore.QTimer.singleShot(50, self._load_preview)
+
+    def _swatch(self):
+        bg = _safe_color(self.theme.get("background"), "#07110c")
+        accent = _safe_color(self.theme.get("accent"), "#2be879")
+        text = _safe_color(self.theme.get("text"), "#e8f6ee")
+        pix = QtGui.QPixmap(84, 52)
+        pix.fill(QtGui.QColor(bg))
+        painter = QtGui.QPainter(pix)
+        painter.fillRect(0, 0, 84, 10, QtGui.QColor(accent))
+        painter.fillRect(8, 18, 40, 5, QtGui.QColor(text))
+        painter.fillRect(8, 28, 64, 4, QtGui.QColor(accent))
+        painter.fillRect(8, 37, 50, 4, QtGui.QColor(text))
+        painter.end()
+        return pix
+
+    def _load_preview(self):
+        image = None
+        path = self.theme.get("preview_path") or ""
+        if path and os.path.isfile(path):
+            image = QtGui.QPixmap(path)
+        url = self.theme.get("preview_url") or ""
+        if (image is None or image.isNull()) and url:
+            try:
+                data = _http_get(url, timeout=20, limit=4 * 1024 * 1024)
+                image = QtGui.QPixmap()
+                image.loadFromData(data)
+            except Exception:
+                image = None
+        if image is not None and not image.isNull():
+            self.thumb.setPixmap(image.scaled(84, 52, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+
+    def set_busy(self, _text):
+        self.setEnabled(False)
+
+
+class ThemeCreateDialog(QtWidgets.QDialog):
+    """Make a custom theme: name, colors, wallpaper and sounds."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Create a sabyOS theme")
+        self.setMinimumWidth(540)
+        self.colors = {"accent": "#38bdf8", "background": "#071521", "text": "#e6f4ff"}
+        self.files = {"wallpaper": "", "startup": "", "shutdown": ""}
+        form = QtWidgets.QFormLayout(self)
+        form.setSpacing(9)
+        self.name = QtWidgets.QLineEdit()
+        self.name.setPlaceholderText("My Theme")
+        form.addRow("Theme name:", self.name)
+        self.base = QtWidgets.QComboBox()
+        self.base.addItems(["saby-green", "dex-pink"])
+        form.addRow("Base theme:", self.base)
+        for key, label in (("accent", "Accent color:"), ("background", "Background color:"), ("text", "Text color:")):
+            btn = QtWidgets.QPushButton(self.colors[key])
+            btn.setStyleSheet("background-color: %s; color: %s; padding: 5px 14px;" % (
+                self.colors[key], "#04110b" if key == "accent" else self.colors["text"]))
+            btn.clicked.connect(lambda _=False, k=key, b=btn: self._pick_color(k, b))
+            form.addRow(label, btn)
+        for key, label, filt in (("wallpaper", "Wallpaper:", "Images (*.png *.jpg *.jpeg *.webp)"),
+                                 ("startup", "Startup sound (optional):", "OGG audio (*.ogg *.oga)"),
+                                 ("shutdown", "Shutdown sound (optional):", "OGG audio (*.ogg *.oga)")):
+            row = QtWidgets.QHBoxLayout()
+            edit = QtWidgets.QLineEdit()
+            edit.setReadOnly(True)
+            setattr(self, key + "_edit", edit)
+            browse = QtWidgets.QPushButton("Choose...")
+            browse.clicked.connect(lambda _=False, k=key, e=edit, f=filt: self._pick_file(k, e, f))
+            row.addWidget(edit, 1)
+            row.addWidget(browse)
+            form.addRow(label, row)
+        self.description = QtWidgets.QLineEdit()
+        self.description.setPlaceholderText("A short description of your theme")
+        form.addRow("Description:", self.description)
+        self.author = QtWidgets.QLineEdit()
+        self.author.setPlaceholderText("Your name")
+        form.addRow("Author:", self.author)
+        note = QtWidgets.QLabel(
+            "The theme is installed for all users. You can change it later and share it on GitHub "
+            "from its card in this tab.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        form.addRow(note)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _paint_button(self, key, button):
+        button.setText(self.colors[key])
+        button.setStyleSheet("background-color: %s; color: %s; padding: 5px 14px;" % (
+            self.colors[key], "#04110b" if key == "accent" else self.colors["text"]))
+
+    def _pick_color(self, key, button):
+        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(self.colors[key]), self, "Pick a color")
+        if color.isValid():
+            self.colors[key] = color.name()
+            self._paint_button(key, button)
+
+    def _pick_file(self, key, edit, filt):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Choose a file",
+                                                        os.path.expanduser("~"), filt)
+        if path:
+            self.files[key] = path
+            edit.setText(path)
+
+    def _accept(self):
+        if not self.name.text().strip():
+            QtWidgets.QMessageBox.warning(self, "Create theme", "Type a name for the theme.")
+            return
+        self.accept()
+
+    def build_theme(self):
+        name = " ".join(self.name.text().split())
+        tid = re.sub(r"[^a-z0-9._+-]+", "-", name.lower()).strip("-._+")
+        if not THEME_ID_RE.match(tid):
+            raise ValueError("use at least 2 letters or numbers in the name")
+        tmp = tempfile.mkdtemp(prefix="sabyos-theme-new-", dir="/tmp")
+        os.chmod(tmp, 0o755)
+        spec = {"format": 1, "id": tid, "name": name[:40], "base": self.base.currentText(),
+                "description": self.description.text().strip() or "A custom sabyOS theme.",
+                "author": self.author.text().strip() or os.environ.get("USER", "sabyOS user"),
+                "version": "1.0", "accent": self.colors["accent"],
+                "background": self.colors["background"], "text": self.colors["text"]}
+
+        def add_file(src, dstname, entry):
+            shutil.copyfile(src, os.path.join(tmp, dstname))
+            os.chmod(os.path.join(tmp, dstname), 0o644)
+            with open(os.path.join(tmp, dstname), "rb") as fh:
+                digest = hashlib.sha256(fh.read()).hexdigest()
+            entry["sha256"] = digest
+
+        wp = self.files.get("wallpaper") or ""
+        if wp:
+            ext = os.path.splitext(wp)[1].lower() or ".png"
+            entry = {"file": "wallpaper" + ext}
+            add_file(wp, entry["file"], entry)
+            spec["wallpaper"] = entry
+            spec["preview"] = dict(entry)
+        sounds = {}
+        for key in ("startup", "shutdown"):
+            src = self.files.get(key) or ""
+            if src:
+                ext = os.path.splitext(src)[1].lower() or ".ogg"
+                entry = {"file": key + ext}
+                add_file(src, entry["file"], entry)
+                sounds[key] = entry
+        if sounds:
+            spec["sounds"] = sounds
+        with open(os.path.join(tmp, "theme.json"), "w", encoding="utf-8") as fh:
+            json.dump(spec, fh, indent=2)
+            fh.write("\n")
+        os.chmod(os.path.join(tmp, "theme.json"), 0o644)
+        theme = {"id": tid, "kind": "theme", "name": name, "manifest_url": tmp, "sha256": "",
+                 "base": spec["base"], "author": spec["author"], "desc": spec["description"],
+                 "accent": spec["accent"], "background": spec["background"], "text": spec["text"]}
+        return tmp, theme
+
+
 class StoreWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1425,6 +1724,7 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.repo_error = ""
         self.repo_thread = None
         self.community_apps = []
+        self.community_themes = []
         self.community_error = ""
         self.community_loaded = False
         self.community_thread = None
@@ -1611,11 +1911,12 @@ class StoreWindow(QtWidgets.QMainWindow):
         self.community_thread.loaded.connect(self._community_loaded)
         self.community_thread.start()
 
-    def _community_loaded(self, apps, note):
+    def _community_loaded(self, apps, themes, note):
         self.community_apps = apps or []
+        self.community_themes = themes or []
         self.community_error = note or ""
         self.community_loaded = True
-        if self.current_cat == "Community" or self.search.text().strip():
+        if self.current_cat in ("Community", "Customization") or self.search.text().strip():
             self.build_grid()
 
     def open_update(self):
@@ -1688,6 +1989,8 @@ class StoreWindow(QtWidgets.QMainWindow):
             return False
         if kind in ("community-deb", "community-appimage"):
             return os.path.isfile("/var/lib/sabyos/community/%s.installed" % app["id"])
+        if kind == "theme":
+            return os.path.isfile(os.path.join(SYSTEM_THEMES_DIR, app["id"], "theme.json"))
         return app["id"] in (self.packages if kind == "apt" else self.flatpaks)
 
     def select_category(self, row):
@@ -1715,6 +2018,9 @@ class StoreWindow(QtWidgets.QMainWindow):
         cat = self.current_cat
         apps = []
         seen = set()
+        if cat == "Customization":
+            self.build_customization()
+            return
 
         def add_app(app):
             if app["id"] in seen or not self._matches(app, query):
@@ -1843,6 +2149,274 @@ class StoreWindow(QtWidgets.QMainWindow):
             self.cards.append(card)
         for col in range(columns):
             self.grid.setColumnStretch(col, 1)
+
+    # --- OS customization: themes from the community and from this PC -------
+
+    def _theme_from_manifest(self, data, folder, is_system):
+        if not isinstance(data, dict):
+            return None
+        tid = str(data.get("id") or "").strip().lower()
+        if not THEME_ID_RE.match(tid):
+            return None
+        preview = ""
+        for key in ("preview", "wallpaper"):
+            entry = data.get(key)
+            fname = entry.get("file") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
+            if not fname:
+                continue
+            cand = os.path.join(folder, os.path.basename(str(fname)))
+            if os.path.isfile(cand):
+                preview = cand
+                if key == "preview":
+                    break
+        return {
+            "id": tid, "kind": "theme", "name": str(data.get("name") or tid)[:60],
+            "cat": "Customization",
+            "desc": str(data.get("description") or "Custom sabyOS theme.")[:300],
+            "author": str(data.get("author") or "You")[:60],
+            "version": str(data.get("version") or "1.0")[:20],
+            "base": str(data.get("base") or "saby-green")[:20],
+            "accent": _safe_color(data.get("accent"), "#2be879"),
+            "background": _safe_color(data.get("background"), "#07110c"),
+            "text": _safe_color(data.get("text"), "#e8f6ee"),
+            "local": True, "installed": True, "system": is_system,
+            "preview_path": preview, "preview_url": "", "manifest_url": "", "sha256": "",
+            "source": "Installed theme", "size": "Theme", "icon": "preferences-desktop-theme",
+        }
+
+    def _custom_local_themes(self):
+        """Scan installed custom themes (system folder and this user)."""
+        themes = []
+        seen = set()
+        user_dir = os.environ.get("SABYOS_USER_THEMES") or os.path.expanduser("~/.local/share/sabyos/themes")
+        for base, is_system in ((SYSTEM_THEMES_DIR, True), (user_dir, False)):
+            try:
+                names = sorted(os.listdir(base))
+            except OSError:
+                continue
+            for name in names:
+                folder = os.path.join(base, name)
+                man = os.path.join(folder, "theme.json")
+                if not os.path.isfile(man):
+                    continue
+                try:
+                    with open(man, encoding="utf-8") as fh:
+                        data = json.load(fh)
+                except Exception:
+                    continue
+                item = self._theme_from_manifest(data, folder, is_system)
+                if item and item["id"] not in seen:
+                    seen.add(item["id"])
+                    themes.append(item)
+        return themes
+
+    def build_customization(self):
+        bar = QtWidgets.QWidget()
+        bl = QtWidgets.QHBoxLayout(bar)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(8)
+        info = QtWidgets.QLabel(
+            "Change colors, wallpaper and startup/shutdown sounds. Make your own theme, "
+            "install themes from the community, and share your themes with everyone. "
+            "Nothing is locked: any colors and any wallpaper work.")
+        info.setObjectName("muted")
+        info.setWordWrap(True)
+        bl.addWidget(info, 1)
+        create_btn = QtWidgets.QPushButton("Create a theme")
+        create_btn.clicked.connect(self.create_theme_dialog)
+        bl.addWidget(create_btn)
+        guide_btn = QtWidgets.QPushButton("Theme guide")
+        guide_btn.setToolTip("Open the theme guide on GitHub")
+        guide_btn.clicked.connect(lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(THEME_GUIDE_URL)))
+        bl.addWidget(guide_btn)
+        self.grid.addWidget(bar, 0, 0, 1, 3)
+
+        local = self._custom_local_themes()
+        local_ids = {item["id"] for item in local}
+        community_by_id = {theme["id"]: theme for theme in self.community_themes}
+        cards = []
+        for item in local:
+            # An installed community theme: use the community card text and
+            # preview, but keep the local Apply / Share / Remove buttons.
+            known = community_by_id.get(item["id"])
+            if known:
+                merged = dict(known)
+                merged.update({"local": True, "installed": True, "system": item.get("system"),
+                               "preview_path": item.get("preview_path") or ""})
+                item = merged
+            cards.append((item, True))
+        for theme in self.community_themes:
+            if theme["id"] not in local_ids:
+                cards.append((theme, False))
+        row = 1
+        if not cards:
+            msg = ("Loading community themes..." if not self.community_loaded
+                   else "No community themes yet. Make the first one with \"Create a theme\" and share it on GitHub.")
+            empty = QtWidgets.QLabel(msg)
+            empty.setObjectName("muted")
+            empty.setWordWrap(True)
+            self.grid.addWidget(empty, row, 0, 1, 3)
+            row += 1
+        else:
+            columns = 3
+            for index, (theme, installed) in enumerate(cards):
+                card = ThemeCard(self, theme, installed)
+                self.grid.addWidget(card, row + index // columns, index % columns)
+                self.cards.append(card)
+            row += (len(cards) + columns - 1) // columns
+        note = QtWidgets.QFrame()
+        note.setObjectName("card")
+        nl = QtWidgets.QVBoxLayout(note)
+        nl.setContentsMargins(14, 12, 14, 12)
+        nt = QtWidgets.QLabel("Make and share your own theme")
+        nt.setObjectName("appTitle")
+        nl.addWidget(nt)
+        ntext = QtWidgets.QLabel(
+            "Create a theme with any colors, wallpaper and sounds. Then choose Share on its card: "
+            "sabyOS saves a .sabytheme file and opens a GitHub page where you can attach it for "
+            "the community. Theme files and scripts are in /usr/share/sabyos/themes. "
+            "Commands: sabyos-theme new, export, import, export or import .sabytheme files.")
+        ntext.setObjectName("appDesc")
+        ntext.setWordWrap(True)
+        nl.addWidget(ntext)
+        self.grid.addWidget(note, row, 0, 1, 3)
+        row += 1
+        for col in range(3):
+            self.grid.setColumnStretch(col, 1)
+
+    def _run_store_helper(self, app, helper_kind, helper_args, action, busy_text, temp_entry=None):
+        sudo = _sudo_nopasswd()
+        stdin_data = None
+        if not sudo:
+            sudo = _sudo_path()
+            if not sudo:
+                QtWidgets.QMessageBox.warning(self, "Administrator rights needed",
+                                              "sudo is not installed. Run: sabyos-user-mode root")
+                return
+            try:
+                user = pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                user = os.environ.get("USER", "your user")
+            password, ok = QtWidgets.QInputDialog.getText(
+                self, "Administrator password",
+                "Enter the password for %s\nto continue:" % user, QtWidgets.QLineEdit.Password)
+            if not ok or not password:
+                return
+            stdin_data = password + "\n"
+        if temp_entry:
+            self._temp_entry = temp_entry
+        if stdin_data is None:
+            cmd = [sudo, "-n", STORE_HELPER, helper_kind] + list(helper_args)
+        else:
+            cmd = [sudo, "-S", "-p", "", STORE_HELPER, helper_kind] + list(helper_args)
+        self.busy = True
+        for card in self.cards:
+            if getattr(card, "app", None) is app and hasattr(card, "set_busy"):
+                card.set_busy(busy_text)
+        self.progress = QtWidgets.QProgressDialog(busy_text, "", 0, 0, self)
+        self.progress.setWindowTitle("sabyOS Store")
+        self.progress.setCancelButton(None)
+        self.progress.setWindowModality(Qt.WindowModal)
+        self.progress.setMinimumDuration(0)
+        self.progress.show()
+        self.status.showMessage(busy_text.replace("\n", " "))
+        self.output = ""
+        self.active_app = app
+        self.active_action = action
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._read_output)
+        self.proc.finished.connect(self._install_finished)
+        self.proc.errorOccurred.connect(self._install_error)
+        self.proc.start(cmd[0], cmd[1:])
+        if stdin_data is not None:
+            if self.proc.waitForStarted(2000):
+                self.proc.write(stdin_data.encode("utf-8"))
+                self.proc.closeWriteChannel()
+
+    def install_theme(self, theme):
+        if self.busy:
+            return
+        if not theme.get("manifest_url") or not theme.get("sha256"):
+            QtWidgets.QMessageBox.warning(self, "Theme",
+                                          "This theme has no download link in the community index.")
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Install " + theme["name"],
+            "Install the theme \"%s\" by %s for all users?\n\n%s\n\nIt needs administrator rights."
+            % (theme["name"], theme.get("author") or "Community", theme.get("desc") or ""),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self._run_store_helper(theme, "theme-install", [theme["manifest_url"], theme["sha256"]],
+                               "theme-install", "Installing theme %s..." % theme["name"])
+
+    def apply_theme(self, theme):
+        if self.busy:
+            return
+        self._run_store_helper(theme, "theme-apply", [theme["id"]],
+                               "theme-apply", "Applying theme %s..." % theme["name"])
+
+    def remove_theme(self, theme):
+        if self.busy:
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, "Remove " + theme["name"],
+            "Remove the theme \"%s\" from the computer?" % theme["name"],
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        self._run_store_helper(theme, "uninstall", ["theme", theme["id"]],
+                               "theme-remove", "Removing theme %s..." % theme["name"])
+
+    def _refresh_desktop_theme(self, tid):
+        exe = shutil.which("sabyos-theme") or "/usr/local/bin/sabyos-theme"
+        try:
+            subprocess.Popen([exe, "refresh", tid], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+
+    def share_theme(self, theme):
+        out = os.path.join(os.path.expanduser("~"), "%s.sabytheme" % theme["id"])
+        try:
+            subprocess.run(["sabyos-theme", "export", theme["id"], out],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        except Exception:
+            pass
+        if not os.path.isfile(out):
+            QtWidgets.QMessageBox.warning(self, "Share theme",
+                                          "Could not export the theme to a .sabytheme file.")
+            return
+        body = ("Theme: %s (%s)\n\nPlease attach the file %s to this issue.\n"
+                "You can also add the folder themes/%s/ to the repository and run "
+                "python3 tools/build_index.py.\n" % (theme["name"], theme["id"], out, theme["id"]))
+        url = (THEME_SHARE_URL + "?title=" + urllib.parse.quote("Theme: " + theme["name"])
+               + "&body=" + urllib.parse.quote(body))
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("Share theme")
+        box.setText("Your theme file is ready:\n%s\n\nShare it with the community on GitHub." % out)
+        open_btn = box.addButton("Open GitHub", QtWidgets.QMessageBox.AcceptRole)
+        box.addButton("Close", QtWidgets.QMessageBox.RejectRole)
+        box.exec_()
+        if box.clickedButton() is open_btn:
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+
+    def create_theme_dialog(self):
+        if self.busy:
+            return
+        dlg = ThemeCreateDialog(self)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        try:
+            tmp, theme = dlg.build_theme()
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Create theme",
+                                          "Could not make the theme: %s" % exc)
+            return
+        self._run_store_helper(theme, "theme-install-dir", [tmp],
+                               "theme-install", "Installing theme %s..." % theme["name"],
+                               temp_entry=tmp)
 
     def _wine_dialog_closed(self, *_args):
         self.wine_dialog = None
@@ -1986,6 +2560,9 @@ class StoreWindow(QtWidgets.QMainWindow):
             self.win_layer_dialog.raise_()
             self.win_layer_dialog.activateWindow()
             return
+        if app.get("kind") == "theme":
+            self.install_theme(app)
+            return
         source_label = app.get("source") or ("Flathub" if app["kind"] == "flatpak" else "Debian curated")
         is_winever = app["kind"] in ("winever-install", "winever-use", "winlayer-install")
         verb = "Use" if app["kind"] == "winever-use" else "Install"
@@ -2086,7 +2663,10 @@ class StoreWindow(QtWidgets.QMainWindow):
         app = self.active_app
         if self._temp_entry:
             try:
-                os.unlink(self._temp_entry)
+                if os.path.isdir(self._temp_entry):
+                    shutil.rmtree(self._temp_entry, ignore_errors=True)
+                else:
+                    os.unlink(self._temp_entry)
             except OSError:
                 pass
             self._temp_entry = None
@@ -2098,7 +2678,31 @@ class StoreWindow(QtWidgets.QMainWindow):
         if self.win_layer_dialog is not None:
             self.win_layer_dialog.reload()
         tail = "\n".join((output or "").strip().splitlines()[-12:])
-        if getattr(self, "active_action", "install") == "uninstall":
+        action = getattr(self, "active_action", "install")
+        if action in ("theme-install", "theme-apply", "theme-remove"):
+            self.active_action = "install"
+            if code == 0:
+                if action == "theme-install":
+                    self.status.showMessage("Theme %s installed." % app["name"])
+                    QtWidgets.QMessageBox.information(
+                        self, "Theme installed",
+                        "\"%s\" is installed. Click Apply on the theme card to use it." % app["name"])
+                elif action == "theme-apply":
+                    self.status.showMessage("Theme %s applied." % app["name"])
+                    self._refresh_desktop_theme(app["id"])
+                    QtWidgets.QMessageBox.information(
+                        self, "Theme applied", "sabyOS now uses the theme \"%s\"." % app["name"])
+                else:
+                    self.status.showMessage("Theme %s removed." % app["name"])
+                    QtWidgets.QMessageBox.information(
+                        self, "Theme removed", "The theme \"%s\" was removed." % app["name"])
+            else:
+                self.status.showMessage("Theme action failed for %s." % app["name"])
+                QtWidgets.QMessageBox.warning(
+                    self, "Theme action failed",
+                    "Could not finish the theme action for \"%s\".\n\n%s" % (app["name"], tail[-1500:]))
+            return
+        if action == "uninstall":
             self.active_action = "install"
             if code == 0:
                 self.status.showMessage("%s was uninstalled." % app["name"])

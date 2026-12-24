@@ -708,7 +708,22 @@ case "$KIND" in
     community-file)
         install_community_file "$NAME"
         ;;
+    theme-install)
+        # Install a community theme: manifest URL and its SHA-256 value.
+        exec /usr/local/bin/sabyos-theme import-url "$NAME" "$EXTRA"
+        ;;
+    theme-install-dir)
+        # Install a theme folder made by sabyOS Store (Create a theme).
+        exec /usr/local/bin/sabyos-theme install "$NAME"
+        ;;
+    theme-apply)
+        # Apply an installed theme for the whole system.
+        exec /usr/local/bin/sabyos-theme system-apply "$NAME"
+        ;;
     uninstall)
+        if [ "$NAME" = "theme" ]; then
+            exec /usr/local/bin/sabyos-theme remove "$EXTRA"
+        fi
         do_uninstall "$NAME" "$EXTRA"
         ;;
     apt|lxde)

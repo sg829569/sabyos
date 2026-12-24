@@ -5,8 +5,8 @@
 MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/sabyos-first-run.done"
 [ -e "$MARKER" ] && exit 0
 
-# Wait for the session bus and the desktop shell to settle.
-sleep 2
+# Wait a moment for the session bus to settle (was 2 s; shorter startup).
+sleep 0.4
 
 APPLETS="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
 

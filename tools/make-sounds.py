@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Generate original Longhorn-style chime sounds and a fast tune for sabyOS.
+"""Generate original sabyOS system sounds and a fast tune.
 
-The startup and shutdown/logoff chimes are original compositions rendered
-with the sampled instruments of the free FluidR3_GM SoundFont through
-FluidSynth (piano, harp, celesta, glockenspiel, strings, choir, horn, flute),
-plus a soft shaped air layer. They do not use any Microsoft audio. Other
-system chimes and the Crazy Error loop are new synthesized waveform data.
-
-For startup/shutdown, install `fluidsynth` and `fluid-soundfont-gm` (or set
-FLUIDSYNTH and SABYOS_SOUNDFONT to the binary and .sf2 file). No third-party
-audio file is copied into sabyOS; only the newly rendered chimes are shipped.
+Since version 1.6.0.19 the startup and shutdown/logoff chimes use the
+"singing dot" instrument from the spinning-circles (Fourier epicycle)
+drawing videos: a pen dot rides a chain of turning circles and sings. The
+height of the dot sets the pitch, its sideways speed sets the loudness, and
+each harmonic is one more circle around the note. Everything is synthesized
+in this file (no sampled instruments, no SoundFont, no third-party audio).
+The older FluidSynth startup/shutdown code stays below for reference only.
+Other system chimes and the Crazy Error loop are new synthesized waveforms.
 
 Run: python3 tools/make-sounds.py /tmp/sounds-wav
 """
@@ -185,6 +184,7 @@ D2, A2, C3, D3, E3, Fs3, G3, A3, C4, D4, E4, F4, Fs4, G4, Gs4, A4, B4 = (
     73.42, 110.0, 130.81, 146.83, 164.81, 185.0, 196.0, 220.0, 261.63, 293.66,
     329.63, 349.23, 369.99, 392.0, 415.30, 440.0, 493.88)
 Cs4 = 277.18
+G2, B2, B3 = 98.0, 123.47, 246.94
 C5, Cs5, D5, E5, F5, Fs5, G5, Gs5, A5, B5, C6, Cs6, D6, E6, Fs6, A6 = (
     523.25, 554.37, 587.33, 659.25, 698.46, 739.99, 783.99, 830.61, 880.0,
     987.77, 1046.50, 1108.73, 1174.66, 1318.51, 1479.98, 1760.0)
@@ -526,8 +526,197 @@ def _shutdown_parts():
     return parts
 
 
+# ------------------- "spinning circles" singing-dot instrument --------------
+# The sound comes from an original instrument built like a Fourier epicycle
+# drawing: a pen dot rides a chain of spinning circles and sings. The height
+# of the dot sets the pitch, the sideways speed of the pen sets the loudness
+# (loud in the middle of a fast stroke, soft at every corner where the pen
+# stops), and every harmonic is one more circle that turns around the note.
+# No third-party or Microsoft audio is used.
+
+SINGER_HARMONICS = ((1.0, 1.0), (2.0, 0.20), (3.0, 0.085), (4.0, 0.038),
+                    (5.0, 0.016), (6.0, 0.007))
+
+
+def add_singing_dot(left, right, points, amp=1.0, pan=0.0, seed=0,
+                    harmonics=SINGER_HARMONICS):
+    """Add the singing dot voice. points are (time, freq_hz, speed 0..1).
+
+    The dot stops at every point (corner of the drawing) and moves faster in
+    the middle of each stroke. Pitch glides smoothly between the heights of
+    the points, like a pen moving up and down while it draws.
+    """
+    if len(points) < 2:
+        return
+    two_pi = 2.0 * math.pi
+    t0 = points[0][0]
+    t1 = points[-1][0]
+    n0 = max(0, int(t0 * SR))
+    count = min(int((t1 - t0) * SR), len(left) - n0)
+    if count <= 0:
+        return
+    seg = 0
+    phase = 0.0
+    attack = 0.045
+    release = 0.22
+    for i in range(count):
+        t = t0 + i / SR
+        while seg < len(points) - 2 and t >= points[seg + 1][0]:
+            seg += 1
+        ta, fa, sa = points[seg]
+        tb, fb, sb = points[seg + 1]
+        span = max(1e-6, tb - ta)
+        u = max(0.0, min(1.0, (t - ta) / span))
+        smooth = u * u * (3.0 - 2.0 * u)
+        # Height sets the pitch (smooth portamento between the points).
+        freq = fa + (fb - fa) * smooth
+        # Sideways speed sets the loudness: a sine-shaped stroke swell between
+        # the corners, scaled by the speed value of the stroke.
+        speed = 0.5 * (sa + sb)
+        stroke = 0.28 + 0.72 * math.sin(math.pi * u) ** 1.35
+        loud = speed * stroke
+        # The circles keep spinning: gentle vibrato and slow drift.
+        vibrato = 1.0 + 0.0030 * math.sin(two_pi * 5.2 * t + seed * 0.7) \
+            + 0.0009 * math.sin(two_pi * 0.29 * t + seed * 1.9)
+        phase += two_pi * freq * vibrato / SR
+        env = 1.0
+        if t - t0 < attack:
+            env = (t - t0) / attack
+        if t1 - t < release:
+            env = min(env, max(0.0, (t1 - t) / release))
+        env = env * env * (3.0 - 2.0 * env)
+        shimmer = 0.86 + 0.14 * math.sin(two_pi * 1.9 * t + seed * 1.3)
+        val = 0.0
+        for k, (ratio, weight) in enumerate(harmonics):
+            # Every harmonic is one more circle around the note: its weight
+            # breathes as the circle turns, and its phase drifts slowly.
+            circle = 1.0 + 0.11 * math.sin(two_pi * (0.37 + 0.19 * k) * t
+                                            + seed + k * 1.9)
+            val += weight * circle * math.sin(phase * ratio
+                                               + k * 0.50 * math.sin(two_pi * 0.21 * t + seed))
+        val *= env * loud * shimmer * amp
+        p = max(-1.0, min(1.0, pan + 0.24 * math.sin(two_pi * 0.17 * t + seed * 2.1)))
+        left[n0 + i] += val * math.sqrt((1.0 - p) * 0.5)
+        right[n0 + i] += val * math.sqrt((1.0 + p) * 0.5)
+
+
+def _write_epicycle_wav(out_wav, left, right, duration, peak_level, fade_out,
+                        echo=True):
+    total = int(duration * SR)
+    left = left[:total]
+    right = right[:total]
+    if len(left) < total:
+        left.extend([0.0] * (total - len(left)))
+        right.extend([0.0] * (total - len(right)))
+    if echo:
+        left, right = add_echo(left, right, taps=((0.115, 0.16), (0.21, 0.12),
+                                                  (0.34, 0.085), (0.52, 0.055),
+                                                  (0.78, 0.032)))
+    fade_in = int(0.010 * SR)
+    for i in range(fade_in):
+        k = i / float(max(1, fade_in))
+        left[i] *= k
+        right[i] *= k
+    fade_n = int(fade_out * SR)
+    fade_n = min(fade_n, total)
+    for i in range(fade_n):
+        k = 0.5 * (1.0 + math.cos(math.pi * i / float(max(1, fade_n - 1))))
+        idx = total - fade_n + i
+        left[idx] *= k
+        right[idx] *= k
+    peak = max(1e-9, max(max(abs(v) for v in left), max(abs(v) for v in right)))
+    scale = peak_level / peak
+    frames = bytearray()
+    energy = 0.0
+    for i in range(total):
+        l = max(-1.0, min(1.0, left[i] * scale))
+        r = max(-1.0, min(1.0, right[i] * scale))
+        energy += l * l + r * r
+        frames += struct.pack("<hh", int(l * 32767), int(r * 32767))
+    with wave.open(out_wav, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(bytes(frames))
+    rms = math.sqrt(energy / (2.0 * total))
+    print("wrote", out_wav, "%.2fs peak %.3f rms %.4f" % (total / SR, peak_level, rms))
+
+
+def write_epicycle_startup_shutdown(out):
+    """Render the startup and shutdown/logoff chimes with the singing dot."""
+    startup_wav = os.path.join(out, "startup.wav")
+    shutdown_wav = os.path.join(out, "shutdown.wav")
+    logoff_wav = os.path.join(out, "logoff.wav")
+
+    # Startup (5.8 s): a bright D-major / D-Lydian shape that rises and opens.
+    # The dot climbs D4 A4 D5 F#5 A5 B5, turns at the top, comes back down to
+    # D5 and rises again to a soft high D6 that fades into the desktop.
+    dur = 5.8
+    total = int(dur * SR)
+    left = [0.0] * total
+    right = [0.0] * total
+    points = [(0.08, D4, 0.62), (0.56, A4, 0.78), (0.98, D5, 0.96),
+              (1.42, Fs5, 0.88), (1.84, A5, 0.94), (2.30, B5, 0.74),
+              (2.74, A5, 0.84), (3.20, Fs5, 0.78), (3.66, D5, 0.84),
+              (4.10, A5, 0.70), (4.56, D6, 0.56), (5.10, D6, 0.30),
+              (5.40, A5, 0.12)]
+    add_singing_dot(left, right, points, amp=0.52, pan=-0.04, seed=3)
+    # The lower voice is the centre of the circles, one octave down.
+    add_singing_dot(left, right, [(t, f * 0.5, s * 0.80) for (t, f, s) in points],
+                    amp=0.15, pan=0.18, seed=11)
+    # Warm synthesized pads (no samples) under the singing dot.
+    for spec in ((D3, 0.00, 3.5, 0.070, -0.25, 1.25), (A3, 0.06, 3.4, 0.055, 0.25, 1.30),
+                 (Fs4, 0.12, 3.1, 0.032, 0.05, 1.40),
+                 (A3, 2.55, 3.1, 0.060, 0.25, 1.30), (D4, 2.60, 3.0, 0.046, -0.20, 1.35),
+                 (Fs4, 2.66, 2.9, 0.036, 0.10, 1.40)):
+        add_tone(left, right, spec[0], spec[1], spec[2], spec[3], kind="pad",
+                 pan=spec[4], decay=spec[5])
+    # Small glass sparkles at the turns of the drawing.
+    for spec in ((D6, 2.30, 0.9, 0.048, 0.32, 3.2), (A5, 4.10, 0.8, 0.040, -0.30, 3.0),
+                 (D6, 4.56, 1.1, 0.048, 0.22, 3.0), (Fs6, 2.30, 0.7, 0.022, -0.25, 3.4)):
+        add_tone(left, right, spec[0], spec[1], spec[2], spec[3], kind="glass",
+                 pan=spec[4], decay=spec[5])
+    add_air(left, right, 0.0, 5.8, 0.030, 200.0, 2800.0, 1.9, 2.6, 17)
+    add_air(left, right, 3.0, 2.8, 0.013, 1300.0, 5400.0, 1.2, 2.0, 31)
+    _write_epicycle_wav(startup_wav, left, right, dur, peak_level=0.76, fade_out=1.15)
+
+    # Shutdown (5.6 s): the same dot draws a falling D-major shape and settles
+    # low, like the circles slowing down until the pen rests on D.
+    dur = 5.6
+    total = int(dur * SR)
+    left = [0.0] * total
+    right = [0.0] * total
+    points = [(0.08, A5, 0.68), (0.52, Fs5, 0.84), (0.94, E5, 0.80),
+              (1.38, D5, 0.90), (1.90, A4, 0.80), (2.36, Fs4, 0.76),
+              (2.82, E4, 0.72), (3.30, D4, 0.68), (3.86, A3, 0.56),
+              (4.75, D4, 0.36), (5.30, D4, 0.12)]
+    add_singing_dot(left, right, points, amp=0.50, pan=0.05, seed=5)
+    add_singing_dot(left, right, [(t, f * 0.5, s * 0.78) for (t, f, s) in points],
+                    amp=0.15, pan=-0.18, seed=13)
+    for spec in ((D3, 0.00, 2.3, 0.066, -0.22, 1.25), (A3, 0.05, 2.2, 0.052, 0.24, 1.30),
+                 (Fs4, 0.10, 2.0, 0.032, 0.04, 1.40),
+                 (B2, 1.85, 1.9, 0.060, 0.22, 1.30), (Fs3, 1.90, 1.8, 0.050, -0.18, 1.32),
+                 (D4, 1.95, 1.7, 0.036, 0.08, 1.40),
+                 (G2, 3.25, 2.25, 0.062, -0.18, 1.28), (D3, 3.30, 2.2, 0.050, 0.20, 1.32),
+                 (B3, 3.35, 2.1, 0.036, 0.02, 1.40),
+                 (D2, 4.15, 1.45, 0.058, 0.10, 1.24), (A2, 4.18, 1.42, 0.046, -0.10, 1.26),
+                 (D3, 4.22, 1.38, 0.040, 0.20, 1.30)):
+        add_tone(left, right, spec[0], spec[1], spec[2], spec[3], kind="pad",
+                 pan=spec[4], decay=spec[5])
+    for spec in ((A5, 1.38, 0.8, 0.040, 0.30, 3.1), (E5, 2.82, 0.7, 0.034, -0.28, 3.2),
+                 (D5, 3.86, 0.9, 0.038, 0.12, 3.0)):
+        add_tone(left, right, spec[0], spec[1], spec[2], spec[3], kind="glass",
+                 pan=spec[4], decay=spec[5])
+    add_air(left, right, 0.0, 5.6, 0.032, 2400.0, 160.0, 0.3, 3.0, 29)
+    add_air(left, right, 0.0, 5.2, 0.016, 400.0, 120.0, 0.8, 2.4, 41)
+    _write_epicycle_wav(shutdown_wav, left, right, dur, peak_level=0.68, fade_out=1.30)
+
+    shutil.copyfile(shutdown_wav, logoff_wav)
+    print("wrote", logoff_wav, "(copy of shutdown)")
+
+
 def write_sampled_startup_shutdown(out):
-    """Render the startup and shutdown/logoff chimes with sampled instruments."""
+    """Old 1.6.0.8 chimes with FluidSynth samples (not used as of 1.6.0.19)."""
     startup_wav = os.path.join(out, "startup.wav")
     shutdown_wav = os.path.join(out, "shutdown.wav")
     logoff_wav = os.path.join(out, "logoff.wav")
@@ -556,9 +745,10 @@ def write_sampled_startup_shutdown(out):
 
 
 def write_system_sounds(out):
-    # Startup, shutdown and logoff are rendered with sampled instruments by
-    # write_sampled_startup_shutdown(). No Microsoft audio is used.
-    write_sampled_startup_shutdown(out)
+    # Startup, shutdown and logoff are rendered with the singing-dot epicycle
+    # instrument by write_epicycle_startup_shutdown(). No Microsoft audio is
+    # used and no SoundFont or sample is needed.
+    write_epicycle_startup_shutdown(out)
     # Logon (about 4.5 s): short warm rising D-major four-note greeting.
     write_wav(os.path.join(out, "logon.wav"), 3.35,
               [(D4, 0.06, 2.5, 0.26, "piano", -0.15, 2.6),

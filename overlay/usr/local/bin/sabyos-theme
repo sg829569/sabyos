@@ -1,24 +1,45 @@
 #!/usr/bin/python3
-"""sabyos-theme - switch the sabyOS desktop theme between Saby Green and Dex Pink.
+"""sabyos-theme - switch, make and share sabyOS desktop themes.
+
+Built-in themes: saby-green and dex-pink. Any user can add custom themes
+(any colors, wallpaper and startup/shutdown sounds).
 
 Usage:
   sabyos-theme status                 print the active theme id
+  sabyos-theme list                   list built-in and custom themes
   sabyos-theme system-apply <id>      (root) apply a theme for the whole system
+  sabyos-theme apply <id>             (root) apply a theme and refresh the desktop
   sabyos-theme user-apply [id]        apply a theme to the current user only
   sabyos-theme refresh                reload the running desktop session
   sabyos-theme ensure                 (root) re-sync the system with the saved theme
   sabyos-theme generate <id>          (root) build icons / Plasma / GTK assets only
-  sabyos-theme generate-all           (root) build the assets for both themes
+  sabyos-theme generate-all           (root) build the assets for all themes
+  sabyos-theme new <id> [options]     make a theme in your account (no root):
+      --name NAME --base saby-green|dex-pink --accent #rrggbb
+      --background #rrggbb --text #rrggbb --panel #rrggbb
+      --wallpaper FILE --startup FILE --shutdown FILE --preview FILE
+      --description TEXT --author NAME [--install]
+  sabyos-theme install <folder>       (root) install a theme folder for all users
+  sabyos-theme import <file> [--user] install a .sabytheme package or theme.json
+  sabyos-theme import-url <url> [sha256] (root) install a theme from a URL
+  sabyos-theme export <id> [file]     save a custom theme as a .sabytheme file
+  sabyos-theme remove <id>            (root) remove a custom theme
 """
 import colorsys
 import gzip
+import hashlib
+import json
 import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
+import urllib.request
+import zipfile
 import zlib
 
 sys.path.insert(0, "/usr/lib/python3/dist-packages")
@@ -699,9 +720,18 @@ def apply_user_files(home, theme, tid=None, uid=None, gid=None):
             ("Settings", "gtk-icon-theme-name", theme["icon_theme"]),
         ])
         put(ver + "/settings.ini", text)
-        put(ver + "/gtk.css",
-            '@import url("file:///usr/share/sabyos/gtk-sharp.css");\n'
-            '@import url("file:///usr/share/sabyos/theme-gtk.css");\n')
+        if theme.get("custom"):
+            # Custom themes write their own GTK accent colors for this user
+            # (the system file uses the active theme of the whole system).
+            css_rel = "sabyos/theme-gtk-%s.css" % tid
+            put(css_rel, gtk_css(theme))
+            put(ver + "/gtk.css",
+                '@import url("file:///usr/share/sabyos/gtk-sharp.css");\n'
+                '@import url("file://%s");\n' % os.path.join(cfg, css_rel))
+        else:
+            put(ver + "/gtk.css",
+                '@import url("file:///usr/share/sabyos/gtk-sharp.css");\n'
+                '@import url("file:///usr/share/sabyos/theme-gtk.css");\n')
 
     path = os.path.join(cfg, "gtk-2.0", "gtkrc")
     text = read_text(path)
@@ -1029,7 +1059,72 @@ def generate_plasma_theme(tid, force=False):
     return True
 
 
+def generate_custom_colors(tid):
+    """Build the KDE color scheme file of a custom theme from its base theme."""
+    theme = info(tid)
+    base = T.THEMES.get(theme.get("base") or T.DEFAULT_ID)
+    if not base:
+        return False
+    src = T.root("usr/share/color-schemes/" + base["color_scheme"] + ".colors")
+    txt = read_text(src)
+    if txt is None:
+        return False
+    mapping = {}
+    for token in ("bg", "bg_card", "bg_header1", "bg_header2", "bg_header3",
+                  "border", "border_soft", "accent", "accent_hover", "text",
+                  "text_bright", "text_sub", "text_muted", "button_bg",
+                  "button_hover_bg", "selection_bg", "list_bg", "good", "warn",
+                  "err", "scroll", "dialog_bg"):
+        b = base["colors"].get(token)
+        n = theme["colors"].get(token)
+        if b and n:
+            try:
+                mapping[T._rgb(b)] = T._rgb(n)
+            except ValueError:
+                pass
+
+    def repl(match):
+        rgb = (int(match.group(2)), int(match.group(3)), int(match.group(4)))
+        new = mapping.get(rgb)
+        if new is None:
+            return match.group(0)
+        return "%s=%d,%d,%d" % (match.group(1), new[0], new[1], new[2])
+
+    new = re.sub(r"(?m)^([A-Za-z]+)=(\d+),(\d+),(\d+)\s*$", repl, txt)
+    new = re.sub(r"(?m)^ColorScheme=.*$", "ColorScheme=" + theme["color_scheme"], new, count=1)
+    new = re.sub(r"(?m)^Name=.*$", "Name=" + theme["name"], new, count=1)
+    write_text(T.root("usr/share/color-schemes/" + theme["color_scheme"] + ".colors"), new)
+    return True
+
+
+def generate_custom_assets(tid):
+    """Build the small generated files of a custom theme (color scheme + Plasma)."""
+    theme = info(tid)
+    if not theme.get("system"):
+        return
+    name = theme["color_scheme"]
+    schemes = T.root("usr/share/color-schemes")
+    if os.path.isdir(schemes):
+        for fn in os.listdir(schemes):
+            if fn.startswith("SabyCustom-%s-" % tid) and fn != name + ".colors":
+                try:
+                    os.unlink(os.path.join(schemes, fn))
+                except OSError:
+                    pass
+    dt = T.root("usr/share/plasma/desktoptheme")
+    if os.path.isdir(dt):
+        for fn in os.listdir(dt):
+            if fn.startswith("saby-custom-%s-" % tid) and fn != theme["plasma_theme"]:
+                shutil.rmtree(os.path.join(dt, fn), ignore_errors=True)
+    generate_custom_colors(tid)
+    generate_plasma_theme(tid)
+
+
 def ensure_generated(tid):
+    theme = info(tid)
+    if theme.get("custom"):
+        generate_custom_assets(tid)
+        return
     generate_icon_theme(tid)
     generate_gtk_theme(tid)
     generate_plasma_theme(tid)
@@ -1192,8 +1287,12 @@ def write_user_wine_regs(theme):
 
 
 def system_apply(theme_id, quiet=False):
+    if os.geteuid() != 0:
+        raise SystemExit("Changing the system theme needs administrator rights. Run it with sudo.")
     tid = T.normalize(theme_id)
     theme = info(tid)
+    if theme.get("custom") and not theme.get("system"):
+        raise SystemExit("Theme %s is only in your own account. Install it for the whole system first: sudo sabyos-theme install <folder>" % tid)
     write_text(T.root("etc/sabyos/theme"), tid + "\n")
     ensure_generated(tid)
     apply_system_files(theme)
@@ -1395,6 +1494,328 @@ def user_apply(theme_id=None):
     log("Theme for %s: %s" % (home, theme["name"]))
 
 
+# --------------------------------------------------------------------------
+# custom themes: make, install, import, export, remove, list (1.6.0.19)
+# --------------------------------------------------------------------------
+
+THEME_DIR_SYSTEM = "usr/share/sabyos/themes"
+
+
+def user_themes_dir():
+    base = os.environ.get("SABYOS_USER_THEMES", "")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".local/share/sabyos/themes")
+    return base
+
+
+def _copy_theme_files(src_dir, dst_dir):
+    """Copy theme.json and only the files it names (safe names only)."""
+    with open(os.path.join(src_dir, "theme.json"), encoding="utf-8") as fh:
+        spec = T.normalize_theme_spec(json.load(fh))
+    T.check_theme_folder(spec, src_dir)
+    os.makedirs(dst_dir, exist_ok=True)
+    names = []
+    for entry in [spec.get("wallpaper"), spec.get("preview")] + list((spec.get("sounds") or {}).values()):
+        if entry and entry["file"] not in names:
+            names.append(entry["file"])
+    for name in names:
+        shutil.copyfile(os.path.join(src_dir, name), os.path.join(dst_dir, name))
+        os.chmod(os.path.join(dst_dir, name), 0o644)
+    write_text(os.path.join(dst_dir, "theme.json"), json.dumps(spec, indent=2) + "\n", 0o644)
+    return spec
+
+
+def install_theme_dir(src_dir, system=True):
+    """Install a theme folder for all users (root) or for this user only."""
+    if not src_dir:
+        raise SystemExit("Usage: sabyos-theme install <theme-folder>")
+    if system and os.geteuid() != 0:
+        raise SystemExit("Installing a theme for all users needs administrator rights. Run it with sudo, or use: sabyos-theme install-user <folder>")
+    src_dir = os.path.abspath(src_dir)
+    if not os.path.isfile(os.path.join(src_dir, "theme.json")):
+        raise SystemExit("theme.json was not found in " + src_dir)
+    try:
+        with open(os.path.join(src_dir, "theme.json"), encoding="utf-8") as fh:
+            spec = T.normalize_theme_spec(json.load(fh))
+        T.check_theme_folder(spec, src_dir)
+    except ValueError as exc:
+        raise SystemExit("Bad theme: %s" % exc)
+    tid = spec["id"]
+    if system:
+        dst = T.root(THEME_DIR_SYSTEM + "/" + tid)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        os.makedirs(dst, exist_ok=True)
+        _copy_theme_files(src_dir, dst)
+        for base, _dirs, files in os.walk(dst):
+            os.chmod(base, 0o755)
+            for fn in files:
+                os.chmod(os.path.join(base, fn), 0o644)
+        T.reload_custom_themes()
+        ensure_generated(tid)
+        print("Theme \"%s\" (%s) is installed for all users. Apply it with: sabyos-theme apply %s" % (spec["name"], tid, tid))
+    else:
+        dst = os.path.join(user_themes_dir(), tid)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        os.makedirs(dst, exist_ok=True)
+        _copy_theme_files(src_dir, dst)
+        for base, _dirs, files in os.walk(dst):
+            os.chmod(base, 0o755)
+            for fn in files:
+                os.chmod(os.path.join(base, fn), 0o644)
+        T.reload_custom_themes()
+        print("Theme \"%s\" (%s) is saved in your account. Apply it with: sabyos-theme user-apply %s" % (spec["name"], tid, tid))
+    return tid
+
+
+def _theme_http_get(url, limit):
+    req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Theme/1.0"})
+    with urllib.request.urlopen(req, timeout=40) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise SystemExit("The theme file is too large: " + url)
+    return data
+
+
+def import_theme_url(url, sha="", system=True):
+    """Install a theme from a theme.json URL and the files it names."""
+    if system and os.geteuid() != 0:
+        raise SystemExit("Installing a theme needs administrator rights. Run it with sudo.")
+    url = (url or "").strip()
+    if not url.startswith("https://"):
+        raise SystemExit("The theme URL must use https://")
+    sha = (sha or "").strip().lower()
+    if sha and not re.match(r"^[0-9a-f]{64}$", sha):
+        raise SystemExit("Bad SHA-256 value")
+    tmp = tempfile.mkdtemp(prefix="sabyos-theme-url-")
+    try:
+        try:
+            raw = _theme_http_get(url, 512 * 1024)
+        except SystemExit:
+            raise
+        except Exception as exc:
+            raise SystemExit("Could not download the theme: %s" % exc)
+        if sha and hashlib.sha256(raw).hexdigest() != sha:
+            raise SystemExit("The theme manifest checksum does not match. The theme was not installed.")
+        try:
+            spec = T.normalize_theme_spec(json.loads(raw.decode("utf-8", "replace")))
+        except Exception as exc:
+            raise SystemExit("Bad theme manifest: %s" % exc)
+        base = url.rsplit("/", 1)[0] + "/"
+        write_text(os.path.join(tmp, "theme.json"), json.dumps(spec, indent=2) + "\n")
+        entries = []
+        if spec.get("wallpaper"):
+            entries.append((spec["wallpaper"], T.MAX_WALLPAPER))
+        if spec.get("preview"):
+            entries.append((spec["preview"], T.MAX_PREVIEW))
+        for entry in (spec.get("sounds") or {}).values():
+            entries.append((entry, T.MAX_SOUND))
+        for entry, limit in entries:
+            file_url = urllib.parse.urljoin(base, urllib.parse.quote(entry["file"]))
+            try:
+                data = _theme_http_get(file_url, limit)
+            except SystemExit:
+                raise
+            except Exception as exc:
+                raise SystemExit("Could not download %s: %s" % (entry["file"], exc))
+            if entry.get("sha256") and hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise SystemExit("Checksum mismatch for %s. The theme was not installed." % entry["file"])
+            with open(os.path.join(tmp, entry["file"]), "wb") as fh:
+                fh.write(data)
+        return install_theme_dir(tmp, system=system)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cli_new(argv):
+    if not argv or argv[0].startswith("-"):
+        raise SystemExit("Usage: sabyos-theme new <id> --name NAME [--base saby-green|dex-pink] [--accent #rrggbb] [--background #rrggbb] [--text #rrggbb] [--panel #rrggbb] [--wallpaper FILE] [--startup FILE] [--shutdown FILE] [--preview FILE] [--description TEXT] [--author NAME] [--install]")
+    tid = argv[0].strip().lower()
+    opts = {"base": "saby-green", "install": False}
+    i = 1
+    flags = ("--name", "--accent", "--background", "--text", "--panel", "--wallpaper",
+             "--startup", "--shutdown", "--preview", "--description", "--author",
+             "--base", "--version")
+    while i < len(argv):
+        a = argv[i]
+        if a == "--install":
+            opts["install"] = True
+            i += 1
+            continue
+        if a in flags:
+            if i + 1 >= len(argv):
+                raise SystemExit("Missing value for %s" % a)
+            opts[a[2:]] = argv[i + 1]
+            i += 2
+            continue
+        raise SystemExit("Unknown option: " + a)
+    spec = {
+        "id": tid,
+        "name": opts.get("name") or tid.replace("-", " ").replace("_", " ").title(),
+        "base": opts.get("base", "saby-green"),
+        "description": opts.get("description", "A custom sabyOS theme."),
+        "author": opts.get("author", ""),
+        "version": opts.get("version", "1.0"),
+        "colors": {},
+    }
+    for key, flag in (("accent", "accent"), ("background", "background"),
+                      ("text", "text"), ("panel_bg", "panel")):
+        if opts.get(flag):
+            spec[key] = opts[flag]
+    tmp = tempfile.mkdtemp(prefix="sabyos-theme-new-")
+    try:
+        def add_file(path, kind, exts):
+            if not path:
+                return None
+            if not os.path.isfile(path):
+                raise SystemExit("File not found: " + path)
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(path)).strip(".-") or (kind + exts[0])
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in exts:
+                raise SystemExit("%s file must end with %s" % (kind, " or ".join(exts)))
+            shutil.copyfile(path, os.path.join(tmp, name))
+            os.chmod(os.path.join(tmp, name), 0o644)
+            return {"file": name, "sha256": T.sha256_file(os.path.join(tmp, name))}
+
+        wp = add_file(opts.get("wallpaper"), "wallpaper", T.WALLPAPER_EXT)
+        pv = add_file(opts.get("preview"), "preview", T.PREVIEW_EXT)
+        if wp:
+            spec["wallpaper"] = wp
+        if pv:
+            spec["preview"] = pv
+        snd = {}
+        for key in ("startup", "shutdown"):
+            entry = add_file(opts.get(key), "sound", T.SOUND_EXT)
+            if entry:
+                snd[key] = entry
+        if snd:
+            spec["sounds"] = snd
+        try:
+            clean = T.normalize_theme_spec(spec)
+        except ValueError as exc:
+            raise SystemExit("Bad theme: %s" % exc)
+        write_text(os.path.join(tmp, "theme.json"), json.dumps(clean, indent=2) + "\n")
+        if opts["install"]:
+            return install_theme_dir(tmp, system=True)
+        dst = os.path.join(user_themes_dir(), clean["id"])
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        os.makedirs(dst, exist_ok=True)
+        _copy_theme_files(tmp, dst)
+        T.reload_custom_themes()
+        print("Theme \"%s\" (%s) is saved in your account. Apply it with: sabyos-theme user-apply %s" % (clean["name"], clean["id"], clean["id"]))
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cli_import(argv):
+    if not argv:
+        raise SystemExit("Usage: sabyos-theme import <file.sabytheme|theme.json> [--user]")
+    src = argv[0]
+    system = "--user" not in argv[1:]
+    if system and os.geteuid() != 0:
+        raise SystemExit("Installing a theme needs administrator rights. Run it with sudo, or add --user to install it for your account only.")
+    tmp = None
+    try:
+        if os.path.isdir(src):
+            return install_theme_dir(src, system=system)
+        if src.lower().endswith((".sabytheme", ".zip")):
+            tmp = tempfile.mkdtemp(prefix="sabyos-theme-import-")
+            try:
+                with zipfile.ZipFile(src) as zf:
+                    total = 0
+                    for info in zf.infolist():
+                        name = info.filename
+                        if name.endswith("/"):
+                            continue
+                        if "/" in name or "\\" in name or name in ("", ".", "..") or name.startswith("."):
+                            raise SystemExit("Bad file in the theme package: " + name)
+                        if info.file_size > 30 * 1024 * 1024 or total + info.file_size > 45 * 1024 * 1024:
+                            raise SystemExit("The theme package is too large.")
+                        total += info.file_size
+                        with zf.open(info) as fi, open(os.path.join(tmp, name), "wb") as fo:
+                            shutil.copyfileobj(fi, fo)
+            except zipfile.BadZipFile:
+                raise SystemExit("This is not a valid .sabytheme file.")
+            if not os.path.isfile(os.path.join(tmp, "theme.json")):
+                raise SystemExit("The theme package has no theme.json.")
+            return install_theme_dir(tmp, system=system)
+        if os.path.basename(src) == "theme.json" and os.path.isfile(src):
+            return install_theme_dir(os.path.dirname(os.path.abspath(src)), system=system)
+        raise SystemExit("Use a .sabytheme file, a theme.json file or a theme folder.")
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cli_export(argv):
+    if not argv:
+        raise SystemExit("Usage: sabyos-theme export <id> [file.sabytheme]")
+    tid = T.normalize(argv[0])
+    theme = info(tid)
+    if not theme.get("custom"):
+        raise SystemExit("%s is a built-in theme. Only custom themes can be exported." % tid)
+    folder = theme.get("theme_dir") or T.root(theme.get("theme_dir_rel", ""))
+    with open(os.path.join(folder, "theme.json"), encoding="utf-8") as fh:
+        spec = json.load(fh)
+    out = argv[1] if len(argv) > 1 else "%s.sabytheme" % tid
+    if not out.endswith(".sabytheme"):
+        out += ".sabytheme"
+    names = []
+    for entry in [spec.get("wallpaper"), spec.get("preview")] + list((spec.get("sounds") or {}).values()):
+        if entry and entry["file"] not in names:
+            names.append(entry["file"])
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(os.path.join(folder, "theme.json"), "theme.json")
+        for name in names:
+            zf.write(os.path.join(folder, name), name)
+    print("Saved %s" % out)
+    return 0
+
+
+def cli_remove(argv):
+    if not argv:
+        raise SystemExit("Usage: sabyos-theme remove <id>")
+    tid = T.normalize(argv[0])
+    theme = T.THEMES.get(tid)
+    if not theme or not theme.get("custom"):
+        raise SystemExit("Only custom themes can be removed.")
+    system = bool(theme.get("system"))
+    if system and os.geteuid() != 0:
+        raise SystemExit("Removing a system theme needs administrator rights. Run it with sudo.")
+    if T.current_id() == tid:
+        raise SystemExit("Theme %s is active. Apply another theme first, then remove it." % tid)
+    folder = theme.get("theme_dir")
+    if folder and os.path.isdir(folder):
+        shutil.rmtree(folder, ignore_errors=True)
+    if system:
+        schemes = T.root("usr/share/color-schemes")
+        if os.path.isdir(schemes):
+            for fn in os.listdir(schemes):
+                if fn.startswith("SabyCustom-%s-" % tid):
+                    try:
+                        os.unlink(os.path.join(schemes, fn))
+                    except OSError:
+                        pass
+        dt = T.root("usr/share/plasma/desktoptheme")
+        if os.path.isdir(dt):
+            for fn in os.listdir(dt):
+                if fn.startswith("saby-custom-%s-" % tid):
+                    shutil.rmtree(os.path.join(dt, fn), ignore_errors=True)
+    T.reload_custom_themes()
+    print("Removed theme %s." % tid)
+    return 0
+
+
+def cli_list():
+    for tid in T.THEME_IDS:
+        theme = T.THEMES[tid]
+        kind = "built-in" if tid in T.CUSTOM_BASE_IDS else ("custom" if theme.get("system") else "custom (user)")
+        print("%-28s %-20s %s" % (tid, theme["name"][:20], kind))
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__.strip())
@@ -1403,8 +1824,17 @@ def main(argv):
     arg = argv[2] if len(argv) > 2 else None
     if cmd == "status":
         print(T.current_id())
+    elif cmd == "list":
+        cli_list()
     elif cmd == "system-apply":
         system_apply(arg)
+    elif cmd == "apply":
+        system_apply(arg)
+        if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+            try:
+                refresh(arg)
+            except Exception:
+                pass
     elif cmd == "generate":
         ensure_generated(T.normalize(arg))
     elif cmd == "generate-all":
@@ -1415,6 +1845,20 @@ def main(argv):
         user_apply(arg)
     elif cmd == "refresh":
         refresh(arg)
+    elif cmd == "new":
+        return cli_new(argv[2:]) or 0
+    elif cmd == "install":
+        install_theme_dir(arg, system=True)
+    elif cmd == "install-user":
+        install_theme_dir(arg, system=False)
+    elif cmd == "import":
+        cli_import(argv[2:])
+    elif cmd == "import-url":
+        import_theme_url(arg, argv[3] if len(argv) > 3 else "", system=True)
+    elif cmd == "export":
+        return cli_export(argv[2:]) or 0
+    elif cmd == "remove":
+        return cli_remove(argv[2:]) or 0
     elif cmd in ("name", "label"):
         print(info(arg)["name"])
     else:

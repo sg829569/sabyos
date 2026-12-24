@@ -364,3 +364,68 @@ Hotfix 19 (update 1.6.0.18)
   and its dependencies (drm_display_helper, cec, rc-core).
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.18.
+
+Hotfix 20 (update 1.6.0.19)
+---------------------------
+- New startup and shutdown sounds, made by sabyOS with a "singing dot"
+  epicycle instrument. A pen dot draws turning circles: the height of the dot
+  is the pitch and its sideways speed is the loudness. The startup chime, the
+  shutdown chime and the logoff chimes are new OGG files. No Microsoft or
+  third-party audio is used.
+- Startup is faster: the startup sound does not sleep 4 seconds any more
+  (it waits up to 1 second for the sound server), the GRUB and ISOLINUX boot
+  menus wait 2 seconds instead of 3, and the first-run helper waits less.
+- The "apt thinks libc6 is missing" dpkg status bug is not in this ISO (it was
+  fixed in Hotfix 17: /var/lib/dpkg/status has all stanzas and dpkg --audit
+  and apt-get check pass). sabyos-installed-fix now also repairs an older
+  installed system: it adds stanzas that are in /var/lib/dpkg/status-old but
+  missing in /var/lib/dpkg/status, and keeps a backup first.
+- Bigger recovery system. Before the partition job changes a disk, the
+  installer saves the partition table of every disk (sfdisk dump and GPT
+  backup) in /var/lib/sabyos/recovery/<time>/. The new sabyOS Recovery app
+  (/usr/local/bin/sabyos-recovery, in the Recovery boot entries) can:
+    * put a saved partition table back (sfdisk),
+    * repair Windows: clear the NTFS dirty flag (ntfsfix -d) and add the
+      Windows UEFI boot entry (EFI\Microsoft\Boot\bootmgfw.efi),
+    * repair sabyOS boot: mount the sabyOS partition and run grub-install and
+      update-grub (also adds Windows to the menu again),
+    * open TestDisk and PhotoRec to find lost partitions and files,
+    * open the Storage Space tool (expand or retract) and make new backups.
+  A partition-table backup does not bring back files that a new filesystem
+  overwrote. The Recovery boot entries now say "repair sabyOS, Windows and
+  partitions".
+- OS customization and a theme store. Any colors, any wallpaper and your own
+  startup/shutdown sounds. New sabyos-theme commands: new, export, import,
+  import-url, install, remove, list. sabyOS Store has a new Customization
+  tab: Create a theme, theme cards with Apply / Share / Remove, and community
+  themes with Install. Share saves a .sabytheme file and opens a GitHub page
+  on the sabyOS Community repo (issues/new). The Community repo has a new
+  themes/ section, three example themes (Ocean Blue, Sunset Amber, Mono
+  Slate), docs/THEMES.md, and tools/build_index.py and validate.py check
+  themes too. Nothing is locked: a theme is a folder with theme.json, a
+  wallpaper, an optional preview and optional OGG sounds. Themes run no code.
+- Debian 13 "Trixie" tools without tangling with Debian 12. Debian 13 uses a
+  newer C library (glibc 2.41) than Debian 12 (2.36), so its programs must not
+  be mixed into the Debian 12 system. The new /usr/local/bin/sabyos-debian13
+  tool creates a separate Debian 13 chroot in /opt/sabyos-debian13 with its
+  own libc, apt, packages, /etc and /usr. Commands: create, shell, run, apt,
+  status, remove, interactive. debootstrap is now in the ISO. The installer
+  has an optional "Debian 13 (Trixie) tools" item; the Debian 12 system files
+  are never changed.
+- New sabyOS Media viewer for pictures, music and videos. Pictures (PNG,
+  JPEG, GIF, WebP, BMP, TIFF, ICO, SVG) are drawn in the window with fit,
+  zoom and rotate. Audio and video play with ffplay (FFmpeg) with pause, stop,
+  seek and a file list for the folder. It opens images, audio and video files
+  by default (mimeapps.list), is in the live desktop, has an "sabyOS Media"
+  item in the installer (keep it or remove it), and is a .deb app
+  (sabyos-media_1.6.0_all.deb) in the Community store.
+- Live USB persistence: update the live USB without writing the ISO again.
+  New boot entries "Live - KDE Plasma, keep changes on USB" and "Live - LXDE,
+  keep changes on USB" (GRUB and ISOLINUX) add "persistence
+  persistence-label=persistence". New helper sabyos-live-persist: status,
+  list, setup /dev/sdX1 (ext4 partition with label "persistence" and
+  /persistence.conf with "/ union"), setup /dev/sdX --yes for an empty disk,
+  check, and a text menu in the Start menu. With persistence on, files,
+  settings and sabyos-update updates stay after restart.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.19.

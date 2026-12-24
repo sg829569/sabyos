@@ -1,9 +1,25 @@
 {
   "schema": 1,
   "name": "sabyOS Community",
-  "updated": "2026-12-20",
+  "updated": "2026-12-24",
   "repository": "https://github.com/sg829569/sabyos-community",
   "apps": [
+    {
+      "id": "sabyos-media",
+      "name": "sabyOS Media (image, audio and video viewer)",
+      "description": "A light viewer for pictures, music and videos. Shows PNG, JPEG, GIF, WebP, BMP, TIFF and SVG images, and plays audio and video files with FFmpeg.",
+      "long_description": "sabyOS Media is a small, fast viewer for pictures, music and videos. Open a file or drag it into the window. The file list shows all media files in the same folder.\n\nPictures: PNG, JPEG, GIF, WebP, BMP, TIFF, ICO and SVG. Fit to window, zoom with the mouse wheel, rotate, and move to the next or previous file.\n\nAudio: MP3, OGG, Opus, FLAC, WAV, M4A, AAC and more. Pause, resume, stop and move in the track.\n\nVideo: MP4, MKV, WebM, AVI, MOV, WMV, FLV and OGV. The video shows inside the viewer window when the graphics driver allows it, or in its own small window.\n\nIt is part of the sabyOS live desktop. In the installer, tick \"sabyOS Media\" on the Apps and features page to keep it in the installed system. The package is one Python file and uses Qt and FFmpeg, which are already in sabyOS.",
+      "kind": "deb",
+      "ref": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/apps/sabyos-media/files/sabyos-media_1.6.0_all.deb",
+      "sha256": "97734687889f713759d564495a4c9e3a01a0581c2e45ea92aa6f3ee5da1bb365",
+      "author": "sabyOS",
+      "category": "Apps",
+      "homepage": "https://github.com/sg829569/sabyos",
+      "license": "GPL-3.0-or-later",
+      "version": "1.6.0",
+      "size": "36 KB (uses FFmpeg, already in sabyOS)",
+      "icon": "sabyos-media"
+    },
     {
       "id": "ssf2",
       "name": "Super Smash Flash 2 (Windows AIR)",
@@ -33,6 +49,53 @@
       "version": "1.4.0.1",
       "size": "908 MB",
       "icon": "sabyos-ssf2"
+    }
+  ],
+  "themes": [
+    {
+      "id": "mono-slate",
+      "name": "Mono Slate",
+      "description": "A quiet grey theme with light slate accents for people who like no bright colors.",
+      "author": "sabyOS",
+      "version": "1.0",
+      "base": "saby-green",
+      "accent": "#cbd5e1",
+      "background": "#14161a",
+      "text": "#e5e7eb",
+      "manifest": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/mono-slate/theme.json",
+      "sha256": "44b878b0df6b6083bb62197b178bb7b3400f38c7b5900844e7617fa7320edd3b",
+      "long_description": "Mono Slate removes the bright green accent and uses light grey on dark slate. It is easy on the eyes at night and good for work. Built on the saby-green base.",
+      "preview": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/mono-slate/preview.jpg"
+    },
+    {
+      "id": "ocean-blue",
+      "name": "Ocean Blue",
+      "description": "Cool deep-blue theme with cyan accents and a calm ocean wallpaper.",
+      "author": "sabyOS",
+      "version": "1.0",
+      "base": "saby-green",
+      "accent": "#38bdf8",
+      "background": "#071521",
+      "text": "#e6f4ff",
+      "manifest": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/ocean-blue/theme.json",
+      "sha256": "6ce8efdab358f564a026817b0d14f1504870eff721dae79177a8abc8f9d7296a",
+      "long_description": "Ocean Blue changes the sabyOS greens to deep navy and cyan. It keeps the saby-green base layout and icons, and adds a soft ocean wallpaper. Use it as it is, or copy it and change the colors to make your own.",
+      "preview": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/ocean-blue/preview.jpg"
+    },
+    {
+      "id": "sunset-amber",
+      "name": "Sunset Amber",
+      "description": "Warm amber and orange theme with a sunset wallpaper. Built on the Dex Pink base.",
+      "author": "sabyOS",
+      "version": "1.0",
+      "base": "dex-pink",
+      "accent": "#ffb347",
+      "background": "#1c0f0a",
+      "text": "#ffead6",
+      "manifest": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/sunset-amber/theme.json",
+      "sha256": "86c1cfa002aff04deebe9f066992d86f52d923c5f543ad4647d104d06273694c",
+      "long_description": "Sunset Amber uses warm orange accents, dark brown panels and a sunset wallpaper. It is built on the dex-pink base. The colors are only a starting point: download it, change the colors and share your version.",
+      "preview": "https://raw.githubusercontent.com/sg829569/sabyos-community/main/themes/sunset-amber/preview.jpg"
     }
   ]
 }

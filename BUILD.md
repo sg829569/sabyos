@@ -2,7 +2,7 @@
 
 The ISO is built on Debian 12 (bookworm) amd64 as root. The root filesystem
 is made with `debootstrap`, the `overlay/` tree is copied into it, then the
-rootfs is packed to squashfs (XZ) and assembled into a hybrid BIOS/UEFI ISO.
+rootfs is packed to squashfs (gzip, level 9) and assembled into a hybrid BIOS/UEFI ISO.
 The ISO must stay below 1,500,000,000 bytes to fit on a 1.5 GB USB drive.
 
 ## 1. Base system
@@ -266,6 +266,27 @@ on more machines than the default XZ initrd. The Plymouth theme in
 `overlay/usr/share/plymouth/themes/sabyos/` is copied into the initrd, so run
 `update-initramfs` again after changing it.
 
+**Hotfix 20 packages in the rootfs:** install `debootstrap` and `testdisk` in the
+chroot before packing, so Debian 13 tools (`sabyos-debian13 create`) and
+partition/file recovery (`testdisk`, `photorec` in sabyOS Recovery) work
+offline from the live USB:
+
+```bash
+chroot /path/to/chroot /bin/sh -c \
+  'apt-get update && apt-get install -y --no-install-recommends debootstrap testdisk && apt-get clean && rm -rf /var/lib/apt/lists/*'
+```
+
+Hotfix 20 also adds these overlay files: `usr/local/bin/sabyos-theme` (custom
+themes: new, export, import, import-url, install, remove), `usr/local/bin/sabyos-recovery`
+(partition-table backup/restore, Windows boot repair, sabyOS GRUB repair,
+TestDisk/PhotoRec), `usr/local/bin/sabyos-media` (picture, music and video
+viewer) with `usr/share/applications/sabyos-media.desktop` and hicolor icons,
+`usr/local/bin/sabyos-live-persist` (live USB persistence), `usr/local/bin/sabyos-debian13`
+(separate Debian 13 chroot in `/opt/sabyos-debian13`), the updated Store with
+the Customization tab, `usr/share/sabyos/themes` support in `sabyos_theme.py`,
+and the new singing-dot startup/shutdown sounds. The live boot entries
+"keep changes on USB" use `persistence persistence-label=persistence`.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit
@@ -292,7 +313,9 @@ The UEFI boot image (`boot/grub/efi.img`, 8 MB FAT image containing
 module. `iso/EFI/BOOT/grub.cfg` chains to `/boot/grub/grub.cfg`.
 `boot/grub/grub.cfg` and `isolinux/isolinux.cfg` have the "Live - KDE
 Plasma", "Live - LXDE Low-end gaming", "Low RAM mode", "Safe graphics" and
-"Boot from local drive" entries. Both menus wait 3 seconds.
+"Live - KDE Plasma, keep changes on USB", "Live - LXDE, keep changes on USB",
+"Low RAM mode", "Safe graphics", "Recovery - repair sabyOS, Windows and partitions",
+"Recovery - safe graphics, repair tools" and "Boot from local drive" entries. Both menus wait 2 seconds.
 
 ## 4. Build the ISO
 
@@ -301,9 +324,11 @@ Plasma", "Live - LXDE Low-end gaming", "Low RAM mode", "Safe graphics" and
 ls -l sabyOS-1.6.0-amd64.iso   # must be < 1,500,000,000 bytes
 ```
 
-The script packs the rootfs to `live/filesystem.squashfs` with XZ compression
-and calls `xorriso` to make a hybrid ISO that boots on BIOS (ISOLINUX) and
-UEFI (GRUB). The result is about 1 GB and fits on a 1.5 GB USB drive.
+The script packs the rootfs to `live/filesystem.squashfs`. Hotfix 20 ISOs use
+gzip compression at level 9 (`mksquashfs ... -comp gzip -Xcompression-level 9 -b 1M`),
+which is faster to build than XZ and keeps the ISO under 1.5 GB. `xorriso` makes a
+hybrid ISO that boots on BIOS (ISOLINUX) and UEFI (GRUB). The result is about
+1.4 GB and fits on a 1.5 GB USB drive.
 
 Write it to a USB stick with `dd if=sabyOS-1.6.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).

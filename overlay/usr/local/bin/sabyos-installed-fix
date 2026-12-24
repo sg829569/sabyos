@@ -1039,6 +1039,72 @@ def ensure_wget():
         pass
 
 
+def ensure_dpkg_status():
+    """Repair missing package entries in /var/lib/dpkg/status (Hotfix 17 bug).
+
+    ISOs before Hotfix 17 shipped a dpkg status file with missing stanzas
+    (for example libc6 for one architecture), so apt thought a package was
+    missing and refused to install. This adds every stanza that is in
+    status-old but not in status, and saves a backup of status first.
+    """
+    status = "/var/lib/dpkg/status"
+    old = "/var/lib/dpkg/status-old"
+    if not (os.path.isfile(status) and os.path.isfile(old)):
+        return
+
+    def read_stanzas(path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return None, []
+        stanzas = []
+        for block in text.replace("\r\n", "\n").split("\n\n"):
+            if not block.strip():
+                continue
+            pkg = ""
+            arch = ""
+            for line in block.splitlines():
+                if line.startswith("Package:"):
+                    pkg = line.split(":", 1)[1].strip()
+                elif line.startswith("Architecture:"):
+                    arch = line.split(":", 1)[1].strip()
+            stanzas.append((block, pkg, arch))
+        return text, stanzas
+
+    text, current = read_stanzas(status)
+    _old_text, previous = read_stanzas(old)
+    if not text or not current or not previous:
+        return
+    have = {(pkg, arch) for _b, pkg, arch in current if pkg}
+    missing = []
+    for block, pkg, arch in previous:
+        if not pkg:
+            continue
+        key = (pkg, arch)
+        if key not in have:
+            have.add(key)
+            missing.append(block)
+    if not missing:
+        return
+    try:
+        backup = status + ".bak-" + time.strftime("%Y%m%d-%H%M%S")
+        with open(status, "rb") as src, open(backup, "wb") as dst:
+            dst.write(src.read())
+        os.chmod(backup, 0o644)
+    except OSError:
+        pass
+    merged = text.rstrip("\n") + "\n\n" + "\n\n".join(block.strip("\n") for block in missing) + "\n"
+    tmp = status + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(merged)
+    try:
+        os.chmod(tmp, stat.S_IMODE(os.stat(status).st_mode))
+    except OSError:
+        pass
+    os.replace(tmp, status)
+
+
 def _safe_call(func, *args):
     try:
         return func(*args)
@@ -1051,6 +1117,8 @@ def main():
         return 0
     # Fix the hostname first so sudo never prints "unable to resolve host".
     _safe_call(ensure_hostname_hosts)
+    # Repair a dpkg status file with missing stanzas before anything calls apt.
+    _safe_call(ensure_dpkg_status)
     for func in (ensure_hostname_units, ensure_desktop_theme, ensure_boot_flow, ensure_graphics_boot, ensure_recovery_menu, ensure_update_boot_enabled,
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,

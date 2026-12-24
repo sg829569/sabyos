@@ -1,0 +1,901 @@
+#!/usr/bin/python3
+"""sabyOS Recovery: repair sabyOS, Windows and partition tables after a failed install.
+
+The installer saves the partition table of every disk to
+/var/lib/sabyos/recovery/<time>/ before it changes a disk. This app can put a
+saved partition table back, repair the Windows boot files, repair the sabyOS
+GRUB boot loader, and start TestDisk to find lost partitions and files.
+
+A partition table backup is not a file backup. It puts the partition entries
+back, but files that were overwritten by a new filesystem are not restored.
+Use TestDisk / PhotoRec to look for lost partitions and files.
+
+Usage (GUI):
+  sabyos-recovery                 open the recovery app
+  sabyos-recovery --recovery      open full screen (Recovery boot entry)
+
+Usage (terminal, as root):
+  sabyos-recovery --info                 show disks and partitions
+  sabyos-recovery --scan-windows         find Windows installations and boot entries
+  sabyos-recovery --backup [--dir D]     save the partition tables (default /var/lib/sabyos/recovery)
+  sabyos-recovery --list-backups         list saved partition-table backups
+  sabyos-recovery --restore DIR [--disk /dev/sdX]
+                                         put a saved partition table back
+  sabyos-recovery --repair-windows       fix the NTFS dirty flag and add the Windows boot entry
+  sabyos-recovery --repair-sabyos        reinstall the sabyOS GRUB boot loader
+  sabyos-recovery --testdisk [DEVICE]    start TestDisk (partition recovery)
+  sabyos-recovery --photorec [DEVICE]    start PhotoRec (file recovery)
+"""
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import time
+
+RECOVERY_DIR = "/var/lib/sabyos/recovery"
+ESP_PARTTYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+SEARCH_DIRS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/local/bin")
+BACKUP_KEEP = 12
+
+DIALOG = None
+GUI = False
+
+
+def out(text=""):
+    """Print to stdout, or append to the GUI log when the window is open."""
+    if GUI and DIALOG is not None:
+        DIALOG.log(str(text))
+    else:
+        print(text, flush=True)
+
+
+def _command(name):
+    if os.path.isabs(name):
+        return name if os.path.isfile(name) and os.access(name, os.X_OK) else None
+    found = shutil.which(name)
+    if found:
+        return found
+    for folder in SEARCH_DIRS:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _run(cmd, timeout=60, stdin_path=None):
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    try:
+        if stdin_path:
+            with open(stdin_path, "rb") as fh:
+                proc = subprocess.run(cmd, stdin=fh, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, timeout=timeout, env=env)
+        else:
+            proc = subprocess.run(cmd, input="", stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  timeout=timeout, env=env)
+        return proc.returncode, proc.stdout if isinstance(proc.stdout, str) else proc.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return 124, "timeout after %d seconds" % timeout
+    except OSError as exc:
+        return 127, str(exc)
+
+
+def _need_root():
+    if os.geteuid() != 0:
+        out("This action needs administrator rights. Run it with: sudo sabyos-recovery ...")
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Disks and partitions
+# ---------------------------------------------------------------------------
+
+def list_disks():
+    lsblk = _command("lsblk")
+    if not lsblk:
+        return []
+    rc, text = _run([lsblk, "-J", "-b", "-o",
+                     "NAME,KNAME,PATH,TYPE,FSTYPE,PARTTYPE,LABEL,MOUNTPOINT,SIZE,PTTYPE"], timeout=30)
+    if rc != 0:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    return [d for d in data.get("blockdevices", []) if d.get("type") == "disk"]
+
+
+def disk_parts(disk):
+    parts = []
+
+    def walk(node):
+        for child in node.get("children") or []:
+            if child.get("type") == "part":
+                parts.append(child)
+            walk(child)
+
+    walk(disk)
+    return parts
+
+
+def part_path(part):
+    return part.get("path") or ("/dev/" + (part.get("kname") or part.get("name") or ""))
+
+
+def _is_live_medium(disk):
+    for part in disk_parts(disk):
+        mp = part.get("mountpoint") or ""
+        if mp.startswith(("/run/live", "/lib/live", "/cdrom")):
+            return True
+        if (part.get("fstype") or "") == "iso9660":
+            return True
+    return False
+
+
+def show_info():
+    out("Disks and partitions:")
+    for disk in list_disks():
+        live = "  [live medium]" if _is_live_medium(disk) else ""
+        out("  %s  %s  table=%s  %d GB%s" % (
+            disk.get("path"), disk.get("size", 0), disk.get("pttype") or "?",
+            int(disk.get("size") or 0) // (1024 ** 3), live))
+        for part in disk_parts(disk):
+            out("    %-14s %-8s %-8s %s %s" % (
+                part_path(part), part.get("fstype") or "-", part.get("label") or "-",
+                ("[EFI] " if (part.get("parttype") or "").lower() == ESP_PARTTYPE else ""),
+                part.get("mountpoint") or ""))
+
+
+# ---------------------------------------------------------------------------
+# Windows detection
+# ---------------------------------------------------------------------------
+
+def _ntfs_is_windows(path):
+    ntfsls = _command("ntfsls")
+    if not ntfsls:
+        return False
+    rc, text = _run([ntfsls, "-f", "-p", "/", path], timeout=20)
+    if rc != 0:
+        return False
+    names = {line.strip().strip("/").lower() for line in text.splitlines() if line.strip()}
+    return any(marker in names for marker in
+               ("windows", "bootmgr", "bootnxt", "program files", "program files (x86)"))
+
+
+def _fat_has_microsoft(path):
+    mdir = _command("mdir")
+    if mdir:
+        for target in ("::/EFI/Microsoft", "::/efi/microsoft", "::/EFI", "::/efi"):
+            rc, text = _run([mdir, "-i", path, target], timeout=20)
+            if rc != 0:
+                continue
+            if target.lower().endswith("microsoft") or "microsoft" in text.lower():
+                return True
+    return False
+
+
+def find_windows():
+    """Return {'ntfs': [part paths], 'esp': [part paths]}."""
+    found = {"ntfs": [], "esp": []}
+    for disk in list_disks():
+        for part in disk_parts(disk):
+            path = part_path(part)
+            if not path or not os.path.exists(path):
+                continue
+            fstype = (part.get("fstype") or "").lower()
+            parttype = (part.get("parttype") or "").lower()
+            label = (part.get("label") or "").lower()
+            if fstype.startswith("ntfs") or fstype == "fuseblk":
+                if _ntfs_is_windows(path):
+                    found["ntfs"].append(path)
+            if fstype in ("vfat", "fat", "fat32", "msdos") and (
+                    parttype == ESP_PARTTYPE or label in ("efi", "esp", "system", "efi system partition")):
+                if _fat_has_microsoft(path):
+                    found["esp"].append(path)
+    return found
+
+
+def windows_efi_entries():
+    efi = _command("efibootmgr")
+    if not efi or not os.path.isdir("/sys/firmware/efi"):
+        return []
+    rc, text = _run([efi], timeout=20)
+    if rc != 0:
+        return []
+    return [line.strip() for line in text.splitlines()
+            if "windows" in line.lower() or "sabyos" in line.lower()]
+
+
+def show_windows_scan():
+    out("Windows scan:")
+    found = find_windows()
+    if not found["ntfs"] and not found["esp"]:
+        out("  No Windows installation was found on the disks.")
+    for path in found["ntfs"]:
+        out("  Windows files: %s" % path)
+    for path in found["esp"]:
+        out("  Windows EFI boot files: %s" % path)
+    for line in windows_efi_entries():
+        out("  UEFI boot entry: %s" % line)
+    if not os.path.isdir("/sys/firmware/efi"):
+        out("  This boot is legacy BIOS (no UEFI boot entries).")
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Partition-table backups
+# ---------------------------------------------------------------------------
+
+def make_backup(dest_root=RECOVERY_DIR, reason="manual"):
+    """Save the partition table of every fixed disk. Return the backup folder."""
+    sfdisk = _command("sfdisk")
+    sgdisk = _command("sgdisk")
+    os.makedirs(dest_root, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    folder = os.path.join(dest_root, stamp)
+    suffix = 1
+    while os.path.exists(folder):
+        suffix += 1
+        folder = os.path.join(dest_root, "%s-%d" % (stamp, suffix))
+    os.makedirs(folder, exist_ok=True)
+    manifest = {"format": 1, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "reason": reason, "disks": [], "efibootmgr": "", "lsblk": ""}
+    for disk in list_disks():
+        path = disk.get("path") or ""
+        if not path or not os.path.exists(path) or _is_live_medium(disk):
+            continue
+        name = os.path.basename(path)
+        entry = {"disk": path, "size": disk.get("size") or 0,
+                 "pttype": disk.get("pttype") or "", "sfdisk": "", "sgdisk": "", "table": ""}
+        if sfdisk:
+            rc, text = _run([sfdisk, "--dump", path], timeout=30)
+            if rc == 0 and "label:" in text:
+                dump = os.path.join(folder, name + ".sfdisk")
+                with open(dump, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.chmod(dump, 0o600)
+                entry["sfdisk"] = os.path.basename(dump)
+            rc, text = _run([sfdisk, "--list", path], timeout=30)
+            if rc == 0:
+                table = os.path.join(folder, name + "-table.txt")
+                with open(table, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                entry["table"] = os.path.basename(table)
+        if sgdisk and (disk.get("pttype") or "") == "gpt":
+            gpt = os.path.join(folder, name + ".gpt.bak")
+            rc, _text = _run([sgdisk, "--backup=" + gpt, path], timeout=30)
+            if rc == 0 and os.path.isfile(gpt):
+                os.chmod(gpt, 0o600)
+                entry["sgdisk"] = os.path.basename(gpt)
+        manifest["disks"].append(entry)
+    lsblk = _command("lsblk")
+    if lsblk:
+        rc, text = _run([lsblk, "-a", "-o", "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,PARTTYPE,MOUNTPOINT"], timeout=30)
+        if rc == 0:
+            with open(os.path.join(folder, "lsblk.txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+    efi = _command("efibootmgr")
+    if efi and os.path.isdir("/sys/firmware/efi"):
+        rc, text = _run([efi, "-v"], timeout=20)
+        if rc == 0:
+            manifest["efibootmgr"] = text
+            with open(os.path.join(folder, "efibootmgr.txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+    with open(os.path.join(folder, "backup.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
+        fh.write("\n")
+    _prune_backups(dest_root)
+    out("Saved partition-table backup: %s (%d disk(s))" % (folder, len(manifest["disks"])))
+    return folder
+
+
+def _prune_backups(dest_root=RECOVERY_DIR):
+    try:
+        names = sorted(n for n in os.listdir(dest_root)
+                       if os.path.isdir(os.path.join(dest_root, n))
+                       and os.path.isfile(os.path.join(dest_root, n, "backup.json")))
+    except OSError:
+        return
+    for old in names[:-BACKUP_KEEP]:
+        shutil.rmtree(os.path.join(dest_root, old), ignore_errors=True)
+
+
+def list_backups(dest_root=RECOVERY_DIR):
+    backups = []
+    try:
+        names = sorted(n for n in os.listdir(dest_root)
+                       if os.path.isdir(os.path.join(dest_root, n))
+                       and os.path.isfile(os.path.join(dest_root, n, "backup.json")))
+    except OSError:
+        return backups
+    for name in names:
+        folder = os.path.join(dest_root, name)
+        try:
+            with open(os.path.join(folder, "backup.json"), encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        data["folder"] = folder
+        backups.append(data)
+    return backups
+
+
+def show_backups():
+    backups = list_backups()
+    if not backups:
+        out("No partition-table backups were found in %s." % RECOVERY_DIR)
+        out("The installer makes one before it changes a disk. You can also run: sabyos-recovery --backup")
+        return backups
+    out("Partition-table backups in %s:" % RECOVERY_DIR)
+    for data in backups:
+        disks = ", ".join(d.get("disk", "?") for d in data.get("disks", []))
+        out("  %s  %s  [%s]  disks: %s" % (
+            data["folder"], data.get("time", "?"), data.get("reason", "?"), disks or "none"))
+    return backups
+
+
+def restore_backup(folder, only_disk=None):
+    """Put saved partition tables back with sfdisk, then tell the kernel."""
+    sfdisk = _command("sfdisk")
+    if not sfdisk:
+        out("sfdisk is missing. It is part of the util-linux package.")
+        return 1
+    manifest_path = os.path.join(folder, "backup.json")
+    if not os.path.isfile(manifest_path):
+        out("Not a sabyOS recovery backup folder (backup.json is missing): %s" % folder)
+        return 1
+    with open(manifest_path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    targets = data.get("disks", [])
+    if only_disk:
+        targets = [d for d in targets if d.get("disk") == only_disk]
+    if not targets:
+        out("No saved disk in this backup matches %s." % (only_disk or "(none)"))
+        return 1
+    rc_all = 0
+    for entry in targets:
+        disk = entry.get("disk", "")
+        dump = os.path.join(folder, entry.get("sfdisk") or "")
+        if not disk or not entry.get("sfdisk") or not os.path.isfile(dump):
+            out("  %s: no saved partition table, skipped." % disk)
+            rc_all = 1
+            continue
+        out("  Restoring the partition table of %s from %s ..." % (disk, os.path.basename(dump)))
+        rc, text = _run([sfdisk, "--force", "--no-reread", disk], timeout=60, stdin_path=dump)
+        if rc != 0:
+            out("  sfdisk failed on %s: %s" % (disk, " | ".join(text.splitlines()[-3:])))
+            rc_all = 1
+            continue
+        partprobe = _command("partprobe")
+        if partprobe:
+            _run([partprobe, disk], timeout=30)
+        else:
+            _run(["blockdev", "--rereadpt", disk], timeout=30)
+        out("  Partition table of %s is back. Run partprobe or restart the computer "
+            "if the partitions do not show up." % disk)
+    out("Note: a partition-table backup puts partition entries back. It does not "
+        "bring back files that a new filesystem overwrote. Use TestDisk or "
+        "PhotoRec (buttons in this app) to look for lost partitions and files.")
+    return 0 if rc_all == 0 else 1
+
+
+# ---------------------------------------------------------------------------
+# Repair Windows
+# ---------------------------------------------------------------------------
+
+def repair_windows():
+    out("Repairing Windows boot and NTFS state ...")
+    rc_all = 0
+    found = show_windows_scan()
+    if not found["ntfs"] and not found["esp"]:
+        out("No Windows installation was found. Nothing to repair.")
+        return 1
+    ntfsfix = _command("ntfsfix")
+    for path in found["ntfs"]:
+        if not ntfsfix:
+            out("ntfsfix is missing (ntfs-3g package).")
+            rc_all = 1
+            break
+        out("  Checking and clearing the dirty flag on %s ..." % path)
+        rc, text = _run([ntfsfix, "-d", path], timeout=120)
+        if rc != 0:
+            out("  ntfsfix reported a problem on %s: %s" % (path, " | ".join(text.splitlines()[-3:])))
+            rc_all = 1
+        else:
+            out("  %s is clean." % path)
+    if found["esp"] and os.path.isdir("/sys/firmware/efi"):
+        efibootmgr = _command("efibootmgr")
+        entries = windows_efi_entries()
+        has_windows = any("windows boot manager" in line.lower() for line in entries)
+        if efibootmgr and not has_windows:
+            for esp in found["esp"]:
+                # Find the disk and the partition number of this ESP.
+                disk_path, part_num = _disk_and_part(esp)
+                if not disk_path or part_num is None:
+                    continue
+                out("  Adding the UEFI boot entry for Windows on %s ..." % esp)
+                rc, text = _run([efibootmgr, "--create", "--disk", disk_path,
+                                 "--part", str(part_num), "--label", "Windows Boot Manager",
+                                 "--loader", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"], timeout=30)
+                if rc == 0:
+                    out("  Windows Boot Manager entry added. New boot order: %s" % text.strip())
+                else:
+                    out("  Could not add the Windows boot entry: %s" % " | ".join(text.splitlines()[-3:]))
+                    rc_all = 1
+                break
+        elif has_windows:
+            out("  A Windows Boot Manager UEFI entry already exists.")
+        else:
+            out("  efibootmgr is missing; the Windows UEFI entry was not checked.")
+    repair_sabyos_grub_after_windows = _command("update-grub")
+    if repair_sabyos_grub_after_windows:
+        out("  Tip: after this, run sabyOS boot repair (or 'update-grub' in sabyOS) so the "
+            "boot menu shows Windows again.")
+    return rc_all
+
+
+def _disk_and_part(part_path_str):
+    """Return (disk path, partition number) for a partition like /dev/nvme0n1p2."""
+    for disk in list_disks():
+        for part in disk_parts(disk):
+            if part_path(part) == part_path_str:
+                name = part.get("name") or ""
+                num = part.get("partn")
+                if num is None:
+                    digits = "".join(ch for ch in reversed(name) if ch.isdigit())[::-1]
+                    num = int(digits) if digits else None
+                return disk.get("path"), num
+    return None, None
+
+
+# ---------------------------------------------------------------------------
+# Repair sabyOS boot
+# ---------------------------------------------------------------------------
+
+def _mount(src, target):
+    os.makedirs(target, exist_ok=True)
+    rc, text = _run(["mount", src, target], timeout=60)
+    return rc == 0, text
+
+
+def _umount(target):
+    _run(["umount", "-R", target], timeout=60)
+
+
+def find_sabyos_root():
+    """Find the partition that holds an installed sabyOS (has /etc/sabyos-release)."""
+    mount = _command("mount")
+    for disk in list_disks():
+        for part in disk_parts(disk):
+            path = part_path(part)
+            fstype = (part.get("fstype") or "").lower()
+            if not fstype.startswith("ext"):
+                continue
+            tmp = "/run/sabyos-recovery-probe"
+            ok, _text = _mount(path, tmp)
+            if not ok:
+                continue
+            try:
+                if os.path.isfile(os.path.join(tmp, "etc/sabyos-release")):
+                    return path
+            finally:
+                _umount(tmp)
+    return None
+
+
+def repair_sabyos():
+    out("Repairing the sabyOS boot loader (GRUB) ...")
+    root_part = find_sabyos_root()
+    if not root_part:
+        out("No installed sabyOS partition was found (no /etc/sabyos-release on any ext2/3/4 partition).")
+        return 1
+    out("  sabyOS system partition: %s" % root_part)
+    disk_path, root_num = _disk_and_part(root_part)
+    base = "/run/sabyos-recovery"
+    target = os.path.join(base, "root")
+    _umount(target)
+    ok, text = _mount(root_part, target)
+    if not ok:
+        out("  Could not mount %s: %s" % (root_part, text.strip()))
+        return 1
+    rc_all = 0
+    try:
+        # Mount the EFI system partition of this disk (UEFI) or the separate /boot.
+        uefi = os.path.isdir("/sys/firmware/efi")
+        esp_mounted = False
+        esp_host = ""
+        if uefi:
+            for disk in list_disks():
+                if disk.get("path") != disk_path:
+                    continue
+                for part in disk_parts(disk):
+                    if (part.get("parttype") or "").lower() == ESP_PARTTYPE and (part.get("fstype") or "").lower() in ("vfat", "fat", "fat32"):
+                        esp_host = part_path(part)
+                        break
+            if esp_host:
+                os.makedirs(os.path.join(target, "boot/efi"), exist_ok=True)
+                ok, _text = _mount(esp_host, os.path.join(target, "boot/efi"))
+                esp_mounted = ok
+                if not ok:
+                    out("  Could not mount the EFI partition %s." % esp_host)
+                    rc_all = 1
+        for rel in ("dev", "dev/pts", "proc", "sys", "run"):
+            src = "/" + rel
+            dst = os.path.join(target, rel)
+            os.makedirs(dst, exist_ok=True)
+            _run(["mount", "--bind", src, dst], timeout=30)
+        if os.path.isdir("/sys/firmware/efi"):
+            os.makedirs(os.path.join(target, "sys/firmware/efi"), exist_ok=True)
+            _run(["mount", "--bind", "/sys/firmware/efi", os.path.join(target, "sys/firmware/efi")], timeout=30)
+        try:
+            with open("/etc/resolv.conf", "rb") as fh:
+                resolv = fh.read()
+        except OSError:
+            resolv = b""
+        try:
+            dst_resolv = os.path.join(target, "etc/resolv.conf")
+            if os.path.islink(dst_resolv):
+                os.unlink(dst_resolv)
+            with open(dst_resolv, "wb") as fh:
+                fh.write(resolv)
+        except OSError:
+            pass
+        grub_install = os.path.join(target, "usr/sbin/grub-install")
+        update_grub = os.path.join(target, "usr/sbin/update-grub")
+        if not os.path.isfile(grub_install):
+            grub_install = "/usr/sbin/grub-install"
+        if not os.path.isfile(update_grub):
+            update_grub = "/usr/sbin/update-grub"
+        if uefi and esp_host:
+            cmd = ["chroot", target, grub_install, "--target=x86_64-efi",
+                   "--efi-directory=/boot/efi", "--bootloader-id=sabyos", "--recheck", "--no-nvram"]
+            rc, text = _run(cmd, timeout=300)
+            if rc != 0:
+                out("  grub-install failed: %s" % " | ".join(text.splitlines()[-4:]))
+                rc_all = 1
+            else:
+                out("  GRUB EFI files are installed on %s." % esp_host)
+            # Make sure the firmware boot entry exists.
+            efibootmgr = _command("efibootmgr")
+            if efibootmgr and disk_path and root_num is not None and esp_host:
+                efi_disk, esp_num = _disk_and_part(esp_host)
+                entries = windows_efi_entries()
+                has_saby = any("sabyos" in line.lower() for line in entries)
+                if not has_saby and efi_disk and esp_num is not None:
+                    _run([efibootmgr, "--create", "--disk", efi_disk, "--part", str(esp_num),
+                          "--label", "sabyOS", "--loader", "\\EFI\\sabyos\\grubx64.efi"], timeout=30)
+                    out("  Added the sabyOS UEFI boot entry.")
+        elif not uefi and disk_path:
+            cmd = ["chroot", target, grub_install, disk_path]
+            rc, text = _run(cmd, timeout=300)
+            if rc != 0:
+                out("  grub-install failed: %s" % " | ".join(text.splitlines()[-4:]))
+                rc_all = 1
+            else:
+                out("  GRUB is installed in the boot sector of %s." % disk_path)
+        # update-grub also finds Windows again (os-prober).
+        rc, text = _run(["chroot", target, update_grub], timeout=300)
+        if rc != 0:
+            out("  update-grub failed: %s" % " | ".join(text.splitlines()[-4:]))
+            rc_all = 1
+        else:
+            entries = [line for line in text.splitlines() if "Found" in line or "menuentry" in line.lower()]
+            out("  GRUB menu updated.")
+            for line in entries[:8]:
+                out("    " + line.strip())
+    finally:
+        for rel in ("sys/firmware/efi", "run", "sys", "proc", "dev/pts", "dev", "boot/efi"):
+            _run(["umount", "-R", os.path.join(target, rel)], timeout=30)
+        _umount(target)
+    if rc_all == 0:
+        out("sabyOS boot repair finished. Restart the computer to try it.")
+    return rc_all
+
+
+# ---------------------------------------------------------------------------
+# TestDisk / PhotoRec
+# ---------------------------------------------------------------------------
+
+def _terminal():
+    for name in ("x-terminal-emulator", "lxterminal", "konsole", "xterm"):
+        path = _command(name)
+        if path:
+            return path
+    return None
+
+
+def launch_testdisk(kind="testdisk", device=None):
+    """Start TestDisk or PhotoRec in a terminal window when a desktop is open."""
+    prog = _command(kind)
+    if not prog:
+        out("%s is not installed on this system. Install the testdisk package: "
+            "sudo apt-get install testdisk" % kind)
+        return 1
+    argv = [prog] + ([device] if device else [])
+    term = _terminal() if os.environ.get("DISPLAY") else None
+    if term:
+        subprocess.Popen([term, "-e"] + argv, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        out("%s opened in a terminal window." % kind)
+        return 0
+    os.execv(prog, argv)
+    return 1
+
+
+# ---------------------------------------------------------------------------
+# GUI
+# ---------------------------------------------------------------------------
+
+def _make_window_class():
+    from PyQt5 import QtCore, QtGui, QtWidgets
+
+    class RecoveryWindow(QtWidgets.QMainWindow):
+        def __init__(self, fullscreen=False, theme=None):
+            super().__init__()
+            self.theme = theme
+            self.setWindowTitle("sabyOS Recovery - repair sabyOS, Windows and partitions")
+            self.resize(980, 700)
+            central = QtWidgets.QWidget()
+            self.setCentralWidget(central)
+            layout = QtWidgets.QVBoxLayout(central)
+            layout.setContentsMargins(18, 14, 18, 14)
+            layout.setSpacing(10)
+
+            title = QtWidgets.QLabel("sabyOS Recovery")
+            title.setStyleSheet("font-size: 20pt; font-weight: 600;")
+            layout.addWidget(title)
+            intro = QtWidgets.QLabel(
+                "Use this app when Windows or sabyOS does not start after an install or a "
+                "partition change. It can put saved partition tables back, repair the Windows "
+                "boot files and the sabyOS boot loader, and find lost partitions and files. "
+                "A partition-table backup does not bring back files that were overwritten.")
+            intro.setWordWrap(True)
+            layout.addWidget(intro)
+
+            top = QtWidgets.QHBoxLayout()
+            left = QtWidgets.QVBoxLayout()
+            left.addWidget(QtWidgets.QLabel("Disks and partitions"))
+            self.disks = QtWidgets.QListWidget()
+            left.addWidget(self.disks, 1)
+            top.addLayout(left, 1)
+            right = QtWidgets.QVBoxLayout()
+            right.addWidget(QtWidgets.QLabel("Saved partition-table backups"))
+            self.backups = QtWidgets.QListWidget()
+            self.backups.setMinimumWidth(320)
+            right.addWidget(self.backups, 1)
+            top.addLayout(right, 1)
+            layout.addLayout(top, 1)
+
+            buttons = QtWidgets.QGridLayout()
+            buttons.setSpacing(8)
+            specs = [
+                ("Back up partition tables now", self.act_backup, "Save the partition tables of all disks before you change them."),
+                ("Restore the selected backup", self.act_restore, "Put the partition table of the selected backup back on the disk."),
+                ("Repair Windows boot", self.act_windows, "Clear the NTFS dirty flag and add the Windows UEFI boot entry."),
+                ("Repair sabyOS boot", self.act_sabyos, "Reinstall GRUB for sabyOS and update the boot menu."),
+                ("Find lost partitions (TestDisk)", self.act_testdisk, "Open TestDisk to look for lost partitions."),
+                ("Find lost files (PhotoRec)", self.act_photorec, "Open PhotoRec to look for lost files."),
+                ("Storage space tool (expand / retract)", self.act_storage, "Open the sabyOS Storage Space tool."),
+                ("Refresh", self.refresh, "Read the disks and backups again."),
+            ]
+            for index, (label, slot, tip) in enumerate(specs):
+                btn = QtWidgets.QPushButton(label)
+                btn.setToolTip(tip)
+                btn.clicked.connect(slot)
+                buttons.addWidget(btn, index // 4, index % 4)
+            layout.addLayout(buttons)
+
+            layout.addWidget(QtWidgets.QLabel("What happened (log)"))
+            self.logview = QtWidgets.QPlainTextEdit()
+            self.logview.setReadOnly(True)
+            layout.addWidget(self.logview, 1)
+
+            if fullscreen:
+                self.showFullScreen()
+            if theme is not None:
+                try:
+                    self.setStyleSheet(theme.qss("QMainWindow, QWidget { background-color: @bg; color: @text; }"))
+                except Exception:
+                    pass
+            self.refresh()
+            self.log("sabyOS Recovery is ready.")
+            if os.geteuid() != 0:
+                self.log("NOTE: this app is not running as root. Repair buttons need admin rights.")
+
+        def log(self, text):
+            self.logview.appendPlainText(str(text))
+            QtWidgets.QApplication.processEvents()
+
+        def refresh(self):
+            self.disks.clear()
+            for disk in list_disks():
+                live = "  [live medium]" if _is_live_medium(disk) else ""
+                self.disks.addItem("%s  %d GB  table=%s%s" % (
+                    disk.get("path"), int(disk.get("size") or 0) // (1024 ** 3),
+                    disk.get("pttype") or "?", live))
+                for part in disk_parts(disk):
+                    efi = " [EFI]" if (part.get("parttype") or "").lower() == ESP_PARTTYPE else ""
+                    self.disks.addItem("    %s  %s  %s%s" % (
+                        part_path(part), part.get("fstype") or "-", part.get("label") or "", efi))
+            self.backups.clear()
+            self._backup_list = list_backups()
+            for data in self._backup_list:
+                disks = ", ".join(d.get("disk", "?") for d in data.get("disks", []))
+                self.backups.addItem("%s   %s   %s   %s" % (
+                    os.path.basename(data["folder"]), data.get("time", "?"),
+                    data.get("reason", "?"), disks))
+            if not self._backup_list:
+                self.backups.addItem("(no backups yet)")
+
+        def _guarded(self, title, func):
+            QtWidgets.QApplication.setOverrideCursor(QtGui.QCursor(QtCore.Qt.WaitCursor))
+            try:
+                func()
+            except Exception as exc:
+                self.log("ERROR: %s" % exc)
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+                self.refresh()
+
+        def confirm(self, title, text):
+            answer = QtWidgets.QMessageBox.question(
+                self, title, text, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No)
+            return answer == QtWidgets.QMessageBox.Yes
+
+        def act_backup(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to make a backup.")
+                return
+            self._guarded("Backup", lambda: make_backup(reason="manual"))
+
+        def act_restore(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to restore a partition table.")
+                return
+            row = self.backups.currentRow()
+            if row < 0 or row >= len(getattr(self, "_backup_list", [])):
+                self.log("Select a backup in the list first.")
+                return
+            data = self._backup_list[row]
+            if not self.confirm("Restore partition table",
+                                "Put the saved partition table back on: %s?\n\n"
+                                "The installer must not be running. Files that a new filesystem "
+                                "overwrote are not restored." %
+                                ", ".join(d.get("disk", "?") for d in data.get("disks", []))):
+                return
+            self._guarded("Restore", lambda: restore_backup(data["folder"]))
+
+        def act_windows(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to repair the Windows boot.")
+                return
+            self._guarded("Windows", repair_windows)
+
+        def act_sabyos(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to repair the sabyOS boot.")
+                return
+            self._guarded("sabyOS", repair_sabyos)
+
+        def act_testdisk(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to use TestDisk.")
+                return
+            device = self._selected_disk()
+            if device and not self.confirm("TestDisk", "Open TestDisk for %s?" % device):
+                return
+            launch_testdisk("testdisk", device)
+            self.log("TestDisk opened." if _command("testdisk") else "TestDisk is not installed.")
+
+        def act_photorec(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to use PhotoRec.")
+                return
+            device = self._selected_disk()
+            if device and not self.confirm("PhotoRec", "Open PhotoRec for %s?" % device):
+                return
+            launch_testdisk("photorec", device)
+            self.log("PhotoRec opened." if _command("photorec") else "PhotoRec is not installed.")
+
+        def _selected_disk(self):
+            item = self.disks.currentItem()
+            if not item:
+                return None
+            text = item.text().strip()
+            if text.startswith("    "):
+                text = text.strip().split()[0]
+            else:
+                text = text.split()[0]
+            return text if text.startswith("/dev/") else None
+
+        def act_storage(self):
+            exe = "/usr/local/bin/sabyos-storage"
+            if os.path.isfile(exe):
+                subprocess.Popen([exe, "--recovery"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                self.log("Storage Space tool opened.")
+            else:
+                self.log("sabyos-storage is not installed.")
+
+    return RecoveryWindow
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="sabyos-recovery",
+        description="Repair sabyOS, Windows and partition tables after a failed install.")
+    parser.add_argument("--recovery", action="store_true", help="open the recovery window (full screen)")
+    parser.add_argument("--info", action="store_true", help="show disks and partitions")
+    parser.add_argument("--scan-windows", action="store_true", help="find Windows files and boot entries")
+    parser.add_argument("--backup", action="store_true", help="save the partition tables")
+    parser.add_argument("--dir", default=RECOVERY_DIR, help="backup folder (default %s)" % RECOVERY_DIR)
+    parser.add_argument("--list-backups", action="store_true", help="list saved partition-table backups")
+    parser.add_argument("--restore", metavar="DIR", help="restore a saved partition-table backup")
+    parser.add_argument("--disk", metavar="DEV", help="with --restore: only this disk")
+    parser.add_argument("--repair-windows", action="store_true", help="repair Windows boot files and entry")
+    parser.add_argument("--repair-sabyos", action="store_true", help="repair the sabyOS GRUB boot loader")
+    parser.add_argument("--testdisk", nargs="?", const="", metavar="DEVICE", help="start TestDisk")
+    parser.add_argument("--photorec", nargs="?", const="", metavar="DEVICE", help="start PhotoRec")
+    args = parser.parse_args(argv)
+
+    if args.info:
+        show_info()
+        return 0
+    if args.scan_windows:
+        show_windows_scan()
+        return 0
+    if args.backup:
+        if not _need_root():
+            return 1
+        make_backup(dest_root=args.dir, reason="manual")
+        return 0
+    if args.list_backups:
+        show_backups()
+        return 0
+    if args.restore:
+        if not _need_root():
+            return 1
+        return restore_backup(args.restore, only_disk=args.disk)
+    if args.repair_windows:
+        if not _need_root():
+            return 1
+        return repair_windows()
+    if args.repair_sabyos:
+        if not _need_root():
+            return 1
+        return repair_sabyos()
+    if args.testdisk is not None:
+        if not _need_root():
+            return 1
+        return launch_testdisk("testdisk", args.testdisk or None)
+    if args.photorec is not None:
+        if not _need_root():
+            return 1
+        return launch_testdisk("photorec", args.photorec or None)
+
+    # No terminal action: open the GUI (windowed, or full screen in Recovery mode).
+    global GUI
+    GUI = False
+    window_class = _make_window_class()
+    from PyQt5 import QtWidgets
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    try:
+        import sabyos_theme as _theme
+    except Exception:
+        _theme = None
+    win = window_class(fullscreen=bool(args.recovery), theme=_theme)
+    win.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

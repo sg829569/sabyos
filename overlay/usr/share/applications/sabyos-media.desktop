@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Media
+GenericName=Media viewer
+Comment=View pictures and play music and videos
+Exec=/usr/local/bin/sabyos-media %U
+Icon=sabyos-media
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;Player;Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/x-icon;image/x-icns;audio/mpeg;audio/ogg;audio/opus;audio/flac;audio/x-wav;audio/wav;audio/mp4;audio/aac;audio/x-m4a;audio/x-ms-wma;video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-ms-wmv;video/x-flv;video/ogg;video/mpeg;video/mp2t;video/3gpp;application/ogg;
+StartupNotify=true
+StartupWMClass=sabyos-media

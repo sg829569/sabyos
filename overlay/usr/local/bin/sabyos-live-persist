@@ -1,0 +1,302 @@
+#!/bin/bash
+# sabyOS Live Persistence: keep changes (updates, files, settings) on the live USB.
+#
+# How it works: sabyOS live uses Debian live-boot. The "keep changes on USB"
+# boot menu entries add "persistence persistence-label=persistence". live-boot
+# looks for a partition with the label "persistence" and the file
+# /persistence.conf on it (it contains one line: "/ union"). Everything you
+# change in the live system (files, settings, sabyos-update updates) is then
+# saved on that partition and comes back at the next start. You do not need
+# to write the ISO to the USB stick again.
+#
+# Usage:
+#   sabyos-live-persist                    open a small text menu
+#   sabyos-live-persist status             show if persistence is on
+#   sabyos-live-persist list               list disks and partitions
+#   sabyos-live-persist setup /dev/sdX1    format a USB partition as persistence
+#   sabyos-live-persist setup /dev/sdX --yes   make a new partition on an EMPTY disk
+#   sabyos-live-persist check /dev/sdX1    check a persistence partition
+#   sabyos-live-persist help
+set -u
+
+LABEL="persistence"
+CONF_NAME="persistence.conf"
+
+is_root() { [ "$(id -u)" = "0" ]; }
+
+running_live() {
+    [ -d /run/live ] && return 0
+    grep -qw 'boot=live' /proc/cmdline 2>/dev/null
+}
+
+persistence_active() {
+    grep -qw 'persistence' /proc/cmdline 2>/dev/null
+}
+
+live_disk_name() {
+    # Disk name (for example sdb) that holds the live medium, if it can be found.
+    src=$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null | head -n1)
+    [ -n "$src" ] || return 0
+    lsblk -no PKNAME "$src" 2>/dev/null | head -n1
+}
+
+disk_of() {
+    lsblk -no PKNAME "$1" 2>/dev/null | head -n1
+}
+
+say() { printf '%s\n' "$*"; }
+
+cmd_status() {
+    say "sabyOS live persistence status"
+    say ""
+    if running_live; then
+        say "Running from: live USB/DVD (boot=live)"
+    else
+        say "Running from: installed disk (not live)"
+    fi
+    if persistence_active; then
+        say "Persistence boot option: ON"
+    else
+        say "Persistence boot option: off"
+    fi
+    found=0
+    parts=$(lsblk -nrPo NAME,LABEL,FSTYPE,SIZE,MOUNTPOINT 2>/dev/null | grep "LABEL=\"$LABEL\"" || true)
+    if [ -n "$parts" ]; then
+        found=1
+        printf '%s\n' "$parts" | while IFS= read -r line; do
+            name=$(printf '%s' "$line" | sed -n 's/^NAME="\([^"]*\)".*/\1/p')
+            fstype=$(printf '%s' "$line" | sed -n 's/.*FSTYPE="\([^"]*\)".*/\1/p')
+            size=$(printf '%s' "$line" | sed -n 's/.*SIZE="\([^"]*\)".*/\1/p')
+            mp=$(printf '%s' "$line" | sed -n 's/.*MOUNTPOINT="\([^"]*\)".*/\1/p')
+            say "Persistence partition: /dev/$name  ($size, $fstype, mounted at ${mp:-not mounted})"
+        done
+    fi
+    if [ "$found" = "0" ]; then
+        say "Persistence partition: none found (no partition with the label \"$LABEL\")"
+    fi
+    say ""
+    if running_live && persistence_active && [ "$found" = "1" ]; then
+        say "Changes in the live system are saved and stay after restart."
+        say "Updates (sabyos-update --apply) stay too: no new ISO write needed."
+    elif running_live; then
+        say "Changes in the live system are lost at restart."
+        say "To keep them:"
+        say "  1. Plug in a USB stick (or use a free partition on the live USB stick)."
+        say "  2. Run: sudo sabyos-live-persist setup /dev/sdX1"
+        say "  3. Restart and pick the boot menu entry that ends with \"keep changes on USB\"."
+    else
+        say "This is an installed sabyOS. Updates are saved on the disk as usual."
+    fi
+}
+
+cmd_list() {
+    say "Disks and partitions:"
+    lsblk -o NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT 2>/dev/null || lsblk
+    live=$(live_disk_name)
+    if [ -n "$live" ]; then
+        say ""
+        say "Live medium disk: /dev/$live (do not format this disk while it is in use)."
+    fi
+}
+
+find_partition_for_disk() {
+    # /dev/sdb -> /dev/sdb1 ; /dev/nvme0n1 -> /dev/nvme0n1p1 ; /dev/mmcblk0 -> /dev/mmcblk0p1
+    case "$1" in
+        *[0-9]) echo "${1}p1" ;;
+        *) echo "${1}1" ;;
+    esac
+}
+
+write_conf() {
+    # Mount the new ext4 partition and write persistence.conf.
+    mnt=$(mktemp -d /tmp/sabyos-persist.XXXXXX) || return 1
+    if ! mount "$1" "$mnt"; then
+        rmdir "$mnt" 2>/dev/null
+        say "Could not mount $1."
+        return 1
+    fi
+    printf '/ union\n' > "$mnt/$CONF_NAME"
+    sync
+    umount "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null
+    rmdir "$mnt" 2>/dev/null
+    return 0
+}
+
+cmd_setup() {
+    dev="${1:-}"
+    assume_yes=0
+    [ "${2:-}" = "--yes" ] || [ "${2:-}" = "-y" ] && assume_yes=1
+    if [ -z "$dev" ]; then
+        say "Usage: sudo sabyos-live-persist setup /dev/sdX1 [--yes]"
+        return 1
+    fi
+    if ! is_root; then
+        say "This needs administrator rights. Run: sudo sabyos-live-persist setup $dev"
+        return 1
+    fi
+    if [ ! -b "$dev" ]; then
+        say "$dev is not a disk or partition."
+        return 1
+    fi
+    type=$(lsblk -ndo TYPE "$dev" 2>/dev/null | head -n1)
+    case "$type" in
+        part|disk) ;;
+        *)
+            say "$dev is not a partition or a whole disk (type: ${type:-unknown})."
+            return 1
+            ;;
+    esac
+    live=$(live_disk_name)
+    parent=$(disk_of "$dev")
+    check_disk="$parent"
+    [ "$type" = "disk" ] && check_disk=$(basename "$dev")
+    if [ -n "$live" ] && [ "$check_disk" = "$live" ]; then
+        say "Refused: $dev is on the disk that holds the running live system (/dev/$live)."
+        say "Use another USB stick, or a free partition on the live stick (not the whole disk)."
+        return 1
+    fi
+    target="$dev"
+    if [ "$type" = "disk" ]; then
+        if lsblk -nlo TYPE "$dev" 2>/dev/null | grep -qw part; then
+            say "Refused: $dev has partitions. Give the partition to use instead, for example ${dev}1 or $(find_partition_for_disk "$dev")."
+            return 1
+        fi
+        if [ "$assume_yes" != "1" ]; then
+            if [ -t 0 ]; then
+                printf 'ALL DATA ON DISK %s WILL BE ERASED and one persistence partition will be made. Continue? [y/N] ' "$dev"
+                read -r ans
+                case "$ans" in y|Y|yes|YES) ;; *) say "Cancelled."; return 1 ;; esac
+            else
+                say "Add --yes to make a new persistence partition on the empty disk $dev (all data on it is erased)."
+                return 1
+            fi
+        fi
+        if ! command -v sgdisk >/dev/null 2>&1; then
+            say "sgdisk is missing (gdisk package)."
+            return 1
+        fi
+        sgdisk --clear --new=1:0:0 --typecode=1:8300 --change-name=1:"$LABEL" "$dev" || return 1
+        partprobe "$dev" 2>/dev/null || blockdev --rereadpt "$dev" 2>/dev/null || true
+        sleep 1
+        target=$(find_partition_for_disk "$dev")
+    else
+        if [ "$assume_yes" != "1" ] && [ -t 0 ]; then
+            printf 'ALL DATA ON PARTITION %s WILL BE ERASED (it becomes the persistence partition). Continue? [y/N] ' "$target"
+            read -r ans
+            case "$ans" in y|Y|yes|YES) ;; *) say "Cancelled."; return 1 ;; esac
+        fi
+    fi
+    if [ ! -b "$target" ]; then
+        say "The new partition $target is not ready yet. Run 'sudo partprobe $dev' and try again."
+        return 1
+    fi
+    say "Formatting $target as ext4 with label \"$LABEL\" ..."
+    if ! mkfs.ext4 -F -L "$LABEL" "$target" >/dev/null 2>&1; then
+        say "mkfs.ext4 failed on $target. Is it mounted or in use?"
+        return 1
+    fi
+    if ! write_conf "$target"; then
+        return 1
+    fi
+    say "Done. $target is the sabyOS persistence partition."
+    say "Restart the computer, start sabyOS from the USB stick, and pick the boot menu"
+    say "entry that ends with \"keep changes on USB\" (KDE Plasma or LXDE)."
+    say "From then on, files, settings and updates stay on the USB stick."
+    return 0
+}
+
+cmd_check() {
+    dev="${1:-}"
+    if [ -z "$dev" ] || [ ! -b "$dev" ]; then
+        say "Usage: sabyos-live-persist check /dev/sdX1"
+        return 1
+    fi
+    label=$(blkid -s LABEL -o value "$dev" 2>/dev/null | head -n1)
+    fstype=$(blkid -s TYPE -o value "$dev" 2>/dev/null | head -n1)
+    say "Partition: $dev  filesystem: ${fstype:-?}  label: ${label:-none}"
+    [ "$label" = "$LABEL" ] || { say "Label is not \"$LABEL\". live-boot will not find it. Run: sudo sabyos-live-persist setup $dev"; return 1; }
+    mnt=$(mktemp -d /tmp/sabyos-persist-check.XXXXXX) || return 1
+    if ! mount -o ro "$dev" "$mnt" 2>/dev/null; then
+        say "Could not mount $dev (is it in use?)."
+        rmdir "$mnt" 2>/dev/null
+        return 1
+    fi
+    if [ -f "$mnt/$CONF_NAME" ]; then
+        say "$CONF_NAME: $(tr '\n' ' ' < "$mnt/$CONF_NAME")"
+        rc=0
+    else
+        say "$CONF_NAME is missing. Run: sudo sabyos-live-persist setup $dev"
+        rc=1
+    fi
+    umount "$mnt" 2>/dev/null
+    rmdir "$mnt" 2>/dev/null
+    [ "$rc" = "0" ] && say "This partition is ready for sabyOS persistence (use the \"keep changes on USB\" menu entry)."
+    return $rc
+}
+
+cmd_interactive() {
+    while true; do
+        say ""
+        say "==== sabyOS Live Persistence ===="
+        cmd_status
+        say ""
+        say "  1) List disks and partitions"
+        say "  2) Set up a persistence partition"
+        say "  3) Check a persistence partition"
+        say "  4) Quit"
+        printf 'Choose 1-4: '
+        read -r choice || return 0
+        case "$choice" in
+            1) cmd_list ;;
+            2)
+                cmd_list
+                printf 'Type the partition to use (for example /dev/sdb1): '
+                read -r dev
+                [ -n "$dev" ] && cmd_setup "$dev"
+                ;;
+            3)
+                printf 'Type the partition to check (for example /dev/sdb1): '
+                read -r dev
+                [ -n "$dev" ] && cmd_check "$dev"
+                ;;
+            4|q|Q) return 0 ;;
+            *) say "Type 1, 2, 3 or 4." ;;
+        esac
+    done
+}
+
+cmd_usage() {
+    cat <<'EOF'
+sabyOS Live Persistence - keep changes (files, settings, updates) on the live USB.
+
+  sabyos-live-persist                   open a small text menu
+  sabyos-live-persist status            show if persistence is on
+  sabyos-live-persist list              list disks and partitions
+  sabyos-live-persist setup /dev/sdX1   format a USB partition as persistence
+  sabyos-live-persist setup /dev/sdX --yes
+                                        make a new partition on an EMPTY disk (erases it)
+  sabyos-live-persist check /dev/sdX1   check a persistence partition
+  sabyos-live-persist help
+
+How it works:
+  sabyOS live uses Debian live-boot. Start the computer from the USB stick and
+  pick the boot menu entry that ends with "keep changes on USB". live-boot finds
+  the partition with the label "persistence" and the file /persistence.conf
+  (one line: / union). Changes are saved there and come back at the next start.
+  With persistence on, sabyos-update --apply updates the live system too, so
+  you do not need to write the ISO to the USB stick again.
+EOF
+}
+
+cmd="${1:-}"
+case "$cmd" in
+    ""|menu|interactive)
+        if [ -t 0 ]; then cmd_interactive; else cmd_usage; fi
+        ;;
+    status) cmd_status ;;
+    list|ls) cmd_list ;;
+    setup) shift; cmd_setup "$@" ;;
+    check) shift; cmd_check "$@" ;;
+    help|-h|--help) cmd_usage ;;
+    *) say "Unknown option: $cmd"; cmd_usage; exit 2 ;;
+esac

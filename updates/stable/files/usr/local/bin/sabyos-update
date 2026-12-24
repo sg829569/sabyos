@@ -92,6 +92,31 @@ def installed_system():
     return os.path.isfile(root_dir() + "/etc/sabyos/installed")
 
 
+def live_system():
+    """True when sabyOS runs from the live USB/DVD system (not a disk install)."""
+    if os.path.isdir("/run/live/medium") or os.path.isdir("/run/live/overlay"):
+        return True
+    try:
+        with open("/proc/cmdline", encoding="utf-8", errors="replace") as fh:
+            return "boot=live" in fh.read().split()
+    except OSError:
+        return False
+
+
+def live_note():
+    """Tell the user how live updates stay without writing the ISO again."""
+    if not live_system():
+        return
+    print("")
+    print("Live USB note: this is the live sabyOS system, not a disk install.")
+    print("  - Without persistence, changes are lost at restart.")
+    print("  - Turn on persistence once:  sabyos-live-persist setup /dev/sdX1")
+    print("    (use a free USB partition or an empty USB disk) and start sabyOS from the")
+    print("    menu entry that ends with \"keep changes\".)")
+    print("  - With persistence on, updates applied here stay after restart. You do not")
+    print("    need to write the ISO to the USB stick again.")
+
+
 def staged_updater_ready():
     root = root_dir()
     return (
@@ -774,6 +799,7 @@ def do_apply(channel_override=None):
         _run_installed_fix()
         print("sabyOS %s is installed. Reboot to be sure every change is active." % remote)
         print("To undo this update later: sabyos-update --rollback")
+        live_note()
         return 0
     except Exception as exc:
         # Put back every file if anything went wrong while applying.
@@ -1190,6 +1216,12 @@ def usage():
   sabyos-update --set-channel NAME       save the channel (for scripts)
   sabyos-update --full                   install Debian package updates
 
+Live USB:
+  sabyos-live-persist status             show if the live USB keeps your changes
+  sabyos-live-persist setup /dev/sdX1    make a USB partition keep your changes
+  Start from the "keep changes" boot menu entry. With persistence on, updates
+  applied in the live system stay after restart: no new ISO write needed.
+
 Channels:
   stable   tested releases for normal users
   beta     hotfixes and test updates first
@@ -1246,6 +1278,7 @@ def main():
         if channel_override:
             return do_set_channel(channel_override)
         usage()
+        live_note()
         return 0
     except KeyboardInterrupt:
         print("", file=sys.stderr)

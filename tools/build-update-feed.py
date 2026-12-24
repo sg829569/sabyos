@@ -264,6 +264,37 @@ HOTFIX19 = (
     'version 1.6.0.18.'
 )
 
+HOTFIX20 = (
+    ' Hotfix 20 (update 1.6.0.19): new startup and shutdown sounds made with a '
+    '"singing dot" epicycle instrument (a pen dot that draws turning circles: '
+    'its height is the pitch and its sideways speed is the loudness). Every '
+    'sound is made by sabyOS; there is no Microsoft or third-party audio. '
+    'Startup is faster: the startup sound no longer sleeps 4 seconds, the boot '
+    'menu waits 2 seconds (live and installed) and the first-run wait is '
+    'shorter. The dpkg bug "apt thinks libc6 is missing" is not in the ISO '
+    '(fixed in Hotfix 17); sabyos-installed-fix now also adds missing stanzas '
+    'to /var/lib/dpkg/status from status-old on older installed systems. The '
+    'recovery system is bigger: before partitioning, the installer saves the '
+    'partition table of every disk; the new sabyOS Recovery app puts a saved '
+    'partition table back, clears the Windows NTFS dirty flag, adds the '
+    'Windows UEFI boot entry, repairs the sabyOS GRUB boot loader, and opens '
+    'TestDisk and PhotoRec to find lost partitions and files. sabyOS is very '
+    'customizable: colors, wallpaper and startup/shutdown sounds. New '
+    'sabyos-theme commands: new, export, import, import-url, install, remove. '
+    'sabyOS Store has a new Customization tab with community themes, Create a '
+    'theme and Share. The sabyOS Community repo has a themes/ section with '
+    'three example themes and a theme guide. Debian 13 (Trixie) tools: the new '
+    'sabyos-debian13 app makes a separate Debian 13 chroot in '
+    '/opt/sabyos-debian13 with its own C library and packages, so Debian 13 '
+    'never tangles with Debian 12; debootstrap is in the ISO. New sabyOS Media '
+    'viewer for pictures, music and videos (live desktop, installer item, and '
+    'a sabyos-media .deb in the Community store). Live USB persistence: new '
+    '"keep changes on USB" boot entries, the sabyos-live-persist helper and '
+    '/persistence.conf. With persistence on, sabyos-update keeps updates on the '
+    'live USB without writing the ISO again. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.19.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -294,7 +325,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -338,9 +369,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.18"
+    version = "1.6.0.19"
     codename = "Green Bloom"
-    released = "2026-12-23"
+    released = "2026-12-24"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

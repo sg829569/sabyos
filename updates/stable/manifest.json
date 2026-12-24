@@ -1,9 +1,9 @@
 {
-  "version": "1.6.0.18",
+  "version": "1.6.0.19",
   "channel": "stable",
   "codename": "Green Bloom",
-  "released": "2026-12-23",
-  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Hotfix 8 (update 1.6.0.7): LXDE now follows the active Saby Green and Dex Pink themes fully: LXSession sets the GTK and icon theme names, LXPanel uses the theme tint and font colors, GTK 2 rc/widget files and neutral PNG assets are recolored, the icon theme inherits nuoveXT2 and hicolor with fallback icons, and refresh restarts LXPanel and PCManFM and sets the theme wallpaper. New original synthesized Longhorn-beta-style startup and shutdown sounds replace the old startup and shutdown / logoff sounds; no Microsoft or third-party audio files are used. Hotfix 9 (update 1.6.0.8): new richer startup and shutdown sounds are rendered with sampled instruments (piano, harp, celesta, glockenspiel, strings, choir, horn and flute) through FluidSynth and the free FluidR3_GM SoundFont instead of simple waveform synthesis. Startup is 8.2 s and shutdown is 7.0 s; the shutdown sound is also used for logoff and KDE logout. No Microsoft audio is used. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.8. Hotfix 10 (update 1.6.0.9): fixed the live KDE Plasma theme bug. The live user home now starts from a complete /etc/skel, and sabyos-theme copies missing skeleton and LXDE files into existing homes, so the sabyOS panel layout, wallpaper, icons and Desktop icons appear at login. Wi-Fi works now: the image includes wpa_supplicant, iw, rfkill, libnl and the missing Wi-Fi firmware, and sabyOS Settings has a new Network & Wi-Fi page to turn Wi-Fi on or off, scan networks, connect with a password, see Ethernet/IP status and install missing Wi-Fi support. sabyos-pnp detects missing firmware files and repairs them. AMD Picasso/Raven laptops get a graphics boot fix: amd_iommu=off, early amdgpu in the initramfs, the modesetting Xorg driver and a software-rendered SDDM login screen. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.9. Hotfix 11 (update 1.6.0.10): added the original Microsoft 3D Pinball for Windows - Space Cadet from Windows 98/XP (exact Windows XP SP3 files, verified SHA-1 checksums). The game files are in /usr/share/sabyos/games/pinball and open from the Start menu or the Desktop as \"3D Pinball for Windows - Space Cadet\". sabyos-pinball is a shell launcher with no Python: it copies the game to the user folder and runs PINBALL.EXE with 32-bit Wine. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.10. Hotfix 12 (update 1.6.0.11): fixed the GRUB boot menu theme error (theme.txt property value invalid) and the black terminal box that covered the boot menu; the theme now uses a full-screen terminal. The live boot entries no longer start the Plymouth splash, so SDDM starts directly; this fixes the black screen with a blinking cursor on AMD Picasso/Raven laptops when booting without Safe graphics. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.11. Hotfix 13 (update 1.6.0.12): fixed the boot hang where the boot log stopped at \"Starting plymouth-quit-wait.service\" and \"Starting plymouth-quit.service\". Removing splash was not enough because Debian starts Plymouth unless the kernel command line has nosplash or plymouth.enable=0. All live boot entries in GRUB and BIOS now pass nosplash plymouth.enable=0, so Plymouth does not start and SDDM starts directly. This fixes the black screen with a blinking cursor on AMD Picasso/Raven laptops. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.12. Hotfix 14 (update 1.6.0.13): better support for Mate Engine X and other Unity desktop pets with a transparent window under Wine/Proton. Overlay Unity apps start with -job-worker-count 2 (idle Unity job workers spin under Wine and make the app lag), the click-through area is updated every 200 ms instead of every 100 ms, and overlay apps are no longer limited to 4 CPUs. sabyos-compositor turns KWin compositing on and sets \"Allow applications to block compositing\" to off on KDE Plasma (on LXDE it still starts xcompmgr). sabyOS shows a message when GE-Proton is not installed or when it runs without hardware Vulkan (Safe graphics mode). SABYOS_OVERLAY_MODE=shape selects the XShape mode when the alpha mode crashes. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.13. Hotfix 15 (update 1.6.0.14): live boot shows the full boot log on screen again. All live GRUB and BIOS boot entries no longer pass quiet, and they pass loglevel=7 and systemd.show_status=1, so kernel messages and the systemd service start and stop lines stay visible. This shows where the boot stops on hardware where the login screen still does not appear. Plymouth stays off (nosplash plymouth.enable=0). Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.14. Hotfix 16 (update 1.6.0.15): fixed the AMD graphics driver (amdgpu) on the live ISO. The image was missing two kernel modules that amdgpu needs (cec.ko and rc-core.ko, used by drm_display_helper), so drm_display_helper and amdgpu failed with \"Unknown symbol drm_dp_...\" messages and SDDM did not show the login screen on AMD Picasso/Raven laptops. Both modules are back in the root file system and in the initramfs, and the module dependencies are rebuilt. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.15. Hotfix 17 (update 1.6.0.16): fixed the installer error \"Package Manager error ... returned error code 100\" at the end of the installation, when the installer removes the live-boot packages. The package database in the ISO had lost the amd64 entries for 36 core libraries (for example libc6), so apt-get remove failed with \"Unmet dependencies\". All missing amd64 package entries are back, and the package control files use the correct architecture names. The installer now finishes, and the installed system has a complete package database for future updates. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.16. Hotfix 18 (update 1.6.0.17): fixed the installer error \"Command update-initramfs finished with exit code 1\" (the plymouth hook failed). The installer cleanup step removed the base Plymouth themes details and text, and the Debian initramfs hook always copies both of them. The installer now keeps the details and text Plymouth themes, so the initramfs step and theme changes on the installed system finish without this error. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.17. Hotfix 19 (update 1.6.0.18): Windows protection in the installer. \"Erase disk\" and \"Replace a partition\" are blocked before any disk changes when a disk has Windows on it (NTFS with Windows or bootmgr, an EFI system partition with /EFI/Microsoft, or a mounted Windows drive). The installer tells the user to use \"Manual partitioning\" (or \"Install alongside\" when shown) or disconnect the Windows disk. A new sabyos-preflight job runs before partitioning and stops before any disk change when the live system is not complete (package database, apt checks, live package removal test, installer tools, kernel and initramfs modules, Plymouth details/text themes, live filesystem image). wget 1.21.3-1+deb12u1 is back in the ISO and checked by sabyos-check-deps (which now also finds disk tools in /usr/sbin and /sbin) and the installer; installed systems install it from apt in the background once. The kernel is updated to 6.12.95+deb12-amd64 (linux-image-amd64 6.12.95-1~bpo12+1 from Debian 12 backports); the old 6.1.0-59 kernel and modules are removed. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.18. Includes all 1.5.1 and earlier features.",
+  "released": "2026-12-24",
+  "notes": "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX and installed GRUB entry) that starts with sabyos.recovery=1 and opens the new sabyOS Storage Space app to expand or retract ext2/3/4 partitions; Super Smash Flash 2 moved to the sabyOS Community repo (GitHub release ssf2-1.4.0.1, Store Community tab); smaller ISO (removed AppStream icon cache, Breeze_Snow icon theme, caches, logs and temp files); version text and feeds updated to 1.6.0; boot fix (same-day ISO update): the first 1.6.0 ISO showed a black screen with only a cursor (folders had mode 700 and no setuid bits; build-iso.sh now runs tools/fix-permissions.sh), SDDM preselects the desktop from the boot entry (full session path), Storage Space reads the disk list and the free space for Expand on Debian 12 (lsblk without the PARTN column, disk size from sysfs instead of the missing sfdisk lastlba field), and low-RAM boot no longer leaves root-owned KDE config files in the user's home folder; hotfix 2 (update 1.6.0.1): sabyOS Store app details page with longer descriptions, screenshots from screenshots.debian.net, Flathub and community screenshots, and Open and Uninstall buttons for installed apps; the Installed tab lists installed Debian packages, extensions and community apps and Search finds every curated app; the SDDM lock screen desktop menu now works on SDDM 0.19 so LXDE can be chosen; hotfix 3 (update 1.6.0.2): desktop themes. New Saby Green (default) and Dex Pink themes with a Desktop theme picker in sabyOS Settings. Saby Green now uses green and dark green icons (SabyGreen icon theme) and a green GTK theme. Dex Pink adds the DexPatch style pink theme: pink icons (DexPink icon theme), pink GTK, Openbox, LXDE panel and Plasma color and desktop themes, pink wallpaper made from the supplied MEGA image, pink SDDM login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error dialog and desktop version badge). Both themes work on KDE Plasma and LXDE and apply to the login screen, boot splash and every user. Hotfix 4 (update 1.6.0.3): force fullscreen for apps that cannot resize or maximize. New sabyos-force-fullscreen tool saves a window rule for KDE Plasma (kwinrulesrc, Fullscreen = Force) and LXDE/Openbox (lxde-rc.xml, fullscreen = yes) and makes matching open windows fullscreen at once; commands: add [pattern] (no pattern = active window), add-pre, remove, apply, clear, list. The Windows version of Super Smash Flash 2 gets a rule for SSF2 and Super Smash Flash 2 from its launcher, and sabyos-windows-app has a new --fullscreen flag for any Windows program. Task Manager is now a C++ (Qt5) program with no Python or psutil. Hotfix 4 also rewrites the Plug and Play driver helper (sabyos-pnp) in C++/Qt5 and adds a Plug and Play screen at live boot: it shows the computer specs and detected hardware, matches devices by PCI vendor and class (no laptop or PC model list) and downloads the missing Linux driver and firmware packages from the online Debian archive (or keeps them in RAM on live boot). Windows .sys/.inf files cannot load in the Linux kernel, so the same hardware gets its Linux driver instead. Hotfix 5 (update 1.6.0.4): sabyOS Settings has a Windows 11 style layout: a left sidebar with search, user name and categories (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and pages with rounded cards, blue accent controls and a dark Windows 11 color scheme. New Update on startup option in Settings > Update & security: when it is on, the boot service checks for updates and installs them automatically (sabyos-update --apply) without showing a notification; the setting is saved as SABYOS_AUTO_INSTALL_ON_STARTUP in /etc/sabyos/update.conf. Hotfix 6 (update 1.6.0.5): sabyOS Settings is rewritten in C++/Qt5 with no Python. It follows the active Saby Green or Dex Pink theme and keeps the Windows 11 layout with all pages (Accounts, Personalization, Apps, System, Mouse, Update & security, About, Log) and a search box that filters the pages. Theme switching is faster: PNG theme assets are copied instead of recolored, the initramfs rebuild, Wine theme apply and desktop reload run in the background, and the helper does not create Wine prefixes. The sabyOS version is baked into the desktop wallpaper (bottom right, with the edition) in both themes; the separate desktop version badge app and its setting are removed. Dex Pink uses the supplied animated GIF as the KDE Plasma desktop wallpaper (Plasma plays animated GIF wallpapers); the lightweight LXDE desktop uses a flat image. Wine windows, menus and dialogs follow the active theme (colors written to each existing Wine prefix). The installer removes more files to shrink the installed system (non-English translations, extra wallpapers and login/boot themes, help files and static libraries). The ISO size limit is raised to 1.5 GB (1,500,000,000 bytes). Unity overlay apps with transparent windows (for example Mate Engine with a VRM model) are optimized: sabyos-win-runner detects them and uses GE-Proton 11-19 with layered window alpha and direct present, limits Unity apps to a 4-core CPU topology on larger CPUs, and starts the light xcompmgr compositor on LXDE. KWin keeps its compositor on for transparent windows (WindowsBlockCompositing=false), also on 4 GB machines with the light XRender backend. Hotfix 7 (update 1.6.0.6): /etc/hosts now follows the computer name. The new sabyos-hostname-hosts helper runs at boot and when /etc/hostname changes (systemd path unit), so sudo no longer prints \"unable to resolve host\" after a hostname change. sabyos-lowram.service is enabled on installed systems. The Dex Pink animated wallpaper is re-encoded from the supplied 2560x1440 GIF: 1920x1080, all 300 frames at 30 fps, 256 colors, 10 s loop (54 MB), with clean colors and no heavy dither noise. More of the UI follows the active theme now: GTK checkbox, radio, scrollbar, entry and combo images, the KDE boot splash, the Plasma look-and-feel defaults, and the Firefox welcome and home page. Hotfix 8 (update 1.6.0.7): LXDE now follows the active Saby Green and Dex Pink themes fully: LXSession sets the GTK and icon theme names, LXPanel uses the theme tint and font colors, GTK 2 rc/widget files and neutral PNG assets are recolored, the icon theme inherits nuoveXT2 and hicolor with fallback icons, and refresh restarts LXPanel and PCManFM and sets the theme wallpaper. New original synthesized Longhorn-beta-style startup and shutdown sounds replace the old startup and shutdown / logoff sounds; no Microsoft or third-party audio files are used. Hotfix 9 (update 1.6.0.8): new richer startup and shutdown sounds are rendered with sampled instruments (piano, harp, celesta, glockenspiel, strings, choir, horn and flute) through FluidSynth and the free FluidR3_GM SoundFont instead of simple waveform synthesis. Startup is 8.2 s and shutdown is 7.0 s; the shutdown sound is also used for logoff and KDE logout. No Microsoft audio is used. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.8. Hotfix 10 (update 1.6.0.9): fixed the live KDE Plasma theme bug. The live user home now starts from a complete /etc/skel, and sabyos-theme copies missing skeleton and LXDE files into existing homes, so the sabyOS panel layout, wallpaper, icons and Desktop icons appear at login. Wi-Fi works now: the image includes wpa_supplicant, iw, rfkill, libnl and the missing Wi-Fi firmware, and sabyOS Settings has a new Network & Wi-Fi page to turn Wi-Fi on or off, scan networks, connect with a password, see Ethernet/IP status and install missing Wi-Fi support. sabyos-pnp detects missing firmware files and repairs them. AMD Picasso/Raven laptops get a graphics boot fix: amd_iommu=off, early amdgpu in the initramfs, the modesetting Xorg driver and a software-rendered SDDM login screen. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.9. Hotfix 11 (update 1.6.0.10): added the original Microsoft 3D Pinball for Windows - Space Cadet from Windows 98/XP (exact Windows XP SP3 files, verified SHA-1 checksums). The game files are in /usr/share/sabyos/games/pinball and open from the Start menu or the Desktop as \"3D Pinball for Windows - Space Cadet\". sabyos-pinball is a shell launcher with no Python: it copies the game to the user folder and runs PINBALL.EXE with 32-bit Wine. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.10. Hotfix 12 (update 1.6.0.11): fixed the GRUB boot menu theme error (theme.txt property value invalid) and the black terminal box that covered the boot menu; the theme now uses a full-screen terminal. The live boot entries no longer start the Plymouth splash, so SDDM starts directly; this fixes the black screen with a blinking cursor on AMD Picasso/Raven laptops when booting without Safe graphics. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.11. Hotfix 13 (update 1.6.0.12): fixed the boot hang where the boot log stopped at \"Starting plymouth-quit-wait.service\" and \"Starting plymouth-quit.service\". Removing splash was not enough because Debian starts Plymouth unless the kernel command line has nosplash or plymouth.enable=0. All live boot entries in GRUB and BIOS now pass nosplash plymouth.enable=0, so Plymouth does not start and SDDM starts directly. This fixes the black screen with a blinking cursor on AMD Picasso/Raven laptops. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.12. Hotfix 14 (update 1.6.0.13): better support for Mate Engine X and other Unity desktop pets with a transparent window under Wine/Proton. Overlay Unity apps start with -job-worker-count 2 (idle Unity job workers spin under Wine and make the app lag), the click-through area is updated every 200 ms instead of every 100 ms, and overlay apps are no longer limited to 4 CPUs. sabyos-compositor turns KWin compositing on and sets \"Allow applications to block compositing\" to off on KDE Plasma (on LXDE it still starts xcompmgr). sabyOS shows a message when GE-Proton is not installed or when it runs without hardware Vulkan (Safe graphics mode). SABYOS_OVERLAY_MODE=shape selects the XShape mode when the alpha mode crashes. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.13. Hotfix 15 (update 1.6.0.14): live boot shows the full boot log on screen again. All live GRUB and BIOS boot entries no longer pass quiet, and they pass loglevel=7 and systemd.show_status=1, so kernel messages and the systemd service start and stop lines stay visible. This shows where the boot stops on hardware where the login screen still does not appear. Plymouth stays off (nosplash plymouth.enable=0). Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.14. Hotfix 16 (update 1.6.0.15): fixed the AMD graphics driver (amdgpu) on the live ISO. The image was missing two kernel modules that amdgpu needs (cec.ko and rc-core.ko, used by drm_display_helper), so drm_display_helper and amdgpu failed with \"Unknown symbol drm_dp_...\" messages and SDDM did not show the login screen on AMD Picasso/Raven laptops. Both modules are back in the root file system and in the initramfs, and the module dependencies are rebuilt. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.15. Hotfix 17 (update 1.6.0.16): fixed the installer error \"Package Manager error ... returned error code 100\" at the end of the installation, when the installer removes the live-boot packages. The package database in the ISO had lost the amd64 entries for 36 core libraries (for example libc6), so apt-get remove failed with \"Unmet dependencies\". All missing amd64 package entries are back, and the package control files use the correct architecture names. The installer now finishes, and the installed system has a complete package database for future updates. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.16. Hotfix 18 (update 1.6.0.17): fixed the installer error \"Command update-initramfs finished with exit code 1\" (the plymouth hook failed). The installer cleanup step removed the base Plymouth themes details and text, and the Debian initramfs hook always copies both of them. The installer now keeps the details and text Plymouth themes, so the initramfs step and theme changes on the installed system finish without this error. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.17. Hotfix 19 (update 1.6.0.18): Windows protection in the installer. \"Erase disk\" and \"Replace a partition\" are blocked before any disk changes when a disk has Windows on it (NTFS with Windows or bootmgr, an EFI system partition with /EFI/Microsoft, or a mounted Windows drive). The installer tells the user to use \"Manual partitioning\" (or \"Install alongside\" when shown) or disconnect the Windows disk. A new sabyos-preflight job runs before partitioning and stops before any disk change when the live system is not complete (package database, apt checks, live package removal test, installer tools, kernel and initramfs modules, Plymouth details/text themes, live filesystem image). wget 1.21.3-1+deb12u1 is back in the ISO and checked by sabyos-check-deps (which now also finds disk tools in /usr/sbin and /sbin) and the installer; installed systems install it from apt in the background once. The kernel is updated to 6.12.95+deb12-amd64 (linux-image-amd64 6.12.95-1~bpo12+1 from Debian 12 backports); the old 6.1.0-59 kernel and modules are removed. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.18. Hotfix 20 (update 1.6.0.19): new startup and shutdown sounds made with a \"singing dot\" epicycle instrument (a pen dot that draws turning circles: its height is the pitch and its sideways speed is the loudness). Every sound is made by sabyOS; there is no Microsoft or third-party audio. Startup is faster: the startup sound no longer sleeps 4 seconds, the boot menu waits 2 seconds (live and installed) and the first-run wait is shorter. The dpkg bug \"apt thinks libc6 is missing\" is not in the ISO (fixed in Hotfix 17); sabyos-installed-fix now also adds missing stanzas to /var/lib/dpkg/status from status-old on older installed systems. The recovery system is bigger: before partitioning, the installer saves the partition table of every disk; the new sabyOS Recovery app puts a saved partition table back, clears the Windows NTFS dirty flag, adds the Windows UEFI boot entry, repairs the sabyOS GRUB boot loader, and opens TestDisk and PhotoRec to find lost partitions and files. sabyOS is very customizable: colors, wallpaper and startup/shutdown sounds. New sabyos-theme commands: new, export, import, import-url, install, remove. sabyOS Store has a new Customization tab with community themes, Create a theme and Share. The sabyOS Community repo has a themes/ section with three example themes and a theme guide. Debian 13 (Trixie) tools: the new sabyos-debian13 app makes a separate Debian 13 chroot in /opt/sabyos-debian13 with its own C library and packages, so Debian 13 never tangles with Debian 12; debootstrap is in the ISO. New sabyOS Media viewer for pictures, music and videos (live desktop, installer item, and a sabyos-media .deb in the Community store). Live USB persistence: new \"keep changes on USB\" boot entries, the sabyos-live-persist helper and /persistence.conf. With persistence on, sabyos-update keeps updates on the live USB without writing the ISO again. Stable and beta update feeds and /etc/sabyos-release are version 1.6.0.19. Includes all 1.5.1 and earlier features.",
   "files": [
     {
       "path": "etc/environment",
@@ -50,7 +50,7 @@
     {
       "path": "etc/sabyos-release",
       "url": "files/etc/sabyos-release",
-      "sha256": "8ead7d5d5ea8b472584852551677c52df595bcb1481b838d76c8c466b3fc7a69",
+      "sha256": "2e6f2d46946d43cd58246ddde344981282b5b07fca8b3f59b77f4d47a8bbcba0",
       "mode": "0644"
     },
     {
@@ -134,7 +134,7 @@
     {
       "path": "etc/calamares/modules/packagechooser.conf",
       "url": "files/etc/calamares/modules/packagechooser.conf",
-      "sha256": "d3f921751e1708f6a73d27e2fd2bbf0fab20691dc2574e1a4b0114fb075bed34",
+      "sha256": "196256cc11f2f765188344def10e011ccf1dcea38ad731b44708ceb0edf38c73",
       "mode": "0644"
     },
     {
@@ -194,7 +194,7 @@
     {
       "path": "etc/grub.d/41_sabyos_recovery",
       "url": "files/etc/grub.d/41_sabyos_recovery",
-      "sha256": "50cea01d33297e917ee1935ec20da6e51fe7470948ebd3f9f8bd49dcba10dae6",
+      "sha256": "e2d40b8b3ca367f8a9e88ca14381eae9feec12bf3d3231e95592a91c5aa50746",
       "mode": "0755"
     },
     {
@@ -512,7 +512,7 @@
     {
       "path": "etc/xdg/mimeapps.list",
       "url": "files/etc/xdg/mimeapps.list",
-      "sha256": "b2f2b709fa95a4cc6824694f32a044c439e3d012ab62472f4b66273ca516b759",
+      "sha256": "63a0033ded30db03d8cfc4d1655aafa3958e1fe8ba8c248bb204be3f474ca69b",
       "mode": "0644"
     },
     {
@@ -560,7 +560,7 @@
     {
       "path": "etc/xdg/autostart/sabyos-startup-sound.desktop",
       "url": "files/etc/xdg/autostart/sabyos-startup-sound.desktop",
-      "sha256": "0a0e1906af1e420db840d3a1e7534ce4a6b95ebd67cd5da345e39d61776a08e1",
+      "sha256": "6594224c2336cd69e58975232fc163d193aed9f63bf7a0d5597172e4261c7769",
       "mode": "0644"
     },
     {
@@ -704,7 +704,7 @@
     {
       "path": "usr/lib/python3/dist-packages/sabyos_theme.py",
       "url": "files/usr/lib/python3/dist-packages/sabyos_theme.py",
-      "sha256": "a5a3ebf00bea1186620c909e6a7f47e61c51ecfa27d60cf9ab929ca9a883ec15",
+      "sha256": "152f62d03d65869c33449dd6625f479c9cb1d4785e42e8157cb7e03c84f8a452",
       "mode": "0644"
     },
     {
@@ -728,7 +728,7 @@
     {
       "path": "usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
       "url": "files/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py",
-      "sha256": "d89b3cfde4d3197f5b599cccc3de0aae81fbcdfc74d3587bef71b01ff3c28723",
+      "sha256": "c48f7bcd9927e800ebb8936b0b140bc760b3c000851fc8f6fd9b6369d6a27580",
       "mode": "0755"
     },
     {
@@ -740,7 +740,7 @@
     {
       "path": "usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-preflight/main.py",
       "url": "files/usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-preflight/main.py",
-      "sha256": "7a72d44ee5f0ff15868109d408abd010dfd270df6130b53a16334f068297bf93",
+      "sha256": "321c981ac46800e51eaf4a2a6413f8736bcf181f377377977209770e421c1d17",
       "mode": "0755"
     },
     {
@@ -816,6 +816,12 @@
       "mode": "0755"
     },
     {
+      "path": "usr/local/bin/sabyos-debian13",
+      "url": "files/usr/local/bin/sabyos-debian13",
+      "sha256": "9ef3dbfdb147346650994fbb2a0f0c41067ef5d53b3bbe104ef5aa35c937eb08",
+      "mode": "0755"
+    },
+    {
       "path": "usr/local/bin/sabyos-find-windows",
       "url": "files/usr/local/bin/sabyos-find-windows",
       "sha256": "3f86735d630a92c2716481cf8d4ca915e84c0d48fca4ae8e30002c4e569b0291",
@@ -824,7 +830,7 @@
     {
       "path": "usr/local/bin/sabyos-first-run",
       "url": "files/usr/local/bin/sabyos-first-run",
-      "sha256": "27891aeddf4805e06f261ca01b7845b60d1355c20f0bf84fde972691ad299c83",
+      "sha256": "3453d4bfad540f9531faddc9df09253c21760b0346834c496816792d888aa47f",
       "mode": "0755"
     },
     {
@@ -860,13 +866,19 @@
     {
       "path": "usr/local/bin/sabyos-installed-fix",
       "url": "files/usr/local/bin/sabyos-installed-fix",
-      "sha256": "27a7f384ed96d269678250247d8bf24f4a22ebe952bcc940dbde4b905640f6bb",
+      "sha256": "6637357515ab4f3b7f7809f0f265a3672ba87a7d0e8d020652a42a84b2ff39b1",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-installer",
       "url": "files/usr/local/bin/sabyos-installer",
       "sha256": "f9dcbe76b59239df3da307071666334475b502e52f9f3713abea413472f8d2d7",
+      "mode": "0755"
+    },
+    {
+      "path": "usr/local/bin/sabyos-live-persist",
+      "url": "files/usr/local/bin/sabyos-live-persist",
+      "sha256": "effd5bfad80cc12eb2fb32590fdf3371d1881f0628805a40935a95cc773a4265",
       "mode": "0755"
     },
     {
@@ -894,6 +906,12 @@
       "mode": "0755"
     },
     {
+      "path": "usr/local/bin/sabyos-media",
+      "url": "files/usr/local/bin/sabyos-media",
+      "sha256": "2f6009f2712458576b04f0d4d97748fbe5da19533a859ce1b13f7e4aabc52404",
+      "mode": "0755"
+    },
+    {
       "path": "usr/local/bin/sabyos-network-setup",
       "url": "files/usr/local/bin/sabyos-network-setup",
       "sha256": "f03878281472ef1825cf01ed8b18283695258b90bc2c6a00a331eb36813e3ea1",
@@ -908,7 +926,7 @@
     {
       "path": "usr/local/bin/sabyos-play-sound",
       "url": "files/usr/local/bin/sabyos-play-sound",
-      "sha256": "d060d09be345d44f46d9eaf645961a823d1b3f15e48b8a997f8f9bc3e8b632b2",
+      "sha256": "2272e21a69a4de70ae1d67818129bf19ce78c132cffd83527daf19aee824fcf4",
       "mode": "0755"
     },
     {
@@ -924,15 +942,21 @@
       "mode": "0755"
     },
     {
+      "path": "usr/local/bin/sabyos-recovery",
+      "url": "files/usr/local/bin/sabyos-recovery",
+      "sha256": "8095c860d4325f3c133d2c933c32bda8695772864cc6d95a23e618c45b4e22b4",
+      "mode": "0755"
+    },
+    {
       "path": "usr/local/bin/sabyos-recovery-session",
       "url": "files/usr/local/bin/sabyos-recovery-session",
-      "sha256": "dd9a61180f99c0c5e34369859069c64f1f149fc2ac3ecbc26764a848eeb35947",
+      "sha256": "9a5cc8f6cec23e67e1e0a335127ce3a21e41ff5038f5f99920c036b0ccdcf6e0",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-recovery-setup",
       "url": "files/usr/local/bin/sabyos-recovery-setup",
-      "sha256": "48f7ca61ce3f04351812514d2d40eb7c9c87bce11332aa936e3a30bda1f30255",
+      "sha256": "7bf36fac73c62a209067095430ad11b5949ddb73afc37a25dd0f6eb45a8772ce",
       "mode": "0755"
     },
     {
@@ -956,7 +980,7 @@
     {
       "path": "usr/local/bin/sabyos-startup-sound",
       "url": "files/usr/local/bin/sabyos-startup-sound",
-      "sha256": "15153e35c125eb84774e262da72678b5da49f6e00d56d05cd830df5712cce9ba",
+      "sha256": "d22ef12b91cfeebdd660a1cf40dbda438355487f4a440019aa2a0a5bde72ebcf",
       "mode": "0755"
     },
     {
@@ -974,13 +998,13 @@
     {
       "path": "usr/local/bin/sabyos-store",
       "url": "files/usr/local/bin/sabyos-store",
-      "sha256": "1fdb1192ad7c72451d0e9b91712b399a859daa70240083f425cc2c1bf48ed793",
+      "sha256": "1c2250dc7c65985a42acdb47bfa437e3a952d1842d1393658e271b11d082596b",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-store-helper",
       "url": "files/usr/local/bin/sabyos-store-helper",
-      "sha256": "01d538fc61f4525501f1c2afb0634a0f77d0602c88d3de5fafe6790cceb4eb33",
+      "sha256": "09a57ab0885438e0f6b3858f22dc8f09d2544a47894f1a4b8e4ede352d06aba0",
       "mode": "0755"
     },
     {
@@ -1004,13 +1028,13 @@
     {
       "path": "usr/local/bin/sabyos-theme",
       "url": "files/usr/local/bin/sabyos-theme",
-      "sha256": "9598f279a8d1395bc2dd91a829fa32acb7584b39010d8b7c9f690c9049e7e426",
+      "sha256": "e9c4a3995d05e09047c5bbf9bd8bd4de5a08de80a97f39159dbcc9da87bac5b7",
       "mode": "0755"
     },
     {
       "path": "usr/local/bin/sabyos-update",
       "url": "files/usr/local/bin/sabyos-update",
-      "sha256": "6a62dc0d802da773a6e7e9ddb155d5c84b7eefcee50294fe1fdb97b965500892",
+      "sha256": "e59d32f7ae8c5a5fb9916a75c29e6d3a362b12934608ed1a9007d26d880c2682",
       "mode": "0755"
     },
     {
@@ -1218,6 +1242,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/applications/sabyos-debian13.desktop",
+      "url": "files/usr/share/applications/sabyos-debian13.desktop",
+      "sha256": "7ba3214b626ccf49359eeb166ac9df3c36077155e287b85d4b01a4789e603436",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/applications/sabyos-gaming.desktop",
       "url": "files/usr/share/applications/sabyos-gaming.desktop",
       "sha256": "32478d2e5da2e0f255e1f40f0f26ff0b403570b8fd6a6a4373cdc550f0fdc60e",
@@ -1230,9 +1260,21 @@
       "mode": "0755"
     },
     {
+      "path": "usr/share/applications/sabyos-live-persist.desktop",
+      "url": "files/usr/share/applications/sabyos-live-persist.desktop",
+      "sha256": "6362e3fba1414a2b574ab39b4ff6b3e7ff672f290acaa0bb3e7a781099cc9d09",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/applications/sabyos-lock.desktop",
       "url": "files/usr/share/applications/sabyos-lock.desktop",
       "sha256": "a9682314b6d04a230a856a798f7d99b270f2b9215137ddd3d150aaee07b4d185",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/applications/sabyos-media.desktop",
+      "url": "files/usr/share/applications/sabyos-media.desktop",
+      "sha256": "33a566943473050bd281f4a2a7a2435dc11bfa89161d8363d9fec034c8d97621",
       "mode": "0644"
     },
     {
@@ -1368,6 +1410,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/icons/hicolor/128x128/apps/sabyos-media.png",
+      "url": "files/usr/share/icons/hicolor/128x128/apps/sabyos-media.png",
+      "sha256": "759c0f43a7d07c1f72e75b207806a75e1b26e08298fd934142e756c2aa77bec9",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/icons/hicolor/128x128/apps/sabyos-ssf2.png",
       "url": "files/usr/share/icons/hicolor/128x128/apps/sabyos-ssf2.png",
       "sha256": "f76180714e65fdb8b327536dc0d1fb2d680b7fdb6fe2825b3ff7bf8a49598e06",
@@ -1416,6 +1464,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/icons/hicolor/256x256/apps/sabyos-media.png",
+      "url": "files/usr/share/icons/hicolor/256x256/apps/sabyos-media.png",
+      "sha256": "6e4e46c6109358833db7b235a95c526d836c0e5da4c1be3e9f5d100cbf862729",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/icons/hicolor/256x256/apps/sabyos-ssf2.png",
       "url": "files/usr/share/icons/hicolor/256x256/apps/sabyos-ssf2.png",
       "sha256": "c8ec5057d8723878b3b5211ed40fc266404d934974acee7fd308aec5457c7c46",
@@ -1458,6 +1512,12 @@
       "mode": "0644"
     },
     {
+      "path": "usr/share/icons/hicolor/32x32/apps/sabyos-media.png",
+      "url": "files/usr/share/icons/hicolor/32x32/apps/sabyos-media.png",
+      "sha256": "f9dfa12f0a2c72d6930b06d04560fcc5c3438ee9b63e21d8986039a03ee2cf0d",
+      "mode": "0644"
+    },
+    {
       "path": "usr/share/icons/hicolor/32x32/apps/sabyos-store.png",
       "url": "files/usr/share/icons/hicolor/32x32/apps/sabyos-store.png",
       "sha256": "4e968643dacf5153160fcf238ea028497e43e533f8ea8a272aa93915f5b864b5",
@@ -1491,6 +1551,12 @@
       "path": "usr/share/icons/hicolor/48x48/apps/sabyos-installer.png",
       "url": "files/usr/share/icons/hicolor/48x48/apps/sabyos-installer.png",
       "sha256": "5623f91b21ddb3ff6abfc9c2ec1b3a8486616fe2e774cd2cd3e87dc53e4e19e7",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/icons/hicolor/48x48/apps/sabyos-media.png",
+      "url": "files/usr/share/icons/hicolor/48x48/apps/sabyos-media.png",
+      "sha256": "7a9cc20487fcc1a1334f75af434d44698bacec5912324f4a656c0fd9a3279302",
       "mode": "0644"
     },
     {
@@ -1551,6 +1617,12 @@
       "path": "usr/share/icons/hicolor/64x64/apps/sabyos-installer.png",
       "url": "files/usr/share/icons/hicolor/64x64/apps/sabyos-installer.png",
       "sha256": "e36b7af8adb814be691023a5025099958d018baa54b558a240dd8da63c3c016d",
+      "mode": "0644"
+    },
+    {
+      "path": "usr/share/icons/hicolor/64x64/apps/sabyos-media.png",
+      "url": "files/usr/share/icons/hicolor/64x64/apps/sabyos-media.png",
+      "sha256": "5c2249e14664ec32dedc7e8e99eb2a5f10b9353a80b3e4fa20cef5e0a63bc1ed",
       "mode": "0644"
     },
     {
@@ -1700,7 +1772,7 @@
     {
       "path": "usr/share/sabyos/community-index.json",
       "url": "files/usr/share/sabyos/community-index.json",
-      "sha256": "f57505972d7ee426ed4d6e1ab94ba6d32139bc688895838176d989428034d44f",
+      "sha256": "01eb9a9979cffc87455ab587f78d387b522e7df826c71d2696aecf5bff6d48c0",
       "mode": "0644"
     },
     {
@@ -1814,7 +1886,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "8bf8f491e98ae2cb67454eed5daa06c2ca3595bc1028538c12bbce2ffa936255",
+      "sha256": "862887e915b80f4720b2013fb0d6e172a4b367cb7df03ea08a02daef9421b8ef",
       "mode": "0644"
     },
     {
@@ -3374,13 +3446,13 @@
     {
       "path": "usr/share/sounds/Oxygen-Sys-Log-Out-Long.ogg",
       "url": "files/usr/share/sounds/Oxygen-Sys-Log-Out-Long.ogg",
-      "sha256": "4661602061d9e43427f94ad9a9dcc83c22e80a6780e2ecf008e259dec00b1dce",
+      "sha256": "f57ef53c0411b7041b4d01623e2ef5f961b400c7e9f737ab18cdbd4eeda00fbc",
       "mode": "0644"
     },
     {
       "path": "usr/share/sounds/Oxygen-Sys-Log-Out.ogg",
       "url": "files/usr/share/sounds/Oxygen-Sys-Log-Out.ogg",
-      "sha256": "4661602061d9e43427f94ad9a9dcc83c22e80a6780e2ecf008e259dec00b1dce",
+      "sha256": "f57ef53c0411b7041b4d01623e2ef5f961b400c7e9f737ab18cdbd4eeda00fbc",
       "mode": "0644"
     },
     {
@@ -3416,7 +3488,7 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/index.theme",
       "url": "files/usr/share/sounds/sabyos-longhorn/index.theme",
-      "sha256": "9f92e8f11663a39b6bb318ab358822cc60a4f338606aaa7e53d3527eadfed7bc",
+      "sha256": "931eb4b4795a493e56fc5b362ca8899956c45bb12119a4a8379a3f19f0329403",
       "mode": "0644"
     },
     {
@@ -3428,7 +3500,7 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-logoff.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-logoff.ogg",
-      "sha256": "4661602061d9e43427f94ad9a9dcc83c22e80a6780e2ecf008e259dec00b1dce",
+      "sha256": "f57ef53c0411b7041b4d01623e2ef5f961b400c7e9f737ab18cdbd4eeda00fbc",
       "mode": "0644"
     },
     {
@@ -3452,13 +3524,13 @@
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-shutdown.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-shutdown.ogg",
-      "sha256": "4661602061d9e43427f94ad9a9dcc83c22e80a6780e2ecf008e259dec00b1dce",
+      "sha256": "f57ef53c0411b7041b4d01623e2ef5f961b400c7e9f737ab18cdbd4eeda00fbc",
       "mode": "0644"
     },
     {
       "path": "usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg",
       "url": "files/usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg",
-      "sha256": "2e6267bc5e75fba1fc3251a4337932dd3be5cb538e850ba891186114a776e3cd",
+      "sha256": "667f3781997380f1aa6e85ca6a41f30c4904a1f2e0d80c686abada0ce6775e46",
       "mode": "0644"
     },
     {

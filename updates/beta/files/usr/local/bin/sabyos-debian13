@@ -1,0 +1,286 @@
+#!/bin/bash
+# sabyOS Debian 13 (Trixie) tools: a separate Debian 13 environment.
+#
+# Debian 13 "Trixie" uses a newer C library (glibc 2.41) than Debian 12
+# "bookworm" (glibc 2.36). Programs built for Debian 13 must not be copied
+# into the Debian 12 system: they would fail to start or break installed
+# programs. So sabyOS keeps Debian 13 in its own folder and its own chroot:
+#
+#     /opt/sabyos-debian13
+#
+# It has its own libc, apt, packages, /etc and /usr. The Debian 12 system
+# files are never changed. You can use it for new tools, builds or tests that
+# need a newer Debian, and remove it again at any time.
+#
+# Usage:
+#   sabyos-debian13 create             install a Debian 13 base with debootstrap
+#   sabyos-debian13 shell              open a shell inside Debian 13
+#   sabyos-debian13 run CMD [ARGS]     run one program inside Debian 13
+#   sabyos-debian13 apt install PKG    use Debian 13 apt (install, remove, update...)
+#   sabyos-debian13 status             show the state and the Debian 13 version
+#   sabyos-debian13 remove [--yes]     delete the Debian 13 environment
+#   sabyos-debian13 interactive        open a small text menu
+#   sabyos-debian13 help
+set -u
+
+ROOT="/opt/sabyos-debian13"
+MIRROR="${SABYOS_DEBIAN13_MIRROR:-http://deb.debian.org/debian}"
+SUITE="${SABYOS_DEBIAN13_SUITE:-trixie}"
+MARKER="/etc/sabyos/debian13"
+
+say() { printf '%s\n' "$*"; }
+
+need_root() {
+    if [ "$(id -u)" = "0" ]; then
+        return 0
+    fi
+    if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+        exec sudo "$0" "$@"
+    fi
+    say "This needs administrator rights. Run: sudo sabyos-debian13 $*"
+    exit 1
+}
+
+exists() {
+    [ -x "$ROOT/bin/sh" ] && [ -d "$ROOT/etc" ]
+}
+
+# Mount the host kernel filesystems inside the Debian 13 chroot so apt, DNS
+# and /dev work there. Everything is unmounted again when the command ends.
+MOUNTS=""
+mount_env() {
+    mkdir -p "$ROOT/dev" "$ROOT/dev/pts" "$ROOT/proc" "$ROOT/sys" "$ROOT/run"
+    for rel in dev dev/pts proc sys run; do
+        if ! mountpoint -q "$ROOT/$rel" 2>/dev/null; then
+            mount --bind "/$rel" "$ROOT/$rel" 2>/dev/null && MOUNTS="$MOUNTS $rel"
+        fi
+    done
+    if [ -f /etc/resolv.conf ]; then
+        mkdir -p "$ROOT/etc"
+        cp -f /etc/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null || true
+    fi
+}
+
+cleanup_env() {
+    for rel in run sys proc dev/pts dev; do
+        if mountpoint -q "$ROOT/$rel" 2>/dev/null; then
+            umount "$ROOT/$rel" 2>/dev/null || umount -l "$ROOT/$rel" 2>/dev/null || true
+        fi
+    done
+}
+
+cmd_status() {
+    say "sabyOS Debian 13 (Trixie) tools"
+    say "Folder: $ROOT"
+    if ! exists; then
+        say "State: not created"
+        say ""
+        say "Create it with: sudo sabyos-debian13 create   (needs Internet, about 450 MB)"
+        return 0
+    fi
+    pretty="Debian 13 (Trixie)"
+    if [ -r "$ROOT/etc/os-release" ]; then
+        line=$(grep -m1 '^PRETTY_NAME=' "$ROOT/etc/os-release" 2>/dev/null || true)
+        [ -n "$line" ] && pretty="${line#PRETTY_NAME=}" && pretty="${pretty%\"}" && pretty="${pretty#\"}"
+    fi
+    libc="?"
+    if [ -e "$ROOT/lib/x86_64-linux-gnu/libc.so.6" ]; then
+        libc=$(strings "$ROOT/lib/x86_64-linux-gnu/libc.so.6" 2>/dev/null | grep -m1 -E '^GLIBC 2\.[0-9]+' | head -n1 || true)
+        [ -n "$libc" ] || libc="?"
+    fi
+    pkgs=0
+    if [ -r "$ROOT/var/lib/dpkg/status" ]; then
+        pkgs=$(grep -c '^Package:' "$ROOT/var/lib/dpkg/status" 2>/dev/null || echo 0)
+    fi
+    size=$(du -sh "$ROOT" 2>/dev/null | cut -f1)
+    say "State: created"
+    say "Version: $pretty"
+    say "Packages: $pkgs   Size: ${size:-?}"
+    [ -n "$libc" ] && say "Own C library: $libc (the Debian 12 system keeps its own libc)"
+    say ""
+    say "Open it with:  sudo sabyos-debian13 shell"
+    say "Run a tool:    sudo sabyos-debian13 run <program> [args]"
+    say "Add software:  sudo sabyos-debian13 apt install <package>"
+    return 0
+}
+
+cmd_create() {
+    need_root "create"
+    if exists; then
+        say "The Debian 13 environment already exists in $ROOT."
+        cmd_status
+        return 0
+    fi
+    if ! command -v debootstrap >/dev/null 2>&1; then
+        if command -v apt-get >/dev/null 2>&1; then
+            say "Installing debootstrap first ..."
+            DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends debootstrap || {
+                say "Could not install debootstrap. Check the Internet connection and try again."
+                return 1
+            }
+        else
+            say "debootstrap is missing. Install it first: sudo apt-get install debootstrap"
+            return 1
+        fi
+    fi
+    rm -rf "$ROOT"
+    mkdir -p "$(dirname "$ROOT")"
+    say "Creating a Debian 13 (Trixie) base in $ROOT ..."
+    say "This downloads about 100 MB and takes a few minutes."
+    if ! debootstrap --variant=minbase \
+        --include=apt,ca-certificates,curl,wget,locales,debian-archive-keyring \
+        "$SUITE" "$ROOT" "$MIRROR"; then
+        say "debootstrap failed. Check the Internet connection and the mirror: $MIRROR"
+        rm -rf "$ROOT"
+        return 1
+    fi
+    # Keep the Debian 12 and Debian 13 package lists apart. The chroot sources
+    # point at Debian 13 only; the host sources are never changed.
+    mkdir -p "$ROOT/etc/apt/sources.list.d"
+    cat > "$ROOT/etc/apt/sources.list" <<EOF
+# Debian 13 (Trixie) inside the sabyOS Debian 13 tools chroot.
+deb $MIRROR $SUITE main
+deb $MIRROR ${SUITE}-updates main
+deb http://security.debian.org/debian-security ${SUITE}-security main
+EOF
+    rm -f "$ROOT/etc/apt/sources.list.d/"* 2>/dev/null || true
+    mkdir -p "$(dirname "$MARKER")"
+    printf 'suite=%s\ncreated=%s\n' "$SUITE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MARKER" 2>/dev/null || true
+    say ""
+    say "Done. The Debian 13 environment is in $ROOT."
+    say "It does not change the Debian 12 system."
+    cmd_status
+    return 0
+}
+
+prepare_chroot() {
+    if ! exists; then
+        say "The Debian 13 environment is not created yet."
+        say "Run: sudo sabyos-debian13 create"
+        return 1
+    fi
+    mount_env
+    trap cleanup_env EXIT
+    return 0
+}
+
+cmd_shell() {
+    need_root "shell"
+    prepare_chroot || return 1
+    say "Entering the Debian 13 (Trixie) environment. Type 'exit' to come back to sabyOS (Debian 12)."
+    HOME=/root TERM="${TERM:-xterm}" LANG="${LANG:-C.UTF-8}" chroot "$ROOT" /bin/bash -l
+    return $?
+}
+
+cmd_run() {
+    need_root "run" "$@"
+    [ "$#" -ge 1 ] || { say "Usage: sabyos-debian13 run CMD [ARGS]"; return 1; }
+    prepare_chroot || return 1
+    chroot "$ROOT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm}" \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        LANG="${LANG:-C.UTF-8}" LC_ALL="${LC_ALL:-C.UTF-8}" "$@"
+    return $?
+}
+
+cmd_apt() {
+    need_root "apt" "$@"
+    [ "$#" -ge 1 ] || { say "Usage: sabyos-debian13 apt update | install PKG | remove PKG | search TEXT"; return 1; }
+    prepare_chroot || return 1
+    DEBIAN_FRONTEND=noninteractive chroot "$ROOT" /usr/bin/env -i HOME=/root TERM="${TERM:-xterm}" \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+        DEBIAN_FRONTEND=noninteractive apt-get "$@"
+    return $?
+}
+
+cmd_remove() {
+    need_root "remove" "$@"
+    if ! exists; then
+        say "There is no Debian 13 environment in $ROOT."
+        return 0
+    fi
+    if [ "${1:-}" != "--yes" ] && [ "${1:-}" != "-y" ]; then
+        if [ -t 0 ]; then
+            printf 'Delete the whole Debian 13 environment %s? [y/N] ' "$ROOT"
+            read -r ans
+            case "$ans" in y|Y|yes|YES) ;; *) say "Cancelled."; return 1 ;; esac
+        else
+            say "Add --yes to delete $ROOT."
+            return 1
+        fi
+    fi
+    # Safety: only ever delete the fixed sabyOS folder.
+    if [ "$ROOT" != "/opt/sabyos-debian13" ]; then
+        say "Refused: unexpected folder $ROOT"
+        return 1
+    fi
+    cleanup_env
+    rm -rf --one-file-system "$ROOT"
+    rm -f "$MARKER" 2>/dev/null || true
+    say "The Debian 13 environment was removed. The Debian 12 system was not changed."
+    return 0
+}
+
+cmd_interactive() {
+    while true; do
+        say ""
+        say "==== sabyOS Debian 13 (Trixie) tools ===="
+        cmd_status
+        say ""
+        say "  1) Create the Debian 13 environment"
+        say "  2) Open a Debian 13 shell"
+        say "  3) Update the Debian 13 package list (apt update)"
+        say "  4) Quit"
+        printf 'Choose 1-4: '
+        read -r choice || return 0
+        case "$choice" in
+            1) cmd_create ;;
+            2) cmd_shell ;;
+            3)
+                if exists; then
+                    cmd_apt update
+                    [ "${SABYOS_DEBIAN13_PAUSE:-0}" = "1" ] || { printf 'Press Enter to continue...'; read -r _; }
+                else
+                    say "Create the environment first (choice 1)."
+                fi
+                ;;
+            4|q|Q) return 0 ;;
+            *) say "Type 1, 2, 3 or 4." ;;
+        esac
+    done
+}
+
+cmd_usage() {
+    cat <<'EOF'
+sabyOS Debian 13 (Trixie) tools - a separate Debian 13 environment.
+
+  sabyos-debian13 create              install a Debian 13 base with debootstrap
+  sabyos-debian13 shell               open a shell inside Debian 13
+  sabyos-debian13 run CMD [ARGS]      run one program inside Debian 13
+  sabyos-debian13 apt install PKG     use Debian 13 apt (install, remove, update...)
+  sabyos-debian13 status              show the state and the Debian 13 version
+  sabyos-debian13 remove [--yes]      delete the Debian 13 environment
+  sabyos-debian13 interactive         open a small text menu
+  sabyos-debian13 help
+
+Where it lives:
+  /opt/sabyos-debian13 is a Debian 13 (Trixie) chroot with its own C library,
+  apt, packages, /etc and /usr. Debian 13 uses a newer C library than Debian 12
+  (bookworm). Keeping it in its own folder means the two never mix, and the
+  Debian 12 system files stay exactly as they are. Remove the folder at any
+  time with: sabyos-debian13 remove
+EOF
+}
+
+cmd="${1:-}"
+case "$cmd" in
+    create) shift; cmd_create "$@" ;;
+    shell) shift; cmd_shell "$@" ;;
+    run|exec) shift; cmd_run "$@" ;;
+    apt) shift; cmd_apt "$@" ;;
+    status|info) shift; cmd_status "$@" ;;
+    remove|delete) shift; cmd_remove "$@" ;;
+    interactive|menu) shift; cmd_interactive "$@" ;;
+    help|-h|--help) cmd_usage ;;
+    *) say "Unknown option: $cmd"; cmd_usage; exit 2 ;;
+esac

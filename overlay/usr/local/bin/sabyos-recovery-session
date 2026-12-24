@@ -5,7 +5,8 @@ if ! grep -qw 'sabyos.recovery=1' /proc/cmdline 2>/dev/null && [ ! -e /run/sabyo
     exit 0
 fi
 
-APP=/usr/local/bin/sabyos-storage
+APP=/usr/local/bin/sabyos-recovery
+[ -x "$APP" ] || APP=/usr/local/bin/sabyos-storage
 [ -x "$APP" ] || exit 0
 
 if [ "$(id -u)" = "0" ]; then
@@ -21,7 +22,7 @@ export QT_AUTO_SCREEN_SCALE_FACTOR=1
 
 # Live USB: the live user has password-free sudo, so pass the desktop
 # environment through. Installed recovery boot: a small sudoers rule allows
-# only the storage app and keeps DISPLAY and XAUTHORITY.
+# only the recovery apps and keeps DISPLAY and XAUTHORITY.
 if [ -n "${DISPLAY:-}" ] && /usr/bin/sudo -n true >/dev/null 2>&1; then
     exec /usr/bin/sudo -n env DISPLAY="$DISPLAY" \
         XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \

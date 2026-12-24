@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 
 import libcalamares
 
@@ -50,6 +51,8 @@ SEARCH_DIRS = ("/usr/sbin", "/sbin", "/usr/bin", "/bin",
 LIVE_SQUASHFS = "/run/live/medium/live/filesystem.squashfs"
 LIVE_SQUASHFS_SIZE = "/run/live/medium/live/filesystem.size"
 WINDOWS_DRIVE_MARKER = "/etc/sabyos/windows-drive"
+RECOVERY_DIR = "/var/lib/sabyos/recovery"
+BACKUP_KEEP = 12
 
 
 def _command(name):
@@ -374,6 +377,95 @@ def _check_environment(problems):
                 % (actual, expected))
 
 
+# ---------------------------------------------------------------------------
+# Recovery backup before the partition job
+# ---------------------------------------------------------------------------
+
+def _is_live_medium(disk):
+    for part in _disk_partitions(disk):
+        mp = part.get("mountpoint") or ""
+        if mp.startswith(("/run/live", "/lib/live", "/cdrom")):
+            return True
+        if (part.get("fstype") or "") == "iso9660":
+            return True
+    return False
+
+
+def save_partition_backup(choice=""):
+    """Save the partition table of every fixed disk (for sabyOS Recovery).
+
+    A partition-table backup is not a file backup: it can put the partition
+    entries back after a failed install, but files that a new filesystem
+    overwrote are gone. sabyOS Recovery uses these backups to repair sabyOS
+    and Windows after a failed install.
+    """
+    sfdisk = _command("sfdisk")
+    sgdisk = _command("sgdisk")
+    if not sfdisk:
+        return None
+    os.makedirs(RECOVERY_DIR, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    folder = os.path.join(RECOVERY_DIR, stamp)
+    suffix = 1
+    while os.path.exists(folder):
+        suffix += 1
+        folder = os.path.join(RECOVERY_DIR, "%s-%d" % (stamp, suffix))
+    os.makedirs(folder, exist_ok=True)
+    manifest = {"format": 1, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "reason": "pre-install", "install_choice": choice, "disks": []}
+    for disk in _lsblk_disks():
+        path = disk.get("path") or ""
+        if not path or not os.path.exists(path) or _is_live_medium(disk):
+            continue
+        name = os.path.basename(path)
+        entry = {"disk": path, "size": disk.get("size") or 0,
+                 "pttype": disk.get("pttype") or "", "sfdisk": "", "sgdisk": "", "table": ""}
+        rc, out = _run([sfdisk, "--dump", path], timeout=30)
+        if rc == 0 and "label:" in out:
+            dump = os.path.join(folder, name + ".sfdisk")
+            with open(dump, "w", encoding="utf-8") as fh:
+                fh.write(out)
+            os.chmod(dump, 0o600)
+            entry["sfdisk"] = os.path.basename(dump)
+        rc, out = _run([sfdisk, "--list", path], timeout=30)
+        if rc == 0:
+            table = os.path.join(folder, name + "-table.txt")
+            with open(table, "w", encoding="utf-8") as fh:
+                fh.write(out)
+            entry["table"] = os.path.basename(table)
+        if sgdisk and (disk.get("pttype") or "") == "gpt":
+            gpt = os.path.join(folder, name + ".gpt.bak")
+            rc, _out = _run([sgdisk, "--backup=" + gpt, path], timeout=30)
+            if rc == 0 and os.path.isfile(gpt):
+                os.chmod(gpt, 0o600)
+                entry["sgdisk"] = os.path.basename(gpt)
+        manifest["disks"].append(entry)
+    lsblk = _command("lsblk")
+    if lsblk:
+        rc, out = _run([lsblk, "-a", "-o", "NAME,KNAME,PATH,TYPE,SIZE,FSTYPE,LABEL,PARTTYPE,MOUNTPOINT"], timeout=30)
+        if rc == 0:
+            with open(os.path.join(folder, "lsblk.txt"), "w", encoding="utf-8") as fh:
+                fh.write(out)
+    efi = _command("efibootmgr")
+    if efi and os.path.isdir("/sys/firmware/efi"):
+        rc, out = _run([efi, "-v"], timeout=20)
+        if rc == 0:
+            with open(os.path.join(folder, "efibootmgr.txt"), "w", encoding="utf-8") as fh:
+                fh.write(out)
+    with open(os.path.join(folder, "backup.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
+        fh.write("\n")
+    try:
+        names = sorted(n for n in os.listdir(RECOVERY_DIR)
+                       if os.path.isdir(os.path.join(RECOVERY_DIR, n))
+                       and os.path.isfile(os.path.join(RECOVERY_DIR, n, "backup.json")))
+        for old in names[:-BACKUP_KEEP]:
+            shutil.rmtree(os.path.join(RECOVERY_DIR, old), ignore_errors=True)
+    except OSError:
+        pass
+    return folder
+
+
 def run():
     try:
         choice = _install_choice()
@@ -408,6 +500,17 @@ def run():
         ]
         return ("sabyOS installer check failed: no disk was changed",
                 "\n".join(lines))
+
+    # Save the partition tables of all disks before the partition job changes
+    # one. sabyOS Recovery can put them back (and repair Windows and sabyOS).
+    try:
+        folder = save_partition_backup(choice)
+        if folder:
+            libcalamares.utils.debug("sabyOS preflight: partition-table backup %s" % folder)
+        else:
+            libcalamares.utils.warning("sabyOS preflight: no partition-table backup was made")
+    except Exception as exc:
+        libcalamares.utils.warning("sabyOS preflight: backup failed: %s" % exc)
 
     libcalamares.utils.debug("sabyOS preflight: all checks passed")
     return None

@@ -22,6 +22,11 @@ INSTALL = {
     "gaming": ["gamemode", "mangohud"],
     "dev": ["build-essential", "git", "python3-pip", "python3-venv"],
     "media": ["vlc"],
+    # sabyOS Media is already in the live image (overlay files). Ticking the
+    # item keeps it in the installed system; unticked removes it.
+    "mediaviewer": [],
+    # Debian 13 (Trixie) tools live in a separate chroot in /opt/sabyos-debian13.
+    "debian13": [],
 }
 
 WINE_PACKAGES = [
@@ -158,6 +163,7 @@ def _selected_components(choice_packages, choice_packagechooser):
     for item in choice_packagechooser or []:
         item = str(item).strip()
         if item in ("wine", "wine12", "office", "gaming", "dev", "media",
+                    "mediaviewer", "debian13",
                     "sudo-password", "desktop-plasma", "desktop-lxde"):
             add(item)
     return selected
@@ -325,7 +331,35 @@ def run():
         # Debian Wine 8 packages if any remain.
         _purge_if_installed(root, ["wine", "wine64", "libwine"], timeout=300)
 
-    # 3. Keep the boot menu fast (3 seconds), similar to Windows, and keep
+    # 2b. sabyOS Media viewer: keep the overlay files when ticked, remove
+    # them when the user did not tick the item.
+    if "mediaviewer" not in selected:
+        libcalamares.utils.debug("sabyOS: removing sabyOS Media (not selected)")
+        for rel in ("usr/local/bin/sabyos-media",
+                    "usr/share/applications/sabyos-media.desktop"):
+            _remove(root, rel)
+        _remove_glob(root, "usr/share/icons/hicolor/*/apps/sabyos-media.png")
+
+    # 2c. Debian 13 (Trixie) tools: a separate chroot in /opt/sabyos-debian13.
+    # It has its own libc and packages, so it never touches the Debian 12
+    # (bookworm) system libraries. Needs Internet; offline installs finish and
+    # the user can run 'sudo sabyos-debian13 create' later.
+    if "debian13" in selected:
+        libcalamares.utils.debug("sabyOS: creating the Debian 13 (Trixie) tools environment")
+        debootstrap_path = os.path.join(root.rstrip("/"), "usr/sbin/debootstrap")
+        if not os.path.isfile(debootstrap_path):
+            _apt(["update"], timeout=300)
+            _apt(["install", "--no-install-recommends", "debootstrap"], timeout=900)
+        rc = _target_call(["/usr/local/bin/sabyos-debian13", "create"], timeout=2700)
+        if rc != 0:
+            pending.append("debian13")
+            libcalamares.utils.warning(
+                "Could not create the Debian 13 tools environment (offline?). "
+                "Run 'sudo sabyos-debian13 create' later.")
+    else:
+        _remove(root, "opt/sabyos-debian13")
+
+    # 3. Keep the boot menu fast (2 seconds), similar to Windows, and keep
     # the Windows entry from os-prober for dual-boot systems.
     grub_default = os.path.join(root.rstrip("/"), "etc/default/grub")
     try:
@@ -335,7 +369,7 @@ def run():
         seen_os_prober = False
         for line in lines:
             if line.startswith("GRUB_TIMEOUT="):
-                line = "GRUB_TIMEOUT=3"
+                line = "GRUB_TIMEOUT=2"
             if line.strip().startswith("GRUB_DISABLE_OS_PROBER="):
                 line = "GRUB_DISABLE_OS_PROBER=false"
                 seen_os_prober = True

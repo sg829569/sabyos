@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Debian 13 (Trixie) tools
+GenericName=Debian 13 tools
+Comment=Separate Debian 13 environment in /opt/sabyos-debian13 that does not touch Debian 12
+Exec=/usr/local/bin/sabyos-debian13 interactive
+Icon=package-x-generic
+Terminal=true
+Categories=System;Settings;

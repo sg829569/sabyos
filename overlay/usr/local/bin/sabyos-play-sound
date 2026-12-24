@@ -1,6 +1,9 @@
 #!/bin/bash
-# Play a sabyOS Longhorn-style sound.
+# Play a sabyOS system sound.
 # Usage: sabyos-play-sound [startup|shutdown|logon|logoff|notify|positive|warning|error|list]
+# A custom theme can add its own startup.ogg, shutdown.ogg, logoff.ogg (or
+# logon.ogg) in /usr/share/sabyos/themes/<active-theme>/; those files replace
+# the default sound for the active theme.
 set -u
 DIR=/usr/share/sounds/sabyos-longhorn
 name="${1:-startup}"
@@ -9,17 +12,30 @@ case "$name" in
         echo "startup shutdown logon logoff notify positive warning error"
         exit 0
         ;;
-    shutdown)
-        file="$DIR/longhorn-shutdown.ogg"
-        ;;
-    startup|logon|logoff|notify|positive|warning|error)
-        file="$DIR/longhorn-$name.ogg"
+    startup|shutdown|logon|logoff|notify|positive|warning|error)
         ;;
     *)
         echo "Usage: sabyos-play-sound [startup|shutdown|logon|logoff|notify|positive|warning|error|list]" >&2
         exit 2
         ;;
 esac
+file="$DIR/longhorn-$name.ogg"
+# Theme sound override (startup, shutdown, logoff, logon).
+THEME_FILE="/etc/sabyos/theme"
+if [ -r "$THEME_FILE" ]; then
+    tid=$(head -n 1 "$THEME_FILE" 2>/dev/null | tr -d '[:space:]')
+    case "$tid" in
+        ""|*[!A-Za-z0-9._+-]*) ;;
+        *)
+            cand="/usr/share/sabyos/themes/$tid/$name.ogg"
+            if [ -r "$cand" ]; then
+                file="$cand"
+            elif [ "$name" = "logoff" ] && [ -r "/usr/share/sabyos/themes/$tid/shutdown.ogg" ]; then
+                file="/usr/share/sabyos/themes/$tid/shutdown.ogg"
+            fi
+            ;;
+    esac
+fi
 [ -r "$file" ] || { echo "Sound file not found: $file" >&2; exit 1; }
 if command -v paplay >/dev/null 2>&1 && paplay "$file" >/dev/null 2>&1; then
     exit 0
