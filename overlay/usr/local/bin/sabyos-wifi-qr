@@ -661,7 +661,7 @@ class QrWindow(QtWidgets.QMainWindow):
         self.btn_picture.setEnabled(False)
         self.status.setText('Connecting to "%s"... Please wait.' % ssid)
         code, out = self.run_process(cmd, stdin_data,
-                                     'Connecting to "%s"...' % ssid, timeout_ms=120000)
+                                     'Connecting to "%s"...' % ssid, timeout_ms=180000)
         self.busy_connect = False
         self.btn_picture.setEnabled(True)
         if self.closing:
@@ -675,6 +675,13 @@ class QrWindow(QtWidgets.QMainWindow):
             self.close()
             return
         err = data.get("error") or clean_output(out) or "Check the Wi-Fi password and try again."
+        report = data.get("report") or ""
+        if report:
+            shown = report
+            home = os.path.expanduser("~").rstrip("/")
+            if home and shown.startswith(home + "/"):
+                shown = "~/" + shown[len(home) + 1:]
+            err += "\n\nDetails are saved in:\n" + shown
         QtWidgets.QMessageBox.warning(
             self, APP_NAME, 'Could not connect to "%s".\n\n%s' % (ssid, err))
         self.after_picture_problem("Could not connect. Scan the QR code again or choose another picture.")

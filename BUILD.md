@@ -348,6 +348,18 @@ into a saved profile for the SSID with
 plus `etc/sabyos-release` and the release notes. No rebuild of
 `sabyos-settings` is needed.
 
+**Hotfix 25 (1.6.0.24) files for a rebuild:** no new packages and no live
+boot menu change. Copy the overlay as before (it now also has
+`etc/NetworkManager/conf.d/sabyos-wifi-powersave.conf`). The changed files
+are `usr/local/bin/sabyos-network-setup` (`connect`: delete old profiles for
+the SSID, one clean `nmcli --wait 60 device wifi connect ...`, one
+compatibility retry with `--wait 35` for real MAC when random MAC is on
+and/or WPA3 SAE for a WPA3-only scan; real error messages; report file
+`~/sabyos-wifi-report.txt` with password hidden; `wifi-report` command),
+`usr/local/bin/sabyos-wifi-qr` (connect timeout 180000 ms and the report
+path in the error dialog), `etc/sabyos-release` and the release notes. No
+rebuild of `sabyos-settings` is needed.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

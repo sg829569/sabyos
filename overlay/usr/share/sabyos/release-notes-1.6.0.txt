@@ -616,3 +616,40 @@ Hotfix 24 (update 1.6.0.23)
     standard input cannot mix with the administrator password.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.23.
+
+Hotfix 25 (update 1.6.0.24)
+---------------------------
+- Wi-Fi connect fix: "The command took too long" and no real error message.
+  * Cause: the connect helper could run three NetworkManager activation
+    tries with 45 seconds of waiting each (up to about 135 seconds), but the
+    QR scanner stopped it after 120 seconds. The scanner then showed "The
+    command took too long." and the real NetworkManager error was lost.
+  * Fix: sabyos-network-setup connect now removes old saved profiles for
+    the network and makes one clean connect with
+    "nmcli device wifi connect SSID password ..." (wait 60 seconds). If that
+    fails, it makes one short compatibility retry (wait 35 seconds): it
+    uses the real MAC address for the profile when the random MAC option is
+    on (some routers block random MAC addresses), and WPA3 SAE when the scan
+    shows a WPA3-only router. Both changes go into the same retry. The
+    helper always ends with the real NetworkManager error (for example
+    DHCP timeout, wrong password, network not in range). The QR scanner now
+    waits up to 180 seconds, so the helper is not stopped early. The
+    Connect button in Settings > Network & Wi-Fi uses the same helper.
+- New Wi-Fi problem report.
+  * When a connect fails, the helper writes ~/sabyos-wifi-report.txt (no
+    password) and the error dialog shows the file path. The report has the
+    nmcli commands (password hidden) and output, nmcli device status, the
+    scan result, the saved profile settings (no secrets), the last 70 lines
+    of the NetworkManager journal, the Wi-Fi driver and kernel modules,
+    power save state and the last Wi-Fi kernel messages. Send this file
+    with a problem report.
+  * New command: sabyos-network-setup wifi-report saves the same report at
+    any time.
+- Wi-Fi power saving is off by default.
+  * New file /etc/NetworkManager/conf.d/sabyos-wifi-powersave.conf with
+    wifi.powersave=2. Some Wi-Fi cards lose the connection or fail to get an
+    IP address with power saving on. The connect helper reloads the
+    NetworkManager configuration before it connects, so updated systems
+    use the new setting without a reboot.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.24.

@@ -175,6 +175,25 @@ list only on a search, the Debian 12 repo tab, Debian categories or
 Installed; in the 8 GB QEMU test it used 153 MB on the featured page instead
 of 464 MB, and 230 MB with the Debian list loaded.
 
+**Hotfix 25 (sabyOS 1.6.0.24):** Fixed **"Could not connect ... The command
+took too long."** and added a Wi-Fi problem report. The connect helper could
+run three NetworkManager tries with 45 seconds of waiting each (up to about
+135 seconds), but the QR scanner stopped it after 120 seconds, so the real
+error was lost. `sabyos-network-setup connect` now removes old saved
+profiles for the network and makes one clean `nmcli device wifi connect`
+with the password (wait 60 seconds); if that fails it makes one short
+compatibility retry (wait 35 seconds) that uses the real MAC address when
+the random MAC option is on (some routers block random MAC addresses) and
+WPA3 SAE when the scan shows a WPA3-only router. The helper always ends
+with the real NetworkManager error, and the QR scanner now waits up to 180
+seconds. On failure the helper writes `~/sabyos-wifi-report.txt` (no
+password) with the nmcli commands and output, device status, scan result,
+profile settings, NetworkManager journal, Wi-Fi driver and modules, power
+save state and kernel messages; the error dialog shows the file path. New
+command: `sabyos-network-setup wifi-report`. Wi-Fi power saving is now off
+by default (`/etc/NetworkManager/conf.d/sabyos-wifi-powersave.conf`, `wifi.powersave=2`)
+and the connect helper reloads the NetworkManager configuration first.
+
 **Hotfix 24 (sabyOS 1.6.0.23):** Fixed the **Wi-Fi QR scanner camera**:
 before, it started a new ffmpeg process for each frame, so the webcam
 preview was dark and slow (about one frame per second; webcams send dark
@@ -1507,6 +1526,10 @@ Not tested end-to-end yet:
   webcam and real Wi-Fi (the camera stream, QR decoding and connect commands
   were checked on the host with a synthetic camera and a fake nmcli; the Qt
   window was not run and no real webcam or Wi-Fi hardware was available)
+- The Hotfix 25 Wi-Fi connect flow on a real router and real Wi-Fi card
+  (the helper, retries, error messages and report file were checked on the
+  host with a fake nmcli; no real Wi-Fi hardware was available, and the Qt
+  dialog with the report path was not run)
 - Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
   real drivers and background apps can differ)
 

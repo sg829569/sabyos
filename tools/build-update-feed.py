@@ -429,6 +429,32 @@ HOTFIX24 = (
     'and /etc/sabyos-release are version 1.6.0.23.'
 )
 
+HOTFIX25 = (
+    ' Hotfix 25 (update 1.6.0.24): Wi-Fi connect timeout and diagnostics. '
+    'The connect helper could wait for three 45-second NetworkManager tries '
+    '(up to about 135 seconds), but the QR scanner stopped it after 120 '
+    'seconds and showed "The command took too long." even when '
+    'NetworkManager had a real error. sabyos-network-setup connect now '
+    'removes old profiles for the SSID and does one clean nmcli device wifi '
+    'connect with the password (wait 60 seconds). If that fails it makes one '
+    'short compatibility retry (wait 35 seconds): it uses the real MAC '
+    'address when the random MAC option is on (some routers block random MAC '
+    'addresses) and WPA3 SAE when the scan shows a WPA3-only router. The '
+    'helper always ends with the real NetworkManager error (DHCP timeout, '
+    'password, network not in range, timeout) and the QR scanner waits up to '
+    '180 seconds, so the command is not stopped early. On failure the helper '
+    'writes ~/sabyos-wifi-report.txt (no password) with the nmcli output, '
+    'device status, scan result, profile settings without secrets, the last '
+    'NetworkManager journal lines, the Wi-Fi driver and modules, power save '
+    'state and kernel messages; the error dialog shows the file path. New '
+    'command: sabyos-network-setup wifi-report. Wi-Fi power saving is off by '
+    'default (NetworkManager/conf.d/sabyos-wifi-powersave.conf, '
+    'wifi.powersave=2) and the connect helper reloads the NetworkManager '
+    'configuration before it connects, so updated systems use it without a '
+    'reboot. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.24.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -459,7 +485,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -503,7 +529,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.23"
+    version = "1.6.0.24"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

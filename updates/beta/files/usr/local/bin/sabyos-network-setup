@@ -6,6 +6,7 @@ Usage:
   sabyos-network-setup scan              JSON list of Wi-Fi networks
   sabyos-network-setup connect SSID      connect to Wi-Fi (password on stdin)
   sabyos-network-setup connect SSID hidden   connect to a hidden Wi-Fi network
+  sabyos-network-setup wifi-report       save a Wi-Fi problem report file
   sabyos-network-setup disconnect        disconnect the active Wi-Fi
   sabyos-network-setup wifi on|off       turn the Wi-Fi radio on or off
   sabyos-network-setup install-support   install missing Wi-Fi runtime/firmware
@@ -22,6 +23,7 @@ outside the standard library. QR codes need libzbar0 and ffmpeg.
 import glob
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -328,20 +330,32 @@ def clean_error(text):
 
 def friendly_connect_error(out, ssid, had_password):
     low = out.lower()
-    if "secrets were required" in low or "no secrets" in low or "password" in low and (
+    detail = clean_error(out)
+    if "ip configuration" in low or "could not be reserved" in low or "dhcp" in low or (
+            "timeout" in low and "server" in low):
+        msg = ("The Wi-Fi network was found, but the router did not give an IP address "
+               "to this computer (DHCP timeout). Check the router and try again.")
+    elif "timeout was reached" in low or "timed out" in low or "timeout" in low:
+        msg = ("NetworkManager gave up waiting for the network. The router did not answer "
+               "in time. Check that the router is on and near, then try again.")
+    elif "secrets were required" in low or "no secrets" in low or "password" in low and (
             "invalid" in low or "wrong" in low or "required" in low):
-        return "The Wi-Fi password is wrong or missing. Check the password and try again."
-    if "4-way handshake" in low or "supplicant" in low and "timeout" in low:
-        return "The Wi-Fi password is wrong. Check the password and try again."
-    if "no network with ssid" in low or "not found" in low and "ssid" in low:
-        return "The network is not in range. Click Refresh networks and try again."
-    if "not authorized" in low:
-        return "Not authorized to change network settings. Start sabyOS Settings with admin rights."
-    if "no wi-fi device" in low:
-        return "No Wi-Fi adapter was found. Install or repair Wi-Fi support first."
-    if "connection activation failed" in low:
-        return "The network did not start the connection. Check the password and try again."
-    return clean_error(out) or ("Could not connect to " + ssid + ".")
+        msg = "The Wi-Fi password is wrong or missing. Check the password and try again."
+    elif "4-way handshake" in low or "supplicant" in low and "timeout" in low:
+        msg = "The Wi-Fi password is wrong. Check the password and try again."
+    elif "no network with ssid" in low or "not found" in low and "ssid" in low:
+        msg = "The network is not in range. Move closer and try again."
+    elif "not authorized" in low:
+        msg = "Not authorized to change network settings. Start sabyOS Settings with admin rights."
+    elif "no wi-fi device" in low:
+        msg = "No Wi-Fi adapter was found. Install or repair Wi-Fi support first."
+    elif "connection activation failed" in low:
+        msg = "The network did not start the connection."
+    else:
+        msg = "Could not connect to " + ssid + "."
+    if detail and detail.lower() not in msg.lower():
+        return msg + "\n\nDetails: " + detail
+    return msg
 
 
 def wifi_profile_rows(nm):
@@ -388,6 +402,197 @@ def set_profile_password(nm, uuid, password, hidden):
     return run(cmd, 20)
 
 
+def _nmcli_display_cmd(cmd, password):
+    """Command text for the report file, with the password hidden."""
+    shown = []
+    hide_next = False
+    for token in cmd:
+        if hide_next:
+            shown.append("***")
+            hide_next = False
+            continue
+        if password and token == password:
+            shown.append("***")
+            continue
+        shown.append(token)
+        if token == "password" or token.endswith(".psk"):
+            hide_next = True
+    return " ".join(shown)
+
+
+def wifi_report_path():
+    override = os.environ.get("SABYOS_WIFI_REPORT", "").strip()
+    if override:
+        return override
+    if PREFIX:
+        return root_path("/tmp/sabyos-wifi-report.txt")
+    user = os.environ.get("SUDO_USER", "") or os.environ.get("USER", "")
+    if user and user != "root":
+        try:
+            ent = pwd.getpwnam(user)
+            if ent.pw_dir and os.path.isdir(ent.pw_dir):
+                return os.path.join(ent.pw_dir, "sabyos-wifi-report.txt")
+        except Exception:
+            pass
+    if os.path.isdir("/home/user"):
+        return "/home/user/sabyos-wifi-report.txt"
+    return "/tmp/sabyos-wifi-report.txt"
+
+
+def _write_report(path, text):
+    try:
+        folder = os.path.dirname(path)
+        if folder and not os.path.isdir(folder):
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8", errors="replace") as fh:
+            fh.write(text)
+        os.chmod(path, 0o644)
+        if not PREFIX:
+            user = os.environ.get("SUDO_USER", "")
+            if user and user != "root":
+                try:
+                    ent = pwd.getpwnam(user)
+                    os.chown(path, ent.pw_uid, ent.pw_gid)
+                except Exception:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+def scanned_wifi(nm, ssid):
+    """Return (found, signal, security, raw_output) for ssid in the scan list."""
+    code, out = run([nm, "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                     "--rescan", "no"], 12)
+    if code != 0 or not ssid:
+        return False, "", "", out
+    best = None
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        fields = nmcli_split(line)
+        while len(fields) < 3:
+            fields.append("")
+        if fields[0] != ssid:
+            continue
+        sec = fields[2].strip()
+        if sec in ("--", "none", "None"):
+            sec = ""
+        try:
+            sig = int(fields[1].strip() or "0")
+        except ValueError:
+            sig = 0
+        if best is None or sig > best[0]:
+            best = (sig, sec)
+    if best is None:
+        return False, "", "", out
+    return True, str(best[0]), best[1], out
+
+
+def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
+    lines = ["sabyOS Wi-Fi connection report",
+             "Time: " + time.strftime("%Y-%m-%d %H:%M:%S")]
+    try:
+        lines.append("Computer: " + os.uname().nodename)
+    except Exception:
+        pass
+    lines.append("Network (SSID): " + (ssid or "(none)"))
+    lines.append("Hidden: %s   Password given: %s" % ("yes" if hidden else "no",
+                                                     "yes" if had_password else "no"))
+    lines.append("Result: " + result)
+    if message:
+        lines.append("Message: " + message.replace("\n", " "))
+    lines.append("Random MAC option: " + ("on" if mac_random_enabled() else "off"))
+    lines.append("")
+    lines.append("--- commands and output ---")
+    lines.extend(steps)
+    if nm:
+        lines.append("")
+        lines.append("--- nmcli device status ---")
+        code, out = run([nm, "device", "status"], 8)
+        lines.append((out or "").strip())
+        if ssid:
+            lines.append("")
+            lines.append("--- scan result for this network ---")
+            found, sig, sec, scan_out = scanned_wifi(nm, ssid)
+            if found:
+                lines.append("found: yes  signal: %s  security: %s" % (sig, sec or "open"))
+            else:
+                lines.append("found: no (the network was not in the scan list)")
+        lines.append("")
+        lines.append("--- saved profile for this network ---")
+        profs = profiles_for_ssid(nm, ssid) if ssid else []
+        if not profs:
+            lines.append("(none)")
+        for prof in profs:
+            code, out = run([nm, "-f",
+                             "802-11-wireless-security.key-mgmt,802-11-wireless-security.psk-flags,"
+                             "802-11-wireless-security.auth-alg,802-11-wireless.cloned-mac-address,"
+                             "802-11-wireless.bssid,ipv4.method,ipv6.method",
+                             "connection", "show", "uuid", prof["uuid"]], 8)
+            lines.append("profile: %s (%s)" % (prof["name"], prof["uuid"]))
+            lines.append((out or "").strip())
+        lines.append("")
+        lines.append("--- NetworkManager journal (last 70 lines) ---")
+        journalctl = which_tool("journalctl", ["/usr/bin/journalctl", "/bin/journalctl"])
+        if journalctl:
+            code, out = run([journalctl, "-u", "NetworkManager", "--no-pager", "-n", "70"], 10)
+            lines.append((out or "").strip()[-9000:])
+        else:
+            lines.append("(journalctl not found)")
+    lines.append("")
+    lines.append("--- hardware and driver ---")
+    lspci = which_tool("lspci", ["/usr/sbin/lspci", "/usr/bin/lspci", "/sbin/lspci"])
+    if lspci:
+        code, out = run([lspci, "-nnk"], 10)
+        keep = []
+        chunk = []
+        for line in (out or "").splitlines():
+            if line[:1] not in ("\t", " "):
+                if chunk and any(k in chunk[0] for k in ("Network controller", "Ethernet controller")):
+                    keep.extend(chunk)
+                chunk = [line]
+            else:
+                chunk.append(line)
+        if chunk and any(k in chunk[0] for k in ("Network controller", "Ethernet controller")):
+            keep.extend(chunk)
+        lines.append("\n".join(keep) if keep else "(no network controller lines)")
+    else:
+        lines.append("(lspci not found)")
+    code, out = run(["/bin/sh", "-c",
+                     "lsmod 2>/dev/null | grep -Ei 'rtw|rtl|mt7|ath|iwl|brcm|wl' || true"], 8)
+    lines.append("kernel modules:\n" + (out or "").strip())
+    iw = which_tool("iw", ["/usr/sbin/iw", "/sbin/iw"])
+    if iw:
+        code, out = run(["/bin/sh", "-c",
+                         "%s dev 2>&1; for n in $(%s dev 2>/dev/null | "
+                         "awk '/Interface/{print $2}'); do echo \"== $n\"; "
+                         "%s dev \"$n\" get power_save 2>&1; done || true" % (iw, iw, iw)], 8)
+        lines.append((out or "").strip())
+    code, out = run(["/bin/sh", "-c",
+                     "dmesg 2>/dev/null | grep -Ei 'firmware|rtw|rtl|mt7|ath|iwl|brcm' "
+                     "| tail -n 25 || true"], 8)
+    lines.append("kernel messages (last 25 Wi-Fi lines):\n" + (out or "").strip())
+    return "\n".join(lines) + "\n"
+
+
+def cmd_wifi_report():
+    """Save a Wi-Fi report file (no passwords) for problem reports."""
+    nm = nmcli_path()
+    path = wifi_report_path()
+    steps = ["Report made by hand: sabyos-network-setup wifi-report"]
+    try:
+        text = build_wifi_report(nm, "", False, False, steps, "REPORT", "")
+        if not _write_report(path, text):
+            emit({"ok": False, "error": "Could not write the Wi-Fi report file."})
+            return 1
+    except Exception as exc:
+        emit({"ok": False, "error": "Could not make the Wi-Fi report: %s" % exc})
+        return 1
+    emit({"ok": True, "report": path})
+    return 0
+
+
 def cmd_connect(ssid, hidden=False):
     nm = nmcli_path()
     if not nm:
@@ -402,67 +607,86 @@ def cmd_connect(ssid, hidden=False):
             pw = sys.stdin.readline().rstrip("\r\n")
         except Exception:
             pw = ""
+    steps = []
+    last_out = [""]
 
-    def direct_connect():
-        cmd = [nm, "--wait", "45", "device", "wifi", "connect", ssid]
-        if pw:
-            cmd += ["password", pw]
-        if hidden:
-            cmd += ["hidden", "yes"]
-        return run(cmd, 55)
+    def step(cmd, timeout):
+        code, out = run(cmd, timeout)
+        steps.append("$ " + _nmcli_display_cmd(cmd, pw))
+        if (out or "").strip():
+            steps.append((out or "").strip())
+            last_out[0] = out
+        steps.append("(exit code %s)" % code)
+        return code, out
 
-    def finish(code, out):
-        if code == 0:
-            emit({"ok": True})
-            return 0
-        emit({"ok": False, "error": friendly_connect_error(out, ssid, bool(pw))})
+    def fail(message):
+        report_path = wifi_report_path()
+        try:
+            text = build_wifi_report(nm, ssid, hidden, bool(pw), steps, "FAILED", message)
+            _write_report(report_path, text)
+        except Exception:
+            pass
+        emit({"ok": False, "error": message, "report": report_path})
         return 1
 
-    profiles = profiles_for_ssid(nm, ssid)
+    if not PREFIX:
+        _reload_nm_conf()
+    steps.append("sabyOS Wi-Fi connect: network=%r hidden=%s password_given=%s random_mac=%s"
+                 % (ssid, hidden, bool(pw), "on" if mac_random_enabled() else "off"))
 
-    # nmcli reuses a saved profile with the same SSID, but it does not put
-    # the password into an existing profile that has no stored password
-    # (for example a profile from an old try or from a wallet-less desktop).
-    # Set the password in the existing profile first, then start it.
-    if profiles and pw:
-        prof = profiles[0]
-        mcode, mout = set_profile_password(nm, prof["uuid"], pw, hidden)
+    # Start with a clean profile. nmcli reuses a saved profile with the same
+    # SSID and does not put the password into a profile that has no stored
+    # password. Old profiles can also have wrong IP or security settings.
+    old_profiles = profiles_for_ssid(nm, ssid)
+    for prof in old_profiles:
+        step([nm, "connection", "delete", "uuid", prof["uuid"]], 15)
+
+    cmd = [nm, "--wait", "60", "device", "wifi", "connect", ssid]
+    if pw:
+        cmd += ["password", pw]
+    if hidden:
+        cmd += ["hidden", "yes"]
+    code, out = step(cmd, 72)
+    if code == 0:
+        emit({"ok": True})
+        return 0
+
+    # One compatibility retry: if the router blocks random MAC addresses, use
+    # the real MAC for this profile; if the router only takes WPA3 (SAE), use
+    # SAE. Both changes go into the same retry, so the wait stays short.
+    profs = profiles_for_ssid(nm, ssid)
+    found, sig, sec, scan_out = scanned_wifi(nm, ssid)
+    steps.append("scan: found=%s signal=%s security=%s" % (found, sig, sec or "-"))
+    sec_low = (sec or "").lower()
+    use_sae = bool(pw) and "wpa3" in sec_low and "wpa2" not in sec_low
+    use_real_mac = mac_random_enabled()
+    if profs and (use_sae or use_real_mac):
+        prof = profs[0]
+        mod = [nm, "connection", "modify", "uuid", prof["uuid"]]
+        if use_sae:
+            mod += ["802-11-wireless-security.key-mgmt", "sae"]
+        if use_real_mac:
+            mod += ["802-11-wireless.cloned-mac-address", "permanent"]
+        mcode, mout = step(mod, 20)
         if mcode == 0:
-            ucode, uout = run([nm, "--wait", "45", "connection", "up",
-                               "uuid", prof["uuid"]], 55)
+            ucode, uout = step([nm, "--wait", "35", "connection", "up",
+                                "uuid", prof["uuid"]], 48)
             if ucode == 0:
                 emit({"ok": True})
                 return 0
-            last_out = uout or mout
-        else:
-            last_out = mout
-        # The old profile may have a wrong security type or other damage.
-        # Remove it and make a new profile with the password from the QR code.
-        delete_profiles(nm, profiles)
-        code, out = direct_connect()
-        last_out = out or last_out
-        if code != 0:
-            # A failed nmcli try can leave a profile without a password.
-            left = profiles_for_ssid(nm, ssid)
-            if left:
-                delete_profiles(nm, left)
-                code, out = direct_connect()
-                last_out = out or last_out
-        return finish(code, last_out)
 
-    # Open network, or no saved profile yet.
-    if profiles and not pw:
-        # An old saved profile can hold a password; an open network must not use it.
-        delete_profiles(nm, profiles)
-    code, out = direct_connect()
-    last_out = out or ""
-    if code != 0:
-        left = profiles_for_ssid(nm, ssid)
-        if left:
-            delete_profiles(nm, left)
-            code, out = direct_connect()
-            last_out = out or last_out
-    return finish(code, last_out)
+    message = friendly_connect_error(last_out[0], ssid, bool(pw))
+    extra = []
+    if mac_random_enabled():
+        extra.append("Random MAC address is on. If your router allows only known devices, "
+                     "turn off \"Use a random MAC address for Wi-Fi\" in sabyOS Settings > "
+                     "Network & Wi-Fi and try again.")
+    if not found:
+        extra.append("The network was not in the Wi-Fi scan list. Move closer to the "
+                     "router and try again.")
+    if extra:
+        message += "\n\n" + "\n".join(extra)
+    return fail(message)
 
 
 def cmd_disconnect():
@@ -760,6 +984,8 @@ def main():
         return cmd_install_qr_support()
     if cmd == "random-mac":
         return cmd_random_mac(sys.argv[2] if len(sys.argv) > 2 else "status")
+    if cmd == "wifi-report":
+        return cmd_wifi_report()
     print(__doc__.strip())
     return 2
 
