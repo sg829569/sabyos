@@ -1,0 +1,33 @@
+name: Apply Hotfix 20 fix (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply tarball
+        run: |
+          set -euo pipefail
+          curl -fsSL "${{ inputs.url }}" -o /tmp/fix.tgz
+          tar -tzf /tmp/fix.tgz
+          tar -xzf /tmp/fix.tgz -C .
+          chmod 755 overlay/usr/local/bin/sabyos-store-helper
+          sh -n overlay/usr/local/bin/sabyos-store-helper
+          git config user.name "sabyOS Bot"
+          git config user.email "sabyos@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Hotfix 20: fix theme checks in the Store helper; fix package paths in the rebuild workflow"
+          git push origin HEAD:main
+          git log -1 --stat | head -20
