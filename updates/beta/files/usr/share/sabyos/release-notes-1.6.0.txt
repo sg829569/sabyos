@@ -581,3 +581,38 @@ Hotfix 23 (update 1.6.0.22)
     the old sudo password answer after a change, so the switch works at once.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.22.
+
+Hotfix 24 (update 1.6.0.23)
+---------------------------
+- Wi-Fi QR scanner: bright color camera preview and faster scanning.
+  * Before, the scanner started a new ffmpeg process for every picture. A
+    webcam sends dark pictures for the first moment after it opens (until
+    auto exposure adjusts), so the preview was dark and slow (about one
+    picture per second). The scanner now keeps the camera open in one
+    ffmpeg process and reads 800 x 600 color frames about 12 times per
+    second. The camera auto exposure settles, the preview is bright and in
+    color, and the QR code is found faster. sabyos-wifi-qr --image is
+    unchanged; sabyos-network-setup qr-frame now also scans the live stream
+    for a few seconds.
+- Wi-Fi connect fix: "The Wi-Fi password is wrong or missing" for a QR code
+  with the correct password.
+  * Cause: NetworkManager (nmcli device wifi connect) reuses a saved
+    connection profile with the same network name (SSID). If that profile
+    has no stored password (for example from an old try, or made by Plasma
+    while KDE Wallet was off), nmcli does not put the new password into it
+    and fails with "(7) Secrets were required, but not provided". sabyOS
+    showed this as "The Wi-Fi password is wrong or missing".
+  * Fix: sabyos-network-setup connect now looks for saved profiles of the
+    network. It writes the password into the profile
+    (802-11-wireless-security.key-mgmt=wpa-psk, psk-flags=0, psk), stores it
+    in the profile (no wallet needed) and starts the profile with
+    "nmcli connection up uuid ...". If that fails, it removes the damaged
+    profile and connects again directly; a failed try that leaves an empty
+    profile is cleaned up and tried once more. Open networks remove an old
+    saved profile first. Hidden networks set 802-11-wireless.hidden=yes.
+    This also fixes the Connect button in Settings > Network & Wi-Fi.
+  * The QR scanner now checks your administrator password with "sudo -v"
+    first and then runs the helper with "sudo -n", so the Wi-Fi password on
+    standard input cannot mix with the administrator password.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.23.

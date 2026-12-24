@@ -175,6 +175,27 @@ list only on a search, the Debian 12 repo tab, Debian categories or
 Installed; in the 8 GB QEMU test it used 153 MB on the featured page instead
 of 464 MB, and 230 MB with the Debian list loaded.
 
+**Hotfix 24 (sabyOS 1.6.0.23):** Fixed the **Wi-Fi QR scanner camera**:
+before, it started a new ffmpeg process for each frame, so the webcam
+preview was dark and slow (about one frame per second; webcams send dark
+first frames until auto exposure settles). The scanner now keeps the camera
+open in one ffmpeg process and reads 800 x 600 color frames about 12 times
+per second, so the preview is bright and in color and the QR code is found
+faster; `sabyos-network-setup qr-frame` now also scans the live stream for a
+few seconds. Fixed **"The Wi-Fi password is wrong or missing"** when
+connecting with a correct QR code: `nmcli device wifi connect` reuses a
+saved profile for the same SSID but does not put the password into a
+profile without a stored password (for example from an old try, or from
+Plasma while KDE Wallet was off), so it failed with "Secrets were
+required". `sabyos-network-setup connect` now writes the password into the
+saved profile (`wpa-psk`, `psk-flags=0`, `psk`) and starts it with
+`nmcli connection up uuid ...`; if that fails it removes the damaged profile
+and connects directly again, cleans up an empty profile left by a failed
+try, removes an old profile for open networks and sets `hidden yes` for
+hidden networks. The QR scanner also checks the administrator password with
+`sudo -v` first and runs the helper with `sudo -n`, so the Wi-Fi password on
+standard input does not mix with the administrator password.
+
 **Hotfix 23 (sabyOS 1.6.0.22):** New **Wi-Fi QR code scanner**: sabyOS
 Settings > Network & Wi-Fi > **Scan Wi-Fi QR code** (or the **Wi-Fi QR
 Scanner** app, `sabyos-wifi-qr`) reads a Wi-Fi QR code with the webcam or
@@ -1482,6 +1503,10 @@ Not tested end-to-end yet:
 - The Hotfix 23 hostname fix on the real laptop (hostname changes and the
   sudo password switch were checked in the QEMU live session; the real
   laptop was not available)
+- The Hotfix 24 camera and Wi-Fi connect fixes on the real laptop, real
+  webcam and real Wi-Fi (the camera stream, QR decoding and connect commands
+  were checked on the host with a synthetic camera and a fake nmcli; the Qt
+  window was not run and no real webcam or Wi-Fi hardware was available)
 - Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
   real drivers and background apps can differ)
 

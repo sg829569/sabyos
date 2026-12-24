@@ -344,6 +344,50 @@ def friendly_connect_error(out, ssid, had_password):
     return clean_error(out) or ("Could not connect to " + ssid + ".")
 
 
+def wifi_profile_rows(nm):
+    """Existing NetworkManager Wi-Fi profiles: list of {uuid, name, ssid}."""
+    code, out = run([nm, "-t", "-f", "UUID,NAME,TYPE", "connection", "show"], 10)
+    rows = []
+    if code != 0:
+        return rows
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        fields = nmcli_split(line)
+        while len(fields) < 3:
+            fields.append("")
+        if fields[2].strip() not in ("802-11-wireless", "wifi"):
+            continue
+        uuid = fields[0].strip()
+        if not uuid:
+            continue
+        code2, out2 = run([nm, "-g", "802-11-wireless.ssid", "connection", "show",
+                           "uuid", uuid], 8)
+        ssid2 = out2.strip() if code2 == 0 else ""
+        rows.append({"uuid": uuid, "name": fields[1], "ssid": ssid2})
+    return rows
+
+
+def profiles_for_ssid(nm, ssid):
+    return [p for p in wifi_profile_rows(nm) if p["ssid"] == ssid]
+
+
+def delete_profiles(nm, profiles):
+    for prof in profiles:
+        run([nm, "connection", "delete", "uuid", prof["uuid"]], 15)
+
+
+def set_profile_password(nm, uuid, password, hidden):
+    """Store the Wi-Fi password in the profile (not in a wallet)."""
+    cmd = [nm, "connection", "modify", "uuid", uuid,
+           "802-11-wireless-security.key-mgmt", "wpa-psk",
+           "802-11-wireless-security.psk-flags", "0",
+           "802-11-wireless-security.psk", password]
+    if hidden:
+        cmd += ["802-11-wireless.hidden", "yes"]
+    return run(cmd, 20)
+
+
 def cmd_connect(ssid, hidden=False):
     nm = nmcli_path()
     if not nm:
@@ -358,17 +402,67 @@ def cmd_connect(ssid, hidden=False):
             pw = sys.stdin.readline().rstrip("\r\n")
         except Exception:
             pw = ""
-    cmd = [nm, "--wait", "45", "device", "wifi", "connect", ssid]
-    if pw:
-        cmd += ["password", pw]
-    if hidden:
-        cmd += ["hidden", "yes"]
-    code, out = run(cmd, 55)
-    if code == 0:
-        emit({"ok": True})
-        return 0
-    emit({"ok": False, "error": friendly_connect_error(out, ssid, bool(pw))})
-    return 1
+
+    def direct_connect():
+        cmd = [nm, "--wait", "45", "device", "wifi", "connect", ssid]
+        if pw:
+            cmd += ["password", pw]
+        if hidden:
+            cmd += ["hidden", "yes"]
+        return run(cmd, 55)
+
+    def finish(code, out):
+        if code == 0:
+            emit({"ok": True})
+            return 0
+        emit({"ok": False, "error": friendly_connect_error(out, ssid, bool(pw))})
+        return 1
+
+    profiles = profiles_for_ssid(nm, ssid)
+
+    # nmcli reuses a saved profile with the same SSID, but it does not put
+    # the password into an existing profile that has no stored password
+    # (for example a profile from an old try or from a wallet-less desktop).
+    # Set the password in the existing profile first, then start it.
+    if profiles and pw:
+        prof = profiles[0]
+        mcode, mout = set_profile_password(nm, prof["uuid"], pw, hidden)
+        if mcode == 0:
+            ucode, uout = run([nm, "--wait", "45", "connection", "up",
+                               "uuid", prof["uuid"]], 55)
+            if ucode == 0:
+                emit({"ok": True})
+                return 0
+            last_out = uout or mout
+        else:
+            last_out = mout
+        # The old profile may have a wrong security type or other damage.
+        # Remove it and make a new profile with the password from the QR code.
+        delete_profiles(nm, profiles)
+        code, out = direct_connect()
+        last_out = out or last_out
+        if code != 0:
+            # A failed nmcli try can leave a profile without a password.
+            left = profiles_for_ssid(nm, ssid)
+            if left:
+                delete_profiles(nm, left)
+                code, out = direct_connect()
+                last_out = out or last_out
+        return finish(code, last_out)
+
+    # Open network, or no saved profile yet.
+    if profiles and not pw:
+        # An old saved profile can hold a password; an open network must not use it.
+        delete_profiles(nm, profiles)
+    code, out = direct_connect()
+    last_out = out or ""
+    if code != 0:
+        left = profiles_for_ssid(nm, ssid)
+        if left:
+            delete_profiles(nm, left)
+            code, out = direct_connect()
+            last_out = out or last_out
+    return finish(code, last_out)
 
 
 def cmd_disconnect():

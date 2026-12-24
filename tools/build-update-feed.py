@@ -403,6 +403,32 @@ HOTFIX23 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.22.'
 )
 
+HOTFIX24 = (
+    ' Hotfix 24 (update 1.6.0.23): Wi-Fi QR scanner camera and Wi-Fi '
+    'connect fixes. The scanner used a new ffmpeg process for every '
+    'picture, so the webcam preview was dark and slow (about one picture '
+    'per second) and the first frames were dark before auto exposure. It '
+    'now keeps the camera open in one ffmpeg process and reads 800 x 600 '
+    'color frames about 12 times per second (sabyos_netqr.py CameraStream); '
+    'the preview is bright and in color and the QR code is found faster. '
+    'sabyos-network-setup qr-frame now scans the live stream for a few '
+    'seconds too. Wi-Fi connect fix: nmcli device wifi connect reuses a '
+    'saved profile with the same SSID but does not put the password into a '
+    'profile that has no stored password (for example from an old try or '
+    'from Plasma while KDE Wallet was off), so it failed with "(7) Secrets '
+    'were required, but not provided" and sabyOS showed "The Wi-Fi password '
+    'is wrong or missing" even with a correct QR code. sabyos-network-setup '
+    'connect now sets key-mgmt=wpa-psk, psk-flags=0 and the password in the '
+    'saved profile and runs nmcli connection up uuid ...; if that fails it '
+    'deletes the damaged profile and connects directly again, cleans up an '
+    'empty profile left by a failed try and tries once more, removes an old '
+    'profile for open networks and sets hidden yes for hidden networks. '
+    'The QR scanner checks the administrator password with sudo -v first '
+    'and runs the helper with sudo -n, so the Wi-Fi password on stdin does '
+    'not mix with the administrator password. Stable and beta update feeds '
+    'and /etc/sabyos-release are version 1.6.0.23.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -433,7 +459,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -477,7 +503,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.22"
+    version = "1.6.0.23"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

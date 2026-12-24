@@ -61,6 +61,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import time
 
 try:
     from PyQt5 import QtCore, QtGui, QtWidgets
@@ -198,8 +199,14 @@ class QrWindow(QtWidgets.QMainWindow):
         self.cameras = []
         self.cam_index = 0
         self.cam_fails = 0
-        self.proc = None
-        self.frame_out = ""
+        self.stream = None
+        self.stream_name = ""
+        self.cam_timer = QtCore.QTimer(self)
+        self.cam_timer.setInterval(40)
+        self.cam_timer.timeout.connect(self.poll_camera)
+        self.last_seq = 0
+        self.frames_seen = 0
+        self.last_status_time = 0.0
         self.paused = True
         self.closing = False
         self.busy_connect = False
@@ -348,7 +355,7 @@ class QrWindow(QtWidgets.QMainWindow):
                 self, APP_NAME,
                 "sudo is not installed, so sabyOS cannot change network settings.")
             return None, b""
-        if self.sudo_ok is None:
+        if not self.sudo_ok:
             self.sudo_ok = sudo_no_passwd()
         if self.sudo_ok:
             return [sudo, "-n"] + args, b""
@@ -360,7 +367,20 @@ class QrWindow(QtWidgets.QMainWindow):
             self, title, label % user, QtWidgets.QLineEdit.Password)
         if not ok or not password:
             return None, b""
-        return [sudo, "-S", "-p", ""] + args, password.encode("utf-8") + b"\n"
+        # Check the administrator password first, then run the helper as
+        # "sudo -n". The helper then reads only the Wi-Fi password from stdin.
+        code, out = run_sync([sudo, "-S", "-p", "", "-v"],
+                             stdin_data=password.encode("utf-8") + b"\n", timeout=15)
+        if code != 0:
+            low = (out or "").lower()
+            detail = "The administrator password is not correct."
+            if "not in the sudoers" in low:
+                detail = "This user cannot use sudo on this computer."
+            QtWidgets.QMessageBox.warning(self, title, detail)
+            self.sudo_ok = None
+            return None, b""
+        self.sudo_ok = False
+        return [sudo, "-n"] + args, b""
 
     def run_process(self, cmd, stdin_data=b"", progress_text="", timeout_ms=120000):
         """Run a command and wait for it, with a small progress dialog."""
@@ -437,109 +457,104 @@ class QrWindow(QtWidgets.QMainWindow):
         self.paused = False
         if self.cameras:
             self.status.setText("Looking for a Wi-Fi QR code...")
-            QtCore.QTimer.singleShot(120, self.capture_once)
+            self.start_camera()
         else:
             self.status.setText("Click Choose picture... to scan a Wi-Fi QR code from a picture file.")
 
     def stop_camera(self):
-        proc = self.proc
-        self.proc = None
-        if proc is not None:
+        self.cam_timer.stop()
+        stream = self.stream
+        self.stream = None
+        self.stream_name = ""
+        if stream is not None:
             try:
-                proc.kill()
-                proc.waitForFinished(400)
+                stream.stop()
             except Exception:
                 pass
-            proc.deleteLater()
 
-    def capture_once(self):
-        if self.closing or self.paused or self.proc is not None or self.busy_connect:
+    def start_camera(self):
+        if self.closing or self.paused or self.busy_connect:
             return
+        self.stop_camera()
         if not self.cameras:
             return
-        ffmpeg = self.support.get("ffmpeg") or ""
-        if not ffmpeg:
-            self.status.setText("ffmpeg is not installed.")
-            return
         dev = self.cameras[self.cam_index % len(self.cameras)]
-        out = netqr.default_frame_path("gui")
-        try:
-            os.unlink(out)
-        except OSError:
-            pass
-        proc = QtCore.QProcess(self)
-        proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
-        self.proc = proc
-        self.frame_out = out
-        result = {"done": False}
-
-        def done(code, text):
-            if result["done"]:
-                return
-            result["done"] = True
-            if self.proc is proc:
-                self.proc = None
-            proc.deleteLater()
-            self.on_frame_result(dev, out, code, text)
-
-        proc.finished.connect(
-            lambda code, _st: done(code, bytes(proc.readAll()).decode("utf-8", "replace")))
-        proc.errorOccurred.connect(
-            lambda err: done(-1, "ffmpeg could not be started.") if err == QtCore.QProcess.FailedToStart else None)
-        proc.start(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y",
-                            "-f", "v4l2", "-i", dev["device"],
-                            "-pix_fmt", "gray", "-frames:v", "1",
-                            "-f", "image2", "-vcodec", "pgm", out])
-
-    def on_frame_result(self, dev, out, code, text):
-        if self.closing:
+        stream = netqr.CameraStream(dev["device"])
+        if not stream.start():
+            self.stream_name = dev.get("name") or dev.get("device")
+            self.on_camera_error(stream.error() or "The camera did not start.")
             return
-        if code != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
-            low = (text or "").lower()
-            self.cam_fails += 1
-            if "busy" in low:
-                self.status.setText("The camera is in use by another app. Waiting for the camera...")
-            elif "permission" in low:
-                self.status.setText("No permission to use the camera.")
-            elif "no such file" in low or "not a video capture" in low:
-                self.status.setText("Waiting for the camera...")
-            else:
-                self.status.setText("Waiting for the camera...")
-            if self.cam_fails >= 12:
-                self.status.setText("The camera did not work (%s). Click Choose picture... to use "
-                                    "a picture of the QR code." % (dev.get("name") or dev.get("device")))
-                if len(self.cameras) > 1:
-                    self.cam_fails = 0
-                    self.cam_index += 1
-                    QtCore.QTimer.singleShot(600, self.capture_once)
-                return
-            if len(self.cameras) > 1 and self.cam_fails % 4 == 0:
-                self.cam_index += 1
-            QtCore.QTimer.singleShot(700, self.capture_once)
+        self.stream = stream
+        self.stream_name = dev.get("name") or dev.get("device")
+        self.last_seq = 0
+        self.frames_seen = 0
+        self.last_status_time = 0.0
+        self.cam_timer.start()
+
+    def poll_camera(self):
+        if self.closing or self.paused or self.busy_connect or self.stream is None:
             return
+        stream = self.stream
+        seq, frame = stream.wait_frame(self.last_seq, 0.0)
+        if frame is None:
+            if stream.ended():
+                self.on_camera_error(stream.error() or "The camera did not send a picture.")
+            return
+        self.last_seq = seq
         self.cam_fails = 0
-        pix = QtGui.QPixmap(out)
-        if not pix.isNull() and self.preview.width() > 40:
-            self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio,
-                                              Qt.FastTransformation))
+        self.frames_seen += 1
+        width, height = stream.width, stream.height
+        img = QtGui.QImage(frame, width, height, width * 3, QtGui.QImage.Format_RGB888)
+        if self.preview.width() > 40:
+            self.preview.setPixmap(QtGui.QPixmap.fromImage(
+                img.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.FastTransformation)))
+        if self.frames_seen < 4:
+            # The first frames are dark while the camera sets the exposure.
+            return
         texts = []
         try:
-            width, height, gray = netqr.read_pnm(out)
-            texts = netqr.decode_gray(width, height, gray)
+            texts = netqr.decode_gray(width, height, frame[1::3])
         except Exception:
             texts = []
         for item in texts:
             wifi = netqr.parse_wifi_qr(item)
             if wifi.get("ok"):
-                self.handle_found(wifi, pix)
+                self.handle_found(wifi)
                 return
+        now = time.monotonic()
+        if now - self.last_status_time < 1.0:
+            return
+        self.last_status_time = now
         if texts:
             self.status.setText("This QR code is not a Wi-Fi QR code. Look for a QR code "
                                 "with the text WIFI: in it.")
         else:
-            self.status.setText("Looking for a Wi-Fi QR code... (%s)"
-                                % (dev.get("name") or dev.get("device")))
-        QtCore.QTimer.singleShot(60, self.capture_once)
+            self.status.setText("Looking for a Wi-Fi QR code... (%s)" % self.stream_name)
+
+    def on_camera_error(self, message):
+        if self.closing or self.paused or self.busy_connect:
+            return
+        name = self.stream_name or "camera"
+        self.stop_camera()
+        self.cam_fails += 1
+        low = (message or "").lower()
+        if "in use" in low:
+            self.status.setText("The camera is in use by another app. Waiting for the camera...")
+        elif "permission" in low:
+            self.status.setText("No permission to use the camera.")
+        elif self.cam_fails >= 8:
+            self.status.setText("The camera did not work (%s). Click Choose picture... to use "
+                                "a picture of the QR code." % name)
+            if len(self.cameras) > 1:
+                self.cam_fails = 0
+                self.cam_index += 1
+                QtCore.QTimer.singleShot(600, self.start_camera)
+            return
+        else:
+            self.status.setText("Waiting for the camera...")
+        if len(self.cameras) > 1 and self.cam_fails % 4 == 0:
+            self.cam_index += 1
+        QtCore.QTimer.singleShot(900, self.start_camera)
 
     # ----- pictures --------------------------------------------------------
     def choose_picture(self):

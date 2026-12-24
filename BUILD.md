@@ -335,6 +335,19 @@ write `/etc/xdg/kwalletrc` and `/var/lib/sabyos/kwallet-off`. Check that
 `/usr/bin/kwalletd5.sabyos-off` exists and `sabyos-kwallet status` prints
 `off`.
 
+**Hotfix 24 (1.6.0.23) files for a rebuild:** no new packages and no live
+boot menu change. Copy the overlay as before; the changed files are
+`usr/lib/python3/dist-packages/sabyos_netqr.py` (new `CameraStream`: one
+ffmpeg process, 800 x 600 `rgb24` frames from `/dev/video*` at 12 fps;
+`scan_camera_frame` reads the stream), `usr/local/bin/sabyos-wifi-qr` (the
+camera loop uses `CameraStream`, color preview, `sudo -v` then `sudo -n`)
+and `usr/local/bin/sabyos-network-setup` (`connect`: writes the password
+into a saved profile for the SSID with
+`802-11-wireless-security.key-mgmt=wpa-psk`, `psk-flags=0`, `psk` and runs
+`nmcli connection up uuid ...`; fallbacks delete and recreate the profile),
+plus `etc/sabyos-release` and the release notes. No rebuild of
+`sabyos-settings` is needed.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit
