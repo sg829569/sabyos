@@ -96,8 +96,8 @@ jobs:
           sudo mount -t proc proc "$R/proc"
           sudo mount -t sysfs sys "$R/sys"
           sudo cp /etc/resolv.conf "$R/etc/resolv.conf"
-          sudo chroot "$R" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends debootstrap testdisk && apt-get clean && rm -rf /var/lib/apt/lists/*'
-          sudo chroot "$R" /bin/sh -c 'test -x /usr/sbin/debootstrap && test -x /usr/bin/testdisk && test -x /usr/bin/photorec && echo "debootstrap, testdisk, photorec present"; if ldd /usr/bin/testdisk | grep -q "not found"; then ldd /usr/bin/testdisk; exit 1; fi'
+          sudo chroot "$R" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -o Acquire::ForceIPv4=true update -qq && apt-get -o Acquire::ForceIPv4=true install -y -qq --no-install-recommends debootstrap testdisk && apt-get clean && rm -rf /var/lib/apt/lists/*'
+          sudo chroot "$R" /bin/sh -c 'BD=""; for p in /usr/sbin/debootstrap /usr/bin/debootstrap; do [ -x "$p" ] && BD="$p"; done; TD=""; for p in /usr/sbin/testdisk /usr/bin/testdisk; do [ -x "$p" ] && TD="$p"; done; PR=""; for p in /usr/sbin/photorec /usr/bin/photorec; do [ -x "$p" ] && PR="$p"; done; echo "debootstrap=$BD testdisk=$TD photorec=$PR"; [ -n "$BD" ] && [ -n "$TD" ] && [ -n "$PR" ]; if ldd "$TD" | grep -q "not found"; then ldd "$TD"; exit 1; fi'
           sudo chroot "$R" /bin/sh -c 'PYTHONDONTWRITEBYTECODE=1 /usr/local/bin/sabyos-recovery --info >/dev/null && echo "recovery info ok"'
           sudo chroot "$R" /bin/sh -c '/usr/local/bin/sabyos-live-persist help >/dev/null && /usr/local/bin/sabyos-debian13 help >/dev/null && /usr/local/bin/sabyos-theme help >/dev/null && echo "helpers ok"'
           sudo umount "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev" || true
