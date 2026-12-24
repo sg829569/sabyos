@@ -319,6 +319,22 @@ and `sabyos-update --full` sync the clock on a Release-file date error and
 repeat `apt-get update` with `-o Acquire::Check-Date=false` as a last
 fallback.
 
+**Hotfix 23 (1.6.0.22) files for a rebuild:** install `libzbar0` in the
+chroot (`apt-get install -y --no-install-recommends libzbar0`; it pulls
+`libv4l-0` and `libv4lconvert0`). Copy the overlay as before (`etc`, `usr`,
+`boot`, `opt`, `lib`). New files: `usr/lib/python3/dist-packages/sabyos_netqr.py`,
+`usr/local/bin/sabyos-wifi-qr`, `usr/local/bin/sabyos-kwallet`,
+`etc/xdg/kwalletrc`, `usr/share/applications/sabyos-wifi-qr.desktop`, the
+rebuilt `usr/local/bin/sabyos-settings`, and the updated
+`sabyos-network-setup`, `sabyos-store`, `sabyos-store-helper`,
+`sabyos-installed-fix`, `sabyos-sudo-password`, `sabyos-hostname-hosts` and
+`sabyos-hostname-hosts.service` (no `RemainAfterExit=yes`), plus the changed
+`etc/sabyos-release` and release notes. Run `/usr/local/bin/sabyos-kwallet
+off` in the chroot to move the wallet service files aside (`*.sabyos-off`),
+write `/etc/xdg/kwalletrc` and `/var/lib/sabyos/kwallet-off`. Check that
+`/usr/bin/kwalletd5.sabyos-off` exists and `sabyos-kwallet status` prints
+`off`.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

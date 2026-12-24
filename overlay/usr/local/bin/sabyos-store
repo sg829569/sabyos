@@ -955,6 +955,12 @@ def launch_command_for(app):
     appid = app.get("id", "")
     if kind == "flatpak":
         return ["flatpak", "run", appid], False
+    if kind == "kwallet":
+        found = _find_desktop_entry(["kwalletmanager5", "kwalletmanager"],
+                                    {"org.kde.kwalletmanager5.desktop"})
+        if found:
+            return found[0], bool(found[1].get("terminal"))
+        return None
     if kind == "apt":
         found = _find_desktop_entry(_package_exec_names(appid), {appid + ".desktop"})
         if found:
@@ -1001,7 +1007,7 @@ def launch_command_for(app):
 
 def can_uninstall_kind(app):
     kind = app.get("kind", "")
-    if kind in ("apt", "flatpak", "lxde", "steam", "winetricks",
+    if kind in ("apt", "flatpak", "lxde", "steam", "winetricks", "kwallet",
                 "community-appimage", "community-ssf2", "community-ssf2-linux"):
         if kind == "apt" and app.get("id") in ("sabyos-store",):
             return False
@@ -1229,6 +1235,10 @@ CATALOG = [
      "icon": "org.kde.apper", "size": "15 MB", "featured": False,
      "source": "Debian 12 / KDE PackageKit store",
      "desc": "KDE package manager that uses PackageKit for updates and new apps."},
+    {"id": "kde-wallet", "kind": "kwallet", "name": "KDE Wallet",
+     "cat": "System", "icon": "dialog-password", "size": "About 5 MB",
+     "featured": False, "source": "Debian 12 / KDE Wallet Manager",
+     "desc": "KDE Wallet (KWallet) password wallet and KWalletManager. It is off by default on sabyOS; install it only when an app asks for KDE Wallet."},
 ]
 
 # Everything that was a tick box in the sabyOS installer (Apps and features)
@@ -1337,6 +1347,7 @@ DETAILS = {
     "gnome-software": "GNOME Software is a second app store for sabyOS. It shows Flathub apps and Debian packages, with updates, screenshots and categories. Use it when you want a different way to find or update an app.",
     "synaptic": "Synaptic is a fast package manager for every Debian 12 package. Search, filter by section or status, mark packages for install, upgrade or remove, and apply them in one step. It shows package details, dependencies and files.",
     "apper": "Apper is a KDE package manager that uses PackageKit. It lists updates and new apps from your configured Debian and Flatpak sources. It is a simple alternative when you want a KDE-style package window.",
+    "kde-wallet": "KDE Wallet (KWallet) stores passwords for apps that ask for it, in an encrypted wallet file with one master password. sabyOS turns the KDE Wallet service off by default: Wi-Fi passwords are saved with the network connection, and Plasma does not ask you to create a wallet. Install this item only if an app needs KDE Wallet. It installs KWalletManager and turns the wallet service on. Remove it again to turn the wallet off. Needs Internet.",
     "desktop-plasma": "KDE Plasma is the full sabyOS desktop with the green Bloom theme: KWin compositor, Dolphin file manager, Konsole, System Settings, Plasma panels and widgets, notifications and the sabyOS apps. Install it if you chose LXDE only in the installer. It needs about 350 MB of disk space and Internet.",
     "wine11": "Wine 11 + compatibility layer installs stable Wine 11 in /opt/wine-stable, the sabyOS Windows Compatibility Layer (sabyWine profile, Wine tools, DXVK and DirectX helpers) and the Run Windows App launchers. It runs .exe and .msi programs. Needs Internet and about 650 MB of disk space.",
     "office": "LibreOffice is a free office suite. Writer makes documents and books, Calc makes spreadsheets and charts, and Impress makes presentations. It opens and saves Microsoft Office and OpenDocument files. Needs Internet and about 600 MB of disk space.",
@@ -1982,6 +1993,9 @@ class StoreWindow(QtWidgets.QMainWindow):
                     "winetricks" in self.packages)
         if kind in ("wine-manager", "winlayer"):
             return False
+        if kind == "kwallet":
+            return (os.path.isfile("/usr/bin/kwalletmanager5") or
+                    os.path.isfile("/usr/bin/kwalletmanager"))
         if kind in ("ssf2", "community-ssf2"):
             return os.path.isfile("/opt/ssf2-win/run-ssf2")
         if kind in ("ssf2-linux", "community-ssf2-linux"):

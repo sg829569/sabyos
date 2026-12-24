@@ -175,6 +175,38 @@ list only on a search, the Debian 12 repo tab, Debian categories or
 Installed; in the 8 GB QEMU test it used 153 MB on the featured page instead
 of 464 MB, and 230 MB with the Debian list loaded.
 
+**Hotfix 23 (sabyOS 1.6.0.22):** New **Wi-Fi QR code scanner**: sabyOS
+Settings > Network & Wi-Fi > **Scan Wi-Fi QR code** (or the **Wi-Fi QR
+Scanner** app, `sabyos-wifi-qr`) reads a Wi-Fi QR code with the webcam or
+from a picture, shows the network name, security and password, and connects.
+It reads WPA/WPA2/WPA3, WEP and open networks, hidden networks and escaped
+or quoted passwords; terminal users can run `sabyos-network-setup qr TEXT`,
+`qr-image FILE` or `qr-frame [DEVICE]`. New ISOs include `libzbar0`
+(with `libv4l-0`/`libv4lconvert0`) and the scanner uses `ffmpeg`.
+**KDE Wallet is off by default and only installs from sabyOS Store**:
+`/etc/xdg/kwalletrc` sets `Enabled=false`, and `kwalletd5`, `kwallet-query`,
+the D-Bus service and desktop files are moved aside (`*.sabyos-off` with
+`dpkg-divert`), so Plasma no longer asks to create a `kdewallet` wallet and
+Wi-Fi passwords stay with the NetworkManager connection. The Store
+**System** tab has a **KDE Wallet** item that installs KWalletManager and
+turns the wallet service on; removing it turns the wallet off again.
+`sabyos-kwallet status|off|enable|remove` controls it, and
+`sabyos-installed-fix` keeps updated systems off. **Random MAC address for
+Wi-Fi:** Settings > Network & Wi-Fi > **Use a random MAC address for Wi-Fi**
+(or `sudo sabyos-network-setup random-mac on|off`) writes
+`/etc/NetworkManager/conf.d/90-sabyos-random-mac.conf`
+(`wifi.scan-rand-mac-address=yes`, `wifi.cloned-mac-address=random`) and
+reloads NetworkManager. **Hostname and sudo password fix:** the
+`sabyos-hostname-hosts.service` oneshot had `RemainAfterExit=yes`, so after
+the boot run the `.path` unit could not start it again; after a hostname
+change `/etc/hosts` kept the old name, `sudo` printed
+`unable to resolve host <name>`, and the sudo password switch in Settings
+looked like it failed. The service runs on every hostname change again, the
+helper always updates the `127.0.1.1` line, `sabyos-sudo-password` repairs
+`/etc/hosts` first, `sabyos-installed-fix` reloads systemd and starts the
+path unit, and Settings hides sudo warning lines and forgets the old sudo
+answer after a change.
+
 **Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
 `Erase disk` and `Replace a partition` are now blocked before any disk is
 changed when a disk has Windows on it: the installer shows a message and
@@ -1439,6 +1471,17 @@ Not tested end-to-end yet:
 - The Hotfix 22 clock fix on the real laptop (the clock service and the
   Store retry were checked in QEMU with a clock that was 49 minutes behind;
   the real laptop was not available)
+- The Hotfix 23 Wi-Fi QR scanner with a real webcam and real Wi-Fi
+  networks (QR decoding was checked with test pictures and the CLI in QEMU;
+  no camera and no Wi-Fi hardware were passed to QEMU)
+- KDE Wallet off/on in a real Plasma session and on the real laptop
+  (sabyos-kwallet, the config files and the Store entry were checked in QEMU
+  and on the command line)
+- Random MAC addresses on real Wi-Fi hardware (only the NetworkManager
+  configuration and status commands were checked)
+- The Hotfix 23 hostname fix on the real laptop (hostname changes and the
+  sudo password switch were checked in the QEMU live session; the real
+  laptop was not available)
 - Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
   real drivers and background apps can differ)
 

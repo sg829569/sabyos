@@ -7,6 +7,7 @@
 #        sabyos-store-helper flatpak APP-ID
 #        sabyos-store-helper steam steam
 #        sabyos-store-helper extension ITEM
+#        sabyos-store-helper kwallet kde-wallet
 #        sabyos-store-helper winever-install VERSION
 #        sabyos-store-helper winever-use VERSION
 #        sabyos-store-helper winlayer-install COMPONENT
@@ -380,6 +381,11 @@ do_uninstall() {
                 lxde-core lxterminal lxsession-logout lxrandr
             rc=$?
             ;;
+        kwallet)
+            # Remove KWalletManager and turn the KDE Wallet service off again.
+            /usr/local/bin/sabyos-kwallet remove
+            rc=$?
+            ;;
         winetricks)
             rm -f /usr/local/bin/winetricks
             if dpkg-query -W -f='${Status}' winetricks 2>/dev/null | grep -q 'install ok installed'; then
@@ -616,6 +622,12 @@ case "$KIND" in
         fi
         APT_PACKAGES="lxde-core lxterminal lxsession-logout lxrandr"
         ;;
+    kwallet)
+        if [ "$NAME" != "kde-wallet" ]; then
+            echo "Bad KDE Wallet item: $NAME" >&2
+            exit 2
+        fi
+        ;;
     winetricks)
         if [ "$NAME" != "winetricks" ]; then
             echo "Bad Winetricks item: $NAME" >&2
@@ -707,6 +719,9 @@ case "$KIND" in
             lxde)
                 [ "$EXTRA" = "lxde-core" ] || { echo "Bad LXDE item: $EXTRA" >&2; exit 2; }
                 ;;
+            kwallet)
+                [ "$EXTRA" = "kde-wallet" ] || { echo "Bad KDE Wallet item: $EXTRA" >&2; exit 2; }
+                ;;
             winetricks)
                 [ "$EXTRA" = "winetricks" ] || { echo "Bad Winetricks item: $EXTRA" >&2; exit 2; }
                 ;;
@@ -775,6 +790,17 @@ case "$KIND" in
     theme-apply)
         # Apply an installed theme for the whole system.
         exec /usr/local/bin/sabyos-theme system-apply "$NAME"
+        ;;
+    kwallet)
+        # KDE Wallet is only installed from sabyOS Store. This turns the
+        # wallet service on and installs KWalletManager.
+        ensure_apt_lists 0 || exit $?
+        /usr/local/bin/sabyos-kwallet enable
+        rc=$?
+        if [ "$rc" = 0 ] && is_live; then
+            clean_live_caches
+        fi
+        exit "$rc"
         ;;
     uninstall)
         if [ "$NAME" = "theme" ]; then

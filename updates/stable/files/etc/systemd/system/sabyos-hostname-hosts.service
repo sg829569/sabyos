@@ -6,7 +6,6 @@ Before=display-manager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/sabyos-hostname-hosts
-RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target

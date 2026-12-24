@@ -241,18 +241,25 @@ static QString sudoPath() {
     return QStandardPaths::findExecutable("sudo");
 }
 
+static int gSudoNoPasswdCache = -1;
+
+static void resetSudoNoPasswdCache() {
+    // Call this after the sudo password setting or the sudoers files change,
+    // so the next admin change uses the new rules and not a saved answer.
+    gSudoNoPasswdCache = -1;
+}
+
 static bool sudoNoPasswd() {
-    static int cached = -1;
-    if (cached >= 0) return cached == 1;
+    if (gSudoNoPasswdCache >= 0) return gSudoNoPasswdCache == 1;
     QString sudo = sudoPath();
     if (sudo.isEmpty()) {
-        cached = 0;
+        gSudoNoPasswdCache = 0;
         return false;
     }
     QProcess p;
     p.start(sudo, {"-n", "true"});
     bool ok = p.waitForStarted(2000) && p.waitForFinished(4000) && p.exitCode() == 0;
-    cached = ok ? 1 : 0;
+    gSudoNoPasswdCache = ok ? 1 : 0;
     return ok;
 }
 
@@ -588,7 +595,11 @@ private:
         appendLog("$ sudo sabyos-sudo-password " + want);
         startCommand(cmd, stdinData, [this](int code, const QString &out) {
             mBusy = false;
-            if (!out.isEmpty()) appendLog(out);
+            // Forget the old "sudo needs no password" answer: the next admin
+            // change must use the rules that are now on disk.
+            resetSudoNoPasswdCache();
+            QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
             appendLog(code == 0 ? "Setting saved." : "The change was not applied.");
             refreshSudo();
         });
@@ -985,7 +996,12 @@ private:
                                 "Open networks do not need a password."));
         auto *refreshRow = new QHBoxLayout();
         mWifiRefresh = new QPushButton("Refresh networks");
+        mWifiQr = new QPushButton("Scan Wi-Fi QR code");
+        mWifiQr->setObjectName("primary");
+        mWifiQr->setToolTip("Open the Wi-Fi QR code scanner. Point the camera at a Wi-Fi QR code "
+                            "or choose a picture of the QR code, then connect.");
         refreshRow->addWidget(mWifiRefresh);
+        refreshRow->addWidget(mWifiQr);
         refreshRow->addStretch(1);
         cl->addLayout(refreshRow);
         mWifiList = new QListWidget();
@@ -1012,6 +1028,25 @@ private:
         cl->addLayout(pwRow);
         body->addWidget(wifiCard);
 
+        QVBoxLayout *ml = nullptr;
+        QFrame *macCard = makeCard("Random MAC address", ml);
+        mMacRandom = new QCheckBox("Use a random MAC address for Wi-Fi");
+        mMacRandom->setToolTip("Wi-Fi connections use a random hardware (MAC) address instead of the "
+                               "real address of this computer. This makes it harder to track the "
+                               "computer in public Wi-Fi networks.");
+        ml->addWidget(mMacRandom);
+        ml->addWidget(hintLabel(
+            "When this is on, Wi-Fi uses a new random MAC address for each connection. Some Wi-Fi "
+            "networks with access rules (for example hotel or office networks) may not let the "
+            "computer join with a random address. Turn it off to use the real MAC address. "
+            "Disconnect and reconnect Wi-Fi after a change."));
+        mMacStatus = hintLabel("Checking the MAC address setting...");
+        ml->addWidget(mMacStatus);
+        mMacApply = new QPushButton("Apply");
+        mMacApply->setEnabled(false);
+        ml->addLayout(applyRow(mMacApply));
+        body->addWidget(macCard);
+
         QVBoxLayout *nl = nullptr;
         QFrame *netCard = makeCard("Network status", nl);
         mNetSummary = new QLabel("Checking network status...");
@@ -1034,7 +1069,8 @@ private:
         sl->addLayout(supportRow);
         body->addWidget(supportCard);
         body->addWidget(hintLabel("Terminal commands: sabyos-network-setup status, nmcli device wifi list, "
-                                  "sudo sabyos-network-setup install-support."));
+                                  "sudo sabyos-network-setup install-support, sabyos-wifi-qr, "
+                                  "sabyos-network-setup random-mac status."));
         body->addStretch(1);
 
         connect(mWifiEnable, &QCheckBox::toggled, this, [this](bool on) {
@@ -1042,6 +1078,9 @@ private:
             setWifiRadio(on);
         });
         connect(mWifiRefresh, &QPushButton::clicked, this, [this] { refreshNetwork(); });
+        connect(mWifiQr, &QPushButton::clicked, this, [this] { openQrScanner(); });
+        connect(mMacRandom, &QCheckBox::toggled, this, [this](bool) { updateMacApply(); });
+        connect(mMacApply, &QPushButton::clicked, this, [this] { applyRandomMac(); });
         connect(mWifiList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *, QListWidgetItem *) {
             updateWifiSelection();
         });
@@ -1099,8 +1138,75 @@ private:
         updateNetworkButtons();
     }
 
+    void openQrScanner() {
+        QString scanner = helperPath("sabyos-wifi-qr");
+        appendLog("Opening the Wi-Fi QR code scanner...");
+        if (!QFile::exists(scanner) || !QProcess::startDetached(scanner, QStringList())) {
+            QMessageBox::warning(this, "Wi-Fi QR code",
+                                 "Could not start the Wi-Fi QR code scanner.\n\n"
+                                 "Use the terminal command: sabyos-wifi-qr");
+        }
+    }
+
+    void refreshRandomMac() {
+        if (!mMacRandom) return;
+        QString out = runSync({helperPath("sabyos-network-setup"), "random-mac", "status"}, 5000);
+        QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+        bool on = o.value("enabled").toBool(false);
+        mMacRandomCur = on;
+        {
+            QSignalBlocker b(mMacRandom);
+            mMacRandom->setChecked(on);
+        }
+        mMacStatus->setText(on ? "Current setting: Wi-Fi uses a random MAC address"
+                               : "Current setting: Wi-Fi uses the real MAC address of this computer");
+        mMacApply->setEnabled(false);
+    }
+
+    void updateMacApply() {
+        if (!mMacApply) return;
+        mMacApply->setEnabled(!mMacBusy && mMacRandom->isChecked() != mMacRandomCur);
+    }
+
+    void applyRandomMac() {
+        if (mMacBusy) return;
+        bool want = mMacRandom->isChecked();
+        if (want == mMacRandomCur) return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-network-setup"), "random-mac", want ? "on" : "off"},
+                             "Administrator password",
+                             "Enter the password for %1\nto change the Wi-Fi MAC address setting:",
+                             cmd, stdinData)) {
+            refreshRandomMac();
+            return;
+        }
+        mMacBusy = true;
+        mMacApply->setEnabled(false);
+        mMacStatus->setText("Applying...");
+        appendLog(QString("$ sudo sabyos-network-setup random-mac ") + (want ? "on" : "off"));
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mMacBusy = false;
+            QJsonObject o = QJsonDocument::fromJson(out.toUtf8()).object();
+            bool ok = o.value("ok").toBool(false) || code == 0;
+            if (ok) {
+                QString note = o.value("note").toString();
+                appendLog(note.isEmpty() ? "MAC address setting saved." : note);
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Unknown error.";
+                appendLog("Could not change the MAC address setting: " + err);
+                QMessageBox::warning(this, "Random MAC address",
+                                     "Could not change the MAC address setting.\n\n" + err);
+            }
+            refreshRandomMac();
+        });
+    }
+
     void refreshNetwork() {
         if (!mWifiStatus || mNetBusy) return;
+        refreshRandomMac();
         mWifiRefresh->setEnabled(false);
         mWifiRefresh->setText("Checking...");
         QString out = runSync({helperPath("sabyos-network-setup"), "status"}, 9000);
@@ -1606,6 +1712,12 @@ private:
     QLineEdit *mWifiPassword = nullptr;
     QCheckBox *mWifiShow = nullptr;
     QPushButton *mWifiConnect = nullptr;
+    QPushButton *mWifiQr = nullptr;
+    bool mMacRandomCur = false;
+    bool mMacBusy = false;
+    QCheckBox *mMacRandom = nullptr;
+    QLabel *mMacStatus = nullptr;
+    QPushButton *mMacApply = nullptr;
     QLabel *mNetSummary = nullptr;
     QLabel *mNetSupportStatus = nullptr;
     QPushButton *mNetSupportBtn = nullptr;

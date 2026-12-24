@@ -1,0 +1,698 @@
+#!/usr/bin/python3
+"""sabyOS Wi-Fi QR Scanner.
+
+Point the camera at a Wi-Fi QR code (on a phone, card or router label) or
+choose a picture of the QR code. The app reads the network name (SSID) and
+password, then connects with NetworkManager.
+
+Usage:
+  sabyos-wifi-qr                  scan with the camera
+  sabyos-wifi-qr --image FILE     scan a picture file
+  sabyos-wifi-qr --no-connect     only show the Wi-Fi details from the QR code
+
+Needs: python3-pyqt5 (installed), ffmpeg (installed), libzbar0 (installed on
+new sabyOS images, or installed on demand from this app).
+"""
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            return text
+
+        @staticmethod
+        def remap(value, theme_id=None):
+            return value
+
+        @staticmethod
+        def icon_path(name, size=64, theme_id=None):
+            return "/usr/share/icons/hicolor/%dx%d/apps/%s.png" % (size, size, name)
+
+        @staticmethod
+        def current():
+            return {"id": "saby-green", "name": "Saby Green", "icon_theme": "SabyGreen"}
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return _sabyos_theme.current()
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+
+try:
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    from PyQt5.QtCore import Qt
+except Exception as _exc:  # pragma: no cover
+    sys.stderr.write("sabyOS Wi-Fi QR Scanner needs python3-pyqt5: %s\n" % _exc)
+    sys.exit(1)
+
+try:
+    import sabyos_netqr as netqr
+except Exception as _exc:  # pragma: no cover
+    netqr = None
+    _NETQR_ERROR = str(_exc)
+
+APP_NAME = "sabyOS Wi-Fi QR Scanner"
+SETUP = "/usr/local/bin/sabyos-network-setup"
+if not os.path.isfile(SETUP):
+    _local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sabyos-network-setup")
+    if os.path.isfile(_local):
+        SETUP = _local
+
+STYLE = """
+* { font-family: "Ubuntu", "DejaVu Sans", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root, QDialog { background: @bg; }
+QLabel#title { font-size: 16pt; font-weight: 700; color: @text_title; }
+QLabel#subtitle { color: @text_sub; }
+QLabel#preview {
+    background: @bg_log; border: 1px solid @border; border-radius: 8px;
+    color: @text_muted; font-size: 11pt;
+}
+QLabel#status { color: @text; font-size: 10.5pt; }
+QLabel#hint { color: @text_muted; }
+QPushButton {
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
+    border-radius: 5px; padding: 8px 18px;
+}
+QPushButton:hover { background: @button_hover_bg; border-color: @accent; }
+QPushButton:disabled { color: @text_disabled; background: @bg_field; border-color: @border; }
+QPushButton#primary {
+    background: @accent; color: @accent_text; border: 1px solid @accent;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: @accent_hover; }
+QProgressDialog { background: @bg_card; }
+QProgressBar {
+    background: @bg_field; border: 1px solid @border; border-radius: 4px;
+    text-align: center; color: @text;
+}
+QProgressBar::chunk { background: @accent; border-radius: 4px; }
+QMessageBox, QInputDialog { background: @bg_card; }
+QMessageBox QLabel, QInputDialog QLabel { color: @text; }
+QLineEdit {
+    background: @bg_field; border: 1px solid @border; border-radius: 5px;
+    padding: 7px 10px; color: @text; selection-background-color: @accent;
+    selection-color: @accent_text;
+}
+"""
+
+
+def run_sync(args, stdin_data=None, timeout=60):
+    try:
+        proc = subprocess.run(args, input=stdin_data, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=timeout)
+        return proc.returncode, (proc.stdout or b"").decode("utf-8", "replace")
+    except FileNotFoundError:
+        return 127, "The program was not found: %s" % (args[0] if args else "")
+    except subprocess.TimeoutExpired:
+        return -1, "The command took too long."
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def parse_json(text):
+    """Read the JSON object from helper output (tolerates extra warning lines)."""
+    text = (text or "").strip()
+    if not text:
+        return {}
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    candidates = [text] + [ln for ln in reversed(lines) if ln.startswith("{")]
+    for item in candidates:
+        try:
+            obj = json.loads(item)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return {}
+
+
+def helper_json(args, timeout=30):
+    code, out = run_sync([SETUP] + args, timeout=timeout)
+    return code, parse_json(out), out
+
+
+def clean_output(text):
+    """Drop sudo noise from helper output for error messages."""
+    shown = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith("{") or low.startswith("sudo: ") or low.startswith("sorry, try again"):
+            continue
+        shown.append(line)
+    while len(shown) > 6:
+        shown.pop(0)
+    return "\n".join(shown)
+
+
+def sudo_path():
+    found = shutil.which("sudo")
+    if found:
+        return found
+    for path in ("/usr/bin/sudo", "/bin/sudo"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def sudo_no_passwd():
+    sudo = sudo_path()
+    if not sudo:
+        return False
+    code, _ = run_sync([sudo, "-n", "true"], timeout=8)
+    return code == 0
+
+
+class QrWindow(QtWidgets.QMainWindow):
+    def __init__(self, image_path="", no_connect=False):
+        super().__init__()
+        self.image_path = image_path
+        self.no_connect = no_connect
+        self.support = {}
+        self.cameras = []
+        self.cam_index = 0
+        self.cam_fails = 0
+        self.proc = None
+        self.frame_out = ""
+        self.paused = True
+        self.closing = False
+        self.busy_connect = False
+        self.sudo_ok = None
+        self.connected = False
+
+        self.setWindowTitle(APP_NAME)
+        self.resize(760, 720)
+        self.setMinimumSize(620, 600)
+        icon = QtGui.QIcon(_sabyos_theme.icon_path("sabyos", 256))
+        if icon.isNull():
+            icon = QtGui.QIcon.fromTheme("network-wireless")
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+        self.setStyleSheet(_sabyos_theme.qss(STYLE))
+
+        root = QtWidgets.QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QtWidgets.QVBoxLayout(root)
+        outer.setContentsMargins(22, 18, 22, 18)
+        outer.setSpacing(10)
+
+        title = QtWidgets.QLabel("Scan a Wi-Fi QR code")
+        title.setObjectName("title")
+        outer.addWidget(title)
+        subtitle = QtWidgets.QLabel(
+            "Point the camera at a Wi-Fi QR code (for example on a phone, a card or a "
+            "router label). You can also choose a picture of the QR code. sabyOS reads "
+            "the network name and password, then connects.")
+        subtitle.setObjectName("subtitle")
+        subtitle.setWordWrap(True)
+        outer.addWidget(subtitle)
+
+        self.preview = QtWidgets.QLabel("Starting the camera...")
+        self.preview.setObjectName("preview")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumSize(560, 380)
+        self.preview.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                   QtWidgets.QSizePolicy.Expanding)
+        outer.addWidget(self.preview, 1)
+
+        self.status = QtWidgets.QLabel("")
+        self.status.setObjectName("status")
+        self.status.setWordWrap(True)
+        outer.addWidget(self.status)
+
+        row = QtWidgets.QHBoxLayout()
+        self.btn_picture = QtWidgets.QPushButton("Choose picture...")
+        self.btn_picture.setToolTip("Scan a Wi-Fi QR code from a picture file (PNG, JPEG, ...).")
+        self.btn_close = QtWidgets.QPushButton("Close")
+        row.addWidget(self.btn_picture)
+        row.addStretch(1)
+        row.addWidget(self.btn_close)
+        outer.addLayout(row)
+
+        outer.addWidget(self.hint_label(
+            "Tips: hold the QR code 10-25 cm from the camera. Good light helps. On a new "
+            "sabyOS image the QR reader (libzbar0) is already installed."))
+
+        self.btn_picture.clicked.connect(self.choose_picture)
+        self.btn_close.clicked.connect(self.close)
+        QtCore.QTimer.singleShot(50, self.start)
+
+    @staticmethod
+    def hint_label(text):
+        lab = QtWidgets.QLabel(text)
+        lab.setObjectName("hint")
+        lab.setWordWrap(True)
+        return lab
+
+    # ----- setup / support -------------------------------------------------
+    def start(self):
+        if netqr is None:
+            self.preview.setText("QR reader missing")
+            self.status.setText("The QR code module sabyos_netqr is missing: %s" % _NETQR_ERROR)
+            return
+        self.refresh_support()
+        if self.support.get("zbar") is False:
+            answer = QtWidgets.QMessageBox.question(
+                self, APP_NAME,
+                "Wi-Fi QR scanning needs a small package: libzbar0 (about 0.2 MB).\n\n"
+                "Install it now? This needs the Internet and the administrator password.",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes)
+            if answer != QtWidgets.QMessageBox.Yes:
+                self.preview.setText("QR reader not installed")
+                self.status.setText("QR scanning is not available. Install libzbar0 with: "
+                                    "sudo apt install libzbar0")
+                return
+            if not self.install_zbar():
+                return
+            self.refresh_support()
+            if not self.support.get("zbar"):
+                self.preview.setText("QR reader not installed")
+                self.status.setText(self.support.get("zbar_error") or
+                                    "The QR reader could not be installed.")
+                return
+        if not self.support.get("ffmpeg"):
+            self.preview.setText("ffmpeg missing")
+            self.status.setText("ffmpeg is not installed. QR scanning needs ffmpeg to read "
+                                "pictures and camera frames.")
+            return
+        self.cameras = self.support.get("cameras") or []
+        if self.image_path:
+            path = self.image_path
+            self.image_path = ""
+            QtCore.QTimer.singleShot(80, lambda: self.scan_picture_file(path))
+            return
+        if not self.cameras:
+            self.preview.setText("No camera was found")
+            self.status.setText("No camera was found. Click Choose picture... to scan a Wi-Fi "
+                                "QR code from a picture file.")
+            return
+        self.resume_scanning()
+
+    def refresh_support(self):
+        code, data, _ = helper_json(["qr-support"], timeout=20)
+        self.support = data or {"ok": False, "zbar": False, "ffmpeg": "", "cameras": [],
+                                "zbar_error": "The network helper did not answer."}
+
+    def install_zbar(self):
+        cmd, stdin0 = self.privileged_cmd(
+            ["install-qr-support"], "Install the QR code reader",
+            "Enter the password for %s\nto install the QR code reader (libzbar0):")
+        if cmd is None:
+            return False
+        self.status.setText("Installing the QR code reader (libzbar0)... Please wait.")
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        QtWidgets.QApplication.processEvents()
+        code, out = self.run_process(cmd, stdin0, "Installing the QR code reader (libzbar0)...",
+                                     timeout_ms=300000)
+        QtWidgets.QApplication.restoreOverrideCursor()
+        if code != 0:
+            detail = clean_output(out) or "Check the Internet connection and try again."
+            QtWidgets.QMessageBox.warning(self, APP_NAME,
+                                          "The QR code reader was not installed.\n\n" + detail)
+            return False
+        return True
+
+    # ----- privileged commands --------------------------------------------
+    def privileged_cmd(self, args, title, label):
+        sudo = sudo_path()
+        if not sudo:
+            QtWidgets.QMessageBox.warning(
+                self, APP_NAME,
+                "sudo is not installed, so sabyOS cannot change network settings.")
+            return None, b""
+        if self.sudo_ok is None:
+            self.sudo_ok = sudo_no_passwd()
+        if self.sudo_ok:
+            return [sudo, "-n"] + args, b""
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+        except Exception:
+            user = os.environ.get("USER", "user")
+        password, ok = QtWidgets.QInputDialog.getText(
+            self, title, label % user, QtWidgets.QLineEdit.Password)
+        if not ok or not password:
+            return None, b""
+        return [sudo, "-S", "-p", ""] + args, password.encode("utf-8") + b"\n"
+
+    def run_process(self, cmd, stdin_data=b"", progress_text="", timeout_ms=120000):
+        """Run a command and wait for it, with a small progress dialog."""
+        proc = QtCore.QProcess(self)
+        proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        loop = QtCore.QEventLoop(self)
+        state = {"done": False, "code": -1, "out": b""}
+
+        def on_finished(code, _status):
+            if state["done"]:
+                return
+            state["done"] = True
+            state["code"] = code
+            state["out"] = bytes(proc.readAll())
+            loop.quit()
+
+        def on_error(err):
+            if err == QtCore.QProcess.FailedToStart and not state["done"]:
+                state["done"] = True
+                state["code"] = -1
+                state["out"] = b"The program could not be started."
+                loop.quit()
+
+        proc.finished.connect(on_finished)
+        proc.errorOccurred.connect(on_error)
+
+        dialog = None
+        if progress_text:
+            dialog = QtWidgets.QProgressDialog(progress_text, "", 0, 0, self)
+            dialog.setWindowTitle(APP_NAME)
+            dialog.setCancelButton(None)
+            dialog.setWindowModality(Qt.WindowModal)
+            dialog.setMinimumDuration(0)
+            dialog.setAutoClose(False)
+            dialog.setAutoReset(False)
+            dialog.show()
+
+        timer = QtCore.QTimer(self)
+        timer.setSingleShot(True)
+        timed_out = {"value": False}
+
+        def on_timeout():
+            if not state["done"]:
+                timed_out["value"] = True
+                proc.kill()
+                loop.quit()
+
+        timer.timeout.connect(on_timeout)
+        timer.start(timeout_ms)
+
+        proc.start(cmd[0], cmd[1:])
+        if proc.waitForStarted(4000):
+            if stdin_data:
+                proc.write(stdin_data)
+            proc.closeWriteChannel()
+        if not state["done"]:
+            loop.exec()
+        timer.stop()
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+        if timed_out["value"]:
+            return -1, "The command took too long."
+        if not state["done"]:
+            proc.kill()
+            proc.waitForFinished(500)
+        proc.deleteLater()
+        return state["code"], state["out"].decode("utf-8", "replace")
+
+    # ----- camera scanning -------------------------------------------------
+    def resume_scanning(self):
+        if self.closing:
+            return
+        self.paused = False
+        if self.cameras:
+            self.status.setText("Looking for a Wi-Fi QR code...")
+            QtCore.QTimer.singleShot(120, self.capture_once)
+        else:
+            self.status.setText("Click Choose picture... to scan a Wi-Fi QR code from a picture file.")
+
+    def stop_camera(self):
+        proc = self.proc
+        self.proc = None
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.waitForFinished(400)
+            except Exception:
+                pass
+            proc.deleteLater()
+
+    def capture_once(self):
+        if self.closing or self.paused or self.proc is not None or self.busy_connect:
+            return
+        if not self.cameras:
+            return
+        ffmpeg = self.support.get("ffmpeg") or ""
+        if not ffmpeg:
+            self.status.setText("ffmpeg is not installed.")
+            return
+        dev = self.cameras[self.cam_index % len(self.cameras)]
+        out = netqr.default_frame_path("gui")
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+        proc = QtCore.QProcess(self)
+        proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc = proc
+        self.frame_out = out
+        result = {"done": False}
+
+        def done(code, text):
+            if result["done"]:
+                return
+            result["done"] = True
+            if self.proc is proc:
+                self.proc = None
+            proc.deleteLater()
+            self.on_frame_result(dev, out, code, text)
+
+        proc.finished.connect(
+            lambda code, _st: done(code, bytes(proc.readAll()).decode("utf-8", "replace")))
+        proc.errorOccurred.connect(
+            lambda err: done(-1, "ffmpeg could not be started.") if err == QtCore.QProcess.FailedToStart else None)
+        proc.start(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y",
+                            "-f", "v4l2", "-i", dev["device"],
+                            "-pix_fmt", "gray", "-frames:v", "1",
+                            "-f", "image2", "-vcodec", "pgm", out])
+
+    def on_frame_result(self, dev, out, code, text):
+        if self.closing:
+            return
+        if code != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
+            low = (text or "").lower()
+            self.cam_fails += 1
+            if "busy" in low:
+                self.status.setText("The camera is in use by another app. Waiting for the camera...")
+            elif "permission" in low:
+                self.status.setText("No permission to use the camera.")
+            elif "no such file" in low or "not a video capture" in low:
+                self.status.setText("Waiting for the camera...")
+            else:
+                self.status.setText("Waiting for the camera...")
+            if self.cam_fails >= 12:
+                self.status.setText("The camera did not work (%s). Click Choose picture... to use "
+                                    "a picture of the QR code." % (dev.get("name") or dev.get("device")))
+                if len(self.cameras) > 1:
+                    self.cam_fails = 0
+                    self.cam_index += 1
+                    QtCore.QTimer.singleShot(600, self.capture_once)
+                return
+            if len(self.cameras) > 1 and self.cam_fails % 4 == 0:
+                self.cam_index += 1
+            QtCore.QTimer.singleShot(700, self.capture_once)
+            return
+        self.cam_fails = 0
+        pix = QtGui.QPixmap(out)
+        if not pix.isNull() and self.preview.width() > 40:
+            self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio,
+                                              Qt.FastTransformation))
+        texts = []
+        try:
+            width, height, gray = netqr.read_pnm(out)
+            texts = netqr.decode_gray(width, height, gray)
+        except Exception:
+            texts = []
+        for item in texts:
+            wifi = netqr.parse_wifi_qr(item)
+            if wifi.get("ok"):
+                self.handle_found(wifi, pix)
+                return
+        if texts:
+            self.status.setText("This QR code is not a Wi-Fi QR code. Look for a QR code "
+                                "with the text WIFI: in it.")
+        else:
+            self.status.setText("Looking for a Wi-Fi QR code... (%s)"
+                                % (dev.get("name") or dev.get("device")))
+        QtCore.QTimer.singleShot(60, self.capture_once)
+
+    # ----- pictures --------------------------------------------------------
+    def choose_picture(self):
+        if self.busy_connect:
+            return
+        start = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.PicturesLocation)
+        if not start or not os.path.isdir(start):
+            start = os.path.expanduser("~")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Choose a Wi-Fi QR code picture", start,
+            "Pictures (*.png *.jpg *.jpeg *.jfif *.webp *.bmp *.gif *.ppm *.pgm *.pnm);;All files (*)")
+        if path:
+            self.scan_picture_file(path)
+
+    def scan_picture_file(self, path):
+        if self.busy_connect or netqr is None:
+            return
+        self.paused = True
+        self.stop_camera()
+        self.preview.setText("Reading the picture...")
+        self.status.setText("Reading the picture...")
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        QtWidgets.QApplication.processEvents()
+        try:
+            result = netqr.scan_picture(path)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if not result.get("ok"):
+            QtWidgets.QMessageBox.warning(
+                self, APP_NAME, result.get("error") or "The picture could not be read.")
+            self.after_picture_problem("The picture could not be read. Choose another picture.")
+            return
+        wifi = result.get("wifi") or {}
+        pix = QtGui.QPixmap(path)
+        if result.get("found") and wifi.get("ok"):
+            if not pix.isNull() and self.preview.width() > 40:
+                self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio,
+                                                  Qt.SmoothTransformation))
+            self.handle_found(wifi, pix)
+            return
+        if result.get("found"):
+            QtWidgets.QMessageBox.information(
+                self, APP_NAME,
+                wifi.get("error") or "This QR code is not a Wi-Fi QR code.")
+            self.after_picture_problem("This QR code is not a Wi-Fi QR code.")
+            return
+        QtWidgets.QMessageBox.information(
+            self, APP_NAME,
+            "No QR code was found in this picture.\n\nUse a clear, sharp picture of the "
+            "Wi-Fi QR code.")
+        self.after_picture_problem("No QR code was found in the picture. Choose another picture.")
+
+    def after_picture_problem(self, message):
+        if self.cameras and not self.closing:
+            self.resume_scanning()
+        else:
+            self.status.setText(message + (" Click Choose picture... to try again."
+                                           if not self.cameras else ""))
+
+    # ----- connect ---------------------------------------------------------
+    def handle_found(self, wifi, pix=None):
+        if self.closing or self.busy_connect:
+            return
+        self.paused = True
+        self.stop_camera()
+        ssid = wifi.get("ssid", "")
+        security = wifi.get("security") or "Open"
+        self.status.setText('Found Wi-Fi network: "%s"' % ssid)
+        if pix is not None and not pix.isNull() and self.preview.width() > 40:
+            self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio,
+                                              Qt.SmoothTransformation))
+        if self.no_connect:
+            QtWidgets.QMessageBox.information(
+                self, APP_NAME,
+                'Wi-Fi network: "%s"\nSecurity: %s\nPassword: %s'
+                % (ssid, security, wifi.get("password") or "(none)"))
+            self.after_picture_problem("Scan the next QR code.")
+            return
+        answer = QtWidgets.QMessageBox.question(
+            self, APP_NAME,
+            'Found Wi-Fi network: "%s"\nSecurity: %s\n\nConnect to this network now?'
+            % (ssid, security),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.Yes)
+        if answer != QtWidgets.QMessageBox.Yes:
+            self.after_picture_problem("Scan the QR code when you are ready.")
+            return
+        self.connect_wifi(wifi)
+
+    def connect_wifi(self, wifi):
+        ssid = wifi.get("ssid", "")
+        password = wifi.get("password", "")
+        is_open = bool(wifi.get("open"))
+        args = ["connect", ssid] + (["hidden"] if wifi.get("hidden") else [])
+        cmd, stdin0 = self.privileged_cmd(
+            [SETUP] + args, "Administrator password",
+            "Enter the password for %s\nto connect to Wi-Fi:")
+        if cmd is None:
+            self.after_picture_problem("Cancelled. The Wi-Fi connection was not changed.")
+            return
+        stdin_data = stdin0 + ((b"\n") if (is_open or not password)
+                               else (password.encode("utf-8") + b"\n"))
+        self.busy_connect = True
+        self.btn_picture.setEnabled(False)
+        self.status.setText('Connecting to "%s"... Please wait.' % ssid)
+        code, out = self.run_process(cmd, stdin_data,
+                                     'Connecting to "%s"...' % ssid, timeout_ms=120000)
+        self.busy_connect = False
+        self.btn_picture.setEnabled(True)
+        if self.closing:
+            return
+        data = parse_json(out)
+        ok = bool(data.get("ok")) or (code == 0 and "ok" not in data)
+        if ok:
+            self.connected = True
+            self.status.setText('Connected to "%s".' % ssid)
+            QtWidgets.QMessageBox.information(self, APP_NAME, 'Connected to "%s".' % ssid)
+            self.close()
+            return
+        err = data.get("error") or clean_output(out) or "Check the Wi-Fi password and try again."
+        QtWidgets.QMessageBox.warning(
+            self, APP_NAME, 'Could not connect to "%s".\n\n%s' % (ssid, err))
+        self.after_picture_problem("Could not connect. Scan the QR code again or choose another picture.")
+
+    def closeEvent(self, event):
+        self.closing = True
+        self.stop_camera()
+        event.accept()
+
+
+def main():
+    args = sys.argv[1:]
+    image_path = ""
+    no_connect = False
+    i = 0
+    while i < len(args):
+        if args[i] == "--image" and i + 1 < len(args):
+            image_path = args[i + 1]
+            i += 2
+            continue
+        if args[i] == "--no-connect":
+            no_connect = True
+        elif args[i] in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        i += 1
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    win = QrWindow(image_path=image_path, no_connect=no_connect)
+    win.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

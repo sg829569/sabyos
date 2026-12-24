@@ -5,12 +5,19 @@ Usage:
   sabyos-network-setup status            JSON network and Wi-Fi status
   sabyos-network-setup scan              JSON list of Wi-Fi networks
   sabyos-network-setup connect SSID      connect to Wi-Fi (password on stdin)
+  sabyos-network-setup connect SSID hidden   connect to a hidden Wi-Fi network
   sabyos-network-setup disconnect        disconnect the active Wi-Fi
   sabyos-network-setup wifi on|off       turn the Wi-Fi radio on or off
   sabyos-network-setup install-support   install missing Wi-Fi runtime/firmware
+  sabyos-network-setup qr TEXT           read a Wi-Fi QR code text (JSON)
+  sabyos-network-setup qr-image FILE     read a Wi-Fi QR code from a picture (JSON)
+  sabyos-network-setup qr-frame [DEV]    scan one camera frame for a QR code (JSON)
+  sabyos-network-setup qr-support        JSON: QR reader, ffmpeg and cameras
+  sabyos-network-setup install-qr-support   install libzbar0 (root)
+  sabyos-network-setup random-mac status|on|off   random MAC address for Wi-Fi
 
 The helper uses NetworkManager (nmcli). It does not need Python modules
-outside the standard library.
+outside the standard library. QR codes need libzbar0 and ffmpeg.
 """
 import glob
 import json
@@ -22,9 +29,37 @@ import time
 
 PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
 
+for _pkg_dir in ("/usr/lib/python3/dist-packages",
+                 PREFIX + "/usr/lib/python3/dist-packages",
+                 os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                               "..", "..", "lib", "python3", "dist-packages"))):
+    if _pkg_dir not in sys.path:
+        sys.path.append(_pkg_dir)
+
+try:
+    import sabyos_netqr
+    _QR_IMPORT_ERROR = ""
+except Exception as _exc:  # pragma: no cover - only when the module is missing
+    sabyos_netqr = None
+    _QR_IMPORT_ERROR = str(_exc)
+
+MAC_CONF_TEXT = (
+    "# sabyOS: use a random MAC address for Wi-Fi.\n"
+    "# Change this in sabyOS Settings > Network & Wi-Fi or with:\n"
+    "#   sudo sabyos-network-setup random-mac on|off\n"
+    "[device]\n"
+    "wifi.scan-rand-mac-address=yes\n\n"
+    "[connection]\n"
+    "wifi.cloned-mac-address=random\n"
+)
+
 
 def root_path(path):
     return PREFIX + path
+
+
+MAC_CONF_DIR = os.environ.get("SABYOS_NM_CONFD", "") or root_path("/etc/NetworkManager/conf.d")
+MAC_CONF = os.path.join(MAC_CONF_DIR, "90-sabyos-random-mac.conf")
 
 
 def which_tool(name, fallbacks):
@@ -309,7 +344,7 @@ def friendly_connect_error(out, ssid, had_password):
     return clean_error(out) or ("Could not connect to " + ssid + ".")
 
 
-def cmd_connect(ssid):
+def cmd_connect(ssid, hidden=False):
     nm = nmcli_path()
     if not nm:
         emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
@@ -326,6 +361,8 @@ def cmd_connect(ssid):
     cmd = [nm, "--wait", "45", "device", "wifi", "connect", ssid]
     if pw:
         cmd += ["password", pw]
+    if hidden:
+        cmd += ["hidden", "yes"]
     code, out = run(cmd, 55)
     if code == 0:
         emit({"ok": True})
@@ -443,6 +480,162 @@ def cmd_install_support():
     return 0
 
 
+def _qr_unavailable():
+    if sabyos_netqr is not None:
+        return ""
+    return "The QR code module sabyos_netqr is missing: %s" % (_QR_IMPORT_ERROR or "not found")
+
+
+def cmd_qr(text):
+    if sabyos_netqr is None:
+        emit({"ok": False, "error": _qr_unavailable()})
+        return 1
+    result = sabyos_netqr.parse_wifi_qr(text)
+    emit(result)
+    return 0 if result.get("ok") else 1
+
+
+def cmd_qr_image(path):
+    if sabyos_netqr is None:
+        emit({"ok": False, "found": False, "error": _qr_unavailable()})
+        return 1
+    if not path:
+        emit({"ok": False, "found": False, "error": "No picture file was given."})
+        return 1
+    result = sabyos_netqr.scan_picture(path)
+    emit(result)
+    return 0 if result.get("ok") and result.get("found") else 1
+
+
+def cmd_qr_frame(device=None):
+    if sabyos_netqr is None:
+        emit({"ok": False, "found": False, "error": _qr_unavailable()})
+        return 1
+    result = sabyos_netqr.scan_camera_frame(device or None)
+    emit(result)
+    return 0 if result.get("ok") else 1
+
+
+def cmd_qr_support():
+    if sabyos_netqr is None:
+        emit({"ok": False, "zbar": False, "zbar_error": _qr_unavailable(),
+              "ffmpeg": shutil.which("ffmpeg") or "", "cameras": []})
+        return 0
+    zbar_ok, zbar_error = sabyos_netqr.zbar_available()
+    ffmpeg = sabyos_netqr.find_ffmpeg() or ""
+    cameras = sabyos_netqr.camera_list()
+    emit({"ok": bool(zbar_ok and ffmpeg), "zbar": bool(zbar_ok),
+          "zbar_error": zbar_error, "ffmpeg": ffmpeg, "cameras": cameras})
+    return 0
+
+
+def cmd_install_qr_support():
+    if sabyos_netqr is None:
+        print(_qr_unavailable())
+        return 1
+    zbar_ok, _ = sabyos_netqr.zbar_available()
+    if zbar_ok:
+        print("QR code scanning support is already installed.")
+        return 0
+    if os.geteuid() != 0:
+        print("Root rights are needed to install QR code scanning support.")
+        return 1
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        print("apt-get is not installed. Install the libzbar0 package.")
+        return 1
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"]
+    print("Installing the QR code reader (libzbar0)...")
+
+    def _install():
+        try:
+            proc = subprocess.run(base + ["install", "libzbar0"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace", timeout=240, env=env)
+            print(proc.stdout or "")
+            return proc.returncode
+        except Exception as exc:
+            print("Package install error: %s" % exc)
+            return 1
+
+    code = _install()
+    if code != 0:
+        print("Updating the package list...")
+        run([apt, "update", "-o", "Acquire::http::Timeout=20",
+             "-o", "Acquire::https::Timeout=20", "-o", "Acquire::Retries=1"],
+            120, env=env)
+        code = _install()
+    zbar_ok, zbar_error = sabyos_netqr.zbar_available()
+    if not zbar_ok:
+        print("QR code scanning support was not installed: " + (zbar_error or "unknown error"))
+        print("Connect the computer to the Internet and try again.")
+        return 1
+    print("QR code scanning support is installed.")
+    return 0
+
+
+def mac_random_enabled():
+    try:
+        with open(MAC_CONF, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                s = line.strip()
+                if not s or s.startswith("#") or s.startswith(";"):
+                    continue
+                if s == "wifi.cloned-mac-address=random":
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _reload_nm_conf():
+    if PREFIX:
+        return
+    nm = nmcli_path()
+    if nm:
+        code, _ = run([nm, "general", "reload", "conf"], 15)
+        if code == 0:
+            return
+    systemctl = which_tool("systemctl", ["/usr/bin/systemctl", "/bin/systemctl"])
+    if systemctl:
+        run([systemctl, "reload-or-try-restart", "NetworkManager"], 20)
+
+
+def cmd_random_mac(mode):
+    mode = (mode or "status").strip().lower()
+    if mode == "status":
+        emit({"ok": True, "enabled": mac_random_enabled()})
+        return 0
+    if mode not in ("on", "off"):
+        emit({"ok": False, "error": "Use: sabyos-network-setup random-mac status|on|off"})
+        return 1
+    if os.geteuid() != 0 and not PREFIX:
+        emit({"ok": False, "error": "Root rights are needed to change the MAC address setting."})
+        return 1
+    try:
+        os.makedirs(MAC_CONF_DIR, exist_ok=True)
+        if mode == "on":
+            tmp = MAC_CONF + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(MAC_CONF_TEXT)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, MAC_CONF)
+        else:
+            if os.path.lexists(MAC_CONF):
+                os.unlink(MAC_CONF)
+    except OSError as exc:
+        emit({"ok": False, "error": "Could not change the NetworkManager setting: %s" % exc})
+        return 1
+    _reload_nm_conf()
+    note = ("Wi-Fi now uses a random MAC address. Disconnect and reconnect Wi-Fi to use it."
+            if mode == "on" else
+            "Wi-Fi now uses the real MAC address again. Reconnect Wi-Fi to use it.")
+    emit({"ok": True, "enabled": mode == "on", "note": note})
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__.strip())
@@ -453,13 +646,26 @@ def main():
     if cmd == "scan":
         return cmd_scan()
     if cmd == "connect":
-        return cmd_connect(sys.argv[2] if len(sys.argv) > 2 else "")
+        return cmd_connect(sys.argv[2] if len(sys.argv) > 2 else "",
+                           len(sys.argv) > 3 and sys.argv[3] == "hidden")
     if cmd == "disconnect":
         return cmd_disconnect()
     if cmd == "wifi":
         return cmd_wifi(sys.argv[2] if len(sys.argv) > 2 else "")
     if cmd == "install-support":
         return cmd_install_support()
+    if cmd == "qr":
+        return cmd_qr(sys.argv[2] if len(sys.argv) > 2 else "")
+    if cmd == "qr-image":
+        return cmd_qr_image(sys.argv[2] if len(sys.argv) > 2 else "")
+    if cmd == "qr-frame":
+        return cmd_qr_frame(sys.argv[2] if len(sys.argv) > 2 else None)
+    if cmd == "qr-support":
+        return cmd_qr_support()
+    if cmd == "install-qr-support":
+        return cmd_install_qr_support()
+    if cmd == "random-mac":
+        return cmd_random_mac(sys.argv[2] if len(sys.argv) > 2 else "status")
     print(__doc__.strip())
     return 2
 

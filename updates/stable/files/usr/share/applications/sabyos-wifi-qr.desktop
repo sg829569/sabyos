@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wi-Fi QR Scanner
+GenericName=Wi-Fi QR Code Scanner
+Comment=Scan a Wi-Fi QR code with the camera or a picture and connect to Wi-Fi
+Exec=/usr/local/bin/sabyos-wifi-qr
+Icon=network-wireless
+Terminal=false
+Categories=Network;Settings;Utility;
+Keywords=wifi;wi-fi;qr;scan;camera;connect;password;wireless;
+StartupNotify=true
+StartupWMClass=sabyos-wifi-qr

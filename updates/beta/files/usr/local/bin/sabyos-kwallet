@@ -1,0 +1,197 @@
+#!/bin/sh
+# sabyOS KDE Wallet switch.
+#   sabyos-kwallet status       show "off" or "on" (no root needed)
+#   sudo sabyos-kwallet off     turn the KDE Wallet service off (sabyOS default)
+#   sudo sabyos-kwallet enable  turn KDE Wallet on and install KWalletManager
+#   sudo sabyos-kwallet remove  remove KWalletManager and turn KDE Wallet off
+#
+# sabyOS turns the KDE Wallet service off by default. Wi-Fi passwords are then
+# stored with the NetworkManager connection and Plasma does not ask to create
+# a wallet. The packages plasma-nm and plasma-workspace need libkf5wallet-bin,
+# so the wallet service files are moved aside with dpkg-divert.
+# KDE Wallet is only installed from sabyOS Store ("KDE Wallet"), which runs
+# "sabyos-kwallet enable".
+set -u
+
+P="${SABYOS_ROOT:-}"
+SUFFIX=".sabyos-off"
+SYS_RC="$P/etc/xdg/kwalletrc"
+STATE_DIR="$P/var/lib/sabyos"
+OFF_MARK="$STATE_DIR/kwallet-off"
+STORE_MARK="$STATE_DIR/kwallet-store"
+KWALLETD="$P/usr/bin/kwalletd5"
+FILES="
+$P/usr/bin/kwalletd5
+$P/usr/bin/kwallet-query
+$P/usr/share/dbus-1/services/org.kde.kwalletd5.service
+$P/usr/share/applications/org.kde.kwalletd5.desktop
+$P/usr/share/kservices5/kwalletd5.desktop
+"
+
+write_rc() {
+    # $1: Enabled value (true or false). The first-use wizard stays off.
+    mkdir -p "$P/etc/xdg" 2>/dev/null || return 1
+    tmp="$SYS_RC.sabyos-tmp"
+    if [ "$1" = "true" ]; then
+        note="on. KDE Wallet was installed from sabyOS Store."
+    else
+        note="off by default. Install \"KDE Wallet\" from sabyOS Store to turn it on."
+    fi
+    {
+        echo "# sabyOS: the KDE Wallet service is $note"
+        echo "[Wallet]"
+        echo "Enabled=$1"
+        echo "First Use=false"
+    } >"$tmp" || return 1
+    chmod 0644 "$tmp" && mv -f "$tmp" "$SYS_RC"
+}
+
+fix_user_rcs() {
+    # Users who already answered the KDE Wallet question: turn it off too.
+    for rc in "$P"/home/*/.config/kwalletrc; do
+        [ -f "$rc" ] || continue
+        if grep -qiE '^[[:space:]]*Enabled[[:space:]]*=[[:space:]]*true' "$rc" 2>/dev/null; then
+            sed -i -E 's/^([[:space:]]*Enabled[[:space:]]*=[[:space:]]*)[Tt][Rr][Uu][Ee]/\1false/' "$rc" 2>/dev/null || true
+        fi
+    done
+}
+
+divert_add() {
+    [ -z "$P" ] || return 0
+    f="$1"
+    [ -e "$f" ] || return 0
+    [ -e "$f$SUFFIX" ] && return 0
+    dpkg-divert --local --rename --add --divert "$f$SUFFIX" "$f" >/dev/null 2>&1 || true
+}
+
+divert_remove() {
+    [ -z "$P" ] || return 0
+    f="$1"
+    if dpkg-divert --list "$f" 2>/dev/null | grep -q "local diversion"; then
+        dpkg-divert --local --rename --remove "$f" >/dev/null 2>&1 || true
+    fi
+}
+
+status_text() {
+    if [ -e "$STORE_MARK" ] && [ ! -e "$KWALLETD$SUFFIX" ]; then
+        echo "on"
+        return
+    fi
+    if [ -e "$OFF_MARK" ] || [ -e "$KWALLETD$SUFFIX" ]; then
+        echo "off"
+        return
+    fi
+    if [ -f "$SYS_RC" ] && grep -qiE '^[[:space:]]*Enabled[[:space:]]*=[[:space:]]*false' "$SYS_RC" 2>/dev/null; then
+        echo "off"
+        return
+    fi
+    echo "on"
+}
+
+do_off() {
+    for f in $FILES; do
+        divert_add "$f"
+    done
+    write_rc false
+    fix_user_rcs
+    mkdir -p "$STATE_DIR"
+    rm -f "$STORE_MARK"
+    : > "$OFF_MARK"
+}
+
+do_enable() {
+    if [ -z "$P" ] && ! command -v kwalletmanager5 >/dev/null 2>&1 && [ ! -x /usr/bin/kwalletmanager5 ]; then
+        base="apt-get -y --no-install-recommends -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+        echo "Installing KDE Wallet Manager (kwalletmanager)..."
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive $base install kwalletmanager
+        rc=$?
+        if [ "$rc" != 0 ]; then
+            echo "Updating the Debian package lists..."
+            apt-get update -o APT::Sandbox::User=root || true
+            # shellcheck disable=SC2086
+            DEBIAN_FRONTEND=noninteractive $base install kwalletmanager
+            rc=$?
+        fi
+        if [ "$rc" != 0 ] || [ ! -x /usr/bin/kwalletmanager5 ]; then
+            echo "KDE Wallet Manager could not be installed. Check the Internet connection and try again." >&2
+            return 1
+        fi
+    fi
+    for f in $FILES; do
+        divert_remove "$f"
+    done
+    write_rc true || return 1
+    mkdir -p "$STATE_DIR"
+    rm -f "$OFF_MARK"
+    : > "$STORE_MARK"
+    return 0
+}
+
+do_remove() {
+    if [ -z "$P" ]; then
+        if dpkg-query -W -f='${Status}' kwalletmanager 2>/dev/null | grep -q 'install ok installed'; then
+            echo "Removing KDE Wallet Manager..."
+            apt-get remove -y -o APT::Sandbox::User=root kwalletmanager
+            rc=$?
+            if [ "$rc" != 0 ]; then
+                echo "KDE Wallet Manager could not be removed." >&2
+                return 1
+            fi
+        fi
+    fi
+    do_off
+    return 0
+}
+
+MODE="${1:-status}"
+case "$MODE" in
+    status)
+        status_text
+        exit 0
+        ;;
+    on|enable|install)
+        WANT="enable"
+        ;;
+    off|disable)
+        WANT="off"
+        ;;
+    remove|uninstall)
+        WANT="remove"
+        ;;
+    -h|--help|help)
+        echo "Usage: sabyos-kwallet [status|off|enable|remove]"
+        exit 0
+        ;;
+    *)
+        echo "Usage: sabyos-kwallet [status|off|enable|remove]" >&2
+        exit 2
+        ;;
+esac
+
+if [ "$(id -u)" != "0" ] && [ -z "$P" ]; then
+    echo "This change needs administrator rights. Run it with sudo or from sabyOS Store." >&2
+    exit 1
+fi
+
+case "$WANT" in
+    off)
+        do_off
+        echo "KDE Wallet is off. Wi-Fi passwords are stored with the network connection."
+        ;;
+    enable)
+        if do_enable; then
+            echo "KDE Wallet is on. Start KDE Wallet Manager from the app menu to open a wallet."
+        else
+            exit 1
+        fi
+        ;;
+    remove)
+        if do_remove; then
+            echo "KDE Wallet Manager was removed and KDE Wallet is off."
+        else
+            exit 1
+        fi
+        ;;
+esac
+exit 0

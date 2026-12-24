@@ -530,3 +530,54 @@ Hotfix 22 (update 1.6.0.21)
     package entries and freed memory is returned to the system.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.21.
+
+Hotfix 23 (update 1.6.0.22)
+---------------------------
+- New Wi-Fi QR code scanner.
+  * Open sabyOS Settings > Network & Wi-Fi > "Scan Wi-Fi QR code", or start
+    "Wi-Fi QR Scanner" (sabyos-wifi-qr) from the app menu. Point the camera at
+    a Wi-Fi QR code or click "Choose picture..." and pick a saved picture of
+    the code. The app shows the network name, security and password, then
+    connects.
+  * The scanner reads WPA/WPA2/WPA3, WEP and open network QR codes, hidden
+    networks, and passwords with escaped or quoted characters.
+  * Terminal: sabyos-network-setup qr TEXT, qr-image FILE, qr-frame [DEVICE],
+    qr-support and install-qr-support. The scanner uses
+    /usr/lib/python3/dist-packages/sabyos_netqr.py (libzbar0) and ffmpeg (in
+    the ISO). On an older system the app offers to install libzbar0 with apt.
+- KDE Wallet is off by default and only installs from sabyOS Store.
+  * /etc/xdg/kwalletrc has Enabled=false and First Use=false, and the wallet
+    service files (kwalletd5, kwallet-query, the D-Bus service and the
+    desktop entries) are moved aside with dpkg-divert (*.sabyos-off). Plasma
+    no longer asks to create a "kdewallet" wallet, and Wi-Fi passwords stay
+    in the NetworkManager connection.
+  * sabyOS Store (System tab) has a "KDE Wallet" item. It installs
+    KWalletManager (kwalletmanager), removes the diversions and turns the
+    wallet service on (marker /var/lib/sabyos/kwallet-store). Remove it in
+    the Store to remove KWalletManager and turn the wallet off again.
+  * New helper /usr/local/bin/sabyos-kwallet status|off|enable|remove.
+    sabyos-installed-fix turns the wallet off once on systems that update
+    from an older version and keeps it off after updates; a wallet installed
+    from the Store stays on.
+- New random MAC address option for Wi-Fi.
+  * Settings > Network & Wi-Fi > "Use a random MAC address for Wi-Fi" (or
+    "sudo sabyos-network-setup random-mac on|off"; "status" needs no sudo)
+    writes /etc/NetworkManager/conf.d/90-sabyos-random-mac.conf with
+    wifi.scan-rand-mac-address=yes and wifi.cloned-mac-address=random, and
+    reloads NetworkManager. Turn it off to use the real MAC address.
+- Hostname and sudo password fix.
+  * Cause: the sabyos-hostname-hosts.service oneshot unit had
+    RemainAfterExit=yes. After its first run (at boot on an installed
+    system) the sabyos-hostname-hosts.path unit could not start it again, so
+    after a hostname change /etc/hosts kept the old name. sudo then printed
+    "sudo: unable to resolve host <name>: Name or service not known" on every
+    admin command, including the sudo password switch in Settings, so turning
+    the sudo password off looked like it failed.
+  * Fix: the service is a fresh oneshot again (runs on every /etc/hostname
+    change), the helper always sets the 127.0.1.1 line to the current
+    hostname, sabyos-sudo-password repairs /etc/hosts before it changes the
+    sudo rules, and sabyos-installed-fix reloads systemd and starts the path
+    unit right away. sabyOS Settings hides sudo warning lines and forgets
+    the old sudo password answer after a change, so the switch works at once.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.22.

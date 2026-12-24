@@ -363,6 +363,46 @@ HOTFIX22 = (
     'version 1.6.0.21.'
 )
 
+HOTFIX23 = (
+    ' Hotfix 23 (update 1.6.0.22): new Wi-Fi QR code scanner. Open sabyOS '
+    'Settings > Network & Wi-Fi > "Scan Wi-Fi QR code" or the "Wi-Fi QR '
+    'Scanner" app (sabyos-wifi-qr): point the webcam at a Wi-Fi QR code or '
+    'choose a picture of the code, check the network name, security and '
+    'password, then connect. The scanner reads WPA/WPA2/WPA3, WEP and open '
+    'network codes, hidden networks and escaped or quoted passwords. '
+    'Terminal: sabyos-network-setup qr TEXT, qr-image FILE, qr-frame '
+    '[DEVICE], qr-support and install-qr-support (new ISOs include libzbar0 '
+    'with libv4l-0 and libv4lconvert0; the scanner uses ffmpeg). KDE Wallet '
+    'is now off by default and only installs from sabyOS Store. '
+    '/etc/xdg/kwalletrc has Enabled=false and First Use=false, and kwalletd5, '
+    'kwallet-query, the D-Bus service and the desktop files are moved aside '
+    '(*.sabyos-off with dpkg-divert), so Plasma no longer asks to create a '
+    '"kdewallet" wallet and Wi-Fi passwords stay in the NetworkManager '
+    'connection. sabyOS Store (System tab) has a "KDE Wallet" item that '
+    'installs KWalletManager and turns the wallet service on; removing it '
+    'turns the wallet off again. New helper sabyos-kwallet '
+    'status|off|enable|remove; sabyos-installed-fix turns the wallet off '
+    'once on updated systems and keeps it off, but leaves a Store install '
+    'on. New random MAC address option for Wi-Fi: Settings > Network & Wi-Fi '
+    '> "Use a random MAC address for Wi-Fi" (or sudo sabyos-network-setup '
+    'random-mac on|off) writes /etc/NetworkManager/conf.d/'
+    '90-sabyos-random-mac.conf with wifi.scan-rand-mac-address=yes and '
+    'wifi.cloned-mac-address=random and reloads NetworkManager. Hostname and '
+    'sudo password fix: sabyos-hostname-hosts.service had RemainAfterExit=yes, '
+    'so after its first run (at boot on installed systems) the '
+    'sabyos-hostname-hosts.path unit could not start it again. After a '
+    'hostname change /etc/hosts kept the old name and sudo printed "unable '
+    'to resolve host <name>: Name or service not known" on every admin '
+    'command, including the sudo password switch in Settings, so turning the '
+    'sudo password off looked like it failed. The service is a fresh oneshot '
+    'again (runs on every hostname change), the helper always sets the '
+    '127.0.1.1 line to the current hostname, sabyos-sudo-password repairs '
+    '/etc/hosts first, and sabyos-installed-fix reloads systemd and starts '
+    'the path unit right away. sabyOS Settings hides sudo warning lines and '
+    'forgets the old sudo password answer after a change. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.22.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -393,7 +433,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -437,7 +477,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.21"
+    version = "1.6.0.22"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

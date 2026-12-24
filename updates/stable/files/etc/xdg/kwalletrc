@@ -1,0 +1,6 @@
+# sabyOS: the KDE Wallet service is off by default. Wi-Fi passwords are stored
+# with the NetworkManager connection, so Plasma does not ask to create a wallet.
+# Install "KDE Wallet" from sabyOS Store to turn the wallet service on.
+[Wallet]
+Enabled=false
+First Use=false

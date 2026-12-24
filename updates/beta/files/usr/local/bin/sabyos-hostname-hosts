@@ -1,8 +1,9 @@
 #!/usr/bin/python3
 """sabyos-hostname-hosts - put the current hostname in /etc/hosts.
 
-Adds or updates the 127.0.1.1 line so sudo and other tools can resolve the
-computer name (for example after the user changes the hostname).
+Sets the 127.0.1.1 line to the computer name from /etc/hostname so sudo and
+other tools can resolve the computer name (for example after a hostname
+change with hostnamectl).
 """
 import os
 import sys
@@ -20,7 +21,7 @@ def main():
     if not parts:
         return 0
     host = parts[0].strip()
-    if not host or host.lower() in ("localhost", "localhost.localdomain"):
+    if not host or host.lower() in ("localhost", "localhost.localdomain", "(none)"):
         return 0
     try:
         with open(HOSTS, encoding="utf-8", errors="replace") as fh:
@@ -28,12 +29,6 @@ def main():
     except OSError:
         text = "127.0.0.1\tlocalhost\n"
     lines = text.splitlines()
-    wanted = host.lower()
-    for line in lines:
-        fields = line.split()
-        if len(fields) >= 2 and not fields[0].startswith("#"):
-            if wanted in (f.lower() for f in fields[1:]):
-                return 0
     out = []
     done = False
     for line in lines:
