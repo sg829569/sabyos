@@ -571,6 +571,29 @@ HOTFIX30 = (
     '/etc/sabyos-release are version 1.6.0.29.'
 )
 
+HOTFIX31 = (
+    ' Hotfix 31 (update 1.6.0.30): Steam games such as LOCKDOWN Protocol '
+    'now run on AMD graphics. Newer Steam Proton versions use DXVK 2.7/3.x '
+    'and vkd3d-proton, which need VK_KHR_maintenance5 and newer Vulkan '
+    'features (RADV 25.0, Mesa 25.0). Debian 12 Mesa 22.3 does not have '
+    'them, so DXVK finds no GPU and Unreal Engine games show "A '
+    'D3D11-compatible GPU (Feature Level 11.0, Shader Model 5.0) is '
+    'required to run the engine." The new helper /usr/local/bin/sabyos-gpu-fix '
+    'and service sabyos-gpu-fix.service check the AMD amdgpu driver and Mesa '
+    'and, when Mesa is older than 25.0 and Steam is installed, add the '
+    'Debian 12 backports source and install mesa-vulkan-drivers (64-bit and '
+    '32-bit) with the needed libdrm packages from bookworm-backports (Mesa '
+    '25.0.7, RADV 25.0). The service runs at boot and after this update, '
+    'waits up to 90 seconds for the Internet, retries at the next boot when '
+    'offline and writes /var/lib/sabyos/gpu-vulkan-ok when the driver is new '
+    'enough. Commands: sabyos-gpu-fix status and sudo sabyos-gpu-fix. If GRUB '
+    'contains nomodeset, it is removed and update-grub runs. The ISO still '
+    'ships Mesa 22.3; installed systems upgrade from the Internet. Close '
+    'Steam completely and start it again (or restart the computer) after the '
+    'update. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.30.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -601,7 +624,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -645,7 +668,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.29"
+    version = "1.6.0.30"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

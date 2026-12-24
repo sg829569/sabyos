@@ -872,3 +872,40 @@ Hotfix 30 (update 1.6.0.29)
     can be used instead.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.29.
+
+Hotfix 31 (update 1.6.0.30)
+---------------------------
+- Steam games such as LOCKDOWN Protocol now run on AMD graphics.
+  * Cause: newer Steam Proton versions use DXVK 2.7/3.x and vkd3d-proton,
+    which need the Vulkan features of VK_KHR_maintenance5 and newer (RADV
+    25.0, Mesa 25.0). Debian 12 ships Mesa 22.3 (RADV 22.3.6), which does
+    not have them. DXVK then finds no Vulkan graphics card and Unreal
+    Engine games stop with the message "A D3D11-compatible GPU (Feature
+    Level 11.0, Shader Model 5.0) is required to run the engine."
+  * New helper /usr/local/bin/sabyos-gpu-fix and new service
+    sabyos-gpu-fix.service. On a computer with an AMD graphics card that
+    uses the amdgpu driver, the helper checks the Mesa Vulkan driver. When
+    Mesa is older than 25.0 and Steam is installed, it adds the Debian 12
+    backports package source and installs mesa-vulkan-drivers (64-bit and
+    32-bit) with the needed libdrm packages from Debian 12 backports
+    (Mesa 25.0.7, RADV 25.0.7). The download is about 23 MB.
+  * The service starts at boot and right after this update, waits up to 90
+    seconds for the Internet connection, and tries again at the next boot
+    when it is offline. After a successful upgrade it writes
+    /var/lib/sabyos/gpu-vulkan-ok, so it does not run again. The log is
+    /var/log/sabyos-gpu-fix.log.
+  * New commands: "sabyos-gpu-fix status" (JSON: GPU, driver, Mesa version,
+    needs_upgrade) and "sudo sabyos-gpu-fix" (run the check and upgrade
+    now).
+  * If the installed GRUB boot settings contain nomodeset, the helper
+    removes it and runs update-grub, because the amdgpu driver cannot start
+    with nomodeset. Restart the computer after that.
+  * After the update: close Steam completely (Steam > Quit) and start it
+    again, or restart the computer. The new Vulkan driver is used by the
+    next Steam start. In the game's Steam properties, use a recent Proton
+    version (Proton Experimental or Proton 9 and newer).
+  * The ISO still ships Mesa 22.3 (Mesa 25.0 is too big for the free space
+    of the ISO). An installed system upgrades Mesa from the Internet with
+    the service above.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.30.

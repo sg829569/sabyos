@@ -456,6 +456,42 @@ USB ID), `etc/xdg/breezerc` and `etc/skel/.config/breezerc`
 (`RoundedCorners=false`), `etc/sabyos-release` and the release notes. The
 helpers use only the Python 3 standard library.
 
+**Hotfix 31 (1.6.0.30) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-gpu-fix` (mode 0755; Python 3 standard library only;
+`status`, `fix` and `--auto`), `etc/systemd/system/sabyos-gpu-fix.service`
+(oneshot, `After=network-online.target NetworkManager.service`,
+`ConditionPathExists=!/var/lib/sabyos/gpu-vulkan-ok`, `TimeoutStartSec=1500`)
+and the symlink `etc/systemd/system/multi-user.target.wants/sabyos-gpu-fix.service
+-> /etc/systemd/system/sabyos-gpu-fix.service`. The helper checks the AMD
+GPU (`/sys/class/drm/card*/device/vendor` 0x1002, driver `amdgpu`), and
+`mesa-vulkan-drivers` (and `:i386`) versions with `dpkg-query`. When Mesa is
+older than 25.0 and Steam is present, it writes
+`/etc/apt/sources.list.d/sabyos-bookworm-backports.list`
+(`deb http://deb.debian.org/debian bookworm-backports main contrib non-free
+non-free-firmware`), enables i386 with `dpkg --add-architecture i386`,
+runs `apt-get update` and `apt-get -y --no-install-recommends -t
+bookworm-backports install mesa-vulkan-drivers mesa-vulkan-drivers:i386`
+(apt pulls `libdrm2`/`libdrm-amdgpu1` 2.4.123 from backports because Mesa
+25.0.7 needs libdrm >= 2.4.121; the ISO has 2.4.114). If the i386 install
+fails it retries with `mesa-vulkan-drivers` only. Success writes
+`/var/lib/sabyos/gpu-vulkan-ok`; the log is `/var/log/sabyos-gpu-fix.log`.
+With `nomodeset` in `/proc/cmdline` on an installed system (when
+`/boot/grub/grub.cfg` exists), it removes `nomodeset` from
+`/etc/default/grub` (and `/etc/default/grub.d/*.cfg`) and runs
+`update-grub`. Changed files: `usr/local/bin/sabyos-installed-fix`
+(`ensure_gpu_vulkan_fix` creates the wants symlink, runs `systemctl
+daemon-reload` and starts `sabyos-gpu-fix.service` without blocking when the
+gpu-vulkan-ok marker is absent and an AMD GPU is present),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-gpu-fix`),
+`etc/systemd/system-preset/90-sabyos-vmware.preset` (enables
+`sabyos-gpu-fix.service`), `etc/sabyos-release` and the release notes. The
+ISO still ships Mesa 22.3.6 (the Mesa 25.0.7 debs are 11.4 MB + 11.6 MB and
+do not fit the ISO free space); the installed system downloads them from
+`deb.debian.org` after the update. The update feed carries the helper and
+unit file; `sabyos-update` runs `sabyos-installed-fix` after applying an
+update, which enables and starts the service.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

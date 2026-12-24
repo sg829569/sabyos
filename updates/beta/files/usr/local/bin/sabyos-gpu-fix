@@ -1,0 +1,519 @@
+#!/usr/bin/python3
+"""sabyOS graphics fix for Steam games (Hotfix 31).
+
+New Steam Proton versions use DXVK 2.7/3.x and vkd3d-proton. They need the
+Vulkan features of VK_KHR_maintenance5 and newer (RADV 25.0, Mesa 25.0).
+Debian 12 ships Mesa 22.3, which does not have them. DXVK then finds no GPU
+and Unreal Engine games stop with:
+  "A D3D11-compatible GPU (Feature Level 11.0, Shader Model 5.0) is
+   required to run the engine."
+
+This helper checks the AMD graphics driver and the Mesa Vulkan driver, and
+installs mesa-vulkan-drivers (64-bit and 32-bit) and the needed libdrm
+packages from Debian 12 backports (Mesa 25.0.7, RADV 25.0) when needed.
+
+Usage:
+  sabyos-gpu-fix status    JSON: GPU, driver, Mesa version, needs_upgrade
+  sudo sabyos-gpu-fix      Check and fix the Vulkan driver now
+  sabyos-gpu-fix --auto    Boot service mode: wait for Internet, quiet
+SABYOS_ROOT is used by host tests only.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+BACKPORTS_FILE = "/etc/apt/sources.list.d/sabyos-bookworm-backports.list"
+BACKPORTS_LINE = ("deb http://deb.debian.org/debian bookworm-backports "
+                  "main contrib non-free non-free-firmware")
+OK_MARKER = "/var/lib/sabyos/gpu-vulkan-ok"
+LOG = "/var/log/sabyos-gpu-fix.log"
+MIN_MESA = (25, 0)
+APT_TIMEOUT = 600
+NET_WAIT = 90
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def read_small(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def log(text):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+    try:
+        path = root_path(LOG)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def emit(obj):
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def which_tool(name, fallbacks=()):
+    found = shutil.which(name)
+    if found:
+        return found
+    for p in fallbacks:
+        for c in (root_path(p), p):
+            if os.path.isfile(c) and os.access(c, os.X_OK):
+                return c
+    return None
+
+
+def run(cmd, timeout=60, env=None):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=timeout, env=env)
+        return p.returncode, (p.stdout or "")
+    except subprocess.TimeoutExpired:
+        return -1, "timed out"
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def norm_id(text):
+    text = text.strip().lower()
+    if text.startswith("0x"):
+        text = text[2:]
+    if re.fullmatch(r"[0-9a-f]{1,4}", text):
+        return text.zfill(4)
+    return ""
+
+
+def gpus():
+    base = root_path("/sys/class/drm")
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        if not re.fullmatch(r"card\d+", name):
+            continue
+        folder = os.path.join(base, name, "device")
+        if not os.path.isdir(folder):
+            continue
+        vendor = norm_id(read_small(os.path.join(folder, "vendor")))
+        device = norm_id(read_small(os.path.join(folder, "device")))
+        driver = ""
+        try:
+            target = os.readlink(os.path.join(folder, "driver"))
+            driver = os.path.basename(target.rstrip("/"))
+        except OSError:
+            driver = ""
+        out.append({"card": name, "vendor": vendor, "device": device,
+                    "driver": driver})
+    return out
+
+
+def package_version(pkg):
+    tool = which_tool("dpkg-query", ["/usr/bin/dpkg-query"])
+    if not tool:
+        return ""
+    code, out = run([tool, "-W", "-f=${Status}|${Version}", pkg], 15)
+    if code != 0:
+        return ""
+    for line in out.splitlines():
+        line = line.strip()
+        if "install ok installed|" in line:
+            return line.split("|", 1)[1].strip()
+    return ""
+
+
+def version_tuple(ver):
+    ver = ver.split(":", 1)[-1]
+    m = re.match(r"(\d+(?:\.\d+)*)", ver)
+    if not m:
+        return (0,)
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def new_enough(ver):
+    if not ver:
+        return False
+    t = version_tuple(ver) + (0, 0, 0)
+    return t[:2] >= MIN_MESA
+
+
+def foreign_archs():
+    tool = which_tool("dpkg", ["/usr/bin/dpkg"])
+    if not tool:
+        return []
+    code, out = run([tool, "--print-foreign-architectures"], 15)
+    return out.split() if code == 0 else []
+
+
+def has_backports_source():
+    candidates = [root_path("/etc/apt/sources.list")]
+    folder = root_path("/etc/apt/sources.list.d")
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith((".list", ".sources")):
+                candidates.append(os.path.join(folder, name))
+    except OSError:
+        pass
+    for path in candidates:
+        text = read_small(path)
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("deb ") and not s.startswith("#") and "bookworm-backports" in s:
+                return True
+        if path.endswith(".sources") and "bookworm-backports" in text and "URIs:" in text:
+            return True
+    return False
+
+
+def steam_present():
+    for rel in ("/usr/bin/steam", "/usr/games/steam", "/usr/bin/steam-launcher",
+                "/usr/share/applications/steam.desktop",
+                "/var/lib/sabyos/gaming-ready",
+                "/var/lib/flatpak/app/com.valvesoftware.Steam"):
+        if os.path.exists(root_path(rel)):
+            return True
+    for pkg in ("steam-launcher", "steam-installer", "steam"):
+        if package_version(pkg):
+            return True
+    home_dir = root_path("/home")
+    try:
+        for home in os.listdir(home_dir):
+            for rel in (".steam", ".local/share/Steam", "snap/steam"):
+                if os.path.isdir(os.path.join(home_dir, home, rel)):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def nomodeset_in_cmdline():
+    return "nomodeset" in read_small(root_path("/proc/cmdline")).split()
+
+
+def status():
+    all_gpus = gpus()
+    amd = [g for g in all_gpus if g["vendor"] == "1002"]
+    drivers = sorted({g["driver"] for g in amd if g["driver"]})
+    driver = drivers[0] if len(drivers) == 1 else ",".join(drivers)
+    driver_ok = any(g["driver"] == "amdgpu" for g in amd)
+    mesa = package_version("mesa-vulkan-drivers")
+    mesa_i386 = package_version("mesa-vulkan-drivers:i386")
+    i386_enabled = "i386" in foreign_archs()
+    return {
+        "ok": True,
+        "amd_gpu": bool(amd),
+        "gpus": all_gpus,
+        "driver": driver,
+        "driver_ok": driver_ok,
+        "nomodeset": nomodeset_in_cmdline(),
+        "mesa_vulkan": mesa or None,
+        "mesa_new_enough": new_enough(mesa),
+        "mesa_vulkan_i386": mesa_i386 or None,
+        "mesa_i386_new_enough": new_enough(mesa_i386),
+        "i386_enabled": i386_enabled,
+        "needs_upgrade": bool(amd) and driver_ok and not new_enough(mesa),
+        "backports_source": has_backports_source(),
+        "steam": steam_present(),
+    }
+
+
+def write_ok(info, note=""):
+    try:
+        os.makedirs(os.path.dirname(root_path(OK_MARKER)), exist_ok=True)
+        with open(root_path(OK_MARKER), "w", encoding="utf-8") as fh:
+            fh.write("Vulkan driver is ready for Steam games\n")
+            fh.write("mesa_vulkan=%s\n" % (info.get("mesa_vulkan") or "unknown"))
+            fh.write("mesa_vulkan_i386=%s\n" % (info.get("mesa_vulkan_i386") or "none"))
+            fh.write("driver=%s\n" % (info.get("driver") or "unknown"))
+            if note:
+                fh.write("note=%s\n" % note)
+            fh.write("date=%s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    except OSError:
+        pass
+
+
+def remove_nomodeset():
+    if not os.path.isfile(root_path("/boot/grub/grub.cfg")):
+        return False
+    files = [root_path("/etc/default/grub")]
+    folder = root_path("/etc/default/grub.d")
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".cfg"):
+                files.append(os.path.join(folder, name))
+    except OSError:
+        pass
+    changed = []
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        out = []
+        file_changed = False
+        for line in lines:
+            s = line.strip()
+            if s.startswith(("GRUB_CMDLINE_LINUX_DEFAULT=", "GRUB_CMDLINE_LINUX=")):
+                key, val = line.split("=", 1)
+                inner = val.strip()
+                quote = ""
+                if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "\"'":
+                    quote = inner[0]
+                    inner = inner[1:-1]
+                words = inner.split()
+                if "nomodeset" in words:
+                    words = [w for w in words if w != "nomodeset"]
+                    line = "%s=%s%s%s" % (key, quote, " ".join(words), quote)
+                    file_changed = True
+            out.append(line)
+        if file_changed:
+            try:
+                tmp = path + ".sabyos-tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(out) + "\n")
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, path)
+                changed.append(path)
+            except OSError:
+                pass
+    if not changed:
+        return False
+    updater = which_tool("update-grub", ["/usr/sbin/update-grub", "/usr/bin/update-grub"])
+    if updater:
+        code, out = run([updater], 120)
+        tail = (out or "").strip().splitlines()
+        log("update-grub rc=%s: %s" % (code, tail[-1] if tail else ""))
+    return True
+
+
+def ensure_i386():
+    if "i386" in foreign_archs():
+        return True
+    tool = which_tool("dpkg", ["/usr/bin/dpkg"])
+    if not tool:
+        return False
+    code, out = run([tool, "--add-architecture", "i386"], 30)
+    if code != 0:
+        log("dpkg --add-architecture i386 failed: %s" % (out or "").strip())
+    return code == 0 and "i386" in foreign_archs()
+
+
+def write_backports_source():
+    path = root_path(BACKPORTS_FILE)
+    text = ("# sabyOS: newer Mesa Vulkan drivers (RADV 25.0) for Steam Proton and DXVK\n"
+            + BACKPORTS_LINE + "\n")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        log("Could not write %s: %s" % (BACKPORTS_FILE, exc))
+        return False
+
+
+def upgrade_vulkan(use_i386):
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        log("apt-get was not found.")
+        return False, "apt-get was not found."
+    if not has_backports_source() and not write_backports_source():
+        return False, "The Debian backports package source could not be added."
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    base = [apt,
+            "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::Check-Date=false",
+            "-o", "Acquire::http::Timeout=20",
+            "-o", "Acquire::https::Timeout=20",
+            "-o", "Acquire::Retries=1",
+            "-o", "DPkg::Lock::Timeout=300"]
+    log("apt-get update")
+    code, out = run(base + ["update"], 240, env)
+    if code != 0:
+        tail = "\n".join((out or "").strip().splitlines()[-4:])
+        log("apt-get update failed (rc=%s): %s" % (code, tail))
+        return False, "The package list could not be downloaded. Check the Internet connection."
+    packages = ["mesa-vulkan-drivers"]
+    if use_i386:
+        packages.append("mesa-vulkan-drivers:i386")
+    log("install from bookworm-backports: " + " ".join(packages))
+    code, out = run(base + ["-y", "--no-install-recommends", "-t", "bookworm-backports",
+                            "install"] + packages, APT_TIMEOUT, env)
+    if code != 0 and use_i386:
+        tail = "\n".join((out or "").strip().splitlines()[-5:])
+        log("install with i386 failed (rc=%s): %s" % (code, tail))
+        log("retry 64-bit mesa-vulkan-drivers only")
+        code, out = run(base + ["-y", "--no-install-recommends", "-t", "bookworm-backports",
+                                "install", "mesa-vulkan-drivers"], APT_TIMEOUT, env)
+    if code != 0:
+        tail = "\n".join((out or "").strip().splitlines()[-5:])
+        log("apt-get install failed (rc=%s): %s" % (code, tail))
+        return False, "The Vulkan driver package could not be installed."
+    return True, "ok"
+
+
+def network_available(wait_seconds):
+    if wait_seconds <= 0:
+        return True
+    deadline = time.time() + wait_seconds
+    while True:
+        try:
+            with socket.create_connection(("deb.debian.org", 80), timeout=5):
+                return True
+        except OSError:
+            if time.time() >= deadline:
+                return False
+            time.sleep(5)
+
+
+def cmd_auto():
+    info = status()
+    if not info["amd_gpu"]:
+        log("No AMD graphics card found; nothing to do.")
+        return 0
+    if not info["driver_ok"]:
+        if info["nomodeset"]:
+            if remove_nomodeset():
+                log("nomodeset was removed from GRUB. Reboot to load the amdgpu driver.")
+            else:
+                log("Kernel command line has nomodeset but GRUB was not changed.")
+            return 0
+        modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
+        if modprobe:
+            run([modprobe, "amdgpu"], 30)
+            info = status()
+        if not info["driver_ok"]:
+            log("The amdgpu kernel driver is not active (gpus=%s)." % json.dumps(info["gpus"]))
+            return 0
+    if not info["steam"]:
+        log("Steam was not found; Vulkan driver fix is not needed.")
+        return 0
+    if info["mesa_new_enough"] and (not info["i386_enabled"] or info["mesa_i386_new_enough"]):
+        write_ok(info)
+        log("Vulkan driver is already new enough (mesa=%s)." % info["mesa_vulkan"])
+        return 0
+    try:
+        wait = int(os.environ.get("SABYOS_GPU_FIX_WAIT", str(NET_WAIT)))
+    except ValueError:
+        wait = NET_WAIT
+    if not network_available(wait):
+        log("No Internet connection yet; the Vulkan driver fix will try again at the next boot.")
+        return 0
+    use_i386 = ensure_i386() or info["i386_enabled"]
+    ok, msg = upgrade_vulkan(use_i386)
+    info = status()
+    if info["mesa_new_enough"]:
+        write_ok(info)
+        log("Vulkan driver updated: mesa=%s i386=%s (%s)"
+            % (info["mesa_vulkan"], info["mesa_vulkan_i386"], msg))
+    else:
+        log("Vulkan driver update did not finish: %s (mesa=%s)" % (msg, info["mesa_vulkan"]))
+    return 0
+
+
+def cmd_fix(auto=False):
+    if os.geteuid() != 0 and not PREFIX:
+        if not auto:
+            admin = which_tool("sabyos-admin-run", ["/usr/local/bin/sabyos-admin-run"])
+            if admin:
+                os.execv(admin, [admin, "/usr/local/bin/sabyos-gpu-fix", "fix"])
+            print("Administrator rights are needed. Run: sudo sabyos-gpu-fix")
+            return 1
+        return 0
+    if auto:
+        return cmd_auto()
+    info = status()
+    if not info["amd_gpu"]:
+        print("No AMD graphics card was found. This fix is only for AMD graphics.")
+        return 0
+    if not info["driver_ok"]:
+        if info["nomodeset"]:
+            if remove_nomodeset():
+                print("sabyOS removed nomodeset from the GRUB boot settings.")
+                print("Restart the computer, then start the game again.")
+                return 0
+            print("The amdgpu driver is not active because of nomodeset, and GRUB could not be changed.")
+            return 1
+        modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
+        if modprobe:
+            run([modprobe, "amdgpu"], 30)
+            info = status()
+        if not info["driver_ok"]:
+            print("The AMD graphics driver (amdgpu) is not active, so Vulkan cannot be used.")
+            print("Restart the computer. If this message comes back, run: dmesg | grep -i amdgpu")
+            return 1
+    if info["mesa_new_enough"] and (not info["i386_enabled"] or info["mesa_i386_new_enough"]):
+        write_ok(info)
+        print("The Vulkan driver is already new enough (Mesa %s)." % info["mesa_vulkan"])
+        if info["mesa_vulkan_i386"]:
+            print("32-bit Mesa: %s" % info["mesa_vulkan_i386"])
+        return 0
+    print("Installing the newer Vulkan driver (Mesa 25.0) from Debian 12 backports...")
+    use_i386 = ensure_i386() or info["i386_enabled"]
+    ok, msg = upgrade_vulkan(use_i386)
+    info = status()
+    if info["mesa_new_enough"]:
+        write_ok(info)
+        extra = ""
+        if info["mesa_vulkan_i386"]:
+            extra = " (32-bit Mesa %s)" % info["mesa_vulkan_i386"]
+        print("Vulkan driver updated: Mesa %s%s." % (info["mesa_vulkan"], extra))
+        print("Close Steam completely (Steam > Quit), start Steam again and start the game.")
+        return 0
+    print("The Vulkan driver was not updated: " + msg)
+    print("Check the Internet connection and run it again: sudo sabyos-gpu-fix")
+    return 1
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "status":
+        emit(status())
+        return 0
+    if args and args[0] in ("--auto", "auto"):
+        if os.geteuid() != 0 and not PREFIX:
+            log("--auto needs root.")
+            return 0
+        try:
+            return cmd_fix(auto=True)
+        except Exception as exc:
+            log("auto error: %s" % exc)
+            return 0
+    if args and args[0] in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if args and args[0] != "fix":
+        print(__doc__.strip())
+        return 2
+    try:
+        return cmd_fix(auto=False)
+    except Exception as exc:
+        print("The graphics fix failed: %s" % exc)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

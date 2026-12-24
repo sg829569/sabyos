@@ -7,3 +7,4 @@ enable sabyos-audio-init.service
 enable sabyos-pnp.service
 enable sabyos-pnp-online.service
 enable sabyos-gaming-fix.service
+enable sabyos-gpu-fix.service

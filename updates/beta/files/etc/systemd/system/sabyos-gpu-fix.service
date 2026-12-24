@@ -1,0 +1,16 @@
+[Unit]
+Description=sabyOS newer Vulkan driver for Steam games (Mesa backports)
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/bin/sabyos-gpu-fix
+ConditionPathExists=!/var/lib/sabyos/gpu-vulkan-ok
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-gpu-fix --auto
+TimeoutStartSec=1500
+Nice=15
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

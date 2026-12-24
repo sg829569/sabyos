@@ -270,6 +270,26 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 31 (sabyOS 1.6.0.30):** **Steam games such as LOCKDOWN Protocol
+run on AMD graphics.** Newer Steam Proton versions use DXVK 2.7/3.x and
+vkd3d-proton, which need the Vulkan features of `VK_KHR_maintenance5` and
+newer (RADV 25.0, Mesa 25.0). Debian 12 ships Mesa 22.3 (RADV 22.3.6),
+which lacks them, so DXVK finds no Vulkan adapter and Unreal Engine games
+stop with "A D3D11-compatible GPU (Feature Level 11.0, Shader Model 5.0)
+is required to run the engine." New helper `/usr/local/bin/sabyos-gpu-fix`
+and service `sabyos-gpu-fix.service` check the AMD `amdgpu` driver and the
+Mesa Vulkan driver. When Mesa is older than 25.0 and Steam is installed,
+they add the Debian 12 backports source and install `mesa-vulkan-drivers`
+(64-bit and 32-bit) with the needed libdrm packages from
+`bookworm-backports` (Mesa 25.0.7, RADV 25.0.7; about 23 MB download). The
+service starts at boot and after the update, waits up to 90 seconds for the
+Internet, retries at the next boot when offline, and writes
+`/var/lib/sabyos/gpu-vulkan-ok` when the driver is new enough. Commands:
+`sabyos-gpu-fix status` (JSON) and `sudo sabyos-gpu-fix`. If GRUB contains
+`nomodeset`, the helper removes it and runs `update-grub`. The ISO still
+ships Mesa 22.3; installed systems upgrade from the Internet. Close Steam
+completely and start it again (or restart the computer) after the update.
+
 **Hotfix 30 (sabyOS 1.6.0.29):** **Sharp square window corners, more Low
 RAM trims and fingerprint hardware in Settings.** Plasma windows now have
 square corners like Windows 10, not the rounded Breeze corners: the ISO
@@ -1673,6 +1693,13 @@ Not tested end-to-end yet:
   fake sysfs USB devices; the Settings binary was rebuilt but its window was
   not run, no real fingerprint reader or 8 GB laptop RAM measurement was
   available, and no real fingerprint was enrolled
+- The Hotfix 31 Vulkan driver fix on the real laptop and in LOCKDOWN
+  Protocol: the helper was checked on the host with fake sysfs, dpkg,
+  apt-get and update-grub commands and a sandbox root; the Debian 12
+  backports package versions were checked in the backports package lists,
+  but the Mesa 25.0 upgrade was not run on a real Debian 12 system and no
+  real Vulkan driver, Steam, Proton or LOCKDOWN Protocol session was
+  available to test
 
 
 ## Project layout
