@@ -29,6 +29,7 @@ Usage (terminal, as root):
 import sys as _sabyos_sys
 if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
     _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+import sys
 
 import argparse
 import glob
