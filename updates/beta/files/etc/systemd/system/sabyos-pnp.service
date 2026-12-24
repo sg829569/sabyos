@@ -1,13 +1,21 @@
 [Unit]
 Description=sabyOS Plug and Play (detect platform and load Linux drivers)
+# Hotfix 21: no ordering against display-manager/sddm (and not before it).
+# Hardware detection and module loading can be slow on some laptops; the
+# login screen and the desktop must never wait for this service. It runs in
+# parallel with the rest of the boot and has a short time limit.
 After=local-fs.target systemd-udev-trigger.service
-Before=display-manager.service sddm.service
+ConditionKernelCommandLine=!sabyos.pnp=0
+ConditionPathExists=/usr/local/bin/sabyos-pnp
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/sabyos-pnp boot
 RemainAfterExit=yes
-TimeoutStartSec=20
+TimeoutStartSec=25
+TimeoutStopSec=10
+KillMode=control-group
+Nice=10
 
 [Install]
 WantedBy=multi-user.target

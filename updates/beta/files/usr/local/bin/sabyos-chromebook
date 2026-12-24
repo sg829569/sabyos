@@ -1,0 +1,106 @@
+#!/usr/bin/python3
+"""sabyOS Chromebook check: show what this computer is and how to install sabyOS.
+
+The Chromebook Recovery Utility only writes a USB stick or SD card. It cannot
+write to a Chromebook's internal disk. This tool shows the board, the CPU type
+and the firmware mode, and prints the steps that work for this computer.
+"""
+import os
+import platform
+import sys
+
+USAGE = """Usage: sabyos-chromebook [--help]
+
+Shows if this computer is a Chromebook and the steps to install sabyOS on it.
+The Chromebook Recovery Utility makes the sabyOS USB stick. To install sabyOS
+on the Chromebook's own disk, the Chromebook needs x86_64 (Intel or AMD) and
+MrChromebox firmware: RW_LEGACY (keep ChromeOS, Ctrl+L at boot) or UEFI Full
+ROM (removes ChromeOS, turns the Chromebook into a normal UEFI PC).
+"""
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if any(arg in ("-h", "--help") for arg in argv):
+        sys.stdout.write(USAGE)
+        return 0
+    base = os.environ.get("SABYOS_CHROMEBOOK_SYSFS", "/sys").rstrip("/")
+    dmi = base + "/class/dmi/id/"
+
+    vendor = _read(dmi + "sys_vendor")
+    product = _read(dmi + "product_name")
+    board = _read(dmi + "board_name")
+    bios_vendor = _read(dmi + "bios_vendor")
+    bios_version = _read(dmi + "bios_version")
+    arch = platform.machine()
+    is_x86 = arch in ("x86_64", "amd64")
+    uefi = os.path.isdir(base + "/firmware/efi")
+    text = " ".join((vendor, product, board)).lower()
+    chromebook = any(word in text for word in
+                     ("google", "chromebook", "chromebox", "chromebit", "chromeos"))
+
+    print("sabyOS Chromebook check")
+    print("Computer   : %s" % ((" ".join((vendor, product))).strip() or "unknown"))
+    print("Board      : %s" % (board or "unknown"))
+    print("Firmware   : %s" % (bios_vendor or "unknown") +
+          (" (%s)" % bios_version if bios_version else ""))
+    print("Boot mode  : %s" % ("UEFI" if uefi else "Legacy BIOS"))
+    print("CPU type   : %s%s" % (arch, "" if is_x86 else "  (sabyOS needs x86_64)"))
+    print("Chromebook : %s" % ("yes" if chromebook else "no"))
+    print("")
+
+    if not is_x86:
+        print("sabyOS is for Intel and AMD x86_64 computers only.")
+        print("This computer has a %s CPU, so sabyOS cannot run on it." % arch)
+        return 0
+
+    if not chromebook:
+        print("This does not look like a Chromebook. The same install steps work:")
+        print("write the sabyOS USB stick (use sabyOS-1.6.0-amd64.bin with the")
+        print("Chromebook Recovery Utility), start from the USB stick and open")
+        print("'Install sabyOS'.")
+        return 0
+
+    print("How to install sabyOS on a Chromebook")
+    print("--------------------------------------")
+    print("1. Make the USB stick: download sabyOS-1.6.0-amd64.bin from the release")
+    print("   page. Open Chromebook Recovery Utility, click the gear icon, choose")
+    print("   'Use local image', pick the .bin file, pick the USB stick (4 GB or")
+    print("   more) and click 'Create now'. The Utility only writes the USB stick;")
+    print("   it cannot write to the Chromebook's internal disk.")
+    print("2. Firmware (MrChromebox Firmware Utility Script, mrchromebox.tech):")
+    print("   - RW_LEGACY (AltFW): keeps ChromeOS and adds Linux boot. No")
+    print("     write-protect change. Press Ctrl+L at the Developer Mode screen.")
+    print("     Some hardware (for example touchscreens) may not work.")
+    print("   - UEFI Full ROM: removes ChromeOS and turns the Chromebook into a")
+    print("     normal UEFI PC. Needs the firmware write-protect disabled. Best")
+    print("     choice when sabyOS should be the only system on the disk.")
+    print("3. Start from the sabyOS USB stick:")
+    if uefi:
+        print("   This Chromebook is already booting in UEFI mode. Press Esc at the")
+        print("   boot screen and pick the USB stick.")
+    else:
+        print("   Turn on the Chromebook, press Ctrl+L at the Developer Mode screen")
+        print("   (or Esc at the coreboot screen), then pick the USB stick.")
+    print("4. In sabyOS, open 'Install sabyOS' and choose the internal disk as the")
+    print("   target. The installer saves the partition table first.")
+    print("5. Sound and extra keys: many Chromebooks need the audio setup script")
+    print("   from docs.chrultrabook.com (chromebook-linux-audio). sabyOS has")
+    print("   Linux kernel 6.12; the chrultrabook guide recommends kernel 6.19 or")
+    print("   newer, so some Chromebook hardware may not work yet.")
+    print("")
+    print("Back up your files and the stock firmware before you change the disk.")
+    print("With RW_LEGACY, the Chromebook Recovery Utility can put ChromeOS back.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

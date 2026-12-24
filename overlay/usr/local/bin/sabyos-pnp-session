@@ -1,7 +1,6 @@
 #!/bin/sh
-# Start the sabyOS Plug and Play screen only in a live boot session.
-# On an installed system nothing happens.
-if grep -qw 'boot=live' /proc/cmdline 2>/dev/null || [ -d /run/live ] || [ -d /lib/live/mount ]; then
-    exec /usr/local/bin/sabyos-pnp gui
-fi
+# Hotfix 21: the Plug and Play window ("Hardware check and driver download")
+# no longer opens by itself at live login. It looked like a stuck hardware
+# check screen and slowed the first login. The screen is still in the menu as
+# "Plug and Play Drivers" and starts with: sabyos-pnp gui
 exit 0

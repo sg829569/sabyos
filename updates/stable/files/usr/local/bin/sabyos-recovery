@@ -25,6 +25,12 @@ Usage (terminal, as root):
   sabyos-recovery --repair-sabyos        reinstall the sabyOS GRUB boot loader
   sabyos-recovery --testdisk [DEVICE]    start TestDisk (partition recovery)
   sabyos-recovery --photorec [DEVICE]    start PhotoRec (file recovery)
+  sabyos-recovery --rescue-files DEST [--source DEV]
+                                         copy Windows user files (Desktop,
+                                         Documents, Downloads, Pictures, Music,
+                                         Videos, ...) to DEST, for example a
+                                         USB disk. The Windows disks are
+                                         mounted read-only.
 """
 import sys as _sabyos_sys
 if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
@@ -458,6 +464,201 @@ def _disk_and_part(part_path_str):
 
 
 # ---------------------------------------------------------------------------
+# Windows file rescue (copy user files to a USB disk)
+# ---------------------------------------------------------------------------
+
+RESCUE_MOUNT = "/run/sabyos-recovery-rescue"
+PROFILE_SKIP = {"public", "default", "default user", "all users", "defaultuser0",
+                "wdagutilityaccount", "localservice", "networkservice"}
+PROFILE_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music",
+                   "Videos", "Favorites", "Contacts", "Links", "Saved Games",
+                   "Searches", "OneDrive")
+
+
+def _ntfs_has_windows_data(path):
+    """True when an NTFS root has Users, Windows or Windows boot files."""
+    ntfsls = _command("ntfsls")
+    if not ntfsls:
+        return False
+    rc, text = _run([ntfsls, "-f", "-p", "/", path], timeout=20)
+    if rc != 0:
+        return False
+    names = {line.strip().strip("/").lower() for line in text.splitlines() if line.strip()}
+    return bool(names & {"users", "windows", "bootmgr", "bootnxt",
+                         "program files", "program files (x86)"})
+
+
+def find_windows_partitions():
+    """Return NTFS partitions that hold Windows or Windows user folders."""
+    parts = []
+    for disk in list_disks():
+        if _is_live_medium(disk):
+            continue
+        for part in disk_parts(disk):
+            path = part_path(part)
+            if not path or path in parts or not os.path.exists(path):
+                continue
+            fstype = (part.get("fstype") or "").lower()
+            if fstype and not (fstype.startswith("ntfs") or fstype == "fuseblk"):
+                continue
+            if _ntfs_has_windows_data(path):
+                parts.append(path)
+    return parts
+
+
+def _mount_windows_ro(dev):
+    """Mount an NTFS partition read-only, also when it is dirty or hibernated."""
+    _run(["umount", "-R", RESCUE_MOUNT], timeout=30)
+    os.makedirs(RESCUE_MOUNT, exist_ok=True)
+    attempts = (
+        ["mount", "-t", "ntfs-3g", "-o", "ro,force", dev, RESCUE_MOUNT],
+        ["mount", "-t", "ntfs3", "-o", "ro", dev, RESCUE_MOUNT],
+        ["mount", "-t", "ntfs-3g", "-o", "ro", dev, RESCUE_MOUNT],
+    )
+    for cmd in attempts:
+        rc, _text = _run(cmd, timeout=90)
+        if rc == 0:
+            return True
+    return False
+
+
+def _windows_profiles(mount):
+    """Return [(name, path)] for the user profiles in <mount>/Users."""
+    users = os.path.join(mount, "Users")
+    profiles = []
+    try:
+        names = sorted(os.listdir(users))
+    except OSError:
+        return profiles
+    for name in names:
+        low = name.lower()
+        if low in PROFILE_SKIP or low.startswith("."):
+            continue
+        folder = os.path.join(users, name)
+        if os.path.isdir(folder):
+            profiles.append((name, folder))
+    return profiles
+
+
+def _count_tree(path):
+    files = 0
+    size = 0
+    for base, _dirs, names in os.walk(path):
+        for name in names:
+            files += 1
+            try:
+                size += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return files, size
+
+
+def _human_size(num):
+    num = float(num)
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024.0:
+            return ("%d B" % num) if unit == "B" else ("%.1f %s" % (num, unit))
+        num /= 1024.0
+    return "%.1f TB" % (num / 1024.0)
+
+
+def _copy_tree(src, dst, skipped):
+    """Copy a folder tree and collect unreadable files instead of stopping."""
+    try:
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True,
+                        ignore_dangling_symlinks=True)
+    except shutil.Error as exc:
+        items = exc.args[0] if exc.args else []
+        if isinstance(items, list):
+            skipped.extend(str(item) for item in items)
+        else:
+            skipped.append(str(items))
+    except OSError as exc:
+        skipped.append("%s: %s" % (src, exc))
+
+
+def rescue_windows_files(dest, only_source=None):
+    """Copy the user folders of Windows profiles to dest (read-only source)."""
+    if not dest:
+        out("Give a destination folder, for example a USB disk: sabyos-recovery --rescue-files /media/user/USB")
+        return 1
+    dest = os.path.abspath(os.path.expanduser(dest))
+    try:
+        os.makedirs(dest, exist_ok=True)
+    except OSError as exc:
+        out("Cannot make the destination folder %s: %s" % (dest, exc))
+        return 1
+    if not os.path.isdir(dest) or not os.access(dest, os.W_OK):
+        out("The destination folder is not writable: %s" % dest)
+        return 1
+    parts = find_windows_partitions()
+    if only_source:
+        parts = [only_source] if only_source in parts else [only_source]
+    if not parts:
+        out("No NTFS partition with Windows or Windows user folders was found.")
+        out("A BitLocker-encrypted disk cannot be read on Linux without the recovery key.")
+        return 1
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    root = os.path.join(dest, "sabyOS-Windows-files-" + stamp)
+    out("sabyOS Windows file rescue")
+    out("Destination: %s" % root)
+    out("The Windows disks are mounted READ-ONLY. Nothing on them is changed.")
+    total_files = 0
+    total_bytes = 0
+    problems = 0
+    copied_any = False
+    for dev in parts:
+        out("")
+        out("Disk partition %s:" % dev)
+        if not _mount_windows_ro(dev):
+            out("  Could not mount %s read-only (BitLocker, or a damaged file system)." % dev)
+            problems += 1
+            continue
+        try:
+            profiles = _windows_profiles(RESCUE_MOUNT)
+            if not profiles:
+                out("  No Windows user folders (Users\\<name>) were found on this partition.")
+                continue
+            disk_dir = os.path.join(root, os.path.basename(dev))
+            for name, folder in profiles:
+                out("  User profile: %s" % name)
+                for sub in PROFILE_FOLDERS:
+                    src = os.path.join(folder, sub)
+                    if not os.path.isdir(src):
+                        continue
+                    files, size = _count_tree(src)
+                    if files == 0:
+                        continue
+                    dst = os.path.join(disk_dir, "Users", name, sub)
+                    skipped = []
+                    _copy_tree(src, dst, skipped)
+                    copied_any = True
+                    total_files += files
+                    total_bytes += size
+                    out("    %-10s %d file(s), %s -> %s" % (sub, files, _human_size(size), dst))
+                    for item in skipped[:5]:
+                        out("      skipped: %s" % item)
+                    if len(skipped) > 5:
+                        out("      ... and %d more skipped file(s)" % (len(skipped) - 5))
+                    problems += len(skipped)
+        finally:
+            _run(["umount", "-R", RESCUE_MOUNT], timeout=60)
+            try:
+                os.rmdir(RESCUE_MOUNT)
+            except OSError:
+                pass
+    out("")
+    if copied_any:
+        out("Copied %d file(s), %s, to %s" % (total_files, _human_size(total_bytes), root))
+        out("Check the copied files before you erase or reinstall Windows.")
+    else:
+        out("No user files were copied.")
+    if problems:
+        out("%d item(s) could not be read or were skipped (see above)." % problems)
+    return 0 if copied_any else 1
+
+
+# ---------------------------------------------------------------------------
 # Repair sabyOS boot
 # ---------------------------------------------------------------------------
 
@@ -655,8 +856,11 @@ def _make_window_class():
             layout.addWidget(title)
             intro = QtWidgets.QLabel(
                 "Use this app when Windows or sabyOS does not start after an install or a "
-                "partition change. It can put saved partition tables back, repair the Windows "
-                "boot files and the sabyOS boot loader, and find lost partitions and files. "
+                "partition change, or when you want to copy your files from the Windows disk."
+                " It copies the Windows user files (Desktop, Documents, Downloads, Pictures, "
+                "Music, Videos) to a USB disk and only reads the Windows disk. It can also "
+                "put saved partition tables back, repair the Windows boot files and the "
+                "sabyOS boot loader, and find lost partitions and files. "
                 "A partition-table backup does not bring back files that were overwritten.")
             intro.setWordWrap(True)
             layout.addWidget(intro)
@@ -678,6 +882,7 @@ def _make_window_class():
             buttons = QtWidgets.QGridLayout()
             buttons.setSpacing(8)
             specs = [
+                ("Copy Windows files to a USB disk...", self.act_rescue, "Copy Desktop, Documents, Downloads, Pictures, Music and Videos from every Windows user to a USB disk or folder. The Windows disk is only read."),
                 ("Back up partition tables now", self.act_backup, "Save the partition tables of all disks before you change them."),
                 ("Restore the selected backup", self.act_restore, "Put the partition table of the selected backup back on the disk."),
                 ("Repair Windows boot", self.act_windows, "Clear the NTFS dirty flag and add the Windows UEFI boot entry."),
@@ -714,6 +919,16 @@ def _make_window_class():
         def log(self, text):
             self.logview.appendPlainText(str(text))
             QtWidgets.QApplication.processEvents()
+
+        def _log_bytes(self, data):
+            text = bytes(data).decode("utf-8", "replace")
+            for line in text.splitlines():
+                if line.strip():
+                    self.log(line)
+
+        def _rescue_done(self, code, _status):
+            self.log("File rescue finished (exit code %d)." % code)
+            self.refresh()
 
         def refresh(self):
             self.disks.clear()
@@ -757,6 +972,35 @@ def _make_window_class():
                 self.log("Run sabyOS Recovery as administrator to make a backup.")
                 return
             self._guarded("Backup", lambda: make_backup(reason="manual"))
+
+        def act_rescue(self):
+            if not _need_root():
+                self.log("Run sabyOS Recovery as administrator to copy Windows files.")
+                return
+            start = "/media"
+            if not os.path.isdir(start):
+                start = "/"
+            dest = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Choose the USB disk or folder for the copied Windows files", start)
+            if not dest:
+                return
+            if not self.confirm(
+                    "Copy Windows files",
+                    "Copy Desktop, Documents, Downloads, Pictures, Music and Videos "
+                    "from every Windows user on this computer to:\n\n%s\n\n"
+                    "The Windows disk is only read. Nothing on it is changed." % dest):
+                return
+            self.log("Copying Windows user files to %s ..." % dest)
+            self.log("Plug in and open the USB disk first if it is not in the list.")
+            self._rescue_proc = QtCore.QProcess(self)
+            self._rescue_proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+            self._rescue_proc.readyRead.connect(
+                lambda: self._log_bytes(self._rescue_proc.readAll()))
+            self._rescue_proc.finished.connect(self._rescue_done)
+            self._rescue_proc.start(sys.executable,
+                                    [os.path.abspath(__file__), "--rescue-files", dest])
+            if not self._rescue_proc.waitForStarted(4000):
+                self.log("Could not start the copy command.")
 
         def act_restore(self):
             if not _need_root():
@@ -846,6 +1090,9 @@ def main(argv=None):
     parser.add_argument("--repair-sabyos", action="store_true", help="repair the sabyOS GRUB boot loader")
     parser.add_argument("--testdisk", nargs="?", const="", metavar="DEVICE", help="start TestDisk")
     parser.add_argument("--photorec", nargs="?", const="", metavar="DEVICE", help="start PhotoRec")
+    parser.add_argument("--rescue-files", metavar="DEST",
+                        help="copy Windows user files (Desktop, Documents, Pictures, ...) to DEST, for example a USB disk; the Windows disk is mounted read-only")
+    parser.add_argument("--source", metavar="DEV", help="with --rescue-files: only this NTFS partition")
     args = parser.parse_args(argv)
 
     if args.info:
@@ -882,6 +1129,10 @@ def main(argv=None):
         if not _need_root():
             return 1
         return launch_testdisk("photorec", args.photorec or None)
+    if args.rescue_files:
+        if not _need_root():
+            return 1
+        return rescue_windows_files(args.rescue_files, only_source=args.source)
 
     # No terminal action: open the GUI (windowed, or full screen in Recovery mode).
     global GUI

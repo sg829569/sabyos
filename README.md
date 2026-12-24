@@ -37,9 +37,9 @@ Chromebook Recovery Utility steps:
 4. Choose the `.bin` file. Choose the USB stick (4 GB or more) and click
    **Continue**, then **Create now**. All data on the USB stick is erased.
 5. On a normal PC, open the boot menu (F12, F9, Esc or F2 at start) and pick
-   the USB stick, then choose **Start sabyOS**. On a Chromebook itself, turn on
-   Developer Mode and press Ctrl+L at the boot screen (legacy boot), or use a
-   Chromebook with UEFI firmware.
+   the USB stick, then choose **Start sabyOS**. On a Chromebook, see **Install
+   sabyOS on a Chromebook** below (MrChromebox firmware: RW_LEGACY with Ctrl+L
+   at the Developer Mode screen, or UEFI Full ROM).
 
 Already downloaded the ISO? Make the `.bin` on any PC or in the Chromebook
 Linux terminal:
@@ -53,6 +53,41 @@ The bytes are not changed. On a Chromebook you can also rename the ISO in the
 Files app so that its name ends in `.bin` (Downloads, two-finger click >
 Rename). The Utility writes the raw image to the USB stick; it does not check
 that the image is ChromeOS.
+
+### Install sabyOS on a Chromebook
+
+Can the Chromebook Recovery Utility install sabyOS on the Chromebook itself?
+No. The Utility only writes a USB stick or SD card. It cannot write to the
+Chromebook's internal disk. Make the sabyOS USB stick with the Utility, start
+from that stick, and install sabyOS to the internal disk with the sabyOS
+installer:
+
+1. **Check the CPU.** sabyOS is amd64 (Intel or AMD x86_64) only. ARM
+   Chromebooks cannot run it. Open **Chromebook install check** in the menu
+   (or run `sabyos-chromebook`): it shows the board, the CPU type and the
+   boot mode of the computer it runs on.
+2. **Make the USB stick** with the Chromebook Recovery Utility and
+   `sabyOS-1.6.0-amd64.bin` (see above).
+3. **Firmware.** Stock Chromebook firmware does not install sabyOS to the
+   internal disk. Flash MrChromebox firmware with the Firmware Utility Script
+   from `mrchromebox.tech` (it can back up the stock firmware first):
+   - **RW_LEGACY (AltFW):** keeps ChromeOS and adds a Linux boot option.
+     Press Ctrl+L at the Developer Mode screen. No write-protect change is
+     needed. Some hardware (for example touchscreens) may not work, and you
+     press Ctrl+L at each boot.
+   - **UEFI Full ROM:** removes ChromeOS and turns the Chromebook into a
+     normal UEFI PC. It needs the firmware write-protect disabled. This is
+     the best choice when sabyOS should be the only system on the disk.
+4. **Start from the USB stick** (Ctrl+L at the Developer Mode screen with
+   RW_LEGACY; Esc at the coreboot screen with UEFI Full ROM), open **Install
+   sabyOS** and choose the internal disk. The installer saves the partition
+   table before it changes a disk. Test the live desktop first: nothing is
+   written to the internal disk until you start the installer.
+5. **Sound and extra keys.** Many Chromebooks need the audio setup script
+   from the chrultrabook guide (`docs.chrultrabook.com`,
+   `chromebook-linux-audio`). sabyOS has Linux kernel 6.12; the chrultrabook
+   guide recommends kernel 6.19 or newer for full support, so some
+   Chromebook hardware may not work yet.
 
 **Hotfix 6 (sabyOS 1.6.0.5):** sabyOS Settings is now a C++/Qt5 app with Saby
 Green and Dex Pink theme support and all pages (Accounts, Personalization,
@@ -93,6 +128,24 @@ desktop, installer item, and `sabyos-media_1.6.0_all.deb` in the Community
 store). **Live USB persistence:** new "keep changes on USB" boot entries and
 `sabyos-live-persist` helper; with persistence on, `sabyos-update` updates the
 live USB without writing the ISO again.
+
+**Hotfix 21 (sabyOS 1.6.0.20):** The live boot no longer stops at the Plug and
+Play hardware check. `sabyos-pnp.service` no longer runs before the login
+screen: it has no boot order against SDDM, starts in parallel with the rest
+of the boot, and has a time limit and a clean kill, so a slow driver or
+module cannot hold SDDM. The live **Hardware check
+and driver download** window (`sabyOS Plug and Play`) no longer opens by
+itself at live login; it is still in the menu as **Plug and Play Drivers**
+(`sabyos-pnp gui`). The two **Recovery** boot entries pass `sabyos.pnp=0`
+and skip the Plug and Play check, so the recovery desktop starts even when a
+driver has a problem. **Windows file rescue:** new **Copy Windows files to a
+USB disk...** button in sabyOS Recovery and the command `sabyos-recovery
+--rescue-files DEST [--source DEV]` copy Desktop, Documents, Downloads,
+Pictures, Music, Videos, Favorites, Contacts, Links, Saved Games, Searches
+and OneDrive from every Windows user profile to a USB disk. The Windows
+disks are mounted read-only (also when they are dirty or hibernated) and are
+not changed. New **Chromebook install check** app (`sabyos-chromebook`) and
+the section **Install sabyOS on a Chromebook** below.
 
 **Hotfix 19 (sabyOS 1.6.0.18):** Added Windows protection to the installer.
 `Erase disk` and `Replace a partition` are now blocked before any disk is
@@ -934,6 +987,11 @@ normal Linux programs. Nothing runs in a web page.
   at boot. It matches them to Linux kernel modules and Debian firmware
   packages, loads the modules and installs missing packages when the network
   is up
+- **Hotfix 21:** the boot service has no start order against SDDM, so it
+  never holds the login screen; the Plug and Play window no longer opens by
+  itself at live login. Open **Plug and Play Drivers** in the menu or run
+  `sabyos-pnp gui`. The Recovery boot entries pass `sabyos.pnp=0` and skip
+  the check completely
 - **Temporary drivers (live boot):** packages go into the RAM overlay. They
   work for this live session and disappear at reboot
 - **Permanent drivers (installed OS):** the same helper installs packages to
@@ -951,6 +1009,21 @@ normal Linux programs. Nothing runs in a web page.
   equivalents: `amdgpu`, `snd_hda_intel`, `pinctrl-amd`, `i2c-designware-platform`,
   `i2c-piix4`, `ideapad_laptop`/`thinkpad_acpi`, `r8169`, Mesa and the AMD
   firmware. These drivers are included or installed on demand by `sabyos-pnp`
+
+### sabyOS Recovery and Windows files
+- The Recovery boot entries (**Recovery - repair sabyOS, Windows and
+  partitions** and **Recovery - safe graphics, repair tools**) auto-login on
+  LXDE and open **sabyOS Recovery**. **Copy Windows files to a USB disk...**
+  copies Desktop, Documents, Downloads, Pictures, Music, Videos, Favorites,
+  Contacts, Links, Saved Games, Searches and OneDrive from every Windows user
+  profile (`Users\<name>`) to a mounted USB disk. The Windows disk is only
+  read. The same copy runs in a terminal: `sudo sabyos-recovery --rescue-files
+  /path/to/usb` (add `--source /dev/nvme0n1p3` to pick one partition).
+  Unreadable files are listed and the copy continues. A BitLocker disk needs
+  the recovery key and cannot be read by sabyOS.
+- Other buttons: back up or restore partition tables, repair the Windows boot
+  files and UEFI entry, repair the sabyOS GRUB boot loader, TestDisk (lost
+  partitions) and PhotoRec (lost files).
 
 ### Windows apps and files
 - Use **Run 32-bit Windows App** in the applications menu, the `wine32`
@@ -1320,6 +1393,15 @@ Not tested end-to-end yet:
 - Installing and running a game in Steam / Proton, including UE4SS mods
 - Writing the ISO to a physical 1 GB USB drive
 - Real Wi-Fi, printer, Bluetooth and laptop GPU hardware
+- The Hotfix 21 Plug and Play change on the real AMD laptop (the boot order,
+  the `sabyos.pnp=0` skip and the recovery entries were checked in QEMU and
+  with service checks, not on the laptop)
+- Copying files from a real dirty or hibernated Windows 11 disk with
+  `sabyos-recovery --rescue-files` (tested on a test NTFS image; BitLocker
+  disks are not tested)
+- Installing sabyOS on a real Chromebook with MrChromebox firmware, and
+  booting sabyOS from a USB stick made by the Chromebook Recovery Utility
+  on a real Chromebook
 
 ## Project layout
 

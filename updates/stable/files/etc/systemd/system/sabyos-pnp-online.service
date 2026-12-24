@@ -1,13 +1,15 @@
 [Unit]
 Description=sabyOS Plug and Play (get missing drivers when online)
 After=network-online.target sabyos-pnp.service
-Wants=network-online.target
+ConditionKernelCommandLine=!sabyos.pnp=0
 ConditionPathExists=/usr/local/bin/sabyos-pnp
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/sabyos-pnp online
 TimeoutStartSec=240
+TimeoutStopSec=15
+KillMode=control-group
 Nice=10
 IOSchedulingClass=idle
 

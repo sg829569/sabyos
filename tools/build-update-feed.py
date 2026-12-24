@@ -298,6 +298,35 @@ HOTFIX20 = (
     'and /etc/sabyos-release are version 1.6.0.19.'
 )
 
+HOTFIX21 = (
+    ' Hotfix 21 (update 1.6.0.20): the live boot no longer stops at the Plug '
+    'and Play hardware check. sabyos-pnp.service no longer runs before the '
+    'login screen: it starts after the desktop is ready, has a time limit and '
+    'a clean kill, so a slow driver or module cannot hold SDDM. The live Plug '
+    'and Play window ("Hardware check and driver download") no longer opens by '
+    'itself at live login; it is still in the menu as Plug and Play Drivers '
+    '(sabyos-pnp gui). The two Recovery boot entries pass sabyos.pnp=0 and skip '
+    'the Plug and Play check, so the recovery desktop starts even when a '
+    'driver has a problem. New Windows file rescue in sabyOS Recovery: the '
+    '"Copy Windows files to a USB disk..." button and the command '
+    '"sabyos-recovery --rescue-files DEST [--source DEV]" copy Desktop, '
+    'Documents, Downloads, Pictures, Music, Videos, Favorites, Contacts, '
+    'Links, Saved Games, Searches and OneDrive from every Windows user '
+    'profile to a USB disk. The Windows partitions are mounted READ-ONLY '
+    '(ntfs-3g with force, so dirty or hibernated volumes open for reading); '
+    'nothing on them is changed, and unreadable files are listed while the '
+    'copy continues. New Chromebook install check (sabyos-chromebook app) and '
+    'a README guide: the Chromebook Recovery Utility only writes the USB '
+    'stick, not the internal disk. To install sabyOS on the Chromebook '
+    'itself, use an Intel/AMD Chromebook with MrChromebox firmware (RW_LEGACY: '
+    'keeps ChromeOS, Ctrl+L at boot; or UEFI Full ROM: removes ChromeOS, needs '
+    'write-protect off), start the installer from the sabyOS USB stick and '
+    'pick the internal disk. ARM Chromebooks cannot run sabyOS; many '
+    'Chromebooks need the chromebook-linux-audio setup for sound (kernel 6.12 '
+    'here, chrultrabook recommends 6.19 or newer). Stable and beta update '
+    'feeds and /etc/sabyos-release are version 1.6.0.20.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -328,7 +357,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -372,7 +401,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.19"
+    version = "1.6.0.20"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

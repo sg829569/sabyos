@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chromebook install check
+Comment=Show if this computer is a Chromebook and how to install sabyOS on it
+Exec=/usr/local/bin/sabyos-chromebook
+Icon=computer
+Terminal=true
+Categories=System;Utility;
+Keywords=chromebook;install;firmware;mrchromebox;

@@ -287,6 +287,20 @@ the Customization tab, `usr/share/sabyos/themes` support in `sabyos_theme.py`,
 and the new singing-dot startup/shutdown sounds. The live boot entries
 "keep changes on USB" use `persistence persistence-label=persistence`.
 
+**Hotfix 21 (1.6.0.20) files for a rebuild:** copy these overlay files into
+`work/rootfs`: `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`,
+`etc/systemd/system/sabyos-pnp.service`,
+`etc/systemd/system/sabyos-pnp-online.service`,
+`usr/local/bin/sabyos-pnp-session`, `usr/local/bin/sabyos-recovery`,
+`usr/local/bin/sabyos-chromebook` (mode 755) and
+`usr/share/applications/sabyos-chromebook.desktop`. Copy
+`iso/boot/grub/grub.cfg`, `iso/isolinux/isolinux.cfg` and
+`iso/boot/grub/theme/sabyos/theme.txt` into `work/stage`. The two Recovery
+entries pass `sabyos.pnp=0`; `sabyos-pnp.service` has no
+`Before=display-manager.service` and has no start order against SDDM
+(`After=local-fs.target systemd-udev-trigger.service` only).
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit
@@ -347,6 +361,9 @@ signature and GPT header), copies the bytes without changes and prints the
 SHA-256 (same as the ISO). Upload `sabyOS-1.6.0-amd64.iso`,
 `sabyOS-1.6.0-amd64.bin` (and `sabyOS-1.6.0-amd64-cru.zip` if you want) to the
 release. The Hotfix 20 rebuild workflow uploads the `.iso` and the `.bin`.
+The `.bin` and the Utility only make the USB stick (or SD card). Installing
+sabyOS on a Chromebook's internal disk needs MrChromebox firmware: see
+"Install sabyOS on a Chromebook" in [README.md](README.md).
 
 ## 5. Publish a hotfix (no USB flash)
 

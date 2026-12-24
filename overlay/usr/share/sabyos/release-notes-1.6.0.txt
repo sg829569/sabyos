@@ -437,3 +437,46 @@ Hotfix 20 (update 1.6.0.19)
   image. On a Chromebook you can also rename the ISO to end in .bin.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.19.
+
+Hotfix 21 (update 1.6.0.20)
+---------------------------
+- The live boot no longer stops at the Plug and Play hardware check.
+    * sabyos-pnp.service ("sabyOS Plug and Play - detect platform and load
+      Linux drivers") no longer runs before the login screen. It now starts
+      in parallel with the rest of the boot (no boot order against SDDM),
+      has a time limit and stops with a clean kill. A slow driver or module
+      can never hold SDDM or the desktop.
+    * The live Plug and Play window ("Hardware check and driver download")
+      no longer opens by itself at live login. It could look like a stuck
+      hardware check screen. The screen is still in the menu as "Plug and
+      Play Drivers" and starts with: sabyos-pnp gui
+    * The two Recovery boot entries pass sabyos.pnp=0, so the recovery
+      desktop skips the Plug and Play check completely. This is the safe
+      entry when the normal live boot has a hardware problem.
+- Windows file rescue in sabyOS Recovery. New button "Copy Windows files to
+  a USB disk..." and new command "sabyos-recovery --rescue-files DEST
+  [--source DEV]". It copies Desktop, Documents, Downloads, Pictures, Music,
+  Videos, Favorites, Contacts, Links, Saved Games, Searches and OneDrive
+  from every Windows user profile (Users\<name>) to DEST, for example a
+  mounted USB disk, into a folder sabyOS-Windows-files-<time>/. The Windows
+  partitions are mounted READ-ONLY (ntfs-3g with force, so a dirty or
+  hibernated volume still opens for reading); nothing on them is changed.
+  Unreadable files are listed and the copy continues. BitLocker disks need
+  the recovery key and cannot be read by sabyOS. A partition-table backup
+  is not a file backup: use this button to copy your files first.
+- Chromebook install check: new app /usr/local/bin/sabyos-chromebook
+  ("Chromebook install check" in the menu). It shows the board, CPU type,
+  boot mode and if the computer is a Chromebook, then prints the install
+  steps for that computer. README has a new section "Install sabyOS on a
+  Chromebook": the Chromebook Recovery Utility only writes the USB stick
+  (not the internal disk). Installing sabyOS on the Chromebook itself needs
+  an Intel or AMD Chromebook, the sabyOS USB stick from the Utility, and
+  MrChromebox firmware: RW_LEGACY (keeps ChromeOS, Ctrl+L at boot) or UEFI
+  Full ROM (removes ChromeOS, needs firmware write-protect off). Then start
+  the installer from the USB stick and pick the internal disk. ARM
+  Chromebooks cannot run sabyOS. Many Chromebooks need the
+  chromebook-linux-audio setup (docs.chrultrabook.com) for sound; sabyOS
+  has kernel 6.12 and chrultrabook recommends 6.19 or newer, so some
+  hardware may not work yet.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.20.
