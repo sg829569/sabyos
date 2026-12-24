@@ -1,0 +1,45 @@
+name: Sync main (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          tar -xzf /tmp/sync.tgz -C .
+          test -f overlay/etc/sabyos-release
+          test -f overlay/etc/modprobe.d/sabyos-rtw88.conf
+          test -f overlay/etc/modules-load.d/sabyos-touchpad.conf
+          test -f overlay/etc/X11/xorg.conf.d/50-sabyos-touchpad.conf
+          test -x overlay/usr/local/bin/sabyos-touchpad
+          test -x overlay/usr/local/bin/sabyos-fingerprint
+          test -x overlay/usr/local/bin/sabyos-settings
+          grep -q 'SABYOS_VERSION=1.6.0.26' overlay/etc/sabyos-release
+          grep -q 'Hotfix 27 (update 1.6.0.26)' overlay/usr/share/sabyos/release-notes-1.6.0.txt
+          grep -q 'HOTFIX27' tools/build-update-feed.py
+          git status --short | head -50 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 27 (1.6.0.26): rtw88 Wi-Fi power fix, touchpad and fingerprint support"
+          git push origin HEAD:main
