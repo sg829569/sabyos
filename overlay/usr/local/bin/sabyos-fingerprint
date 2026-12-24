@@ -1,0 +1,536 @@
+#!/usr/bin/python3
+"""sabyOS fingerprint reader helper.
+
+Usage:
+  sabyos-fingerprint status
+      JSON: reader, saved fingerprints and sign-in setting.
+  sudo sabyos-fingerprint enroll FINGER [USER]
+      Add a fingerprint and turn on fingerprint sign-in.
+  sudo sabyos-fingerprint delete FINGER|all [USER]
+      Remove one fingerprint or all fingerprints. Sign-in turns off when no
+      fingerprint is left.
+  sudo sabyos-fingerprint login on|off
+      Use the fingerprint reader for the login screen (SDDM), the KDE lock
+      screen and sudo. Password sign-in keeps working:
+        - login screen / lock screen: type your password, or press Enter
+          with an empty password and then touch the reader;
+        - sudo: type your password, or press Enter with no password and
+          then touch the reader.
+  sudo sabyos-fingerprint install-support
+      Install fprintd and libpam-fprintd from Debian (installed systems).
+
+Fingers: right-index-finger, left-index-finger, right-middle-finger,
+left-middle-finger, right-ring-finger, left-ring-finger,
+right-little-finger, left-little-finger, right-thumb, left-thumb.
+SABYOS_ROOT is used by host tests only.
+"""
+import json
+import os
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+PAM_DIR = root_path("/etc/pam.d")
+SDDM_PAM = os.path.join(PAM_DIR, "sddm")
+SUDO_PAM = os.path.join(PAM_DIR, "sudo")
+KDE_PAM = os.path.join(PAM_DIR, "kde")
+MARK_BEGIN = "# sabyOS fingerprint begin"
+MARK_END = "# sabyOS fingerprint end"
+FINGERS = [
+    "right-index-finger", "left-index-finger",
+    "right-middle-finger", "left-middle-finger",
+    "right-ring-finger", "left-ring-finger",
+    "right-little-finger", "left-little-finger",
+    "right-thumb", "left-thumb",
+]
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def which_tool(name, fallbacks):
+    found = shutil.which(name)
+    if found:
+        return found
+    for path in fallbacks:
+        for candidate in (root_path(path), path):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def run(cmd, timeout=30, env=None):
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace", timeout=timeout, env=env)
+        return proc.returncode, proc.stdout or ""
+    except subprocess.TimeoutExpired:
+        return -1, "The command took too long."
+    except (OSError, ValueError) as exc:
+        return -1, str(exc)
+
+
+def clean_output(text):
+    lines = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("$ ") or line.startswith("(exit code"):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def current_user():
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if sudo_user and sudo_user != "root":
+        return sudo_user
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except Exception:
+        return os.environ.get("USER", "user")
+
+
+def support_missing():
+    missing = []
+    if not which_tool("fprintd-enroll", ["/usr/bin/fprintd-enroll"]):
+        missing.append("fprintd")
+    pam_candidates = (
+        root_path("/lib/x86_64-linux-gnu/security/pam_fprintd.so"),
+        root_path("/usr/lib/x86_64-linux-gnu/security/pam_fprintd.so"),
+        "/lib/x86_64-linux-gnu/security/pam_fprintd.so",
+        "/usr/lib/x86_64-linux-gnu/security/pam_fprintd.so",
+    )
+    if not any(os.path.isfile(p) for p in pam_candidates):
+        missing.append("libpam-fprintd")
+    return missing
+
+
+def busctl_path():
+    return which_tool("busctl", ["/usr/bin/busctl", "/bin/busctl"])
+
+
+def device_info(user):
+    """Return (device_paths, device_names, enrolled_fingers, dbus_answered)."""
+    busctl = busctl_path()
+    if not busctl:
+        return [], [], [], False
+    code, out = run([busctl, "--system", "call", "net.reactivated.Fprint",
+                     "/net/reactivated/Fprint/Manager",
+                     "net.reactivated.Fprint.Manager", "GetDevices"], 8)
+    if code != 0:
+        return [], [], [], False
+    paths = re.findall(r'"(/[^"]+)"', out)
+    names = []
+    prints = []
+    for path in paths:
+        c2, o2 = run([busctl, "--system", "get-property", "net.reactivated.Fprint",
+                      path, "net.reactivated.Fprint.Device", "name"], 6)
+        if c2 == 0:
+            m = re.search(r'"([^"]*)"', o2)
+            names.append(m.group(1) if m else path.rsplit("/", 1)[-1])
+        else:
+            names.append(path.rsplit("/", 1)[-1])
+        c3, o3 = run([busctl, "--system", "call", "net.reactivated.Fprint", path,
+                      "net.reactivated.Fprint.Device", "ListEnrolledFingers", "s", user], 8)
+        if c3 == 0:
+            for finger in re.findall(r'"([^"]+)"', o3):
+                if finger and finger not in prints:
+                    prints.append(finger)
+    return paths, names, prints, True
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def write_text(path, text, default_mode=0o644):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    mode = default_mode
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        pass
+    tmp = path + ".sabyos-fp.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def auth_block(timeout):
+    return [
+        MARK_BEGIN,
+        "auth [success=2 default=ignore] pam_unix.so try_first_pass likeauth nullok",
+        "auth sufficient pam_fprintd.so max-tries=1 timeout=%s" % timeout,
+        "auth requisite pam_deny.so",
+        MARK_END,
+    ]
+
+
+def apply_include_block(path, block, enable):
+    """Replace '@include common-auth' with block (or restore it)."""
+    text = read_text(path)
+    if text is None:
+        return False, "%s was not found" % path
+    lines = text.splitlines()
+    out = []
+    i = 0
+    done = False
+    had_marker = False
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if stripped == MARK_BEGIN:
+            had_marker = True
+            while i < len(lines) and lines[i].strip() != MARK_END:
+                i += 1
+            i += 1
+            if enable:
+                out.extend(block)
+            else:
+                out.append("@include common-auth")
+            done = True
+            continue
+        if enable and not done and stripped == "@include common-auth":
+            out.extend(block)
+            done = True
+            i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    if enable:
+        if not done:
+            return False, "%s has no @include common-auth line" % path
+    else:
+        if not had_marker:
+            return True, "not enabled"
+    try:
+        write_text(path, "\n".join(out) + "\n")
+    except OSError as exc:
+        return False, str(exc)
+    return True, "ok"
+
+
+KDE_PAM_TEXT = """#%%PAM-1.0
+# KDE lock screen with fingerprint unlock, written by sabyos-fingerprint.
+%s
+auth required pam_env.so
+auth [success=2 default=ignore] pam_unix.so try_first_pass likeauth nullok
+auth sufficient pam_fprintd.so timeout=-1
+auth requisite pam_deny.so
+%s
+account include common-account
+password include common-password
+session include common-session
+""" % (MARK_BEGIN, MARK_END)
+
+
+def apply_kde_pam(enable):
+    text = read_text(KDE_PAM)
+    if enable:
+        if text is not None and MARK_BEGIN not in text:
+            return False, "/etc/pam.d/kde exists and was not written by sabyOS; it was not changed"
+        try:
+            write_text(KDE_PAM, KDE_PAM_TEXT)
+        except OSError as exc:
+            return False, str(exc)
+        return True, "ok"
+    if text is not None and MARK_BEGIN in text:
+        try:
+            os.unlink(KDE_PAM)
+        except OSError as exc:
+            return False, str(exc)
+    return True, "ok"
+
+
+def pam_flags():
+    sddm = read_text(SDDM_PAM) or ""
+    sudo = read_text(SUDO_PAM) or ""
+    kde = read_text(KDE_PAM) or ""
+    return {
+        "login_enabled": MARK_BEGIN in sddm,
+        "sudo_enabled": MARK_BEGIN in sudo,
+        "lock_enabled": MARK_BEGIN in kde,
+    }
+
+
+def apply_login(enable):
+    """Turn fingerprint PAM blocks on or off. Return (ok, messages)."""
+    messages = []
+    if enable:
+        sddm_text = read_text(SDDM_PAM)
+        if sddm_text is None:
+            return False, ["Login screen: %s was not found" % SDDM_PAM]
+        if MARK_BEGIN not in sddm_text and "@include common-auth" not in sddm_text:
+            return False, ["Login screen: %s has no @include common-auth line" % SDDM_PAM]
+        kde_text = read_text(KDE_PAM)
+        if kde_text is not None and MARK_BEGIN not in kde_text:
+            return False, ["Lock screen: /etc/pam.d/kde exists and was not written by sabyOS; it was not changed"]
+    ok = True
+    block = auth_block(10)
+    sddm_ok, sddm_msg = apply_include_block(SDDM_PAM, block, enable)
+    if not sddm_ok:
+        ok = False
+        messages.append("Login screen: " + sddm_msg)
+    sudo_ok, sudo_msg = apply_include_block(SUDO_PAM, block, enable)
+    if not sudo_ok:
+        ok = False
+        messages.append("sudo: " + sudo_msg)
+    kde_ok, kde_msg = apply_kde_pam(enable)
+    if not kde_ok:
+        ok = False
+        messages.append("Lock screen: " + kde_msg)
+    return ok, messages
+
+
+def require_root(action):
+    if os.geteuid() != 0 and not PREFIX:
+        emit({"ok": False, "error": "Administrator rights are needed to %s." % action})
+        return False
+    return True
+
+
+def cmd_status():
+    missing = support_missing()
+    user = current_user()
+    if missing:
+        paths, names, prints, dbus_ok = [], [], [], False
+    else:
+        paths, names, prints, dbus_ok = device_info(user)
+    flags = pam_flags()
+    out = {
+        "ok": True,
+        "installed": not missing,
+        "missing": missing,
+        "user": user,
+        "fingers": FINGERS,
+        "readers": names,
+        "devices": paths,
+        "reader_available": bool(names),
+        "dbus_ok": dbus_ok,
+        "enrolled": prints,
+        "login_enabled": flags["login_enabled"],
+        "lock_enabled": flags["lock_enabled"],
+        "sudo_enabled": flags["sudo_enabled"],
+    }
+    emit(out)
+    return 0
+
+
+def cmd_enroll(finger, user):
+    finger = (finger or "").strip().lower()
+    if finger not in FINGERS:
+        emit({"ok": False, "error": "Unknown finger name. Use one of: " + ", ".join(FINGERS)})
+        return 1
+    if not require_root("add a fingerprint"):
+        return 1
+    if support_missing():
+        emit({"ok": False, "error": "Fingerprint support is not installed. Run: sudo sabyos-fingerprint install-support"})
+        return 1
+    user = (user or "").strip() or current_user()
+    if user == "root":
+        emit({"ok": False, "error": "Give the user name for the fingerprint, for example: sabyos-fingerprint enroll right-index-finger user"})
+        return 1
+    if not PREFIX:
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            emit({"ok": False, "error": "User not found: " + user})
+            return 1
+    tool = which_tool("fprintd-enroll", ["/usr/bin/fprintd-enroll"])
+    if not tool:
+        emit({"ok": False, "error": "fprintd-enroll is not installed."})
+        return 1
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    code, out = run([tool, "-f", finger, user], 120, env)
+    text = clean_output(out)
+    ok = code == 0 and "enroll-completed" in text.lower()
+    if not ok:
+        low = (out or "").lower()
+        hint = ""
+        if "no device" in low or "no such device" in low:
+            hint = "\nNo fingerprint reader was found. Check that the reader is on (some laptops turn it off in the BIOS) and try again."
+        elif "not authorized" in low or "not permitted" in low:
+            hint = "\nThe system did not allow the fingerprint change. Run it from Settings or with sudo."
+        elif "already enrolled" in low or "already in use" in low:
+            hint = "\nThis finger is already saved. Delete it first or choose another finger."
+        elif "enroll-disconnected" in low or "enroll-failed" in low or "enroll-retry-scan" in low:
+            hint = "\nThe scan did not finish. Keep your finger on the reader until the light goes off, and try again."
+        message = "The fingerprint was not saved.\n" + (text or "fprintd-enroll failed.") + hint
+        emit({"ok": False, "error": message, "output": text})
+        return 1
+    enabled_now = False
+    if not pam_flags()["login_enabled"]:
+        login_ok, login_msgs = apply_login(True)
+        enabled_now = login_ok
+        if not login_ok:
+            emit({"ok": False, "error": "The fingerprint was saved, but sign-in could not be turned on: " + "; ".join(login_msgs), "output": text})
+            return 1
+    note = "Fingerprint saved for %s." % user
+    if enabled_now:
+        note += (" Fingerprint sign-in is now on: on the login screen or lock screen press Enter with an empty "
+                 "password and touch the reader (or type your password as usual). For sudo, type your password "
+                 "or press Enter with no password and touch the reader.")
+    emit({"ok": True, "user": user, "finger": finger, "output": text, "login_enabled": True, "note": note})
+    return 0
+
+
+def cmd_delete(finger, user):
+    finger = (finger or "").strip().lower()
+    if finger != "all" and finger not in FINGERS:
+        emit({"ok": False, "error": "Use a finger name or all."})
+        return 1
+    if not require_root("remove a fingerprint"):
+        return 1
+    if support_missing():
+        emit({"ok": False, "error": "Fingerprint support is not installed."})
+        return 1
+    user = (user or "").strip() or current_user()
+    if user == "root":
+        emit({"ok": False, "error": "Give the user name, for example: sabyos-fingerprint delete all user"})
+        return 1
+    tool = which_tool("fprintd-delete", ["/usr/bin/fprintd-delete"])
+    if not tool:
+        emit({"ok": False, "error": "fprintd-delete is not installed."})
+        return 1
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    paths, names, prints, dbus_ok = device_info(user)
+    if finger == "all":
+        if dbus_ok and not prints:
+            emit({"ok": True, "deleted": [], "note": "No fingerprints are saved for %s." % user})
+            return 0
+        outputs = []
+        if prints:
+            for name in prints:
+                code, out = run([tool, user, "-f", name], 20, env)
+                outputs.append(clean_output(out) or ("Removed " + name))
+        else:
+            code, out = run([tool, user], 20, env)
+            outputs.append(clean_output(out))
+        targets = prints or ["all"]
+    else:
+        if dbus_ok and finger not in prints:
+            emit({"ok": True, "deleted": [], "note": "That fingerprint is not saved for %s." % user})
+            return 0
+        code, out = run([tool, user, "-f", finger], 20, env)
+        outputs = [clean_output(out) or ("Removed " + finger)]
+        targets = [finger]
+    after_paths, after_names, after_prints, after_ok = device_info(user)
+    login_off = False
+    note = ""
+    if after_ok and not after_prints:
+        login_ok, _login_msgs = apply_login(False)
+        login_off = login_ok and not pam_flags()["login_enabled"]
+        if login_off:
+            note = " No fingerprints are left, so fingerprint sign-in is now off."
+    emit({"ok": True, "deleted": targets, "login_enabled": pam_flags()["login_enabled"],
+          "login_turned_off": login_off, "output": "\n".join(outputs), "note": note})
+    return 0
+
+
+def cmd_login(mode):
+    mode = (mode or "").strip().lower()
+    if mode not in ("on", "off"):
+        emit({"ok": False, "error": "Use: sabyos-fingerprint login on|off"})
+        return 1
+    if not require_root("change fingerprint sign-in"):
+        return 1
+    if mode == "on" and support_missing():
+        emit({"ok": False, "error": "Fingerprint support is not installed. Run: sudo sabyos-fingerprint install-support"})
+        return 1
+    ok, messages = apply_login(mode == "on")
+    if not ok:
+        emit({"ok": False, "error": "; ".join(messages)})
+        return 1
+    flags = pam_flags()
+    if mode == "on":
+        note = ("Fingerprint sign-in is on. Login screen and KDE lock screen: type your password as usual, "
+                "or press Enter with an empty password and touch the reader. sudo: type your password, "
+                "or press Enter with no password and touch the reader.")
+    else:
+        note = "Fingerprint sign-in is off. Password sign-in works as before."
+    emit({"ok": True, "login_enabled": flags["login_enabled"], "lock_enabled": flags["lock_enabled"],
+          "sudo_enabled": flags["sudo_enabled"], "note": note})
+    return 0
+
+
+def cmd_install_support():
+    if not support_missing():
+        emit({"ok": True, "installed": True, "note": "Fingerprint support is already installed."})
+        return 0
+    if not require_root("install fingerprint support"):
+        return 1
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        emit({"ok": False, "error": "apt-get is not installed."})
+        return 1
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"]
+    packages = ["fprintd", "libpam-fprintd"]
+
+    def install():
+        code, out = run(base + ["install"] + packages, 300, env)
+        return code, out
+
+    code, out = install()
+    if code != 0:
+        run([apt, "update", "-o", "Acquire::http::Timeout=20",
+             "-o", "Acquire::https::Timeout=20", "-o", "Acquire::Retries=1"], 120, env)
+        code, out = install()
+    missing = support_missing()
+    if missing:
+        emit({"ok": False, "error": "Fingerprint support was not installed: " + ", ".join(missing) +
+              ". Connect the computer to the Internet and try again.", "output": clean_output(out)})
+        return 1
+    emit({"ok": True, "installed": True, "note": "Fingerprint support is installed.", "output": clean_output(out)})
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__.strip())
+        return 2
+    cmd = sys.argv[1]
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "enroll":
+        return cmd_enroll(sys.argv[2] if len(sys.argv) > 2 else "",
+                          sys.argv[3] if len(sys.argv) > 3 else "")
+    if cmd == "delete":
+        return cmd_delete(sys.argv[2] if len(sys.argv) > 2 else "",
+                          sys.argv[3] if len(sys.argv) > 3 else "")
+    if cmd == "login":
+        return cmd_login(sys.argv[2] if len(sys.argv) > 2 else "")
+    if cmd == "install-support":
+        return cmd_install_support()
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

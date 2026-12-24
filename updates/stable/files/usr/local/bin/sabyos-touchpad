@@ -1,0 +1,250 @@
+#!/usr/bin/python3
+"""sabyOS touchpad helper.
+
+Usage:
+  sabyos-touchpad status
+      JSON: detected touchpads, loaded kernel modules and saved settings.
+  sabyos-touchpad set tap=on|off scroll=on|off natural=on|off dwt=on|off ...
+      Save touchpad settings (root). Log out and sign in again to use them.
+  sabyos-touchpad defaults
+      Write the default touchpad settings (root).
+
+The Xorg libinput driver reads /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf
+when a desktop session starts. The file gives tap-to-click, two-finger
+scrolling, no natural scrolling and typing protection by default. KDE
+Plasma can also change the touchpad in System Settings > Input Devices >
+Touchpad. SABYOS_ROOT is used by host tests only.
+"""
+import json
+import os
+import re
+import sys
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+CONF = root_path("/etc/X11/xorg.conf.d/50-sabyos-touchpad.conf")
+PROC_INPUT = os.environ.get("SABYOS_INPUT_DEVICES") or root_path("/proc/bus/input/devices")
+PROC_MODULES = os.environ.get("SABYOS_PROC_MODULES") or root_path("/proc/modules")
+
+DEFAULTS = {"tap": True, "scroll": True, "natural": False, "dwt": True}
+KEYS = ("tap", "scroll", "natural", "dwt")
+TOUCHPAD_WORDS = ("touchpad", "trackpad", "glidepoint")
+NOT_TOUCHPAD_WORDS = ("touchscreen", "tablet", "pen", "joystick", "gamepad", "mouse")
+WATCH_MODULES = ("i2c_hid_acpi", "i2c_hid", "hid_multitouch", "psmouse",
+                 "elan_i2c", "synaptics_i2c", "hid_rmi", "hid_lenovo")
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def on_off(value):
+    return "on" if value else "off"
+
+
+def conf_text(values):
+    scroll = "twofinger" if values["scroll"] else "none"
+    return (
+        "# sabyOS touchpad settings (Xorg libinput driver).\n"
+        "# Change them in sabyOS Settings > Mouse > Touchpad, or with:\n"
+        "#   sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on\n"
+        "# The file is read when the desktop starts. Log out and sign in again to\n"
+        "# use the new settings.\n"
+        'Section "InputClass"\n'
+        '        Identifier "sabyOS touchpad"\n'
+        '        MatchDriver "libinput"\n'
+        '        MatchIsTouchpad "on"\n'
+        '        Option "Tapping" "%s"\n'
+        '        Option "TappingButtonMap" "lrm"\n'
+        '        Option "TappingDrag" "on"\n'
+        '        Option "ScrollMethod" "%s"\n'
+        '        Option "NaturalScrolling" "%s"\n'
+        '        Option "DisableWhileTyping" "%s"\n'
+        "EndSection\n"
+        % (on_off(values["tap"]), scroll, on_off(values["natural"]),
+           on_off(values["dwt"]))
+    )
+
+
+def write_conf(values):
+    folder = os.path.dirname(CONF)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    tmp = CONF + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(conf_text(values))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONF)
+
+
+def read_conf():
+    values = dict(DEFAULTS)
+    try:
+        with open(CONF, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return values
+    for opt, val in re.findall(r'Option\s+"([^"]+)"\s+"([^"]*)"', text):
+        val = val.strip().lower()
+        if opt == "Tapping":
+            values["tap"] = val == "on"
+        elif opt == "ScrollMethod":
+            values["scroll"] = val not in ("none", "off", "")
+        elif opt == "NaturalScrolling":
+            values["natural"] = val == "on"
+        elif opt == "DisableWhileTyping":
+            values["dwt"] = val == "on"
+    return values
+
+
+def input_blocks():
+    try:
+        with open(PROC_INPUT, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    blocks = []
+    for chunk in re.split(r"\n\s*\n", text.strip()):
+        name = ""
+        handlers = ""
+        m = re.search(r'^N:\s*Name="(.*)"', chunk, re.M)
+        if m:
+            name = m.group(1)
+        m = re.search(r"^H:\s*Handlers=(.*)$", chunk, re.M)
+        if m:
+            handlers = m.group(1)
+        blocks.append({
+            "name": name,
+            "handlers": handlers.strip(),
+            "abs": "ABS=" in chunk,
+            "rel": "REL=" in chunk,
+        })
+    return blocks
+
+
+def is_touchpad(info):
+    name = info["name"].lower()
+    handlers = info["handlers"].lower()
+    if not handlers:
+        return False
+    if any(word in name for word in NOT_TOUCHPAD_WORDS):
+        return False
+    if any(word in name for word in TOUCHPAD_WORDS):
+        return True
+    # Most I2C-HID and PS/2 touchpads report absolute axes and a mouse
+    # handler. A plain mouse has only relative axes.
+    return info["abs"] and "mouse" in handlers
+
+
+def detected_touchpads():
+    seen = []
+    for info in input_blocks():
+        if is_touchpad(info) and info["name"] not in seen:
+            seen.append(info["name"])
+    return seen
+
+
+def loaded_modules():
+    try:
+        with open(PROC_MODULES, encoding="utf-8", errors="replace") as fh:
+            return [line.split()[0] for line in fh if line.strip()]
+    except OSError:
+        return []
+
+
+def cmd_status():
+    pads = detected_touchpads()
+    loaded = loaded_modules()
+    watched = [m for m in WATCH_MODULES if m in loaded]
+    if not watched:
+        # Test sandboxes and early boot may not have /proc/modules.
+        watched = [m for m in ("i2c_hid_acpi", "hid_multitouch") if m in loaded]
+    emit({
+        "ok": True,
+        "touchpads": pads,
+        "touchpad": bool(pads),
+        "modules": watched,
+        "config": CONF,
+        "config_present": os.path.isfile(CONF),
+        "settings": read_conf(),
+    })
+    return 0
+
+
+def cmd_set(tokens):
+    if os.geteuid() != 0 and not PREFIX:
+        emit({"ok": False, "error": "Administrator rights are needed to change touchpad settings."})
+        return 1
+    values = read_conf()
+    if not tokens:
+        emit({"ok": False, "error": "Use: sabyos-touchpad set tap=on scroll=on natural=off dwt=on"})
+        return 1
+    for token in tokens:
+        if "=" not in token:
+            emit({"ok": False, "error": "Use key=on or key=off, for example tap=on"})
+            return 1
+        key, val = token.split("=", 1)
+        key = key.strip().lower()
+        val = val.strip().lower()
+        if key not in KEYS:
+            emit({"ok": False, "error": "Unknown touchpad setting: " + key})
+            return 1
+        if val in ("on", "yes", "true", "1"):
+            values[key] = True
+        elif val in ("off", "no", "false", "0"):
+            values[key] = False
+        else:
+            emit({"ok": False, "error": "Use on or off for " + key})
+            return 1
+    try:
+        write_conf(values)
+    except OSError as exc:
+        emit({"ok": False, "error": "Could not save the touchpad settings: %s" % exc})
+        return 1
+    emit({
+        "ok": True,
+        "settings": values,
+        "note": "Touchpad settings saved. Log out and sign in again (or restart the computer) to use them.",
+    })
+    return 0
+
+
+def cmd_defaults():
+    if os.geteuid() != 0 and not PREFIX:
+        emit({"ok": False, "error": "Administrator rights are needed to write the touchpad settings."})
+        return 1
+    try:
+        write_conf(dict(DEFAULTS))
+    except OSError as exc:
+        emit({"ok": False, "error": "Could not write the touchpad settings: %s" % exc})
+        return 1
+    emit({"ok": True, "settings": dict(DEFAULTS), "note": "Default touchpad settings written."})
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__.strip())
+        return 2
+    cmd = sys.argv[1]
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "set":
+        return cmd_set(sys.argv[2:])
+    if cmd == "defaults":
+        return cmd_defaults()
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

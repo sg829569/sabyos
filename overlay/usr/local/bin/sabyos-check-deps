@@ -24,6 +24,8 @@ REQUIRED_COMMANDS = [
 ]
 REQUIRED_FILES = [
     "/usr/local/bin/sabyos-admin-run",
+    "/usr/local/bin/sabyos-touchpad",
+    "/usr/local/bin/sabyos-fingerprint",
     "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
     "/usr/lib/polkit-1/polkitd",
 ]

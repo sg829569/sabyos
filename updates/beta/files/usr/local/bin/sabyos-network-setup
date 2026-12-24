@@ -539,6 +539,27 @@ def _nmcli_display_cmd(cmd, password):
     return " ".join(shown)
 
 
+def rtw88_power_state():
+    """Realtek rtw88 power fix: config file and active module parameters."""
+    info = {
+        "module": (os.path.isdir(root_path("/sys/module/rtw88_pci"))
+                   or os.path.isdir(root_path("/sys/module/rtw88_core"))),
+        "disable_aspm": "",
+        "disable_lps_deep": "",
+        "conf": os.path.isfile(root_path("/etc/modprobe.d/sabyos-rtw88.conf")),
+    }
+    for key, path in (("disable_aspm", "/sys/module/rtw88_pci/parameters/disable_aspm"),
+                      ("disable_lps_deep", "/sys/module/rtw88_core/parameters/disable_lps_deep")):
+        try:
+            with open(root_path(path), encoding="utf-8", errors="replace") as fh:
+                info[key] = fh.read().strip()
+        except OSError:
+            info[key] = ""
+    info["fixed"] = (info["conf"] and info["disable_aspm"] in ("Y", "1")
+                     and info["disable_lps_deep"] in ("Y", "1"))
+    return info
+
+
 def wifi_report_path():
     override = os.environ.get("SABYOS_WIFI_REPORT", "").strip()
     if override:
@@ -709,6 +730,17 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
                      "dmesg 2>/dev/null | grep -Ei 'firmware|rtw|rtl|mt7|ath|iwl|brcm' "
                      "| tail -n 25 || true"], 5)
     lines.append("kernel messages (last 25 Wi-Fi lines):\n" + (out or "").strip())
+    lines.append("")
+    lines.append("--- Realtek rtw88 power fix (Hotfix 27) ---")
+    power = rtw88_power_state()
+    lines.append("config /etc/modprobe.d/sabyos-rtw88.conf: " + ("yes" if power["conf"] else "no"))
+    lines.append("rtw88_pci disable_aspm: " + (power["disable_aspm"] or "(not loaded)"))
+    lines.append("rtw88_core disable_lps_deep: " + (power["disable_lps_deep"] or "(not loaded)"))
+    if power["module"]:
+        lines.append("result: " + ("active (power saving fix is on)" if power["fixed"]
+                                      else "NOT active - restart the computer once after the update and try again"))
+    else:
+        lines.append("result: no rtw88 module loaded (not a Realtek rtw88 card)")
     return "\n".join(lines) + "\n"
 
 
@@ -855,6 +887,12 @@ def cmd_connect(ssid, hidden=False):
     if not found:
         extra.append("The network was not in the Wi-Fi scan list. Move closer to the "
                      "router and try again.")
+    if dhcp:
+        power = rtw88_power_state()
+        if power["module"] and not power["fixed"]:
+            extra.append("This computer has a Realtek rtw88 Wi-Fi card. sabyOS added the rtw88 "
+                         "power fix (/etc/modprobe.d/sabyos-rtw88.conf). Restart the computer "
+                         "once after the update, then try again.")
     if extra:
         message += "\n\n" + "\n".join(extra)
     return fail(message)

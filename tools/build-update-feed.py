@@ -480,6 +480,42 @@ HOTFIX26 = (
     'and /etc/sabyos-release are version 1.6.0.25.'
 )
 
+HOTFIX27 = (
+    ' Hotfix 27 (update 1.6.0.26): Realtek RTL8822CE Wi-Fi DHCP fix, '
+    'touchpad support and fingerprint reader support. Wi-Fi: the user '
+    'report shows a Realtek RTL8822CE card (rtw_8822ce, rtw88_8822ce / '
+    'rtw88_8822c / rtw88_pci / rtw88_core): the WPA2 network was found but '
+    'DHCP got no IP address. New /etc/modprobe.d/sabyos-rtw88.conf sets '
+    'options rtw88_pci disable_aspm=1 and options rtw88_core '
+    'disable_lps_deep=1 (keep the card awake for routers that do not '
+    'answer DHCP with ASPM/deep power saving on); restart once after the '
+    'update. The Wi-Fi report has a Realtek rtw88 power fix section with '
+    'the config file and the active disable_aspm and disable_lps_deep '
+    'values, and a DHCP error says to restart when the fix is not active '
+    'yet. Touchpad: new /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf sets '
+    'libinput defaults for KDE Plasma and LXDE (tap to click, two-finger '
+    'scrolling, no natural scrolling, tapping drag, disable while typing) '
+    'and /etc/modules-load.d/sabyos-touchpad.conf loads i2c_hid_acpi and '
+    'hid_multitouch at boot. sabyOS Settings > Mouse & Touchpad has a '
+    'Touchpad card (detected touchpad, loaded modules, switches for tap to '
+    'click, two-finger scrolling, natural scrolling and disable while '
+    'typing) and the new helper sabyos-touchpad shows status or saves the '
+    'settings (log out and sign in again to use them). Fingerprint: the '
+    'ISO includes fprintd, libpam-fprintd and libfprint-2-2; installed '
+    'systems install fprintd and libpam-fprintd in the background at boot. '
+    'New Settings > Fingerprint page and sabyos-fingerprint helper: show '
+    'the reader, add a fingerprint (touch the reader about 5 times), '
+    'remove fingerprints, install support and turn fingerprint sign-in on '
+    'or off. Fingerprint PAM blocks are added only when a fingerprint is '
+    'saved: login screen (SDDM), KDE lock screen (/etc/pam.d/kde) and sudo '
+    'accept the password as before, or Enter with an empty password and '
+    'then a finger touch; the common PAM stack is not changed and '
+    'fingerprint sign-in turns off when the last fingerprint is removed. '
+    'sabyos-installed-fix writes the new hardware config files and installs '
+    'the fingerprint packages on older installed systems. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.26.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -510,7 +546,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -554,7 +590,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.25"
+    version = "1.6.0.26"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

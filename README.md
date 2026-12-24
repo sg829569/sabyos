@@ -219,6 +219,43 @@ and low-RAM systems stop and block Avahi and CUPS browsing. The ISO includes
 `p7zip-full` (`7z`) and `unrar-free` for Ark; installed systems install them
 in the background at boot, and `sabyos-check-deps` checks for `7z`.
 
+**Hotfix 27 (sabyOS 1.6.0.26):** Fixed **Realtek RTL8822CE Wi-Fi DHCP
+timeouts** (power saving), added **touchpad support** and **fingerprint
+reader support**. The Wi-Fi report shows a Realtek RTL8822CE card
+(`rtw_8822ce`, modules `rtw88_8822ce` / `rtw88_8822c` / `rtw88_pci` /
+`rtw88_core`): the WPA2 network was found but DHCP got no IP address. New
+`/etc/modprobe.d/sabyos-rtw88.conf` sets `options rtw88_pci disable_aspm=1`
+and `options rtw88_core disable_lps_deep=1`, so the card stays awake for
+routers that do not answer DHCP while ASPM and deep low-power states are
+on; restart the computer once after the update. The Wi-Fi report has a
+"Realtek rtw88 power fix" section with the config file and the active
+`disable_aspm` / `disable_lps_deep` values, and a DHCP error says to restart
+when the fix is not active yet. Touchpad: new
+`/etc/X11/xorg.conf.d/50-sabyos-touchpad.conf` sets the libinput defaults
+for KDE Plasma and LXDE (tap to click, two-finger scrolling, no natural
+scrolling, tapping drag, disable the touchpad while typing) and
+`/etc/modules-load.d/sabyos-touchpad.conf` loads `i2c_hid_acpi` and
+`hid_multitouch` at boot. Settings > Mouse & Touchpad has a Touchpad card
+with the detected touchpad, loaded modules and switches for tap to click,
+two-finger scrolling, natural scrolling and typing protection; the new
+helper `sabyos-touchpad` shows status or saves the settings (log out and
+sign in again to use them). Fingerprint: the ISO includes `fprintd`,
+`libpam-fprintd` and `libfprint-2-2`; installed systems install `fprintd`
+and `libpam-fprintd` in the background at boot. New Settings > Fingerprint
+page and `sabyos-fingerprint` helper: show the reader, add a fingerprint
+(touch the reader about 5 times), remove fingerprints, install support and
+turn fingerprint sign-in on or off. Fingerprint PAM blocks are added only
+when a fingerprint is saved: the login screen (SDDM), the KDE lock screen
+(`/etc/pam.d/kde`) and sudo accept the password as before, or Enter with an
+empty password and then a finger touch. The common PAM stack is not
+changed, so pkexec and other administrator prompts still ask for the
+password, and fingerprint sign-in turns off when the last fingerprint is
+removed. `sabyos-installed-fix` writes the new hardware config files and
+installs the fingerprint packages on older installed systems. The Windows
+driver for the same Wi-Fi card is the Realtek WLAN driver
+(`netrtwlane.inf` / `rtwlane.sys`, version 2024.x), not the Linux `rtw88`
+driver.
+
 **Hotfix 24 (sabyOS 1.6.0.23):** Fixed the **Wi-Fi QR scanner camera**:
 before, it started a new ffmpeg process for each frame, so the webcam
 preview was dark and slow (about one frame per second; webcams send dark
@@ -1349,7 +1386,8 @@ normal Linux programs. Nothing runs in a web page.
 - The sabyOS Store catalogue is a curated list. Use **Open Discover** in the
   Store for the full Flathub catalogue
 - Printing, Bluetooth audio and some laptop fingerprint readers are basic
-  Debian defaults and are not tested
+  Debian defaults; the fingerprint feature supports the readers in libfprint
+  1.94 (Debian 12), and some laptop readers are not supported
 - The live ISO is not stored in this git repository (it is under 1 GB).
   Build it from the source with the steps in [BUILD.md](BUILD.md)
 
@@ -1565,6 +1603,13 @@ Not tested end-to-end yet:
   opened in Ark)
 - Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
   real drivers and background apps can differ)
+- The Hotfix 27 changes on the real laptop and real hardware: the rtw88
+  power fix with the real RTL8822CE card and router, touchpad tapping and
+  scrolling on the real touchpad, and fingerprint enrollment, sign-in,
+  lock screen and sudo with the real fingerprint reader (the helpers were
+  checked on the host with a fake busctl, fprintd tools and sandbox PAM
+  files; the Settings binary was rebuilt, but no real Wi-Fi, touchpad or
+  fingerprint hardware was available, and the Qt window was not run)
 
 ## Project layout
 

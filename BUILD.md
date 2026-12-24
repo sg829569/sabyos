@@ -385,6 +385,33 @@ empty password connects with a saved profile, sudo failure dialog),
 `etc/xdg/breezerc`, `etc/skel/.config/breezerc`, `etc/sabyos-release` and
 the release notes. No live boot menu change.
 
+**Hotfix 27 (1.6.0.26) files for a rebuild:** install two new packages in
+the chroot: `fprintd` and `libpam-fprintd` (Debian 12 main; `libfprint-2-2`
+comes as a dependency; about 0.5 MB of packages, about 3 MB installed).
+Check that `/usr/bin/fprintd-enroll` and
+`/lib/x86_64-linux-gnu/security/pam_fprintd.so` exist. Copy the overlay as
+before (it now also has `etc/modprobe.d/sabyos-rtw88.conf`,
+`etc/modules-load.d/sabyos-touchpad.conf`,
+`etc/X11/xorg.conf.d/50-sabyos-touchpad.conf`,
+`usr/local/bin/sabyos-touchpad` and
+`usr/local/bin/sabyos-fingerprint`). The changed files are
+`usr/local/bin/sabyos-network-setup` (rtw88 power fix section in the Wi-Fi
+report, restart hint for DHCP errors when the fix is not active),
+`usr/local/bin/sabyos-installed-fix` (`ensure_hardware_configs` writes the
+missing rtw88 modprobe, touchpad modules-load and xorg files;
+`ensure_fingerprint_support` installs `fprintd libpam-fprintd` in the
+background at boot with the `fprint-install-tried` daily marker),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-touchpad` and
+`sabyos-fingerprint`), `usr/local/bin/sabyos-settings` (rebuilt: Touchpad
+card on the Mouse page, new Fingerprint page with reader status, Add
+fingerprint, Remove selected / Remove all, fingerprint sign-in switch and
+Install fingerprint support), `etc/sabyos-release` and the release notes.
+No live boot menu change and no change to `/etc/pam.d/*` in the image:
+the fingerprint PAM blocks are written only by `sabyos-fingerprint login on`
+(when a fingerprint is saved) and removed by `login off`. `pinctrl-amd` is
+built in (`CONFIG_PINCTRL_AMD=y`); `i2c-hid-acpi`, `hid-multitouch`,
+`psmouse` and `elan_i2c` are already in the kernel package.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

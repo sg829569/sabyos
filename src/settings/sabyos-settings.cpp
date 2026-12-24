@@ -2,7 +2,7 @@
 //
 // Windows 11 style layout: left sidebar with search and categories, right
 // stacked pages. Pages: Accounts, Network & Wi-Fi, Personalization, Apps,
-// System, Mouse, Update & security, About, Log.
+// System, Mouse & Touchpad, Fingerprint, Update & security, About, Log.
 // Supports the Saby Green and Dex Pink themes and follows the active theme
 // in /etc/sabyos/theme.
 //
@@ -14,6 +14,8 @@
 //   sabyos-click-mode status|double|single
 //   sabyos-update-autocheck status|set login=.. boot=.. startup=..
 //   sabyos-network-setup status|scan|connect|wifi|install-support
+//   sabyos-touchpad status|set tap=on scroll=on natural=off dwt=on
+//   sabyos-fingerprint status|enroll FINGER|delete FINGER|login on|off
 //
 // Build: see build.sh in this folder.
 // Test:  --screenshot FILE [--page N] [--theme saby-green|dex-pink]
@@ -233,6 +235,18 @@ static QString runSync(const QStringList &args, int timeoutMs = 8000) {
     return QString::fromUtf8(p.readAll()).trimmed();
 }
 
+static QJsonObject lastJson(const QString &text) {
+    // Use the last JSON object line, so sudo messages before it do not matter.
+    QJsonObject result;
+    for (const QString &raw : text.split('\n')) {
+        QString line = raw.trimmed();
+        if (!line.startsWith('{')) continue;
+        QJsonDocument doc = QJsonDocument::fromJson(line.toUtf8());
+        if (doc.isObject()) result = doc.object();
+    }
+    return result;
+}
+
 static QString sudoPath() {
     for (const char *p : {"/usr/bin/sudo", "/bin/sudo"}) {
         QFileInfo fi(QString::fromLatin1(p));
@@ -345,6 +359,7 @@ public:
             {"Apps", "system-run", QStyle::SP_ComputerIcon},
             {"System", "preferences-system", QStyle::SP_DriveHDIcon},
             {"Mouse", "input-mouse", QStyle::SP_FileDialogDetailedView},
+            {"Fingerprint", "fingerprint", QStyle::SP_DialogApplyButton},
             {"Update & security", "system-software-update", QStyle::SP_BrowserReload},
             {"About", "help-about", QStyle::SP_MessageBoxInformation},
             {"Log", "text-x-generic", QStyle::SP_FileDialogListView},
@@ -364,6 +379,7 @@ public:
         mStack->addWidget(buildAppsPage());
         mStack->addWidget(buildSystemPage());
         mStack->addWidget(buildMousePage());
+        mStack->addWidget(buildFingerprintPage());
         mStack->addWidget(buildUpdatePage());
         mStack->addWidget(buildAboutPage());
         mStack->addWidget(buildLogPage());
@@ -371,8 +387,10 @@ public:
         connect(mNav, &QListWidget::currentRowChanged, this, [this](int row) {
             if (row < 0) return;
             mStack->setCurrentIndex(row);
-            if (row == 7) updateAbout();
             if (row == 1) refreshNetwork();
+            if (row == 5) refreshTouchpad();
+            if (row == 6) refreshFingerprint();
+            if (row == 8) updateAbout();
         });
         connect(mSearch, &QLineEdit::textChanged, this, [this](const QString &text) {
             const QString needle = text.trimmed().toLower();
@@ -510,7 +528,9 @@ private:
         refreshRunner();
         refreshSwap();
         refreshClickMode();
+        refreshTouchpad();
         refreshNetwork();
+        refreshFingerprint();
         refreshUpdate();
         updateAbout();
     }
@@ -923,10 +943,10 @@ private:
         });
     }
 
-    // ---- Mouse: desktop click mode ----
+    // ---- Mouse: desktop click mode and touchpad ----
     QWidget *buildMousePage() {
         QVBoxLayout *body = nullptr;
-        QWidget *page = makePage("Mouse", "Open apps and icons on the desktop", body);
+        QWidget *page = makePage("Mouse & Touchpad", "Desktop clicks, touchpad tapping and scrolling", body);
         QVBoxLayout *cl = nullptr;
         QFrame *card = makeCard("Open apps and icons on the desktop", cl);
         mClickStatus = statusLabel("Current mode: Two clicks to open");
@@ -944,10 +964,37 @@ private:
         mClickApply->setEnabled(false);
         cl->addLayout(applyRow(mClickApply));
         body->addWidget(card);
+
+        QVBoxLayout *tl = nullptr;
+        QFrame *touchCard = makeCard("Touchpad", tl);
+        mTouchStatus = statusLabel("Checking for a touchpad...");
+        tl->addWidget(mTouchStatus);
+        mTouchTap = new QCheckBox("Tap to click");
+        mTouchTap->setToolTip("Tap the touchpad once for a click and two fingers for a right click.");
+        mTouchScroll = new QCheckBox("Two-finger scrolling");
+        mTouchScroll->setToolTip("Move two fingers on the touchpad to scroll.");
+        mTouchNatural = new QCheckBox("Natural scrolling (move the page like on a phone)");
+        mTouchDwt = new QCheckBox("Disable the touchpad while typing");
+        mTouchDwt->setToolTip("Stops palm touches from clicking or moving the pointer while you type.");
+        tl->addWidget(mTouchTap);
+        tl->addWidget(mTouchScroll);
+        tl->addWidget(mTouchNatural);
+        tl->addWidget(mTouchDwt);
+        mTouchHint = hintLabel("Tap to click, two-finger scrolling and typing protection are on by default on "
+                               "KDE Plasma and LXDE. After a change, log out and sign in again to use it. "
+                               "On KDE Plasma, System Settings > Input Devices > Touchpad can also change the touchpad.");
+        tl->addWidget(mTouchHint);
+        mTouchApply = new QPushButton("Apply touchpad settings");
+        mTouchApply->setEnabled(false);
+        tl->addLayout(applyRow(mTouchApply));
+        body->addWidget(touchCard);
         body->addStretch(1);
         connect(mDoubleRadio, &QRadioButton::toggled, this, [this](bool) { clickSelectionChanged(); });
         connect(mSingleRadio, &QRadioButton::toggled, this, [this](bool) { clickSelectionChanged(); });
         connect(mClickApply, &QPushButton::clicked, this, [this] { applyClickMode(); });
+        for (QCheckBox *c : {mTouchTap, mTouchScroll, mTouchNatural, mTouchDwt})
+            connect(c, &QCheckBox::toggled, this, [this](bool) { touchSelectionChanged(); });
+        connect(mTouchApply, &QPushButton::clicked, this, [this] { applyTouchpad(); });
         return page;
     }
 
@@ -984,6 +1031,86 @@ private:
                                          (out.isEmpty() ? QString("unknown error") : out));
             }
             refreshClickMode();
+        });
+    }
+
+    QString selectedTouch() {
+        return QString("%1,%2,%3,%4")
+            .arg(mTouchTap->isChecked() ? 1 : 0).arg(mTouchScroll->isChecked() ? 1 : 0)
+            .arg(mTouchNatural->isChecked() ? 1 : 0).arg(mTouchDwt->isChecked() ? 1 : 0);
+    }
+
+    void refreshTouchpad() {
+        if (!mTouchTap) return;
+        QString out = runSync({helperPath("sabyos-touchpad"), "status"}, 5000);
+        QJsonObject o = lastJson(out);
+        QStringList pads;
+        for (const QJsonValue &v : o.value("touchpads").toArray()) pads.append(v.toString());
+        QJsonObject s = o.value("settings").toObject();
+        bool tap = s.value("tap").toBool(true);
+        bool scroll = s.value("scroll").toBool(true);
+        bool natural = s.value("natural").toBool(false);
+        bool dwt = s.value("dwt").toBool(true);
+        mTouchCur = QString("%1,%2,%3,%4").arg(tap ? 1 : 0).arg(scroll ? 1 : 0)
+                        .arg(natural ? 1 : 0).arg(dwt ? 1 : 0);
+        {
+            QSignalBlocker b1(mTouchTap), b2(mTouchScroll), b3(mTouchNatural), b4(mTouchDwt);
+            mTouchTap->setChecked(tap);
+            mTouchScroll->setChecked(scroll);
+            mTouchNatural->setChecked(natural);
+            mTouchDwt->setChecked(dwt);
+        }
+        QStringList mods;
+        for (const QJsonValue &v : o.value("modules").toArray()) mods.append(v.toString());
+        if (!pads.isEmpty())
+            mTouchStatus->setText("Touchpad detected: " + pads.join(", "));
+        else
+            mTouchStatus->setText("No touchpad was detected. If this laptop has a touchpad, restart the computer "
+                                  "after the update and check again.");
+        mTouchHint->setText((mods.isEmpty() ? QString() : "Loaded touchpad modules: " + mods.join(", ") + ". ") +
+                            "Tap to click, two-finger scrolling and typing protection are on by default. "
+                            "Log out and sign in again after a change. On KDE Plasma, System Settings > "
+                            "Input Devices > Touchpad can also change these options.");
+        mTouchApply->setEnabled(false);
+    }
+
+    void touchSelectionChanged() {
+        if (mTouchApply) mTouchApply->setEnabled(!mBusy && selectedTouch() != mTouchCur);
+    }
+
+    void applyTouchpad() {
+        if (mBusy || !mTouchTap) return;
+        if (selectedTouch() == mTouchCur) return;
+        QStringList args = {helperPath("sabyos-touchpad"), "set",
+                            QString("tap=") + (mTouchTap->isChecked() ? "on" : "off"),
+                            QString("scroll=") + (mTouchScroll->isChecked() ? "on" : "off"),
+                            QString("natural=") + (mTouchNatural->isChecked() ? "on" : "off"),
+                            QString("dwt=") + (mTouchDwt->isChecked() ? "on" : "off")};
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged(args, "Administrator password",
+                             "Enter the password for %1\nto change touchpad settings:", cmd, stdinData)) {
+            refreshTouchpad();
+            return;
+        }
+        mBusy = true;
+        mTouchApply->setEnabled(false);
+        mTouchStatus->setText("Saving touchpad settings...");
+        appendLog("$ sudo sabyos-touchpad set " + args.mid(2).join(" "));
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mBusy = false;
+            QJsonObject o = lastJson(out);
+            bool ok = code == 0 && o.value("ok").toBool(false);
+            if (ok) {
+                appendLog(o.value("note").toString("Touchpad settings saved."));
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Unknown error.";
+                appendLog("Could not save the touchpad settings: " + err);
+                QMessageBox::warning(this, "Touchpad", "Could not save the touchpad settings.\n\n" + err);
+            }
+            refreshTouchpad();
         });
     }
 
@@ -1490,6 +1617,324 @@ private:
         });
     }
 
+    // ---- Fingerprint ----
+    static QString fingerLabel(const QString &name) {
+        QStringList parts = name.split('-', Qt::SkipEmptyParts);
+        if (!parts.isEmpty()) parts[0][0] = parts[0][0].toUpper();
+        return parts.join(' ');
+    }
+
+    QWidget *buildFingerprintPage() {
+        QVBoxLayout *body = nullptr;
+        QWidget *page = makePage("Fingerprint", "Fingerprint reader for sign-in, screen unlock and sudo", body);
+
+        QVBoxLayout *rl = nullptr;
+        QFrame *readerCard = makeCard("Fingerprint reader", rl);
+        mFingerStatus = statusLabel("Checking for a fingerprint reader...");
+        rl->addWidget(mFingerStatus);
+        mFingerReaderHint = hintLabel("");
+        rl->addWidget(mFingerReaderHint);
+        mFingerInstallBtn = new QPushButton("Install fingerprint support");
+        mFingerInstallBtn->setEnabled(false);
+        mFingerInstallBtn->setVisible(false);
+        rl->addLayout(applyRow(mFingerInstallBtn));
+        body->addWidget(readerCard);
+
+        QVBoxLayout *fl = nullptr;
+        QFrame *printsCard = makeCard("Saved fingerprints", fl);
+        mFingerChoice = new QComboBox();
+        for (const char *f : {"right-index-finger", "left-index-finger", "right-middle-finger", "left-middle-finger",
+                              "right-ring-finger", "left-ring-finger", "right-little-finger", "left-little-finger",
+                              "right-thumb", "left-thumb"})
+            mFingerChoice->addItem(fingerLabel(QString::fromLatin1(f)), QString::fromLatin1(f));
+        auto *addRow = new QHBoxLayout();
+        addRow->addWidget(new QLabel("Finger:"));
+        addRow->addWidget(mFingerChoice, 1);
+        mFingerAdd = new QPushButton("Add fingerprint");
+        mFingerAdd->setObjectName("primary");
+        addRow->addWidget(mFingerAdd);
+        fl->addLayout(addRow);
+        mFingerList = new QListWidget();
+        mFingerList->setObjectName("netList");
+        mFingerList->setMinimumHeight(96);
+        mFingerList->setMaximumHeight(150);
+        fl->addWidget(mFingerList);
+        auto *delRow = new QHBoxLayout();
+        mFingerRemove = new QPushButton("Remove selected");
+        mFingerRemoveAll = new QPushButton("Remove all");
+        delRow->addWidget(mFingerRemove);
+        delRow->addWidget(mFingerRemoveAll);
+        delRow->addStretch(1);
+        fl->addLayout(delRow);
+        fl->addWidget(hintLabel("To add a fingerprint, click Add fingerprint and touch and lift your finger on the "
+                                "reader about 5 times. Some fingerprint readers are not supported by Linux; sabyOS "
+                                "shows the reader name when it finds one."));
+        body->addWidget(printsCard);
+
+        QVBoxLayout *ll = nullptr;
+        QFrame *loginCard = makeCard("Fingerprint sign-in", ll);
+        mFingerLogin = new QCheckBox("Use the fingerprint reader for sign-in, the lock screen and sudo");
+        ll->addWidget(mFingerLogin);
+        ll->addWidget(hintLabel(
+            "Login screen: type your password as usual, or press Enter with an empty password and then touch the "
+            "reader. KDE lock screen: press Enter and touch the reader. sudo: type your password, or press Enter "
+            "with no password and touch the reader. Password sign-in always keeps working. Other administrator "
+            "password prompts still ask for the password."));
+        mFingerLoginHint = hintLabel("Checking the sign-in setting...");
+        ll->addWidget(mFingerLoginHint);
+        mFingerLoginApply = new QPushButton("Apply");
+        mFingerLoginApply->setEnabled(false);
+        ll->addLayout(applyRow(mFingerLoginApply));
+        body->addWidget(loginCard);
+        body->addWidget(hintLabel("Terminal commands: sabyos-fingerprint status, sudo sabyos-fingerprint login on|off, "
+                                  "sudo sabyos-fingerprint install-support."));
+        body->addStretch(1);
+
+        connect(mFingerAdd, &QPushButton::clicked, this, [this] { addFingerprint(); });
+        connect(mFingerRemove, &QPushButton::clicked, this, [this] { deleteFingerprint(false); });
+        connect(mFingerRemoveAll, &QPushButton::clicked, this, [this] { deleteFingerprint(true); });
+        connect(mFingerLogin, &QCheckBox::toggled, this, [this](bool) { updateFingerButtons(); });
+        connect(mFingerLoginApply, &QPushButton::clicked, this, [this] { applyFingerprintLogin(mFingerLogin->isChecked()); });
+        connect(mFingerInstallBtn, &QPushButton::clicked, this, [this] { installFingerprintSupport(); });
+        connect(mFingerList, &QListWidget::currentRowChanged, this, [this](int) { updateFingerButtons(); });
+        return page;
+    }
+
+    void updateFingerButtons() {
+        if (!mFingerAdd) return;
+        bool ready = mFingerInstalled && !mFingerBusy;
+        mFingerInstallBtn->setVisible(!mFingerInstalled);
+        mFingerInstallBtn->setEnabled(!mFingerBusy);
+        mFingerChoice->setEnabled(ready && mFingerHasReader);
+        mFingerAdd->setEnabled(ready && mFingerHasReader);
+        mFingerList->setEnabled(ready);
+        QListWidgetItem *it = mFingerList->currentItem();
+        bool hasSel = it && !it->data(Qt::UserRole).toString().isEmpty();
+        mFingerRemove->setEnabled(ready && hasSel);
+        mFingerRemoveAll->setEnabled(ready && !mFingerEnrolled.isEmpty());
+        mFingerLogin->setEnabled(ready);
+        mFingerLoginApply->setEnabled(ready && mFingerLogin->isChecked() != mFingerLoginCur);
+    }
+
+    void refreshFingerprint() {
+        if (!mFingerStatus || mFingerBusy) return;
+        QString out = runSync({helperPath("sabyos-fingerprint"), "status"}, 9000);
+        QJsonObject o = lastJson(out);
+        mFingerInstalled = o.value("installed").toBool(false);
+        mFingerHasReader = o.value("reader_available").toBool(false);
+        mFingerLoginCur = o.value("login_enabled").toBool(false);
+        bool dbusOk = o.value("dbus_ok").toBool(false);
+        QStringList readers, enrolled, shown;
+        for (const QJsonValue &v : o.value("readers").toArray()) readers.append(v.toString());
+        for (const QJsonValue &v : o.value("enrolled").toArray()) enrolled.append(v.toString());
+        mFingerEnrolled = enrolled;
+        for (const QString &f : enrolled) shown.append(fingerLabel(f));
+        {
+            QSignalBlocker b(mFingerLogin);
+            mFingerLogin->setChecked(mFingerLoginCur);
+        }
+        {
+            QSignalBlocker b(mFingerList);
+            mFingerList->clear();
+            for (const QString &f : enrolled) {
+                auto *it = new QListWidgetItem(fingerLabel(f), mFingerList);
+                it->setData(Qt::UserRole, f);
+            }
+            if (!enrolled.isEmpty()) mFingerList->setCurrentRow(0);
+        }
+        if (!mFingerInstalled) {
+            mFingerStatus->setText("Fingerprint support is not installed.");
+            mFingerReaderHint->setText("Click Install fingerprint support to add fprintd and libpam-fprintd. "
+                                       "On an installed system without Wi-Fi, connect an Ethernet cable or phone USB "
+                                       "tethering first.");
+        } else if (!readers.isEmpty()) {
+            mFingerStatus->setText("Fingerprint reader found: " + readers.join(", "));
+            mFingerReaderHint->setText(enrolled.isEmpty()
+                ? QString("No fingerprint is saved for this user yet. Choose a finger and click Add fingerprint.")
+                : ("Saved fingerprints for " + userName() + ": " + shown.join(", ") + "."));
+        } else if (!dbusOk) {
+            mFingerStatus->setText("Fingerprint support is installed, but the reader service did not answer.");
+            mFingerReaderHint->setText("Restart the computer and try again. If it still does not answer, run "
+                                       "sabyos-fingerprint status in a terminal.");
+        } else {
+            mFingerStatus->setText("No fingerprint reader was found.");
+            mFingerReaderHint->setText("Check that the reader is turned on in the BIOS. Some fingerprint readers are "
+                                       "not supported by Linux (libfprint); a supported USB reader can be used instead.");
+        }
+        mFingerLoginHint->setText(mFingerLoginCur
+            ? QString("Current setting: Fingerprint sign-in is on.")
+            : QString("Current setting: Fingerprint sign-in is off."));
+        updateFingerButtons();
+    }
+
+    void addFingerprint() {
+        if (mFingerBusy || !mFingerAdd) return;
+        if (!mFingerHasReader) {
+            QMessageBox::information(this, "Fingerprint", "No fingerprint reader was found.");
+            return;
+        }
+        const QString finger = mFingerChoice->currentData().toString();
+        if (finger.isEmpty()) return;
+        if (QMessageBox::question(this, "Add fingerprint",
+                                  QString("Add the %1?\n\nTouch and lift your finger on the reader when it asks. "
+                                          "You will do this about 5 times.\n\nsabyOS turns on fingerprint sign-in "
+                                          "after the fingerprint is saved.").arg(fingerLabel(finger)),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-fingerprint"), "enroll", finger, userName()},
+                             "Administrator password",
+                             "Enter the password for %1\nto add a fingerprint:", cmd, stdinData)) {
+            return;
+        }
+        mFingerBusy = true;
+        mFingerStatus->setText("Touch and lift your finger on the reader about 5 times. Please wait...");
+        updateFingerButtons();
+        appendLog("$ sudo sabyos-fingerprint enroll " + finger + " " + userName());
+        startCommand(cmd, stdinData, [this, finger](int code, const QString &out) {
+            mFingerBusy = false;
+            QJsonObject o = lastJson(out);
+            bool ok = code == 0 && o.value("ok").toBool(false);
+            if (ok) {
+                QString note = o.value("note").toString("Fingerprint saved.");
+                appendLog(note);
+                QMessageBox::information(this, "Fingerprint", fingerLabel(finger) + " saved.\n\n" + note);
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "The fingerprint was not saved.";
+                appendLog(err);
+                QMessageBox::warning(this, "Fingerprint", err);
+            }
+            refreshFingerprint();
+        });
+    }
+
+    void deleteFingerprint(bool all) {
+        if (mFingerBusy || !mFingerList) return;
+        QString finger = "all";
+        QString label = "all fingerprints";
+        if (!all) {
+            QListWidgetItem *it = mFingerList->currentItem();
+            if (!it || it->data(Qt::UserRole).toString().isEmpty()) return;
+            finger = it->data(Qt::UserRole).toString();
+            label = fingerLabel(finger);
+        }
+        if (QMessageBox::question(this, "Remove fingerprint",
+                                  "Remove " + label + " for " + userName() + "?",
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-fingerprint"), "delete", finger, userName()},
+                             "Administrator password",
+                             "Enter the password for %1\nto remove a fingerprint:", cmd, stdinData)) {
+            return;
+        }
+        mFingerBusy = true;
+        mFingerStatus->setText("Removing fingerprint...");
+        updateFingerButtons();
+        appendLog("$ sudo sabyos-fingerprint delete " + finger + " " + userName());
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mFingerBusy = false;
+            QJsonObject o = lastJson(out);
+            bool ok = code == 0 && o.value("ok").toBool(false);
+            if (ok) {
+                QString note = o.value("note").toString();
+                if (note.isEmpty()) {
+                    QStringList removed;
+                    for (const QJsonValue &v : o.value("deleted").toArray())
+                        removed.append(fingerLabel(v.toString()));
+                    note = removed.isEmpty() ? QString("Fingerprint removed.")
+                                             : ("Removed: " + removed.join(", ") + ".");
+                }
+                appendLog(note);
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Unknown error.";
+                appendLog("Could not remove the fingerprint: " + err);
+                QMessageBox::warning(this, "Fingerprint", "Could not remove the fingerprint.\n\n" + err);
+            }
+            refreshFingerprint();
+        });
+    }
+
+    void applyFingerprintLogin(bool want) {
+        if (mFingerBusy || !mFingerLogin) return;
+        if (want == mFingerLoginCur) return;
+        if (want && mFingerEnrolled.isEmpty()) {
+            QMessageBox::information(this, "Fingerprint",
+                                     "Add a fingerprint first. Fingerprint sign-in needs at least one saved fingerprint.");
+            refreshFingerprint();
+            return;
+        }
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-fingerprint"), "login", want ? "on" : "off"},
+                             "Administrator password",
+                             "Enter the password for %1\nto change fingerprint sign-in:", cmd, stdinData)) {
+            refreshFingerprint();
+            return;
+        }
+        mFingerBusy = true;
+        mFingerStatus->setText("Saving fingerprint sign-in...");
+        updateFingerButtons();
+        appendLog(QString("$ sudo sabyos-fingerprint login ") + (want ? "on" : "off"));
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mFingerBusy = false;
+            QJsonObject o = lastJson(out);
+            bool ok = code == 0 && o.value("ok").toBool(false);
+            if (ok) {
+                appendLog(o.value("note").toString("Fingerprint sign-in saved."));
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Unknown error.";
+                appendLog("Could not change fingerprint sign-in: " + err);
+                QMessageBox::warning(this, "Fingerprint", "Could not change fingerprint sign-in.\n\n" + err);
+            }
+            refreshFingerprint();
+        });
+    }
+
+    void installFingerprintSupport() {
+        if (mFingerBusy) return;
+        if (QMessageBox::question(this, "Install fingerprint support",
+                                  "Install fingerprint support (fprintd and libpam-fprintd)?\n\n"
+                                  "On the live USB this uses the files in RAM. On an installed system it may need "
+                                  "the Internet. If Wi-Fi does not work, connect an Ethernet cable first.",
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-fingerprint"), "install-support"},
+                             "Administrator password",
+                             "Enter the password for %1\nto install fingerprint support:", cmd, stdinData)) {
+            return;
+        }
+        mFingerBusy = true;
+        mFingerStatus->setText("Installing fingerprint support... This can take a few minutes.");
+        updateFingerButtons();
+        appendLog("$ sudo sabyos-fingerprint install-support");
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mFingerBusy = false;
+            QJsonObject o = lastJson(out);
+            bool ok = code == 0 && o.value("ok").toBool(false);
+            if (ok) {
+                appendLog(o.value("note").toString("Fingerprint support installed."));
+            } else {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = cleanSudoOutput(out);
+                if (err.isEmpty()) err = "Fingerprint support was not installed.";
+                appendLog(err);
+                QMessageBox::warning(this, "Fingerprint support", err);
+            }
+            refreshFingerprint();
+        });
+    }
+
     // ---- Update & security ----
     QWidget *buildUpdatePage() {
         QVBoxLayout *body = nullptr;
@@ -1681,6 +2126,8 @@ private:
             "  sabyos-theme system-apply dex-pink    sabyos-theme system-apply saby-green\n"
             "  sabyos-update-autocheck status  sudo sabyos-update-autocheck set login=on boot=on startup=on\n"
             "  sabyos-click-mode double        sabyos-click-mode single\n"
+            "  sabyos-touchpad status          sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on\n"
+            "  sabyos-fingerprint status       sudo sabyos-fingerprint login on|off\n"
             "  sabyos-network-setup status     sudo sabyos-network-setup install-support"));
         return page;
     }
@@ -1723,6 +2170,32 @@ private:
     QRadioButton *mDoubleRadio = nullptr;
     QRadioButton *mSingleRadio = nullptr;
     QPushButton *mClickApply = nullptr;
+
+    QString mTouchCur;
+    QLabel *mTouchStatus = nullptr;
+    QCheckBox *mTouchTap = nullptr;
+    QCheckBox *mTouchScroll = nullptr;
+    QCheckBox *mTouchNatural = nullptr;
+    QCheckBox *mTouchDwt = nullptr;
+    QLabel *mTouchHint = nullptr;
+    QPushButton *mTouchApply = nullptr;
+
+    bool mFingerInstalled = false;
+    bool mFingerHasReader = false;
+    bool mFingerBusy = false;
+    bool mFingerLoginCur = false;
+    QStringList mFingerEnrolled;
+    QLabel *mFingerStatus = nullptr;
+    QLabel *mFingerReaderHint = nullptr;
+    QPushButton *mFingerInstallBtn = nullptr;
+    QComboBox *mFingerChoice = nullptr;
+    QPushButton *mFingerAdd = nullptr;
+    QListWidget *mFingerList = nullptr;
+    QPushButton *mFingerRemove = nullptr;
+    QPushButton *mFingerRemoveAll = nullptr;
+    QCheckBox *mFingerLogin = nullptr;
+    QLabel *mFingerLoginHint = nullptr;
+    QPushButton *mFingerLoginApply = nullptr;
 
     bool mNetBusy = false;
     bool mNetScanning = false;

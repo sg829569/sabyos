@@ -707,3 +707,66 @@ Hotfix 26 (update 1.6.0.25)
     are present). sabyos-check-deps now checks for 7z.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.25.
+
+Hotfix 27 (update 1.6.0.26)
+---------------------------
+- Realtek RTL8822CE Wi-Fi: DHCP timeout fix (power saving).
+  * The Wi-Fi report shows a Realtek RTL8822CE card (driver rtw_8822ce,
+    kernel modules rtw88_8822ce / rtw88_8822c / rtw88_pci / rtw88_core).
+    The WPA2 network was found and the password was accepted, but the
+    router did not give an IP address (DHCP timeout).
+  * New /etc/modprobe.d/sabyos-rtw88.conf turns off PCIe ASPM and the deep
+    low-power state for the rtw88 driver:
+      options rtw88_pci disable_aspm=1
+      options rtw88_core disable_lps_deep=1
+    Some routers do not answer DHCP while the card uses these power states.
+    Restart the computer once after the update so the module loads with the
+    new options.
+  * The Wi-Fi report now has a "Realtek rtw88 power fix" section with the
+    config file and the active disable_aspm and disable_lps_deep values.
+    When a DHCP error happens and the fix is not active yet, the error
+    dialog says to restart the computer once after the update.
+  * Windows driver for this card: Windows uses the Realtek WLAN driver
+    (netrtwlane.inf and rtwlane.sys, for example from Windows Update, HP,
+    Lenovo or Realtek, version 2024.x), not the open-source Linux rtw88
+    driver. It is the same hardware with a different driver.
+- Touchpad support.
+  * New /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf sets the libinput
+    touchpad defaults for KDE Plasma and LXDE: tap to click, two-finger
+    scrolling, no natural scrolling, tapping drag and disable the touchpad
+    while typing.
+  * New /etc/modules-load.d/sabyos-touchpad.conf loads i2c_hid_acpi and
+    hid_multitouch at boot. The ISO already has the i2c-hid, hid-multitouch,
+    psmouse, elan_i2c and libinput packages; pinctrl-amd is built in.
+  * sabyOS Settings > Mouse & Touchpad now has a Touchpad card: it shows
+    the detected touchpad and loaded kernel modules and has switches for
+    Tap to click, Two-finger scrolling, Natural scrolling and Disable the
+    touchpad while typing.
+  * New command: sabyos-touchpad status and sudo sabyos-touchpad set
+    tap=on scroll=on natural=off dwt=on. Log out and sign in again after a
+    change.
+- Fingerprint reader support.
+  * The ISO now includes fprintd, libpam-fprintd and libfprint-2-2.
+    Installed systems install fprintd and libpam-fprintd in the background
+    at boot (once a day until they are present); Settings can also install
+    them.
+  * New sabyOS Settings > Fingerprint page: it shows the reader name, the
+    saved fingerprints, Add fingerprint (choose a finger, touch the reader
+    about 5 times), Remove selected / Remove all and the fingerprint
+    sign-in switch.
+  * New command: sabyos-fingerprint status, sudo sabyos-fingerprint enroll
+    FINGER [USER], delete FINGER|all [USER], login on|off, install-support.
+  * Fingerprint sign-in adds PAM blocks and keeps password sign-in: on the
+    login screen (SDDM) and the KDE lock screen type your password as
+    usual, or press Enter with an empty password and touch the reader;
+    for sudo type your password, or press Enter with no password and touch
+    the reader. Password sign-in does not wait for the reader. The KDE
+    lock screen uses a new /etc/pam.d/kde (pam_fprintd timeout=-1). The
+    common PAM stack is not changed, so other administrator prompts
+    (pkexec) still ask for the password. Fingerprint sign-in turns off
+    when the last fingerprint is removed.
+  * Some fingerprint readers are not supported by libfprint 1.94 (the
+    Debian 12 version). The Settings page shows the reader name when it
+    finds one.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.26.

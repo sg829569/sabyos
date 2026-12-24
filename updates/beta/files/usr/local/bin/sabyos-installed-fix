@@ -1220,6 +1220,109 @@ def ensure_archives():
         pass
 
 
+RTW88_CONF = """# sabyOS: Realtek rtw88 Wi-Fi power fix (for example RTL8822CE, RTL8821CE).
+# Some routers do not give an IP address (DHCP timeout) or the link drops
+# while the card uses PCIe ASPM and deep low-power states. These options
+# keep the card awake. Remove this file to test the default power saving.
+options rtw88_pci disable_aspm=1
+options rtw88_core disable_lps_deep=1
+"""
+
+TOUCHPAD_MODULES_CONF = """# sabyOS: load the common laptop touchpad drivers at boot.
+# i2c-hid is used by most modern I2C touchpads (ELAN, Synaptics, Goodix,
+# FocalTech and others); hid-multitouch handles their multi-touch reports.
+i2c_hid_acpi
+hid_multitouch
+"""
+
+TOUCHPAD_XORG_CONF = """# sabyOS touchpad settings (Xorg libinput driver).
+# Change them in sabyOS Settings > Mouse > Touchpad, or with:
+#   sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on
+# The file is read when the desktop starts. Log out and sign in again to
+# use the new settings.
+Section "InputClass"
+        Identifier "sabyOS touchpad"
+        MatchDriver "libinput"
+        MatchIsTouchpad "on"
+        Option "Tapping" "on"
+        Option "TappingButtonMap" "lrm"
+        Option "TappingDrag" "on"
+        Option "ScrollMethod" "twofinger"
+        Option "NaturalScrolling" "off"
+        Option "DisableWhileTyping" "on"
+EndSection
+"""
+
+
+def ensure_hardware_configs(base=""):
+    """Write hardware fixes on older installed systems (Hotfix 27).
+
+    - /etc/modprobe.d/sabyos-rtw88.conf: Realtek rtw88 power fix for DHCP
+      timeouts (RTL8822CE and other rtw88 cards).
+    - /etc/modules-load.d/sabyos-touchpad.conf: I2C-HID and multitouch
+      touchpad drivers at boot.
+    - /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf: tap-to-click and
+      two-finger scrolling defaults. It is written only when it is missing,
+      so touchpad settings saved in Settings stay.
+    The Wi-Fi options take effect at the next boot, when the module loads.
+    """
+    prefix = base.rstrip("/")
+    for rel, text in (
+        ("etc/modprobe.d/sabyos-rtw88.conf", RTW88_CONF),
+        ("etc/modules-load.d/sabyos-touchpad.conf", TOUCHPAD_MODULES_CONF),
+        ("etc/X11/xorg.conf.d/50-sabyos-touchpad.conf", TOUCHPAD_XORG_CONF),
+    ):
+        path = prefix + "/" + rel
+        if not os.path.exists(path):
+            _write_preserve(path, text, mode=0o644)
+
+
+def ensure_fingerprint_support():
+    """Install fprintd and libpam-fprintd on older installed systems (Hotfix 27).
+
+    The ISO includes them. Installed systems install them from the online
+    Debian archive in the background (at most one try per day). The boot
+    does not wait for it. Settings and sabyos-fingerprint can also install
+    them on request.
+    """
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    pam_ok = any(os.path.isfile(p) for p in (
+        "/lib/x86_64-linux-gnu/security/pam_fprintd.so",
+        "/usr/lib/x86_64-linux-gnu/security/pam_fprintd.so"))
+    if os.path.exists("/usr/bin/fprintd-enroll") and pam_ok:
+        return
+    marker = "/var/lib/sabyos/fprint-install-tried"
+    try:
+        if (os.path.exists(marker)
+                and (time.time() - os.path.getmtime(marker)) < 86400):
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    command = (
+        "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y --no-install-recommends "
+        "install fprintd libpam-fprintd >/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, apt, marker)
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
 def ensure_dpkg_status():
     """Repair missing package entries in /var/lib/dpkg/status (Hotfix 17 bug).
 
@@ -1305,7 +1408,8 @@ def main():
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
-                 ensure_archives, ensure_low_ram_swap):
+                 ensure_archives, ensure_hardware_configs,
+                 ensure_fingerprint_support, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:
