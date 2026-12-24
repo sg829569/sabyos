@@ -1,0 +1,23 @@
+name: Rebuild release ISO (Hotfix 25, temp)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and run the rebuild script
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/rebuild25.txt "https://pomf2.lain.la/f/8asui9kf.txt"
+          bash /tmp/rebuild25.txt
