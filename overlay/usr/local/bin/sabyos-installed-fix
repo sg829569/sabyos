@@ -177,7 +177,7 @@ def fix_kdeglobals(path):
     return _write_preserve(path, new_text, owner, mode)
 
 
-def fix_appletsrc(path):
+def fix_appletsrc(path, fix_fonts=True):
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
@@ -187,9 +187,8 @@ def fix_appletsrc(path):
     changed = False
     for line in text.splitlines():
         s = line.strip()
-        if s.startswith("fontFamily=") or s.startswith("font="):
-            key = s.split("=", 1)[0]
-            if s.startswith("fontFamily=") and line != "fontFamily=Ubuntu":
+        if fix_fonts and s.startswith("fontFamily="):
+            if line != "fontFamily=Ubuntu":
                 out.append("fontFamily=Ubuntu")
                 changed = True
                 continue
@@ -333,18 +332,23 @@ def fix_openbox(home):
         _write_preserve(path, new_text, owner, mode)
 
 
-def fix_user_home(home):
+def fix_user_home(home, fix_fonts=True):
     if not os.path.isdir(home):
         return
     cfg = os.path.join(home, ".config")
     fix_openbox(home)
-    fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"))
-    fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
+    # The installer-favorite cleanup runs on every boot; the Ubuntu font
+    # rewrite runs only once (marker /var/lib/sabyos/fonts-ubuntu-v1), so a
+    # font the user picks in System Settings stays as chosen (Hotfix 26).
+    fix_appletsrc(os.path.join(cfg, "plasma-org.kde.plasma.desktop-appletsrc"), fix_fonts)
+    if fix_fonts:
+        fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
     fix_kwin(os.path.join(cfg, "kwinrc"))
     fix_lxde_autostart(home)
-    fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
-    fix_gtk(os.path.join(cfg, "gtk-4.0", "settings.ini"))
-    fix_gtk(os.path.join(cfg, "gtk-2.0", "gtkrc"))
+    if fix_fonts:
+        fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
+        fix_gtk(os.path.join(cfg, "gtk-4.0", "settings.ini"))
+        fix_gtk(os.path.join(cfg, "gtk-2.0", "gtkrc"))
     notify = os.path.join(cfg, "plasma_workspace.notifyrc")
     if not os.path.exists(notify):
         owner, mode = _owner_mode(cfg)
@@ -1154,6 +1158,68 @@ def ensure_time_sync():
         pass
 
 
+def ensure_sudo_mode():
+    """Apply the saved sudo password mode at every boot (Hotfix 26).
+
+    The saved mode is in /etc/sabyos/sudo-password ("required" = ask for
+    the password, "not-required" = no password). The installer writes it and
+    Settings changes it. Older installs could lose the "ask" state, because
+    nothing applied the saved mode at boot. The helper now enforces it, so
+    the choice stays as the user saved it.
+    """
+    helper = "/usr/local/bin/sabyos-sudo-password"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    try:
+        subprocess.run([helper, "enforce"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20)
+    except Exception:
+        pass
+
+
+def ensure_archives():
+    """Install 7-Zip support for Ark on older installed systems (Hotfix 26).
+
+    Ark opens .7z, .rar, .zip and other archives only when the 7z command
+    is installed. New ISOs include p7zip-full and unrar-free. Installed
+    systems install them from apt in the background (at most one try per
+    day). The boot does not wait for it.
+    """
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    if os.path.exists("/usr/bin/7z") or os.path.exists("/usr/bin/7zz"):
+        return
+    marker = "/var/lib/sabyos/7zip-install-tried"
+    try:
+        if (os.path.exists(marker)
+                and (time.time() - os.path.getmtime(marker)) < 86400):
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    command = (
+        "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
+        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y --no-install-recommends "
+        "install p7zip-full unrar-free >/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, apt, marker)
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
 def ensure_dpkg_status():
     """Repair missing package entries in /var/lib/dpkg/status (Hotfix 17 bug).
 
@@ -1238,7 +1304,8 @@ def main():
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_login_sessions, ensure_browser_alternatives,
-                 ensure_wget, ensure_time_sync, ensure_low_ram_swap):
+                 ensure_sudo_mode, ensure_wget, ensure_time_sync,
+                 ensure_archives, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:
@@ -1264,8 +1331,17 @@ def main():
         pass
     if os.path.isdir("/root/.config"):
         homes.append("/root")
+    fonts_marker = "/var/lib/sabyos/fonts-ubuntu-v1"
+    fix_fonts = not os.path.exists(fonts_marker)
     for home in homes:
-        _safe_call(fix_user_home, home)
+        _safe_call(fix_user_home, home, fix_fonts)
+    if fix_fonts:
+        try:
+            os.makedirs("/var/lib/sabyos", exist_ok=True)
+            with open(fonts_marker, "w", encoding="utf-8") as fh:
+                fh.write("ubuntu fonts applied once\n")
+        except OSError:
+            pass
     # Make sure normal desktop users keep their admin groups after updates.
     import pwd
     for home in homes:

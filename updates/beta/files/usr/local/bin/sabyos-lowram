@@ -5,6 +5,10 @@
 # command line has sabyos.lowram=1. This keeps the desktop light for everyone.
 set -u
 
+# Version of the light desktop settings. Change this string when the settings
+# below change, so every user and /etc/xdg get the new values once.
+LOWRAM_STAMP="lowram-1.6.0.25"
+
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
 # "kded5rc is not writable" at login. /etc/skel stays owned by root:
@@ -129,6 +133,14 @@ done
 systemctl stop ModemManager.service >/dev/null 2>&1 || true
 systemctl mask --runtime ModemManager.service >/dev/null 2>&1 || true
 
+# Avahi (mDNS) and CUPS browsing are not needed for normal desktop use and
+# wake the CPU at idle. Stop and block them on every low-RAM system; they are
+# still installed and start on demand when a program asks for them.
+for svc in avahi-daemon.service avahi-daemon.socket cups-browsed.service; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+    systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+done
+
 # On 4 GB machines and smaller, keep the session lighter still. Stop the
 # background update check, package refresh and PackageKit jobs until the user
 # asks for updates or installs an app. On very small machines also stop the
@@ -147,8 +159,7 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
                apt-daily-upgrade.service unattended-upgrades.service \
                motd-news.timer motd-news.service \
-               ModemManager.service avahi-daemon.service avahi-daemon.socket \
-               cups-browsed.service NetworkManager-wait-online.service; do
+               ModemManager.service NetworkManager-wait-online.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
     done
@@ -164,6 +175,13 @@ for home in /etc/skel /home/*; do
     [ -d "$home" ] || continue
     cfg="$home/.config"
     mkdir -p "$cfg"
+    # Apply the light settings once per user (stamp file). After that, the
+    # user's own KWin, kded and autostart changes stay as saved. The old code
+    # rewrote these files on every boot, so settings such as window shadows
+    # and effects went back to the light defaults at each login.
+    if [ "$(cat "$cfg/sabyos-lowram.stamp" 2>/dev/null || true)" = "$LOWRAM_STAMP" ]; then
+        continue
+    fi
     python3 - "$cfg/kwinrc" "${mem_kb:-0}" <<'PY'
 import configparser, os, sys
 path = sys.argv[1]
@@ -177,7 +195,7 @@ values = {
         "Enabled": "true", "AnimationSpeed": "1", "AllowTearing": "true",
         "WindowsBlockCompositing": "false",
         "HiddenPreviews": "0", "LatencyPolicy": "0",
-        "XRenderSmoothScale": "false",
+        "XRenderSmoothScale": "false", "GLTextureFilter": "1",
     },
     "Plugins": {
         "blurEnabled": "false", "contrastEnabled": "false",
@@ -209,6 +227,8 @@ values = {
         "CloseOnDoubleClickOnMenu": "false", "library": "org.kde.breeze",
         "theme": "Breeze",
     },
+    # No animation delay: window open/close/minimize changes are instant.
+    "KDE": {"AnimationDurationFactor": "0"},
 }
 # Low-RAM machines (8 GB and less): keep the compositor on, because
 # transparent windows (Unity desktop pets and overlay apps) need it. The
@@ -237,6 +257,15 @@ Indexing-Enabled=false
 
 [General]
 only basic indexing=true
+EOF
+    # Sharp window edges: no outer window shadow, no soft shadow, thin dark
+    # border only. KWin ignores unknown keys, so this is safe on any Plasma.
+    cat > "$cfg/breezerc" <<'EOF'
+[Common]
+ShadowSize=ShadowNone
+ShadowStrength=25
+ShadowColor=0,0,0
+OutlineCloseButton=false
 EOF
     mkdir -p "$cfg/autostart"
     cat > "$cfg/autostart/baloo_file.desktop" <<'EOF'
@@ -351,20 +380,29 @@ NoDisplay=true
 EOF
     fi
     fix_home_owner "$home" "$cfg"
+    echo "$LOWRAM_STAMP" > "$cfg/sabyos-lowram.stamp" 2>/dev/null || true
+    fix_home_owner "$home" "$cfg/sabyos-lowram.stamp"
 done
 
 # Give the same light settings to the whole system (Hotfix 22), so they also
 # apply to the live user and to new users before their first login. User
 # files in ~/.config still override these when the user changes a setting.
-for pair in "kwinrc:/etc/xdg/kwinrc" "kded5rc:/etc/xdg/kded5rc" \
-            "baloofilerc:/etc/xdg/baloofilerc"; do
-    src="/etc/skel/.config/${pair%%:*}"
-    dst="${pair#*:}"
-    if [ -f "$src" ]; then
-        mkdir -p "$(dirname "$dst")" 2>/dev/null || true
-        install -m 644 "$src" "$dst" 2>/dev/null || true
-    fi
-done
+# This copy runs once per version (system stamp), so a setting the user saved
+# is not overwritten at the next boot.
+LOWRAM_SYS_STAMP=/var/lib/sabyos/lowram-system.stamp
+mkdir -p /var/lib/sabyos 2>/dev/null || true
+if [ "$(cat "$LOWRAM_SYS_STAMP" 2>/dev/null || true)" != "$LOWRAM_STAMP" ]; then
+    for pair in "kwinrc:/etc/xdg/kwinrc" "kded5rc:/etc/xdg/kded5rc" \
+                "baloofilerc:/etc/xdg/baloofilerc" "breezerc:/etc/xdg/breezerc"; do
+        src="/etc/skel/.config/${pair%%:*}"
+        dst="${pair#*:}"
+        if [ -f "$src" ]; then
+            mkdir -p "$(dirname "$dst")" 2>/dev/null || true
+            install -m 644 "$src" "$dst" 2>/dev/null || true
+        fi
+    done
+    echo "$LOWRAM_STAMP" > "$LOWRAM_SYS_STAMP" 2>/dev/null || true
+fi
 
 if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
     if [ -e /lib/systemd/system/bluetooth.service ] || [ -e /usr/lib/systemd/system/bluetooth.service ]; then

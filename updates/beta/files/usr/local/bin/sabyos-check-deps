@@ -16,6 +16,8 @@ REQUIRED_COMMANDS = [
     "bash", "python3", "sudo", "pkexec", "konsole", "kdialog", "flatpak",
     "apt-get", "dpkg", "dpkg-query", "curl", "wget", "dolphin", "plasma-discover", "xdg-open",
     "x-www-browser",
+    # 7-Zip: Ark uses 7z for .7z, .rar, .zip and other archive types.
+    "7z",
     # sabyOS Storage Space (Recovery mode) disk tools.
     "sfdisk", "partx", "partprobe", "lsblk", "blkid", "resize2fs",
     "e2fsck", "dumpe2fs",
@@ -156,8 +158,22 @@ def main():
             print("        Run: sabyos-user-mode root")
             missing.append("user %s is not in the sudo group" % user)
         sudoers = "/etc/sudoers.d/90-sabyos-nopasswd"
-        nopass = (os.path.isfile(sudoers) and
-                  "NOPASSWD" in open(sudoers, encoding="utf-8", errors="replace").read())
+        state = ""
+        try:
+            with open("/etc/sabyos/sudo-password", encoding="utf-8", errors="replace") as fh:
+                state = fh.read().strip()
+        except OSError:
+            state = ""
+        if state == "required":
+            nopass = False
+        elif state == "not-required":
+            nopass = True
+        else:
+            nopass = (os.path.isfile(sudoers) and
+                      "NOPASSWD" in open(sudoers, encoding="utf-8", errors="replace").read())
+            if not nopass:
+                nopass = (os.path.isfile("/etc/sudoers.d/90-sabyos-live") or
+                          os.path.isfile("/etc/polkit-1/rules.d/49-sabyos-live.rules"))
         print("OK      sudo password mode: %s" % ("no password" if nopass else "asks for password"))
     except Exception as exc:
         print("MISSING user admin access check: %s" % exc)

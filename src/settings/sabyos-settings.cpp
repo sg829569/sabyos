@@ -538,8 +538,8 @@ private:
         mSudoApply->setEnabled(false);
         cl->addLayout(applyRow(mSudoApply));
         body->addWidget(card);
-        body->addWidget(hintLabel("Sudo password changes apply to installed sabyOS. On the live USB the live "
-                                  "user already has password-free admin rights."));
+        body->addWidget(hintLabel("Your choice is saved and applied again at every boot. On the live USB, "
+                                  "\"Ask for my password\" also turns off the live user's password-free admin rights."));
         body->addStretch(1);
         connect(mSudoAsk, &QRadioButton::toggled, this, [this](bool) { sudoSelectionChanged(); });
         connect(mSudoNo, &QRadioButton::toggled, this, [this](bool) { sudoSelectionChanged(); });
@@ -593,7 +593,7 @@ private:
         mSudoApply->setEnabled(false);
         mSudoStatus->setText("Applying...");
         appendLog("$ sudo sabyos-sudo-password " + want);
-        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+        startCommand(cmd, stdinData, [this, want](int code, const QString &out) {
             mBusy = false;
             // Forget the old "sudo needs no password" answer: the next admin
             // change must use the rules that are now on disk.
@@ -602,6 +602,13 @@ private:
             if (!cleaned.isEmpty()) appendLog(cleaned);
             appendLog(code == 0 ? "Setting saved." : "The change was not applied.");
             refreshSudo();
+            if (code != 0) {
+                QString why = cleaned.isEmpty() ? QString("unknown error") : cleaned;
+                QMessageBox::warning(this, "Sudo password setting",
+                                     "The new sudo password setting was not saved.\n\n" + why +
+                                         "\n\nThe setting stays as it was. Try again, or run this "
+                                         "command in a terminal:\n  sudo sabyos-sudo-password " + want);
+            }
         });
     }
 
@@ -993,6 +1000,7 @@ private:
         mWifiEnable->setToolTip("Turn the Wi-Fi radio on or off.");
         cl->addWidget(mWifiEnable);
         cl->addWidget(hintLabel("Turn Wi-Fi on, pick a network from the list, type its password, and click Connect. "
+                                "sabyOS saves the password, so the next time you only click Connect. "
                                 "Open networks do not need a password."));
         auto *refreshRow = new QHBoxLayout();
         mWifiRefresh = new QPushButton("Refresh networks");
@@ -1125,15 +1133,20 @@ private:
         }
         QString sec = it->data(Qt::UserRole + 1).toString().trimmed();
         bool open = sec.isEmpty() || sec == "--";
+        bool saved = it->data(Qt::UserRole + 2).toBool();
+        mWifiPassword->clear();
         if (open) {
-            mWifiPassword->clear();
             mWifiPassword->setPlaceholderText("Open network - no password needed");
             if (mWifiShow->isChecked()) mWifiShow->setChecked(false);
             mWifiPassword->setEchoMode(QLineEdit::Password);
             mWifiHint->setText("This network is open. Click Connect to join.");
+        } else if (saved) {
+            mWifiPassword->setPlaceholderText("Saved password - leave empty to connect");
+            mWifiHint->setText("The password for this network is saved. Click Connect. "
+                              "Type a new password only if the password changed.");
         } else {
             mWifiPassword->setPlaceholderText("Wi-Fi password");
-            mWifiHint->setText("Type the Wi-Fi password, then click Connect.");
+            mWifiHint->setText("Type the Wi-Fi password, then click Connect. sabyOS saves it for next time.");
         }
         updateNetworkButtons();
     }
@@ -1324,14 +1337,19 @@ private:
                     int signal = n.value("signal").toInt();
                     QString sec = n.value("security").toString();
                     bool inUse = n.value("in_use").toBool();
+                    bool open = sec.isEmpty() || sec == "--";
+                    bool saved = n.value("saved").toBool() && (open || n.value("has_password").toBool());
                     QString text = ssid;
                     if (inUse) text += "  [connected]";
+                    if (saved && !open) text += "  [saved]";
                     text += QString("  -  %1%").arg(signal);
                     text += sec.isEmpty() ? "  Open" : ("  " + sec);
                     auto *item = new QListWidgetItem(text, mWifiList);
                     item->setData(Qt::UserRole, ssid);
                     item->setData(Qt::UserRole + 1, sec);
-                    item->setToolTip(sec.isEmpty() ? (ssid + " - open network") : (ssid + " - " + sec));
+                    item->setData(Qt::UserRole + 2, saved && !open);
+                    item->setToolTip(sec.isEmpty() ? (ssid + " - open network")
+                                                   : (ssid + " - " + sec + (saved ? " - password saved" : "")));
                     if (ssid == keep) selectRow = mWifiList->count() - 1;
                 }
                 if (mWifiList->count() == 0) {
@@ -1354,10 +1372,12 @@ private:
         QString ssid = it->data(Qt::UserRole).toString();
         QString sec = it->data(Qt::UserRole + 1).toString().trimmed();
         bool open = sec.isEmpty() || sec == "--";
+        bool saved = it->data(Qt::UserRole + 2).toBool();
         QString pw = mWifiPassword->text();
-        if (!open && pw.isEmpty()) {
+        if (!open && !saved && pw.isEmpty()) {
             QMessageBox::information(this, "Wi-Fi password",
-                                     "Type the Wi-Fi password for \"" + ssid + "\".");
+                                     "Type the Wi-Fi password for \"" + ssid + "\".\n\n"
+                                     "sabyOS saves it, so you do not need to type it again.");
             mWifiPassword->setFocus();
             return;
         }
@@ -1375,7 +1395,9 @@ private:
                              "Enter the password for %1\nto connect to Wi-Fi:", cmd, stdinData)) {
             return;
         }
-        stdinData += open ? QByteArray("\n") : (pw.toUtf8() + "\n");
+        // An empty password field is fine when the password is saved: the
+        // helper then uses the password that is stored in the profile.
+        stdinData += pw.isEmpty() ? QByteArray("\n") : (pw.toUtf8() + "\n");
         mNetBusy = true;
         mWifiStatus->setText("Connecting to " + ssid + "...");
         mWifiHint->setText("Connecting to " + ssid + "... Please wait.");
@@ -1395,6 +1417,10 @@ private:
                 appendLog("Wi-Fi connection failed: " + err);
                 QMessageBox::warning(this, "Wi-Fi connection",
                                      "Could not connect to \"" + ssid + "\".\n\n" + err);
+                if (o.value("need_password").toBool()) {
+                    mWifiPassword->setFocus();
+                    mWifiPassword->setPlaceholderText("Type the Wi-Fi password once");
+                }
             }
             refreshNetwork();
         });

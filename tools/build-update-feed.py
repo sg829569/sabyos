@@ -455,6 +455,31 @@ HOTFIX25 = (
     'version 1.6.0.24.'
 )
 
+HOTFIX26 = (
+    ' Hotfix 26 (update 1.6.0.25): saved settings, Wi-Fi password and DHCP '
+    'fix, sharp window edges, less RAM and 7-Zip. sabyos-network-setup '
+    'connect keeps and updates the saved Wi-Fi profile instead of deleting '
+    'it: the password is stored in the profile (psk-flags=0) with '
+    'auto-connect, retries=0, power saving off and IPv4/IPv6 automatic, and '
+    'a saved network connects with an empty password field (Settings shows '
+    '[saved]). When NetworkManager reports "IP configuration is unavailable" '
+    'or another DHCP error, one retry uses ipv4.dhcp-client-id=none (plus '
+    'the real MAC address when random MAC is on and WPA3 SAE for a WPA3-only '
+    'router); the working settings stay in the profile. sabyos-sudo-password '
+    'keeps the mode in /etc/sabyos/sudo-password, "on" also moves the '
+    'live-session rules aside, and sabyos-installed-fix enforces the saved '
+    'mode at every boot (Settings shows a warning dialog when a change '
+    'fails). sabyos-lowram and the Ubuntu font rewrite in '
+    'sabyos-installed-fix now apply once per settings version (stamp files), '
+    'so KWin, font, effects and autostart settings stay as saved. New '
+    'breezerc files turn window shadows off (ShadowNone, thin dark border), '
+    'kwinrc adds GLTextureFilter=1 and AnimationDurationFactor=0, and '
+    'low-RAM systems stop and block Avahi and CUPS browsing. The ISO '
+    'includes p7zip-full (7z) and unrar-free for Ark; installed systems '
+    'install them in the background at boot. Stable and beta update feeds '
+    'and /etc/sabyos-release are version 1.6.0.25.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -485,7 +510,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -529,7 +554,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.24"
+    version = "1.6.0.25"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

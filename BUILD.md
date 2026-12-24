@@ -360,6 +360,31 @@ and/or WPA3 SAE for a WPA3-only scan; real error messages; report file
 path in the error dialog), `etc/sabyos-release` and the release notes. No
 rebuild of `sabyos-settings` is needed.
 
+**Hotfix 26 (1.6.0.25) files for a rebuild:** install two new packages in
+the chroot: `p7zip-full` and `unrar-free` (Debian 12 main; about 1.5 MB of
+packages, about 6 MB installed), and check that `7z` runs. Copy the overlay
+as before (it now also has `etc/xdg/breezerc` and
+`etc/skel/.config/breezerc`). The changed files are
+`usr/local/bin/sabyos-network-setup` (saved profile is kept and updated;
+password saved with `psk-flags 0`; connect with an empty password uses the
+saved password; `need_password`; DHCP retry with `ipv4.dhcp-client-id none`,
+real MAC, `sae`; `finalize_wifi_profile`; `saved`/`has_password` in `scan`;
+device state and saved profiles in the report),
+`usr/local/bin/sabyos-sudo-password` (state file `/etc/sabyos/sudo-password`,
+live rules moved to `.sabyos-off` on `on`, `enforce` mode),
+`usr/local/bin/sabyos-installed-fix` (`ensure_sudo_mode`,
+`ensure_archives` for `p7zip-full unrar-free`, one-time font marker
+`/var/lib/sabyos/fonts-ubuntu-v1`), `usr/local/bin/sabyos-lowram`
+(one-time stamps `sabyos-lowram.stamp` and
+`/var/lib/sabyos/lowram-system.stamp`, `breezerc`, `GLTextureFilter=1`,
+`AnimationDurationFactor=0`, Avahi/CUPS browsing masks),
+`usr/local/bin/sabyos-check-deps` (requires `7z`),
+`usr/local/bin/sabyos-wifi-qr` (connect timeout 300000 ms),
+`usr/local/bin/sabyos-settings` (rebuilt: `[saved]` in the Wi-Fi list,
+empty password connects with a saved profile, sudo failure dialog),
+`etc/xdg/breezerc`, `etc/skel/.config/breezerc`, `etc/sabyos-release` and
+the release notes. No live boot menu change.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

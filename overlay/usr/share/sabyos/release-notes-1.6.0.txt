@@ -653,3 +653,57 @@ Hotfix 25 (update 1.6.0.24)
     use the new setting without a reboot.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.24.
+
+Hotfix 26 (update 1.6.0.25)
+---------------------------
+- Wi-Fi password is saved and not asked again.
+  * Cause: the connect helper deleted the saved Wi-Fi profile and made a
+    new one on every connect. Settings also asked for the password field
+    each time, so a saved password could not be used.
+  * Fix: the connect helper keeps the saved profile, stores the password
+    in the profile (psk-flags=0) and sets auto-connect, retries=0, Wi-Fi
+    power saving off and IPv4/IPv6 automatic. When the password is saved,
+    click Connect with an empty password field. Settings shows [saved]
+    next to these networks and the hint "Saved password - leave empty to
+    connect". A new network asks for the password one time.
+- Sudo password setting is saved and stays as chosen.
+  * Cause: the saved mode in /etc/sabyos/sudo-password was not applied at
+    boot, the status check looked only at two files, and "Ask for my
+    password" did not turn off the live-session rules. The setting could
+    show "allow" again after a boot or an update.
+  * Fix: /etc/sabyos/sudo-password is the one saved source. "Ask for my
+    password" removes the password-free rules and moves the live-session
+    rules (90-sabyos-live, 49-sabyos-live.rules) aside, so sudo, pkexec
+    and admin apps really ask for the password (also on the live USB).
+    "No sudo password" restores them and writes the rules again.
+    sabyos-installed-fix runs "sabyos-sudo-password enforce" at every
+    boot, so the saved choice stays. Settings shows a warning dialog when
+    a change fails.
+- "IP configuration is unavailable" (wlp2s0): DHCP retry.
+  * When NetworkManager fails with "IP configuration is unavailable" or
+    a DHCP error, the connect helper makes one retry in the same profile
+    with ipv4.dhcp-client-id=none, automatic IPv4 and IPv6, power saving
+    off and the saved password. Some routers do not answer DHCP requests
+    with a client-id, but phone hotspots do. If the random MAC option is
+    on, the retry also uses the real MAC address; a WPA3-only router uses
+    WPA3 SAE. The profile keeps the working settings after success. The
+    Wi-Fi report now also has the device state and the saved profiles.
+- Settings stay saved.
+  * sabyos-lowram rewrote kwinrc, kded5rc, baloofilerc, the autostart
+    files and the /etc/xdg copies at every boot on low-RAM systems, and
+    sabyos-installed-fix rewrote the Ubuntu fonts at every boot. Now both
+    apply one time per settings version (stamp files), so settings such
+    as window shadows, effects, fonts and start-up apps stay as saved.
+- Sharp window edges and less RAM.
+  * New /etc/xdg/breezerc and /etc/skel/.config/breezerc: ShadowSize=
+    ShadowNone, ShadowStrength=25, ShadowColor=0,0,0 (no outer or soft
+    window shadow, thin dark border). kwinrc adds GLTextureFilter=1 and
+    [KDE] AnimationDurationFactor=0. Low-RAM systems stop and block Avahi
+    (mDNS) and CUPS browsing in addition to PackageKit, ModemManager and
+    the Baloo indexer.
+- 7-Zip: Ark opens .7z, .rar, .zip and other archives.
+  * The ISO now includes p7zip-full (7z) and unrar-free. Installed
+    systems install them in the background at boot (once a day until they
+    are present). sabyos-check-deps now checks for 7z.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.25.

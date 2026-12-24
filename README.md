@@ -194,6 +194,31 @@ command: `sabyos-network-setup wifi-report`. Wi-Fi power saving is now off
 by default (`/etc/NetworkManager/conf.d/sabyos-wifi-powersave.conf`, `wifi.powersave=2`)
 and the connect helper reloads the NetworkManager configuration first.
 
+**Hotfix 26 (sabyOS 1.6.0.25):** Saved the **Wi-Fi password**, made the **sudo
+password setting stay**, fixed **"(wlp2s0) IP configuration is unavailable"**
+with a DHCP retry, made window edges **sharp**, cut **RAM use** and added
+**7-Zip**. `sabyos-network-setup connect` now keeps the saved Wi-Fi profile
+instead of deleting it: it stores the password in the profile (`psk-flags=0`)
+with auto-connect, retries=0, power saving off and IPv4/IPv6 automatic, so a
+saved network connects with an empty password field (Settings shows
+`[saved]` and "Saved password - leave empty to connect"). When
+NetworkManager reports an IP configuration or DHCP error, one retry in the
+same profile uses `ipv4.dhcp-client-id=none` (some routers do not answer DHCP
+with a client-id, but phone hotspots do), plus the real MAC address when the
+random MAC option is on and WPA3 SAE for a WPA3-only router; the working
+settings stay in the profile after success. `sabyos-sudo-password` keeps the
+mode in `/etc/sabyos/sudo-password`, "Ask for my password" also moves the
+live-session rules aside (so it really asks on the live USB too), and
+`sabyos-installed-fix` enforces the saved mode at every boot; Settings shows
+a warning dialog when a change fails. `sabyos-lowram` and the Ubuntu font
+rewrite in `sabyos-installed-fix` now apply once per settings version (stamp
+files), so KWin, font, effects and autostart settings stay as saved. New
+`breezerc` files turn window shadows off (`ShadowSize=ShadowNone`, thin dark
+border), `kwinrc` adds `GLTextureFilter=1` and `AnimationDurationFactor=0`,
+and low-RAM systems stop and block Avahi and CUPS browsing. The ISO includes
+`p7zip-full` (`7z`) and `unrar-free` for Ark; installed systems install them
+in the background at boot, and `sabyos-check-deps` checks for `7z`.
+
 **Hotfix 24 (sabyOS 1.6.0.23):** Fixed the **Wi-Fi QR scanner camera**:
 before, it started a new ffmpeg process for each frame, so the webcam
 preview was dark and slow (about one frame per second; webcams send dark
@@ -1530,6 +1555,14 @@ Not tested end-to-end yet:
   (the helper, retries, error messages and report file were checked on the
   host with a fake nmcli; no real Wi-Fi hardware was available, and the Qt
   dialog with the report path was not run)
+- The Hotfix 26 changes on the real laptop: saved Wi-Fi password across
+  reboots, the DHCP/"IP configuration is unavailable" retry on the real
+  router, the sudo password setting after a reboot, sharp window edges and
+  idle RAM use in Plasma, 7z in Ark, and the new Settings labels and dialogs
+  (the helpers were checked on the host with a fake nmcli and a sandbox
+  root; the Settings binary was rebuilt but its window was not run, no real
+  Wi-Fi hardware or router was available, and no OCR/7-Zip archive was
+  opened in Ark)
 - Idle memory use on a real 8 GB laptop (QEMU with 8 GB RAM was measured;
   real drivers and background apps can differ)
 

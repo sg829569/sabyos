@@ -661,7 +661,7 @@ class QrWindow(QtWidgets.QMainWindow):
         self.btn_picture.setEnabled(False)
         self.status.setText('Connecting to "%s"... Please wait.' % ssid)
         code, out = self.run_process(cmd, stdin_data,
-                                     'Connecting to "%s"...' % ssid, timeout_ms=180000)
+                                     'Connecting to "%s"...' % ssid, timeout_ms=300000)
         self.busy_connect = False
         self.btn_picture.setEnabled(True)
         if self.closing:

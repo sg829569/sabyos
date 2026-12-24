@@ -219,6 +219,7 @@ def cmd_status():
         "wifi_state": "",
         "wifi_ssid": "",
         "active": [],
+        "saved_networks": [],
         "support_ok": not missing,
         "support_missing": missing,
     }
@@ -258,6 +259,10 @@ def cmd_status():
         if wifi_dev["state"] == "connected":
             data["wifi_ssid"] = active_ssid(nm) or (
                 wifi_dev["connection"] if wifi_dev["connection"] != "--" else "")
+    try:
+        data["saved_networks"] = sorted(saved_wifi_info(nm).keys())
+    except Exception:
+        data["saved_networks"] = []
     emit(data)
     return 0
 
@@ -312,6 +317,11 @@ def cmd_scan():
             old["in_use"] = old["in_use"] or in_use
             if not old["security"] and security:
                 old["security"] = security
+    saved = saved_wifi_info(nm)
+    for net in seen.values():
+        info = saved.get(net["ssid"])
+        net["saved"] = bool(info)
+        net["has_password"] = bool(info and info.get("has_password"))
     networks = sorted(seen.values(),
                       key=lambda n: (not n["in_use"], -n["signal"], n["ssid"].lower()))
     emit({"ok": True, "networks": networks, "error": ""})
@@ -402,6 +412,115 @@ def set_profile_password(nm, uuid, password, hidden):
     return run(cmd, 20)
 
 
+def _nmcli_get(nm, uuid, key, timeout=6):
+    code, out = run([nm, "-g", key, "connection", "show", "uuid", uuid], timeout)
+    return out.strip() if code == 0 else ""
+
+
+def _psk_flags(value):
+    """Return the number from nmcli psk-flags output (for example "0 (none)")."""
+    parts = (value or "").strip().lower().split()
+    return parts[0] if parts else ""
+
+
+def profile_key_mgmt(nm, prof):
+    if not prof:
+        return ""
+    return _nmcli_get(nm, prof["uuid"], "802-11-wireless-security.key-mgmt").strip().lower()
+
+
+def profile_stores_password(nm, prof):
+    """True if the profile is open or keeps its Wi-Fi password in the profile."""
+    if not prof:
+        return False
+    km = profile_key_mgmt(nm, prof)
+    if not km or km == "none":
+        return True
+    flags = _psk_flags(_nmcli_get(nm, prof["uuid"], "802-11-wireless-security.psk-flags"))
+    return flags in ("", "0")
+
+
+def pick_wifi_profile(nm, ssid):
+    """Return the saved profile to use for ssid: one with a saved password first."""
+    profs = profiles_for_ssid(nm, ssid)
+    for prof in profs:
+        if profile_stores_password(nm, prof):
+            return prof
+    return profs[0] if profs else None
+
+
+def saved_wifi_info(nm):
+    """Map SSID -> {saved, has_password} for every profile with a saved password."""
+    info = {}
+    for prof in wifi_profile_rows(nm):
+        ssid = prof["ssid"]
+        if not ssid:
+            continue
+        km = profile_key_mgmt(nm, prof)
+        if not km or km == "none":
+            entry = {"saved": True, "has_password": False}
+        elif profile_stores_password(nm, prof):
+            entry = {"saved": True, "has_password": True}
+        else:
+            continue
+        old = info.get(ssid)
+        if old is None or (entry["has_password"] and not old["has_password"]):
+            info[ssid] = entry
+    return info
+
+
+def wifi_modify_base(nm, uuid, hidden, password=None, key_mgmt=None):
+    """nmcli command that makes a profile auto-connect and get an IPv4 address.
+
+    When a password is given it is stored in the profile (psk-flags=0), so
+    sabyOS does not ask for it again. Wi-Fi power saving is off for the
+    profile because it can block the DHCP reply on some Wi-Fi cards.
+    """
+    cmd = [nm, "connection", "modify", "uuid", uuid,
+           "802-11-wireless.powersave", "2",
+           "ipv4.method", "auto",
+           "ipv6.method", "auto",
+           "connection.autoconnect", "yes",
+           "connection.autoconnect-retries", "0"]
+    if hidden:
+        cmd += ["802-11-wireless.hidden", "yes"]
+    if key_mgmt == "none":
+        cmd += ["802-11-wireless-security.key-mgmt", "none"]
+    elif password:
+        cmd += ["802-11-wireless-security.key-mgmt", key_mgmt or "wpa-psk",
+                "802-11-wireless-security.psk-flags", "0",
+                "802-11-wireless-security.psk", password]
+    elif key_mgmt == "sae":
+        cmd += ["802-11-wireless-security.key-mgmt", "sae",
+                "802-11-wireless-security.psk-flags", "0"]
+    elif key_mgmt == "wpa-psk":
+        cmd += ["802-11-wireless-security.psk-flags", "0"]
+    return cmd
+
+
+def is_dhcp_error(text):
+    """True when NetworkManager failed to get an IP address (DHCP)."""
+    low = (text or "").lower()
+    return ("ip configuration" in low or "could not be reserved" in low
+            or "dhcp" in low or "no lease" in low
+            or ("timeout" in low and "server" in low))
+
+
+def finalize_wifi_profile(nm, ssid, password, hidden, use_sae, step):
+    """Keep the password and auto-connect/IP settings in the saved profile."""
+    prof = pick_wifi_profile(nm, ssid)
+    if not prof:
+        return
+    km = profile_key_mgmt(nm, prof)
+    if use_sae or km == "sae":
+        want_km = "sae"
+    elif password or km in ("wpa-psk", "sae"):
+        want_km = "wpa-psk"
+    else:
+        want_km = None
+    cmd = wifi_modify_base(nm, prof["uuid"], hidden, password or None, want_km)
+    step(cmd, 15)
+
 def _nmcli_display_cmd(cmd, password):
     """Command text for the report file, with the password hidden."""
     shown = []
@@ -463,7 +582,7 @@ def _write_report(path, text):
 def scanned_wifi(nm, ssid):
     """Return (found, signal, security, raw_output) for ssid in the scan list."""
     code, out = run([nm, "-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
-                     "--rescan", "no"], 12)
+                     "--rescan", "no"], 8)
     if code != 0 or not ssid:
         return False, "", "", out
     best = None
@@ -509,8 +628,24 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
     if nm:
         lines.append("")
         lines.append("--- nmcli device status ---")
-        code, out = run([nm, "device", "status"], 8)
+        code, out = run([nm, "device", "status"], 6)
         lines.append((out or "").strip())
+        for row in device_rows(nm):
+            if row["type"] in ("wifi", "802-11-wireless"):
+                code, out = run([nm, "-f", "GENERAL.STATE,GENERAL.STATE-REASON,IP4.ADDRESS,IP4.GATEWAY,IP6.ADDRESS",
+                                 "device", "show", row["device"]], 6)
+                lines.append("")
+                lines.append("--- Wi-Fi device %s state ---" % row["device"])
+                lines.append((out or "").strip())
+                break
+        lines.append("")
+        lines.append("--- saved Wi-Fi profiles ---")
+        saved = saved_wifi_info(nm)
+        if not saved:
+            lines.append("(none)")
+        for name in sorted(saved):
+            lines.append("%s  (password saved: %s)" % (
+                name, "yes" if saved[name]["has_password"] else "no (open)"))
         if ssid:
             lines.append("")
             lines.append("--- scan result for this network ---")
@@ -528,15 +663,16 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
             code, out = run([nm, "-f",
                              "802-11-wireless-security.key-mgmt,802-11-wireless-security.psk-flags,"
                              "802-11-wireless-security.auth-alg,802-11-wireless.cloned-mac-address,"
-                             "802-11-wireless.bssid,ipv4.method,ipv6.method",
-                             "connection", "show", "uuid", prof["uuid"]], 8)
+                             "802-11-wireless.bssid,ipv4.method,ipv4.dhcp-client-id,ipv6.method,"
+                             "connection.autoconnect,connection.autoconnect-retries,802-11-wireless.powersave",
+                             "connection", "show", "uuid", prof["uuid"]], 6)
             lines.append("profile: %s (%s)" % (prof["name"], prof["uuid"]))
             lines.append((out or "").strip())
         lines.append("")
         lines.append("--- NetworkManager journal (last 70 lines) ---")
         journalctl = which_tool("journalctl", ["/usr/bin/journalctl", "/bin/journalctl"])
         if journalctl:
-            code, out = run([journalctl, "-u", "NetworkManager", "--no-pager", "-n", "70"], 10)
+            code, out = run([journalctl, "-u", "NetworkManager", "--no-pager", "-n", "70"], 7)
             lines.append((out or "").strip()[-9000:])
         else:
             lines.append("(journalctl not found)")
@@ -544,7 +680,7 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
     lines.append("--- hardware and driver ---")
     lspci = which_tool("lspci", ["/usr/sbin/lspci", "/usr/bin/lspci", "/sbin/lspci"])
     if lspci:
-        code, out = run([lspci, "-nnk"], 10)
+        code, out = run([lspci, "-nnk"], 6)
         keep = []
         chunk = []
         for line in (out or "").splitlines():
@@ -560,18 +696,18 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
     else:
         lines.append("(lspci not found)")
     code, out = run(["/bin/sh", "-c",
-                     "lsmod 2>/dev/null | grep -Ei 'rtw|rtl|mt7|ath|iwl|brcm|wl' || true"], 8)
+                     "lsmod 2>/dev/null | grep -Ei 'rtw|rtl|mt7|ath|iwl|brcm|wl' || true"], 5)
     lines.append("kernel modules:\n" + (out or "").strip())
     iw = which_tool("iw", ["/usr/sbin/iw", "/sbin/iw"])
     if iw:
         code, out = run(["/bin/sh", "-c",
                          "%s dev 2>&1; for n in $(%s dev 2>/dev/null | "
                          "awk '/Interface/{print $2}'); do echo \"== $n\"; "
-                         "%s dev \"$n\" get power_save 2>&1; done || true" % (iw, iw, iw)], 8)
+                         "%s dev \"$n\" get power_save 2>&1; done || true" % (iw, iw, iw)], 5)
         lines.append((out or "").strip())
     code, out = run(["/bin/sh", "-c",
                      "dmesg 2>/dev/null | grep -Ei 'firmware|rtw|rtl|mt7|ath|iwl|brcm' "
-                     "| tail -n 25 || true"], 8)
+                     "| tail -n 25 || true"], 5)
     lines.append("kernel messages (last 25 Wi-Fi lines):\n" + (out or "").strip())
     return "\n".join(lines) + "\n"
 
@@ -619,65 +755,100 @@ def cmd_connect(ssid, hidden=False):
         steps.append("(exit code %s)" % code)
         return code, out
 
-    def fail(message):
+    def fail(message, need_password=False):
         report_path = wifi_report_path()
         try:
             text = build_wifi_report(nm, ssid, hidden, bool(pw), steps, "FAILED", message)
             _write_report(report_path, text)
         except Exception:
             pass
-        emit({"ok": False, "error": message, "report": report_path})
+        result = {"ok": False, "error": message, "report": report_path}
+        if need_password:
+            result["need_password"] = True
+        emit(result)
         return 1
 
     if not PREFIX:
         _reload_nm_conf()
+    random_on = mac_random_enabled()
     steps.append("sabyOS Wi-Fi connect: network=%r hidden=%s password_given=%s random_mac=%s"
-                 % (ssid, hidden, bool(pw), "on" if mac_random_enabled() else "off"))
+                 % (ssid, hidden, bool(pw), "on" if random_on else "off"))
 
-    # Start with a clean profile. nmcli reuses a saved profile with the same
-    # SSID and does not put the password into a profile that has no stored
-    # password. Old profiles can also have wrong IP or security settings.
-    old_profiles = profiles_for_ssid(nm, ssid)
-    for prof in old_profiles:
-        step([nm, "connection", "delete", "uuid", prof["uuid"]], 15)
-
-    cmd = [nm, "--wait", "60", "device", "wifi", "connect", ssid]
-    if pw:
-        cmd += ["password", pw]
-    if hidden:
-        cmd += ["hidden", "yes"]
-    code, out = step(cmd, 72)
-    if code == 0:
-        emit({"ok": True})
-        return 0
-
-    # One compatibility retry: if the router blocks random MAC addresses, use
-    # the real MAC for this profile; if the router only takes WPA3 (SAE), use
-    # SAE. Both changes go into the same retry, so the wait stays short.
-    profs = profiles_for_ssid(nm, ssid)
     found, sig, sec, scan_out = scanned_wifi(nm, ssid)
     steps.append("scan: found=%s signal=%s security=%s" % (found, sig, sec or "-"))
     sec_low = (sec or "").lower()
-    use_sae = bool(pw) and "wpa3" in sec_low and "wpa2" not in sec_low
-    use_real_mac = mac_random_enabled()
-    if profs and (use_sae or use_real_mac):
-        prof = profs[0]
-        mod = [nm, "connection", "modify", "uuid", prof["uuid"]]
-        if use_sae:
-            mod += ["802-11-wireless-security.key-mgmt", "sae"]
-        if use_real_mac:
+    use_open = found and not sec_low
+    use_sae = bool(sec_low) and "wpa3" in sec_low and "wpa2" not in sec_low
+    if use_open:
+        pw = ""
+
+    # Saved profiles are kept. A profile that already keeps the password in
+    # the profile connects with an empty password field, and the password is
+    # never removed from a profile here.
+    prof = pick_wifi_profile(nm, ssid)
+    saved_ok = bool(prof and profile_stores_password(nm, prof))
+    if not pw and not saved_ok and not use_open:
+        return fail('The Wi-Fi password for "%s" is not saved yet. Type it once, '
+                    'then sabyOS saves it for the next time.' % ssid,
+                    need_password=True)
+
+    old_km = profile_key_mgmt(nm, prof) if prof else ""
+
+    # First try: update the saved profile when there is one (this keeps the
+    # saved password), or make one clean connect with the password. The
+    # password and the auto-connect/IP settings are stored in the profile.
+    out = ""
+    if prof:
+        if use_open:
+            km = "none"
+        elif use_sae or old_km == "sae":
+            km = "sae"
+        else:
+            km = "wpa-psk"
+        mod = wifi_modify_base(nm, prof["uuid"], hidden, pw or None, km)
+        code, out = step(mod, 15)
+        if code == 0:
+            code, out = step([nm, "--wait", "60", "connection", "up", "uuid", prof["uuid"]], 66)
+    else:
+        cmd = [nm, "--wait", "60", "device", "wifi", "connect", ssid]
+        if pw:
+            cmd += ["password", pw]
+        if hidden:
+            cmd += ["hidden", "yes"]
+        code, out = step(cmd, 66)
+    if code == 0:
+        finalize_wifi_profile(nm, ssid, pw, hidden, use_sae, step)
+        emit({"ok": True, "saved": True})
+        return 0
+
+    # One compatibility retry, in the same profile:
+    #  - real MAC address when the random MAC option is on (some routers
+    #    block random MAC addresses);
+    #  - WPA3 SAE when the scan shows a WPA3-only router;
+    #  - no DHCP client-id when DHCP failed ("IP configuration is
+    #    unavailable"): some routers do not answer DHCP requests with a
+    #    client-id, but phone hotspots do.
+    prof = pick_wifi_profile(nm, ssid) or prof
+    dhcp = is_dhcp_error(last_out[0]) or is_dhcp_error(out)
+    if prof and (dhcp or random_on or use_sae):
+        km = "sae" if use_sae else ("none" if use_open else None)
+        mod = wifi_modify_base(nm, prof["uuid"], hidden, pw or None, km)
+        if random_on:
             mod += ["802-11-wireless.cloned-mac-address", "permanent"]
-        mcode, mout = step(mod, 20)
+        if dhcp:
+            mod += ["ipv4.dhcp-client-id", "none"]
+        mcode, mout = step(mod, 15)
         if mcode == 0:
             ucode, uout = step([nm, "--wait", "35", "connection", "up",
-                                "uuid", prof["uuid"]], 48)
+                                "uuid", prof["uuid"]], 40)
             if ucode == 0:
-                emit({"ok": True})
+                finalize_wifi_profile(nm, ssid, pw, hidden, use_sae, step)
+                emit({"ok": True, "saved": True})
                 return 0
 
     message = friendly_connect_error(last_out[0], ssid, bool(pw))
     extra = []
-    if mac_random_enabled():
+    if random_on:
         extra.append("Random MAC address is on. If your router allows only known devices, "
                      "turn off \"Use a random MAC address for Wi-Fi\" in sabyOS Settings > "
                      "Network & Wi-Fi and try again.")
@@ -913,7 +1084,7 @@ def _reload_nm_conf():
         return
     nm = nmcli_path()
     if nm:
-        code, _ = run([nm, "general", "reload", "conf"], 15)
+        code, _ = run([nm, "general", "reload", "conf"], 10)
         if code == 0:
             return
     systemctl = which_tool("systemctl", ["/usr/bin/systemctl", "/bin/systemctl"])

@@ -1,0 +1,5 @@
+[Common]
+ShadowSize=ShadowNone
+ShadowStrength=25
+ShadowColor=0,0,0
+OutlineCloseButton=false
