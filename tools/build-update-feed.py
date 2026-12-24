@@ -551,6 +551,26 @@ HOTFIX29 = (
     'feeds and /etc/sabyos-release are version 1.6.0.28.'
 )
 
+HOTFIX30 = (
+    ' Hotfix 30 (update 1.6.0.29): sharp square window corners, more Low RAM '
+    'trims and fingerprint hardware in Settings. Windows now have square '
+    'corners (like Windows 10) instead of the rounded Breeze corners: the '
+    'ISO ships a Breeze window decoration patched to draw a corner radius of '
+    '0, and breezerc sets RoundedCorners=false. Low RAM mode (8 GB and less) '
+    'now also stops and masks apt-daily, apt-daily-upgrade, '
+    'unattended-upgrades and motd-news until the next boot (a manual '
+    'apt-get update still works) and limits glibc memory pools in the Plasma '
+    'session (MALLOC_ARENA_MAX=2); the Low RAM stamp is bumped so the newest '
+    'settings apply once to every user. sabyOS Settings and '
+    'sabyos-fingerprint status now find USB fingerprint hardware that '
+    'fprintd/libfprint has no driver for (usb_readers, with the reader name '
+    'and USB ID) and show it on the Fingerprint page; adding a fingerprint '
+    'still needs libfprint support, and the page says so. The background '
+    'fprintd install now retries at the next boot after a failure and starts '
+    'fprintd.service when it succeeds. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.29.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -581,7 +601,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -625,7 +645,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.28"
+    version = "1.6.0.29"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

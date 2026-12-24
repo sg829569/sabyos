@@ -433,6 +433,29 @@ and an Internet check, new `fix-internet [SSID]` command, "Internet test
 `sabyos-settings` is not changed. The helper still uses only the Python 3
 standard library (`socket`, `threading`, `ipaddress`, `json`) and `nmcli`.
 
+**Hotfix 30 (1.6.0.29) files for a rebuild:** no new packages and no live
+boot menu change. Copy the overlay as before. New file
+`usr/lib/x86_64-linux-gnu/qt5/plugins/org.kde.kdecoration2/breezedecoration.so`
+(276,744 bytes, sha256
+`69ce700116163562eae4d33a474e4361ed8495bf59335022c7877ba4c294812a`,
+mode 0644) gives windows square corners. It is patched from the Debian 12
+`kwin-style-breeze` 5.27.5-2 plugin (original sha256
+`faa2dd2abc85b8ad5d80f1d44e8fb227d8e36fe6c47b488836e6ceaefb5b59a5`)
+with `tools/patch-breeze-corners.py` (two `addsd %xmm0,%xmm0` instructions
+at 0x18fd4 and 0x1c379 become `pxor %xmm0,%xmm0`). Changed files:
+`usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.29`, background package
+timers masked on all low-RAM machines, Plasma env file
+`~/.config/plasma-workspace/env/sabyos-lowram.sh` with `MALLOC_ARENA_MAX=2`,
+`RoundedCorners=false`), `usr/local/bin/sabyos-fingerprint` (USB fingerprint
+scan, `usb_readers` in `status`, USB hardware in the enroll error, apt
+timeouts, starts `fprintd.service` after install),
+`usr/local/bin/sabyos-installed-fix` (fprintd install retries at the next
+boot, 10 minutes apart, apt timeouts, starts `fprintd.service`),
+`usr/local/bin/sabyos-settings` (Fingerprint page shows USB hardware and its
+USB ID), `etc/xdg/breezerc` and `etc/skel/.config/breezerc`
+(`RoundedCorners=false`), `etc/sabyos-release` and the release notes. The
+helpers use only the Python 3 standard library.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

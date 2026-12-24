@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.25"
+LOWRAM_STAMP="lowram-1.6.0.29"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -141,6 +141,18 @@ for svc in avahi-daemon.service avahi-daemon.socket cups-browsed.service; do
     systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
 done
 
+# Background package refresh, automatic upgrades and motd-news checks are not
+# needed on 8 GB and smaller machines: sabyOS Update and sabyOS Store refresh
+# the package lists when the user asks. Stop them and block them until the
+# next boot. A manual "sudo apt-get update" still works. (Hotfix 30: before,
+# these were only stopped on 4 GB machines and smaller.)
+for svc in apt-daily.timer apt-daily.service apt-daily-upgrade.timer \
+           apt-daily-upgrade.service unattended-upgrades.service \
+           motd-news.timer motd-news.service; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+    systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+done
+
 # On 4 GB machines and smaller, keep the session lighter still. Stop the
 # background update check, package refresh and PackageKit jobs until the user
 # asks for updates or installs an app. On very small machines also stop the
@@ -152,14 +164,12 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     systemctl stop sabyos-update-check.timer >/dev/null 2>&1 || true
     systemctl disable sabyos-update-check.timer >/dev/null 2>&1 || true
 
-    # Stop and block background package refresh services before they fill the
-    # live RAM overlay (apt lists + PackageKit cache can take 280 MB). Do not
-    # mask packagekit.service: Discover, GNOME Software, Apper and Synaptics
-    # start it through D-Bus when the user opens an app store.
-    for svc in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
-               apt-daily-upgrade.service unattended-upgrades.service \
-               motd-news.timer motd-news.service \
-               ModemManager.service NetworkManager-wait-online.service; do
+    # Keep ModemManager and the network wait job off on very small machines.
+    # (Hotfix 30: the background package timers are stopped and masked above
+    # for every low-RAM machine.) Do not mask packagekit.service: Discover,
+    # GNOME Software, Apper and Synaptics start it through D-Bus when the
+    # user opens an app store.
+    for svc in ModemManager.service NetworkManager-wait-online.service; do
         systemctl stop "$svc" >/dev/null 2>&1 || true
         systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
     done
@@ -259,13 +269,17 @@ Indexing-Enabled=false
 only basic indexing=true
 EOF
     # Sharp window edges: no outer window shadow, no soft shadow, thin dark
-    # border only. KWin ignores unknown keys, so this is safe on any Plasma.
+    # border only, and square window corners (Hotfix 30). The Breeze
+    # decoration is patched to draw square corners; RoundedCorners=false is
+    # the option for newer Plasma versions. KWin ignores unknown keys, so
+    # this is safe on any Plasma.
     cat > "$cfg/breezerc" <<'EOF'
 [Common]
 ShadowSize=ShadowNone
 ShadowStrength=25
 ShadowColor=0,0,0
 OutlineCloseButton=false
+RoundedCorners=false
 EOF
     mkdir -p "$cfg/autostart"
     cat > "$cfg/autostart/baloo_file.desktop" <<'EOF'
@@ -379,6 +393,14 @@ Hidden=true
 NoDisplay=true
 EOF
     fi
+    # Limit the number of glibc memory pools (Hotfix 30). Plasma starts its
+    # processes after it reads ~/.config/plasma-workspace/env/*.sh, so Plasma
+    # and the KDE apps keep less memory for multi-threaded work.
+    mkdir -p "$cfg/plasma-workspace/env"
+    cat > "$cfg/plasma-workspace/env/sabyos-lowram.sh" <<'EOF'
+# sabyOS Low RAM mode: fewer memory pools for glibc programs.
+export MALLOC_ARENA_MAX=2
+EOF
     fix_home_owner "$home" "$cfg"
     echo "$LOWRAM_STAMP" > "$cfg/sabyos-lowram.stamp" 2>/dev/null || true
     fix_home_owner "$home" "$cfg/sabyos-lowram.stamp"
@@ -393,7 +415,8 @@ LOWRAM_SYS_STAMP=/var/lib/sabyos/lowram-system.stamp
 mkdir -p /var/lib/sabyos 2>/dev/null || true
 if [ "$(cat "$LOWRAM_SYS_STAMP" 2>/dev/null || true)" != "$LOWRAM_STAMP" ]; then
     for pair in "kwinrc:/etc/xdg/kwinrc" "kded5rc:/etc/xdg/kded5rc" \
-                "baloofilerc:/etc/xdg/baloofilerc" "breezerc:/etc/xdg/breezerc"; do
+                "baloofilerc:/etc/xdg/baloofilerc" "breezerc:/etc/xdg/breezerc" \
+                "plasma-workspace/env/sabyos-lowram.sh:/etc/xdg/plasma-workspace/env/sabyos-lowram.sh"; do
         src="/etc/skel/.config/${pair%%:*}"
         dst="${pair#*:}"
         if [ -f "$src" ]; then

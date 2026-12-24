@@ -1668,7 +1668,7 @@ private:
         fl->addLayout(delRow);
         fl->addWidget(hintLabel("To add a fingerprint, click Add fingerprint and touch and lift your finger on the "
                                 "reader about 5 times. Some fingerprint readers are not supported by Linux; sabyOS "
-                                "shows the reader name when it finds one."));
+                                "shows the reader name and USB ID when it finds the hardware."));
         body->addWidget(printsCard);
 
         QVBoxLayout *ll = nullptr;
@@ -1724,8 +1724,16 @@ private:
         mFingerHasReader = o.value("reader_available").toBool(false);
         mFingerLoginCur = o.value("login_enabled").toBool(false);
         bool dbusOk = o.value("dbus_ok").toBool(false);
-        QStringList readers, enrolled, shown;
+        QStringList readers, usbReaders, enrolled, shown;
         for (const QJsonValue &v : o.value("readers").toArray()) readers.append(v.toString());
+        for (const QJsonValue &v : o.value("usb_readers").toArray()) {
+            QJsonObject d = v.toObject();
+            QString name = d.value("name").toString().trimmed();
+            QString id = d.value("id").toString().trimmed();
+            if (name.isEmpty()) name = "Fingerprint reader";
+            if (!id.isEmpty()) name += " (USB " + id + ")";
+            usbReaders.append(name);
+        }
         for (const QJsonValue &v : o.value("enrolled").toArray()) enrolled.append(v.toString());
         mFingerEnrolled = enrolled;
         for (const QString &f : enrolled) shown.append(fingerLabel(f));
@@ -1742,9 +1750,14 @@ private:
             }
             if (!enrolled.isEmpty()) mFingerList->setCurrentRow(0);
         }
+        const QString usbText = usbReaders.join(", ");
         if (!mFingerInstalled) {
-            mFingerStatus->setText("Fingerprint support is not installed.");
-            mFingerReaderHint->setText("Click Install fingerprint support to add fprintd and libpam-fprintd. "
+            mFingerStatus->setText(usbReaders.isEmpty()
+                ? QString("Fingerprint support is not installed.")
+                : ("Fingerprint hardware found: " + usbText + ". Fingerprint support is not installed."));
+            mFingerReaderHint->setText((usbReaders.isEmpty() ? QString() :
+                                        "Found on the USB bus: " + usbText + ". ") +
+                                       "Click Install fingerprint support to add fprintd and libpam-fprintd. "
                                        "On an installed system without Wi-Fi, connect an Ethernet cable or phone USB "
                                        "tethering first.");
         } else if (!readers.isEmpty()) {
@@ -1754,8 +1767,16 @@ private:
                 : ("Saved fingerprints for " + userName() + ": " + shown.join(", ") + "."));
         } else if (!dbusOk) {
             mFingerStatus->setText("Fingerprint support is installed, but the reader service did not answer.");
-            mFingerReaderHint->setText("Restart the computer and try again. If it still does not answer, run "
+            mFingerReaderHint->setText((usbReaders.isEmpty() ? QString() :
+                                        "Fingerprint hardware found: " + usbText + ". ") +
+                                       "Restart the computer and try again. If it still does not answer, run "
                                        "sabyos-fingerprint status in a terminal.");
+        } else if (!usbReaders.isEmpty()) {
+            mFingerStatus->setText("Fingerprint hardware found: " + usbText + ".");
+            mFingerReaderHint->setText("The Linux fingerprint service (fprintd) does not support this reader yet, "
+                                       "so Settings cannot add a fingerprint for it. Run sabyos-fingerprint status "
+                                       "in a terminal and send the USB ID to the sabyOS team. A supported USB "
+                                       "reader can be used instead.");
         } else {
             mFingerStatus->setText("No fingerprint reader was found.");
             mFingerReaderHint->setText("Check that the reader is turned on in the BIOS. Some fingerprint readers are "

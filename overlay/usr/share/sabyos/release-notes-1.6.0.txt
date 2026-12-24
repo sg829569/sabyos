@@ -822,3 +822,53 @@ Hotfix 29 (update 1.6.0.28)
     after an update when the saved profile still has the old settings.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.28.
+
+Hotfix 30 (update 1.6.0.29)
+---------------------------
+- Sharp square window corners (like Windows 10, before Windows 11).
+  * The ISO now includes a patched Breeze window decoration
+    (breezedecoration.so) that draws window corners with radius 0 instead
+    of the rounded corners. Every Plasma window (Settings, Store, Update,
+    Task Manager, Firefox, Steam and the rest) uses these decorations.
+  * breezerc now sets RoundedCorners=false. After the update, log out and
+    sign in again (or restart the computer) to see the square corners.
+  * tools/patch-breeze-corners.py builds the patched plugin from the
+    Debian 12 kwin-style-breeze 5.27.5-2 file; no other part of Breeze
+    changes.
+- Low RAM mode (8 GB and less): less background work and smaller memory
+  pools.
+  * apt-daily, apt-daily-upgrade, unattended-upgrades and motd-news are now
+    stopped and blocked until the next boot on every low-RAM computer.
+    Before, this was only done on 4 GB computers and smaller. sabyOS Update
+    and sabyOS Store refresh the package lists when you ask. A manual
+    "sudo apt-get update" still works. ModemManager and
+    NetworkManager-wait-online stay off on 4 GB computers and smaller.
+  * Plasma now starts with MALLOC_ARENA_MAX=2
+    (~/.config/plasma-workspace/env/sabyos-lowram.sh), so Qt and KDE
+    programs keep fewer memory pools.
+  * The Low RAM stamp is now lowram-1.6.0.29, so the current light desktop
+    settings (no effects, XRender compositor, Baloo off, Klipper off) are
+    written once more for every user.
+- Fingerprint reader on the touchpad: Settings shows the hardware.
+  * sabyOS Settings and "sabyos-fingerprint status" now look at the USB bus
+    directly (sysfs). When a fingerprint reader is present but
+    fprintd/libfprint has no driver for it, the Fingerprint page now says
+    "Fingerprint hardware found: <name> (USB vvvv:pppp)" and explains that
+    Settings cannot add a fingerprint for this reader yet. Before, the page
+    said "No fingerprint reader was found", so a reader built into the
+    touchpad (for example ELAN 04f3:0c57 or Synaptics 06cb:00fd) looked
+    missing.
+  * "sabyos-fingerprint status" has a new usb_readers list in its JSON
+    output with the name, USB ID and vendor of each reader found.
+  * The background install of fprintd/libpam-fprintd now tries again at the
+    next boot after a failed attempt (attempts are 10 minutes apart) and
+    starts fprintd.service after a successful install. Before, a failed
+    attempt (for example with no Internet) blocked the next try for 24
+    hours.
+  * Adding and using a fingerprint still needs a reader supported by the
+    Debian 12 libfprint 1.94.5. If this reader has no driver, adding a
+    fingerprint is not possible yet; send the USB ID from
+    "sabyos-fingerprint status" to the sabyOS team. A supported USB reader
+    can be used instead.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.29.

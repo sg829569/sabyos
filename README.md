@@ -270,6 +270,22 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 30 (sabyOS 1.6.0.29):** **Sharp square window corners, more Low
+RAM trims and fingerprint hardware in Settings.** Plasma windows now have
+square corners like Windows 10, not the rounded Breeze corners: the ISO
+ships a patched `breezedecoration.so` (corner radius 0, built from the
+Debian 12 `kwin-style-breeze` 5.27.5-2 package by
+`tools/patch-breeze-corners.py`) and `breezerc` sets `RoundedCorners=false`.
+Low RAM mode (8 GB and less) now stops and masks the `apt-daily`,
+`apt-daily-upgrade`, `unattended-upgrades` and `motd-news` timers until the
+next boot and sets `MALLOC_ARENA_MAX=2` in the Plasma session. The
+Fingerprint page in sabyOS Settings and `sabyos-fingerprint status` now find
+fingerprint hardware on the USB bus even when fprintd/libfprint has no
+driver for it (for example a reader built into the touchpad) and show its
+name and USB ID; adding a fingerprint still needs libfprint support. The
+background fprintd install now retries at the next boot after a failure.
+Log out and sign in again after the update to see the square corners.
+
 **Hotfix 28 (sabyOS 1.6.0.27):** **Wi-Fi static IP fallback when DHCP times
 out.** When the router does not give an IP address (`IP configuration could
 not be reserved` / DHCP timeout), `sabyos-network-setup connect` now tries
@@ -1647,10 +1663,17 @@ Not tested end-to-end yet:
   table and a sandbox root; no real Wi-Fi hardware or router was available,
   and no real DHCP timeout was tested)
 - The Hotfix 29 Internet test and repair on the real laptop and router:
-  the IPv4-only and public-DNS fix, the verified static IP and the
-  `fix-internet` command (the helper was checked on the host with a fake
+  the IPv4-only and public-DNS fix, the verified static IP and   the `fix-internet` command (the helper was checked on the host with a fake
   nmcli, a fake ARP table and fake Internet test results; no real Wi-Fi
   hardware, router or IPv6/DNS failure was available to test)
+- The Hotfix 30 square corners, Low RAM trims and fingerprint hardware scan
+  on the real laptop: the patched Breeze plugin was checked by disassembly
+  only (not loaded into a running KWin), the Low RAM changes were checked on
+  the host with a sandbox root, and the fingerprint scan was checked with
+  fake sysfs USB devices; the Settings binary was rebuilt but its window was
+  not run, no real fingerprint reader or 8 GB laptop RAM measurement was
+  available, and no real fingerprint was enrolled
+
 
 ## Project layout
 

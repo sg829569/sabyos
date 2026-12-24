@@ -3,7 +3,9 @@
 
 Usage:
   sabyos-fingerprint status
-      JSON: reader, saved fingerprints and sign-in setting.
+      JSON: reader, USB fingerprint hardware, saved fingerprints and sign-in
+      setting. USB fingerprint hardware that fprintd/libfprint does not
+      support is listed too (usb_readers), with its USB ID.
   sudo sabyos-fingerprint enroll FINGER [USER]
       Add a fingerprint and turn on fingerprint sign-in.
   sudo sabyos-fingerprint delete FINGER|all [USER]
@@ -53,6 +55,93 @@ FINGERS = [
     "right-little-finger", "left-little-finger",
     "right-thumb", "left-thumb",
 ]
+
+# USB vendors that make fingerprint readers. fprintd only lists readers that
+# libfprint has a driver for. Settings uses this scan to show the hardware and
+# its USB ID even when no driver exists yet (Hotfix 30).
+FP_USB_VENDORS = {
+    "04f3": "ELAN",
+    "06cb": "Synaptics",
+    "27c6": "Goodix",
+    "10a5": "FPC",
+    "1c7a": "EgisTec",
+    "2808": "FocalTech",
+    "138a": "Validity",
+    "147e": "UPEK",
+    "08ff": "AuthenTec",
+    "0483": "STMicroelectronics",
+}
+
+
+def _sysfs_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def usb_fingerprint_readers():
+    """Return fingerprint hardware found on the USB bus from sysfs.
+
+    Each item is {"id": "vvvv:pppp", "name": ..., "vendor": ..., "product": ...}.
+    The scan does not need a driver: the USB device still appears in sysfs
+    when libfprint does not support it. SABYOS_USB_DEVICES can point to
+    another sysfs folder in host tests.
+    """
+    base = os.environ.get("SABYOS_USB_DEVICES") or root_path("/sys/bus/usb/devices")
+    found = []
+    seen = set()
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return found
+    for entry in entries:
+        folder = os.path.join(base, entry)
+        if not os.path.isdir(folder):
+            continue
+        vid = _sysfs_text(os.path.join(folder, "idVendor")).lower()
+        pid = _sysfs_text(os.path.join(folder, "idProduct")).lower()
+        if not re.fullmatch(r"[0-9a-f]{4}", vid) or not re.fullmatch(r"[0-9a-f]{4}", pid):
+            continue
+        product = _sysfs_text(os.path.join(folder, "product"))
+        manufacturer = _sysfs_text(os.path.join(folder, "manufacturer"))
+        text = (product + " " + manufacturer).lower()
+        # Touchpads, mice, keyboards and hubs are not fingerprint readers even
+        # when they come from the same vendor (for example ELAN touchpads).
+        if text.strip() == "hub" or any(bad in text for bad in (
+                "touchpad", "touch pad", "trackpad", "mouse", "keyboard",
+                "receiver", " hub")):
+            continue
+        vendor = FP_USB_VENDORS.get(vid, "")
+        by_name = ("fingerprint" in text or "biometric" in text
+                   or "fpc sensor" in text)
+        by_id = (
+            (vid == "04f3" and pid.startswith("0c"))
+            or (vid == "06cb" and (pid.startswith("00") or pid.startswith("01")))
+            or vid in ("10a5", "1c7a")
+        )
+        if not (by_name or by_id):
+            continue
+        dev_id = "%s:%s" % (vid, pid)
+        if dev_id in seen:
+            continue
+        seen.add(dev_id)
+        if product:
+            name = product
+        elif vendor or manufacturer:
+            name = (vendor or manufacturer) + " fingerprint reader"
+        else:
+            name = "Fingerprint reader"
+        if manufacturer and product and manufacturer.lower() not in product.lower():
+            name = "%s (%s)" % (product, manufacturer)
+        found.append({
+            "id": dev_id,
+            "name": name,
+            "vendor": vendor or manufacturer or vid,
+            "product": product or pid,
+        })
+    return found
 
 
 def emit(obj):
@@ -312,6 +401,7 @@ def require_root(action):
 def cmd_status():
     missing = support_missing()
     user = current_user()
+    usb = usb_fingerprint_readers()
     if missing:
         paths, names, prints, dbus_ok = [], [], [], False
     else:
@@ -325,7 +415,9 @@ def cmd_status():
         "fingers": FINGERS,
         "readers": names,
         "devices": paths,
+        "usb_readers": usb,
         "reader_available": bool(names),
+        "hardware_available": bool(names or usb),
         "dbus_ok": dbus_ok,
         "enrolled": prints,
         "login_enabled": flags["login_enabled"],
@@ -369,7 +461,13 @@ def cmd_enroll(finger, user):
         low = (out or "").lower()
         hint = ""
         if "no device" in low or "no such device" in low:
-            hint = "\nNo fingerprint reader was found. Check that the reader is on (some laptops turn it off in the BIOS) and try again."
+            usb = usb_fingerprint_readers()
+            if usb:
+                found = ", ".join("%s (USB %s)" % (d["name"], d["id"]) for d in usb)
+                hint = ("\nThe fingerprint service has no driver for the reader found on this computer: "
+                        + found + ".")
+            else:
+                hint = "\nNo fingerprint reader was found. Check that the reader is on (some laptops turn it off in the BIOS) and try again."
         elif "not authorized" in low or "not permitted" in low:
             hint = "\nThe system did not allow the fingerprint change. Run it from Settings or with sudo."
         elif "already enrolled" in low or "already in use" in low:
@@ -487,7 +585,9 @@ def cmd_install_support():
         return 1
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
-    base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"]
+    base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::http::Timeout=15", "-o", "Acquire::https::Timeout=15",
+            "-o", "Acquire::Retries=1"]
     packages = ["fprintd", "libpam-fprintd"]
 
     def install():
@@ -504,6 +604,8 @@ def cmd_install_support():
         emit({"ok": False, "error": "Fingerprint support was not installed: " + ", ".join(missing) +
               ". Connect the computer to the Internet and try again.", "output": clean_output(out)})
         return 1
+    if not PREFIX:
+        run(["systemctl", "enable", "--now", "fprintd.service"], 15, env)
     emit({"ok": True, "installed": True, "note": "Fingerprint support is installed.", "output": clean_output(out)})
     return 0
 

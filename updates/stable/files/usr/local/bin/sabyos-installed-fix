@@ -1278,12 +1278,16 @@ def ensure_hardware_configs(base=""):
 
 
 def ensure_fingerprint_support():
-    """Install fprintd and libpam-fprintd on older installed systems (Hotfix 27).
+    """Install fprintd and libpam-fprintd on installed systems (Hotfix 27/30).
 
     The ISO includes them. Installed systems install them from the online
-    Debian archive in the background (at most one try per day). The boot
-    does not wait for it. Settings and sabyos-fingerprint can also install
-    them on request.
+    Debian archive in the background. The boot does not wait for it. When
+    an attempt fails (for example with no Internet yet), the next boot tries
+    again; attempts are at least 10 minutes apart. Hotfix 30 records the
+    attempt on every try instead of once per day, so a laptop that was
+    offline at boot gets fingerprint support after it connects. A successful
+    install enables and starts fprintd.service. Settings and
+    sabyos-fingerprint can also install them on request.
     """
     if not os.path.exists(INSTALLED_MARKER):
         return
@@ -1295,7 +1299,7 @@ def ensure_fingerprint_support():
     marker = "/var/lib/sabyos/fprint-install-tried"
     try:
         if (os.path.exists(marker)
-                and (time.time() - os.path.getmtime(marker)) < 86400):
+                and (time.time() - os.path.getmtime(marker)) < 600):
             return
     except OSError:
         pass
@@ -1308,12 +1312,16 @@ def ensure_fingerprint_support():
         return
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
+    apt_opts = ("-o APT::Sandbox::User=root -o Acquire::Check-Date=false "
+                "-o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 "
+                "-o Acquire::Retries=0")
     command = (
         "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
-        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
-        "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y --no-install-recommends "
-        "install fprintd libpam-fprintd >/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
-        % (apt, apt, marker)
+        "%s %s update >/dev/null 2>&1; "
+        "%s %s -y --no-install-recommends install fprintd libpam-fprintd >/dev/null 2>&1; "
+        "systemctl enable --now fprintd.service >/dev/null 2>&1; "
+        "mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, apt_opts, apt, apt_opts, marker)
     )
     try:
         subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
