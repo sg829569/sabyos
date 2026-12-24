@@ -427,5 +427,13 @@ Hotfix 20 (update 1.6.0.19)
   /persistence.conf with "/ union"), setup /dev/sdX --yes for an empty disk,
   check, and a text menu in the Start menu. With persistence on, files,
   settings and sabyos-update updates stay after restart.
+- Chromebook Recovery Utility (.bin): the release also has
+  sabyOS-1.6.0-amd64.bin. It has the same bytes and SHA-256 as the ISO,
+  because the Utility only shows .bin files. Download the .bin file, open
+  the Utility, click the gear icon > Use local image, choose the .bin,
+  choose the USB stick and click Create now. New tools/make-cru-image.py
+  makes the .bin (or a .zip with the .bin inside) from an ISO you already
+  downloaded, and --check tells if a file is a sabyOS hybrid BIOS/UEFI
+  image. On a Chromebook you can also rename the ISO to end in .bin.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.19.

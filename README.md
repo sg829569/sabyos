@@ -21,6 +21,39 @@ Change the theme in **sabyOS Settings > Personalization** or with
 `sudo sabyos-theme system-apply dex-pink` / `saby-green`. The active theme is
 saved in `/etc/sabyos/theme`.
 
+## Write sabyOS to a USB stick (Chromebook Recovery Utility and others)
+
+The GitHub release has two files with the same bytes:
+
+- `sabyOS-1.6.0-amd64.iso` - for `dd`, Rufus (DD mode), Ventoy and balenaEtcher.
+- `sabyOS-1.6.0-amd64.bin` - for the **Chromebook Recovery Utility**, because it
+  only shows `.bin` files. It is the same image with the same SHA-256.
+
+Chromebook Recovery Utility steps:
+
+1. Install **Chromebook Recovery Utility** from the Chrome Web Store.
+2. Download `sabyOS-1.6.0-amd64.bin` from the release page.
+3. Open the app, click the gear icon (top right), and choose **Use local image**.
+4. Choose the `.bin` file. Choose the USB stick (4 GB or more) and click
+   **Continue**, then **Create now**. All data on the USB stick is erased.
+5. On a normal PC, open the boot menu (F12, F9, Esc or F2 at start) and pick
+   the USB stick, then choose **Start sabyOS**. On a Chromebook itself, turn on
+   Developer Mode and press Ctrl+L at the boot screen (legacy boot), or use a
+   Chromebook with UEFI firmware.
+
+Already downloaded the ISO? Make the `.bin` on any PC or in the Chromebook
+Linux terminal:
+
+```sh
+python3 tools/make-cru-image.py sabyOS-1.6.0-amd64.iso          # writes sabyOS-1.6.0-amd64.bin
+python3 tools/make-cru-image.py sabyOS-1.6.0-amd64.iso --zip    # also writes a .zip for the Utility
+```
+
+The bytes are not changed. On a Chromebook you can also rename the ISO in the
+Files app so that its name ends in `.bin` (Downloads, two-finger click >
+Rename). The Utility writes the raw image to the USB stick; it does not check
+that the image is ChromeOS.
+
 **Hotfix 6 (sabyOS 1.6.0.5):** sabyOS Settings is now a C++/Qt5 app with Saby
 Green and Dex Pink theme support and all pages (Accounts, Personalization,
 Apps, System, Mouse, Update & security, About, Log). Theme changes apply
@@ -1304,6 +1337,7 @@ Not tested end-to-end yet:
 - `scripts/` - update manifest builder and override helper
 - `overrides/` - sample override folder for quick changes from GitHub web
 - `build-iso.sh` - packs the rootfs to squashfs and builds the hybrid ISO
+- `tools/make-cru-image.py` - makes a `.bin` (or `.zip`) copy of the ISO for the Chromebook Recovery Utility
 - `screenshots/` - the boot splash, lock screen, desktop, Task Manager and installer screenshots used here
 - `BUILD.md` - full build instructions
 

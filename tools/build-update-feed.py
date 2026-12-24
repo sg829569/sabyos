@@ -291,8 +291,11 @@ HOTFIX20 = (
     'a sabyos-media .deb in the Community store). Live USB persistence: new '
     '"keep changes on USB" boot entries, the sabyos-live-persist helper and '
     '/persistence.conf. With persistence on, sabyos-update keeps updates on the '
-    'live USB without writing the ISO again. Stable and beta update feeds and '
-    '/etc/sabyos-release are version 1.6.0.19.'
+    'live USB without writing the ISO again. Chromebook Recovery Utility: the '
+    'release now also has sabyOS-1.6.0-amd64.bin (the same bytes as the ISO) '
+    'because the Utility only shows .bin files, and tools/make-cru-image.py '
+    'makes a .bin or .zip from a downloaded ISO. Stable and beta update feeds '
+    'and /etc/sabyos-release are version 1.6.0.19.'
 )
 
 NOTES = (

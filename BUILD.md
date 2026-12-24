@@ -333,6 +333,21 @@ hybrid ISO that boots on BIOS (ISOLINUX) and UEFI (GRUB). The result is about
 Write it to a USB stick with `dd if=sabyOS-1.6.0-amd64.iso of=/dev/sdX
 bs=4M status=progress oflag=sync` (replace `/dev/sdX` with your USB device).
 
+### Chromebook Recovery Utility (.bin)
+
+The Chromebook Recovery Utility only shows `.bin` files (and `.zip` files with
+one image inside). After `build-iso.sh` makes the ISO, make the `.bin` copy:
+
+```bash
+python3 tools/make-cru-image.py sabyOS-1.6.0-amd64.iso --zip
+```
+
+The tool checks that the ISO is a hybrid BIOS/UEFI image (ISO 9660, MBR boot
+signature and GPT header), copies the bytes without changes and prints the
+SHA-256 (same as the ISO). Upload `sabyOS-1.6.0-amd64.iso`,
+`sabyOS-1.6.0-amd64.bin` (and `sabyOS-1.6.0-amd64-cru.zip` if you want) to the
+release. The Hotfix 20 rebuild workflow uploads the `.iso` and the `.bin`.
+
 ## 5. Publish a hotfix (no USB flash)
 
 See [updates/README.md](updates/README.md). In short: test on beta first,
