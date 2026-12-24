@@ -7,6 +7,7 @@ Usage:
   sabyos-network-setup connect SSID      connect to Wi-Fi (password on stdin)
   sabyos-network-setup connect SSID hidden   connect to a hidden Wi-Fi network
   sabyos-network-setup static-ip SSID [GATEWAY]  try a static IP (no DHCP)
+  sabyos-network-setup fix-internet [SSID]  fix a connected Wi-Fi with no Internet
   sabyos-network-setup wifi-report       save a Wi-Fi problem report file
   sabyos-network-setup disconnect        disconnect the active Wi-Fi
   sabyos-network-setup wifi on|off       turn the Wi-Fi radio on or off
@@ -30,6 +31,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
@@ -77,6 +79,14 @@ FALLBACK_GATEWAYS = (
     "192.168.178.1", "172.16.0.1",
 )
 ARP_TABLE = os.environ.get("SABYOS_ARP_TABLE", "") or root_path("/proc/net/arp")
+
+# Internet test and the DNS servers used when the router DNS or its IPv6
+# setup does not work (for example Comcast/Xfinity IPv6 DNS timeouts).
+PUBLIC_DNS = ("1.1.1.1", "8.8.8.8")
+PUBLIC_DNS_TEXT = ",".join(PUBLIC_DNS)
+INTERNET_CHECK_IPS = (("1.1.1.1", 443), ("8.8.8.8", 443))
+INTERNET_CHECK_HOST = "connectivitycheck.gstatic.com"
+INTERNET_CHECK_PATH = "/generate_204"
 
 
 def which_tool(name, fallbacks):
@@ -485,7 +495,7 @@ def saved_wifi_info(nm):
 
 
 def wifi_modify_base(nm, uuid, hidden, password=None, key_mgmt=None,
-                     ipv4_method="auto"):
+                     ipv4_method="auto", ipv6_method="auto"):
     """nmcli command that makes a profile auto-connect and get an IPv4 address.
 
     When a password is given it is stored in the profile (psk-flags=0), so
@@ -496,7 +506,7 @@ def wifi_modify_base(nm, uuid, hidden, password=None, key_mgmt=None,
     cmd = [nm, "connection", "modify", "uuid", uuid,
            "802-11-wireless.powersave", "2",
            "ipv4.method", ipv4_method,
-           "ipv6.method", "auto",
+           "ipv6.method", ipv6_method,
            "connection.autoconnect", "yes",
            "connection.autoconnect-retries", "0"]
     if ipv4_method == "auto":
@@ -673,7 +683,8 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
         lines.append((out or "").strip())
         for row in device_rows(nm):
             if row["type"] in ("wifi", "802-11-wireless"):
-                code, out = run([nm, "-f", "GENERAL.STATE,GENERAL.STATE-REASON,IP4.ADDRESS,IP4.GATEWAY,IP6.ADDRESS",
+                code, out = run([nm, "-f", "GENERAL.STATE,GENERAL.STATE-REASON,GENERAL.CONNECTION,"
+                                 "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.DNS",
                                  "device", "show", row["device"]], 6)
                 lines.append("")
                 lines.append("--- Wi-Fi device %s state ---" % row["device"])
@@ -705,7 +716,7 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
                              "802-11-wireless-security.key-mgmt,802-11-wireless-security.psk-flags,"
                              "802-11-wireless-security.auth-alg,802-11-wireless.cloned-mac-address,"
                              "802-11-wireless.bssid,ipv4.method,ipv4.addresses,"
-                             "ipv4.gateway,ipv4.dns,ipv4.dhcp-client-id,ipv6.method,"
+                             "ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns,ipv4.dhcp-client-id,ipv6.method,"
                              "connection.autoconnect,connection.autoconnect-retries,802-11-wireless.powersave",
                              "connection", "show", "uuid", prof["uuid"]], 6)
             lines.append("profile: %s (%s)" % (prof["name"], prof["uuid"]))
@@ -719,6 +730,13 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
             gw = _nmcli_get(nm, prof["uuid"], "ipv4.gateway")
             lines.append("%s: IPv4 method=%s address=%s gateway=%s" % (
                 prof["name"], method or "-", addr or "-", gw or "-"))
+        lines.append("")
+        lines.append("--- Internet test (Hotfix 29) ---")
+        try:
+            status = check_internet(wait=0.0)
+        except Exception:
+            status = {"ok": False, "ip": False, "dns": False, "web": False}
+        lines.append(internet_text(status))
         lines.append("")
         lines.append("--- NetworkManager journal (last 70 lines) ---")
         journalctl = which_tool("journalctl", ["/usr/bin/journalctl", "/bin/journalctl"])
@@ -873,15 +891,23 @@ def pick_gateway(gateways, entries):
     return ""
 
 
-def free_ip_candidates(gateway, count=12):
-    """Host addresses to try, from .250 down, in the gateway's /24 subnet."""
+# Preferred host numbers for a static IP. .254-.252 are often outside the
+# router DHCP pool (for example Comcast/Xfinity gateways end their pool at
+# .250). .251 is skipped because it is the probe address.
+PREFERRED_HOST_NUMBERS = (254, 253, 252, 250, 249, 248, 247, 246, 245, 244,
+                          243, 242, 241, 240, 239)
+
+
+def free_ip_candidates(gateway, count=15):
+    """Host addresses to try, .254-.252 first and then .250 down, in the /24 subnet."""
     prefix = gateway.rsplit(".", 1)[0]
-    return ["%s.%d" % (prefix, n) for n in range(250, 250 - count, -1)]
+    return ["%s.%d" % (prefix, n) for n in PREFERRED_HOST_NUMBERS[:count]]
 
 
-def pick_free_ip(gateway, entries, count=12):
+def pick_free_ip(gateway, entries, count=15, exclude=()):
+    excluded = set(exclude or ())
     for ip in free_ip_candidates(gateway, count):
-        if ip != gateway and ip not in entries:
+        if ip != gateway and ip not in entries and ip not in excluded:
             return ip
     return ""
 
@@ -900,15 +926,110 @@ def restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step):
     step(cmd, 15)
 
 
+def tcp_open(host, port, timeout=2.5):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def ip_internet_ok(timeout=2.5):
+    """True if a TCP connection to a public server works (no DNS needed)."""
+    for host, port in INTERNET_CHECK_IPS:
+        if tcp_open(host, port, timeout):
+            return True
+    return False
+
+
+def dns_lookup(host=None, timeout=3.0):
+    """True if the system resolver gives an address for host (with a time limit)."""
+    host = host or INTERNET_CHECK_HOST
+    found = []
+
+    def worker():
+        try:
+            found.append(socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM))
+        except OSError:
+            pass
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return bool(found)
+
+
+def prefer_ipv4(infos):
+    """IPv4 addresses first, because this check is for IPv4 Internet access."""
+    v4 = [info for info in infos if info[0] == socket.AF_INET]
+    return v4 or list(infos)
+
+
+def http_internet_ok(host=None, path=None, timeout=4.0):
+    """True if a small HTTP page can be loaded (DNS, TCP and HTTP work)."""
+    host = host or INTERNET_CHECK_HOST
+    path = path or INTERNET_CHECK_PATH
+    try:
+        infos = socket.getaddrinfo(host, 80, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for family, socktype, proto, _, addr in prefer_ipv4(infos)[:3]:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            sock.settimeout(timeout)
+            sock.connect(addr)
+            request = ("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: sabyOS\r\n"
+                       "Connection: close\r\n\r\n" % (path, host)).encode("ascii", "replace")
+            sock.sendall(request)
+            data = sock.recv(64)
+            line = data.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] in ("200", "204"):
+                return True
+        except OSError:
+            continue
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    return False
+
+
+def check_internet(wait=0.0, host=None, path=None):
+    """Test real Internet access: IPv4 route, DNS lookup and a small web page."""
+    if wait:
+        time.sleep(wait)
+    ip_ok = ip_internet_ok()
+    dns_ok = dns_lookup(host)
+    web_ok = bool(ip_ok and dns_ok and http_internet_ok(host, path))
+    return {"ok": bool(ip_ok and dns_ok and web_ok),
+            "ip": bool(ip_ok), "dns": bool(dns_ok), "web": bool(web_ok)}
+
+
+def internet_text(status):
+    """One-line text for logs and the Wi-Fi report."""
+    def word(key):
+        return "works" if status.get(key) else "failed"
+    return ("IPv4 Internet: %s; DNS lookup: %s; web test: %s; result: %s"
+            % (word("ip"), word("dns"), word("web"),
+               "Internet works" if status.get("ok") else "no Internet"))
+
+
 def try_static_fallback(nm, ssid, hidden, password, key_mgmt, prof, step, note=None,
-                        gateways=None):
+                        gateways=None, exclude_ips=None, need_internet=True):
     """Get an IP address without DHCP: find the router and set a static IP.
 
     The profile first gets one test address in each usual home-router subnet
     (no gateway, no DNS). ARP finds the router (a DHCP server is not needed),
     a free host address is picked, and the profile is saved with that static
-    address, gateway and DNS. Returns {ok, ip, gateway, dns} or {ok: False,
-    error}.
+    address, gateway and DNS. IPv6 is turned off and the DNS servers are
+    public, because broken IPv6 or IPv6 DNS stops name lookups on some home
+    networks. With need_internet=True the Internet is tested before the
+    static IP is kept (two free addresses are tried). Returns {ok, ip,
+    gateway, dns} or {ok: False, error}.
     """
     if note is None:
         note = lambda text: None
@@ -921,10 +1042,10 @@ def try_static_fallback(nm, ssid, hidden, password, key_mgmt, prof, step, note=N
         return {"ok": False, "error": "No router gateway address to try."}
     note("static IP test: try routers at " + ", ".join(gw_list))
     probe = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
-                             ipv4_method="manual")
+                             ipv4_method="manual", ipv6_method="ignore")
     probe += ["ipv4.addresses", ",".join(addrs),
               "ipv4.gateway", "", "ipv4.dns", "",
-              "ipv4.ignore-auto-dns", "yes", "ipv6.method", "ignore"]
+              "ipv4.ignore-auto-dns", "yes"]
     code, out = step(probe, 15)
     if code != 0:
         restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
@@ -942,34 +1063,111 @@ def try_static_fallback(nm, ssid, hidden, password, key_mgmt, prof, step, note=N
         restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
         return {"ok": False, "error": "No router answered at the usual gateway addresses."}
     note("static IP test: router found at " + gateway)
-    candidates = [c for c in free_ip_candidates(gateway) if c != gateway]
+    excluded = set(exclude_ips or ())
+    candidates = [c for c in free_ip_candidates(gateway)
+                  if c != gateway and c not in excluded]
     can_entries = probe_arp(candidates, device, wait=1.2)
     entries.update(can_entries)
-    ip = pick_free_ip(gateway, entries)
-    if not ip:
+    free = [ip for ip in candidates if ip not in entries]
+    if not free:
         note("static IP test: no free address found on " + gateway.rsplit(".", 1)[0] + ".0/24")
         restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
         return {"ok": False, "error": "No free IP address was found near the router."}
-    dns = gateway + ",1.1.1.1,8.8.8.8"
-    final = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
-                             ipv4_method="manual")
-    final += ["ipv4.addresses", ip + "/24",
-              "ipv4.gateway", gateway, "ipv4.dns", dns,
-              "ipv4.ignore-auto-dns", "yes", "ipv6.method", "auto"]
-    code, out = step(final, 15)
+    tries = free[:2] if need_internet else free[:1]
+    dns = gateway + "," + PUBLIC_DNS_TEXT
+    last_error = ""
+    for ip in tries:
+        final = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
+                                 ipv4_method="manual", ipv6_method="disabled")
+        final += ["ipv4.addresses", ip + "/24",
+                  "ipv4.gateway", gateway, "ipv4.dns", dns,
+                  "ipv4.ignore-auto-dns", "yes"]
+        code, out = step(final, 15)
+        if code != 0:
+            last_error = "Could not start the static IP address."
+            break
+        code, out = step([nm, "--wait", "30", "connection", "up", "uuid", uuid], 35)
+        if code != 0:
+            last_error = "The router did not accept the static IP address."
+            break
+        device = wifi_device_name(nm) or device
+        after = probe_arp([gateway], device, wait=2.0)
+        if gateway not in after:
+            note("static IP test: router %s did not answer with address %s" % (gateway, ip))
+            last_error = "The router did not answer with the static IP address."
+            continue
+        if need_internet:
+            status = check_internet(wait=1.0)
+            note("Internet test after static IP %s: %s" % (ip, internet_text(status)))
+            if not status.get("ok"):
+                last_error = "The static IP address did not reach the Internet."
+                continue
+            note("static IP works: address %s/24, router %s, DNS %s" % (ip, gateway, dns))
+            return {"ok": True, "ip": ip, "gateway": gateway, "dns": dns, "internet": status}
+        note("static IP works: address %s/24, router %s, DNS %s" % (ip, gateway, dns))
+        return {"ok": True, "ip": ip, "gateway": gateway, "dns": dns}
+    restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+    return {"ok": False, "error": last_error or "The static IP test failed."}
+
+
+def ensure_wifi_internet(nm, ssid, hidden, password, key_mgmt, prof, step, note=None,
+                         allow_static=True):
+    """Make sure a connected Wi-Fi profile really reaches the Internet.
+
+    If the Internet test fails, first keep the IPv4 address (DHCP or static)
+    but turn IPv6 off and use the public DNS servers 1.1.1.1 and 8.8.8.8.
+    Some home routers (for example Comcast/Xfinity gateways) advertise IPv6
+    DNS servers that time out; then every app hangs even when the Wi-Fi shows
+    "connected". If that does not help, try a static IP with ARP and test the
+    Internet again. Returns {ok, fix, internet, ...} or {ok: False, error}.
+    """
+    if note is None:
+        note = lambda text: None
+    status = check_internet(wait=0.5)
+    note("Internet test: " + internet_text(status))
+    if status.get("ok"):
+        return {"ok": True, "fix": "", "internet": status}
+    if not prof:
+        return {"ok": False, "error": "No saved Wi-Fi profile.", "internet": status}
+    uuid = prof["uuid"]
+    method = (_nmcli_get(nm, uuid, "ipv4.method") or "auto").strip().lower()
+    if method != "manual":
+        method = "auto"
+    note("Internet test failed. Try IPv4 only with DNS " + PUBLIC_DNS_TEXT + ".")
+    cmd = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
+                           ipv4_method=method, ipv6_method="disabled")
+    cmd += ["ipv4.ignore-auto-dns", "yes", "ipv4.dns", PUBLIC_DNS_TEXT]
+    code, out = step(cmd, 15)
     if code == 0:
         code, out = step([nm, "--wait", "30", "connection", "up", "uuid", uuid], 35)
-    if code != 0:
-        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
-        return {"ok": False, "error": "The router did not accept the static IP address."}
-    device = wifi_device_name(nm) or device
-    after = probe_arp([gateway], device, wait=2.0)
-    if gateway not in after:
-        note("static IP test: router %s did not answer with address %s" % (gateway, ip))
-        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
-        return {"ok": False, "error": "The router did not answer with the static IP address."}
-    note("static IP works: address %s/24, router %s, DNS %s" % (ip, gateway, dns))
-    return {"ok": True, "ip": ip, "gateway": gateway, "dns": dns}
+    if code == 0:
+        status = check_internet(wait=1.0)
+        note("Internet test after IPv4-only fix: " + internet_text(status))
+        if status.get("ok"):
+            return {"ok": True, "fix": "ipv4", "internet": status}
+    if allow_static:
+        excl = []
+        if method == "manual":
+            current = (_nmcli_get(nm, uuid, "ipv4.addresses") or "").split(",")[0]
+            current_ip = current.split("/")[0].strip()
+            if current_ip:
+                excl.append(current_ip)
+        gateways = None
+        dev = wifi_device_name(nm)
+        if dev:
+            gcode, gout = run([nm, "-g", "IP4.GATEWAY", "device", "show", dev], 5)
+            gw = (gout.strip().splitlines() or [""])[0].strip() if gcode == 0 else ""
+            if gw:
+                gateways = [gw] + [g for g in FALLBACK_GATEWAYS if g != gw]
+        fallback = try_static_fallback(nm, ssid, hidden, password or None, key_mgmt, prof,
+                                       step, note=note, gateways=gateways,
+                                       exclude_ips=excl, need_internet=True)
+        if fallback.get("ok"):
+            return {"ok": True, "fix": "static", "internet": fallback.get("internet", {}),
+                    "ip": fallback["ip"], "gateway": fallback["gateway"],
+                    "dns": fallback["dns"]}
+    return {"ok": False, "error": "The Wi-Fi connected, but the Internet test failed.",
+            "internet": status}
 
 
 def cmd_connect(ssid, hidden=False):
@@ -998,10 +1196,10 @@ def cmd_connect(ssid, hidden=False):
         steps.append("(exit code %s)" % code)
         return code, out
 
-    def fail(message, need_password=False):
+    def fail(message, need_password=False, result_text="FAILED"):
         report_path = wifi_report_path()
         try:
-            text = build_wifi_report(nm, ssid, hidden, bool(pw), steps, "FAILED", message)
+            text = build_wifi_report(nm, ssid, hidden, bool(pw), steps, result_text, message)
             _write_report(report_path, text)
         except Exception:
             pass
@@ -1024,6 +1222,38 @@ def cmd_connect(ssid, hidden=False):
     use_sae = bool(sec_low) and "wpa3" in sec_low and "wpa2" not in sec_low
     if use_open:
         pw = ""
+
+    def connected(extra=None):
+        """Keep the profile, test the Internet, and repair it when needed."""
+        prof2 = pick_wifi_profile(nm, ssid) or prof
+        km = "sae" if use_sae else ("none" if use_open else None)
+        res = ensure_wifi_internet(nm, ssid, hidden, pw or None, km, prof2, step,
+                                   note=steps.append)
+        if res.get("ok"):
+            result = {"ok": True, "saved": True}
+            if extra:
+                result.update(extra)
+            fix = res.get("fix") or ""
+            if fix == "ipv4":
+                result["internet_fixed"] = "ipv4"
+                result["note"] = ("The Internet did not work at first. sabyOS turned IPv6 off "
+                                  "for this network and set DNS to 1.1.1.1 and 8.8.8.8. "
+                                  "The Internet now works.")
+            elif fix == "static":
+                result["internet_fixed"] = "static"
+                result["static_ip"] = res.get("ip", "")
+                result["gateway"] = res.get("gateway", "")
+                result["note"] = ("DHCP did not work and the Internet did not work at first. "
+                                  "sabyOS found the router at %s and set a static IP address %s. "
+                                  "The Internet now works."
+                                  % (res.get("gateway", ""), res.get("ip", "")))
+            emit(result)
+            return 0
+        msg = res.get("error") or "The Wi-Fi connected, but the Internet test failed."
+        msg += ("\n\nsabyOS tried IPv4 only with the DNS servers 1.1.1.1 and 8.8.8.8, "
+                "and a static IP address without DHCP, but the Internet test still failed. "
+                "The details are in ~/sabyos-wifi-report.txt.")
+        return fail(msg, result_text="NO INTERNET")
 
     # Saved profiles are kept. A profile that already keeps the password in
     # the profile connects with an empty password field, and the password is
@@ -1061,8 +1291,7 @@ def cmd_connect(ssid, hidden=False):
         code, out = step(cmd, 66)
     if code == 0:
         finalize_wifi_profile(nm, ssid, pw, hidden, use_sae, step)
-        emit({"ok": True, "saved": True})
-        return 0
+        return connected()
 
     # One compatibility retry, in the same profile:
     #  - real MAC address when the random MAC option is on (some routers
@@ -1086,8 +1315,7 @@ def cmd_connect(ssid, hidden=False):
                                 "uuid", prof["uuid"]], 40)
             if ucode == 0:
                 finalize_wifi_profile(nm, ssid, pw, hidden, use_sae, step)
-                emit({"ok": True, "saved": True})
-                return 0
+                return connected()
 
     # No DHCP address: try a static IP without DHCP (find the router with ARP).
     fallback = {"ok": False}
@@ -1100,8 +1328,10 @@ def cmd_connect(ssid, hidden=False):
             if fallback.get("ok"):
                 emit({"ok": True, "saved": True,
                       "static_ip": fallback["ip"], "gateway": fallback["gateway"],
+                      "internet_fixed": "static",
                       "note": "DHCP timed out. sabyOS found the router at %s and set a "
-                              "static IP address %s." % (fallback["gateway"], fallback["ip"])})
+                              "static IP address %s. The Internet now works."
+                              % (fallback["gateway"], fallback["ip"])})
                 return 0
 
     message = friendly_connect_error(last_out[0], ssid, bool(pw))
@@ -1120,10 +1350,11 @@ def cmd_connect(ssid, hidden=False):
                          "power fix (/etc/modprobe.d/sabyos-rtw88.conf). Restart the computer "
                          "once after the update, then try again.")
         if not fallback.get("ok"):
-            extra.append("sabyOS also tried a static IP address without DHCP, but the router "
-                         "did not answer. Make sure the router is on and that it allows this "
-                         "computer. If you know the router IP address (for example from your "
-                         "phone's Wi-Fi details), run: sudo sabyos-network-setup static-ip "
+            detail = fallback.get("error") or "it did not work."
+            extra.append("sabyOS also tried a static IP address without DHCP. Result: " + detail +
+                         " Make sure the router is on and that it allows this computer. If you "
+                         "know the router IP address (for example from your phone's Wi-Fi "
+                         "details), run: sudo sabyos-network-setup static-ip "
                          "\"%s\" ROUTER_IP" % ssid)
     if extra:
         message += "\n\n" + "\n".join(extra)
@@ -1193,10 +1424,84 @@ def cmd_static_ip(ssid, gateway_arg=""):
                                  note=steps.append, gateways=gateways)
     if result.get("ok"):
         emit({"ok": True, "static_ip": result["ip"], "gateway": result["gateway"],
-              "dns": result["dns"],
-              "note": "Static IP %s works. Router: %s." % (result["ip"], result["gateway"])})
+              "dns": result["dns"], "internet": True,
+              "note": "Static IP %s works. Router: %s. The Internet works."
+                      % (result["ip"], result["gateway"])})
         return 0
     return fail(result.get("error") or "The static IP test failed.")
+
+
+def cmd_fix_internet(ssid=""):
+    """Fix the Internet on the connected or saved Wi-Fi profile."""
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    pw = ""
+    if not sys.stdin.isatty():
+        try:
+            pw = sys.stdin.readline().rstrip("\r\n")
+        except Exception:
+            pw = ""
+    if not ssid:
+        ssid = active_ssid(nm)
+    if not ssid:
+        emit({"ok": False, "error": "No Wi-Fi network is connected. Connect to Wi-Fi first."})
+        return 1
+    steps = ["sabyOS Internet fix: network=%r password_given=%s" % (ssid, bool(pw))]
+
+    def step(cmd, timeout):
+        code, out = run(cmd, timeout)
+        steps.append("$ " + _nmcli_display_cmd(cmd, pw))
+        if (out or "").strip():
+            steps.append((out or "").strip())
+        steps.append("(exit code %s)" % code)
+        return code, out
+
+    def fail(message, need_password=False):
+        report_path = wifi_report_path()
+        try:
+            text = build_wifi_report(nm, ssid, False, bool(pw), steps, "NO INTERNET", message)
+            _write_report(report_path, text)
+        except Exception:
+            pass
+        result = {"ok": False, "error": message, "report": report_path}
+        if need_password:
+            result["need_password"] = True
+        emit(result)
+        return 1
+
+    if not PREFIX:
+        _reload_nm_conf()
+    prof = pick_wifi_profile(nm, ssid)
+    if not prof or (not pw and not profile_stores_password(nm, prof)):
+        return fail('The Wi-Fi password for "%s" is not saved yet. Connect once with the '
+                    'password, then try again.' % ssid, need_password=True)
+    km = profile_key_mgmt(nm, prof) or ("wpa-psk" if pw else None)
+    if pw and km == "none":
+        km = "wpa-psk"
+    res = ensure_wifi_internet(nm, ssid, False, pw or None, km, prof, step,
+                               note=steps.append)
+    if res.get("ok"):
+        fix = res.get("fix") or ""
+        note = "The Internet works."
+        if fix == "ipv4":
+            note = ("sabyOS turned IPv6 off for this network and set DNS to 1.1.1.1 and "
+                    "8.8.8.8. The Internet now works.")
+        elif fix == "static":
+            note = ("sabyOS set a static IP address %s (router %s). The Internet now works."
+                    % (res.get("ip", ""), res.get("gateway", "")))
+        result = {"ok": True, "fix": fix or "none", "note": note}
+        if fix == "static":
+            result["static_ip"] = res.get("ip", "")
+            result["gateway"] = res.get("gateway", "")
+            result["dns"] = res.get("dns", "")
+        emit(result)
+        return 0
+    msg = (res.get("error") or "The Internet test failed.")
+    msg += ("\n\nsabyOS tried IPv4 only with the DNS servers 1.1.1.1 and 8.8.8.8, "
+            "then a static IP address without DHCP, but the Internet test still failed.")
+    return fail(msg)
 
 
 def cmd_disconnect():
@@ -1479,6 +1784,8 @@ def main():
     if cmd == "static-ip":
         return cmd_static_ip(sys.argv[2] if len(sys.argv) > 2 else "",
                              sys.argv[3] if len(sys.argv) > 3 else "")
+    if cmd == "fix-internet":
+        return cmd_fix_internet(sys.argv[2] if len(sys.argv) > 2 else "")
     if cmd == "disconnect":
         return cmd_disconnect()
     if cmd == "wifi":

@@ -256,6 +256,20 @@ driver for the same Wi-Fi card is the Realtek WLAN driver
 (`netrtwlane.inf` / `rtwlane.sys`, version 2024.x), not the Linux `rtw88`
 driver.
 
+**Hotfix 29 (sabyOS 1.6.0.28):** **Wi-Fi Internet test and repair when the
+Wi-Fi connects but there is no Internet.** After a Wi-Fi connection starts,
+`sabyos-network-setup connect` now tests real Internet access (TCP to a
+public IPv4 address, a DNS lookup and a small HTTP page). If the test fails,
+sabyOS turns IPv6 off for that Wi-Fi profile and sets DNS to `1.1.1.1` and
+`8.8.8.8` (some routers, for example Comcast/Xfinity gateways, advertise
+IPv6 DNS servers that can time out, and then all apps hang). If the Internet
+still fails, sabyOS tries a static IP address again and tests the Internet;
+the fallback turns IPv6 off and tries `.254`, `.253` and `.252` first, then
+`.250` down, and keeps the static IP only when the Internet works. New
+command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
+connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
+"Internet test (Hotfix 29)" section with the device DNS servers.
+
 **Hotfix 28 (sabyOS 1.6.0.27):** **Wi-Fi static IP fallback when DHCP times
 out.** When the router does not give an IP address (`IP configuration could
 not be reserved` / DHCP timeout), `sabyos-network-setup connect` now tries
@@ -1632,6 +1646,11 @@ Not tested end-to-end yet:
   IP (the helper was checked on the host with a fake nmcli, a fake ARP
   table and a sandbox root; no real Wi-Fi hardware or router was available,
   and no real DHCP timeout was tested)
+- The Hotfix 29 Internet test and repair on the real laptop and router:
+  the IPv4-only and public-DNS fix, the verified static IP and the
+  `fix-internet` command (the helper was checked on the host with a fake
+  nmcli, a fake ARP table and fake Internet test results; no real Wi-Fi
+  hardware, router or IPv6/DNS failure was available to test)
 
 ## Project layout
 

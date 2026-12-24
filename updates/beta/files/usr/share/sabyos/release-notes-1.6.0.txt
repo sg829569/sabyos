@@ -796,3 +796,29 @@ Hotfix 28 (update 1.6.0.27)
     ARP either, sabyOS says so and keeps DHCP for the next try.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.27.
+
+Hotfix 29 (update 1.6.0.28)
+---------------------------
+- Wi-Fi: test the Internet after connecting, and repair it when the Wi-Fi
+  connects but web pages and apps do not load.
+  * After a Wi-Fi connection starts, sabyos-network-setup connect now
+    tests real Internet access: a public IPv4 address (1.1.1.1 or 8.8.8.8),
+    a DNS lookup, and a small web page.
+  * If the test fails, sabyOS first keeps the IPv4 address (DHCP or
+    static) and turns IPv6 off for that Wi-Fi profile. It also sets the
+    DNS servers to 1.1.1.1 and 8.8.8.8. Some home routers (for example
+    Comcast/Xfinity gateways) advertise IPv6 DNS servers that do not
+    answer; then every app hangs even when the Wi-Fi shows "connected".
+  * If the Internet still does not work, sabyOS tries a static IP address
+    again and tests the Internet with it. The static IP fallback now
+    turns IPv6 off, uses the router address, 1.1.1.1 and 8.8.8.8 as DNS,
+    and tries .254, .253 and .252 first (often outside the router DHCP
+    pool), then .250 down. Two free addresses are tried. A static IP is
+    kept only when the Internet test works.
+  * The Wi-Fi report has a new "Internet test (Hotfix 29)" section and
+    the device DNS servers.
+  * New command: sudo sabyos-network-setup fix-internet ["SSID"] tests
+    the connected Wi-Fi and repairs it without waiting for DHCP. Use it
+    after an update when the saved profile still has the old settings.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.28.

@@ -424,6 +424,15 @@ changed. `sabyos-network-setup` uses only the Python 3 standard library
 `/proc/net/arp` and sends small UDP packets to make the kernel send ARP
 requests.
 
+**Hotfix 29 (1.6.0.28) files for a rebuild:** no new packages and no live
+boot menu change. Copy the overlay as before. The changed files are
+`usr/local/bin/sabyos-network-setup` (Internet test after connect, IPv4-only
+and public-DNS repair when the test fails, static IP fallback with IPv6 off
+and an Internet check, new `fix-internet [SSID]` command, "Internet test
+(Hotfix 29)" report section), `etc/sabyos-release` and the release notes.
+`sabyos-settings` is not changed. The helper still uses only the Python 3
+standard library (`socket`, `threading`, `ipaddress`, `json`) and `nmcli`.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit
