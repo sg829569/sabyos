@@ -944,7 +944,7 @@
     {
       "path": "usr/local/bin/sabyos-recovery",
       "url": "files/usr/local/bin/sabyos-recovery",
-      "sha256": "8095c860d4325f3c133d2c933c32bda8695772864cc6d95a23e618c45b4e22b4",
+      "sha256": "6b7631d5a5bd897e6284a06b3efaf905e4fdb06a09c764c50455b7899215a61b",
       "mode": "0755"
     },
     {
@@ -1004,7 +1004,7 @@
     {
       "path": "usr/local/bin/sabyos-store-helper",
       "url": "files/usr/local/bin/sabyos-store-helper",
-      "sha256": "09a57ab0885438e0f6b3858f22dc8f09d2544a47894f1a4b8e4ede352d06aba0",
+      "sha256": "f2aeb078862de74ae924d46f76e4794080e23ee2c1feea8b2d1a14b876ce0282",
       "mode": "0755"
     },
     {

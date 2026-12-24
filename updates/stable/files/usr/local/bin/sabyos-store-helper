@@ -636,8 +636,33 @@ case "$KIND" in
             *) echo "Bad community app file: $NAME" >&2; exit 2 ;;
         esac
         ;;
+    theme-install)
+        case "$NAME" in
+            https://*|http://*) ;;
+            *) echo "Bad theme URL: $NAME" >&2; exit 2 ;;
+        esac
+        case "$EXTRA" in
+            ""|*[!0-9a-fA-F]*) echo "Bad theme SHA-256: $EXTRA" >&2; exit 2 ;;
+        esac
+        ;;
+    theme-install-dir)
+        case "$NAME" in
+            /tmp/*) ;;
+            *) echo "Bad theme folder: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
+    theme-apply)
+        case "$NAME" in
+            ""|*[!a-z0-9._-]*) echo "Bad theme id: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
     uninstall)
         case "$NAME" in
+            theme)
+                case "$EXTRA" in
+                    ""|*[!a-z0-9._-]*) echo "Bad theme id: $EXTRA" >&2; exit 2 ;;
+                esac
+                ;;
             apt)
                 case "$EXTRA" in
                     ""|*[!a-z0-9+.-]*|.*|-*) echo "Bad Debian package name: $EXTRA" >&2; exit 2 ;;
