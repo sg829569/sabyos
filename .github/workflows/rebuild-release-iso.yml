@@ -1,0 +1,208 @@
+name: Rebuild release ISO (Hotfix 21, temp)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq squashfs-tools xorriso p7zip-full python3-pil
+          which mksquashfs unsquashfs xorriso 7z
+      - name: Download base ISO and extract
+        run: |
+          set -euo pipefail
+          mkdir -p work/base work/stage
+          gh release download v1.6.0 --repo "$GITHUB_REPOSITORY" --pattern sabyOS-1.6.0-amd64.iso --dir work/base --clobber
+          ls -l work/base
+          7z x -y -owork/stage work/base/sabyOS-1.6.0-amd64.iso > /dev/null
+          rm -rf "work/stage/[BOOT]" work/base/sabyOS-1.6.0-amd64.iso
+          ls work/stage
+          sudo unsquashfs -d work/rootfs work/stage/live/filesystem.squashfs > /dev/null
+          ls work/rootfs | head
+      - name: Install new overlay files and boot configs
+        run: |
+          set -euo pipefail
+          R=work/rootfs
+          files="
+          etc/xdg/mimeapps.list
+          etc/calamares/modules/packagechooser.conf
+          etc/grub.d/41_sabyos_recovery
+          etc/sabyos-release
+          etc/xdg/autostart/sabyos-startup-sound.desktop
+          usr/share/sabyos/community-index.json
+          usr/share/sabyos/release-notes-1.6.0.txt
+          usr/share/sounds/sabyos-longhorn/index.theme
+          usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg
+          usr/share/sounds/sabyos-longhorn/longhorn-shutdown.ogg
+          usr/share/sounds/sabyos-longhorn/longhorn-logoff.ogg
+          usr/share/sounds/Oxygen-Sys-Log-Out.ogg
+          usr/share/sounds/Oxygen-Sys-Log-Out-Long.ogg
+          usr/share/applications/sabyos-media.desktop
+          usr/share/applications/sabyos-debian13.desktop
+          usr/share/applications/sabyos-live-persist.desktop
+          usr/local/bin/sabyos-theme
+          usr/local/bin/sabyos-startup-sound
+          usr/local/bin/sabyos-play-sound
+          usr/local/bin/sabyos-first-run
+          usr/local/bin/sabyos-store
+          usr/local/bin/sabyos-store-helper
+          usr/local/bin/sabyos-recovery
+          usr/local/bin/sabyos-recovery-session
+          usr/local/bin/sabyos-recovery-setup
+          usr/local/bin/sabyos-installed-fix
+          usr/local/bin/sabyos-update
+          usr/local/bin/sabyos-media
+          usr/local/bin/sabyos-live-persist
+          usr/local/bin/sabyos-debian13
+          usr/local/bin/sabyos-chromebook
+          usr/local/bin/sabyos-pnp-session
+          usr/share/applications/sabyos-chromebook.desktop
+          etc/systemd/system/sabyos-pnp.service
+          etc/systemd/system/sabyos-pnp-online.service
+          usr/lib/python3/dist-packages/sabyos_theme.py
+          usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-preflight/main.py
+          usr/lib/x86_64-linux-gnu/calamares/modules/sabyos-components/main.py
+          usr/share/icons/hicolor/32x32/apps/sabyos-media.png
+          usr/share/icons/hicolor/48x48/apps/sabyos-media.png
+          usr/share/icons/hicolor/64x64/apps/sabyos-media.png
+          usr/share/icons/hicolor/128x128/apps/sabyos-media.png
+          usr/share/icons/hicolor/256x256/apps/sabyos-media.png
+          "
+          for f in $files; do
+            mkdir -p "$R/$(dirname "$f")"
+            sudo cp -a "overlay/$f" "$R/$f"
+          done
+          # New files that do not exist in the base ISO.
+          sudo mkdir -p "$R/usr/share/sabyos/themes" "$R/etc/sabyos"
+          # Live boot menus and theme (the base ISO has the older menu).
+          for f in boot/grub/grub.cfg boot/grub/efi-grub.cfg isolinux/isolinux.cfg; do
+            sudo cp -a "iso/$f" "work/stage/$f"
+          done
+          sudo mkdir -p work/stage/boot/grub/theme/sabyos
+          sudo cp -a iso/boot/grub/theme/sabyos/. work/stage/boot/grub/theme/sabyos/
+      - name: Install debootstrap and testdisk in the rootfs
+        run: |
+          set -euo pipefail
+          R=work/rootfs
+          sudo mount --bind /dev "$R/dev"
+          sudo mount --bind /dev/pts "$R/dev/pts"
+          sudo mount -t proc proc "$R/proc"
+          sudo mount -t sysfs sys "$R/sys"
+          sudo cp /etc/resolv.conf "$R/etc/resolv.conf"
+          sudo chroot "$R" /bin/sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -o Acquire::ForceIPv4=true update -qq && apt-get -o Acquire::ForceIPv4=true install -y -qq --no-install-recommends debootstrap testdisk && apt-get clean && rm -rf /var/lib/apt/lists/*'
+          sudo chroot "$R" /bin/sh -c 'BD=""; for p in /usr/sbin/debootstrap /usr/bin/debootstrap; do [ -x "$p" ] && BD="$p"; done; TD=""; for p in /usr/sbin/testdisk /usr/bin/testdisk; do [ -x "$p" ] && TD="$p"; done; PR=""; for p in /usr/sbin/photorec /usr/bin/photorec; do [ -x "$p" ] && PR="$p"; done; echo "debootstrap=$BD testdisk=$TD photorec=$PR"; [ -n "$BD" ] && [ -n "$TD" ] && [ -n "$PR" ]; if ldd "$TD" | grep -q "not found"; then ldd "$TD"; exit 1; fi'
+          # Check that the live system tools run offline inside the rootfs.
+          sudo chroot "$R" /bin/sh -c 'PYTHONDONTWRITEBYTECODE=1 /usr/local/bin/sabyos-recovery --info >/dev/null && echo "recovery info ok"'
+          sudo chroot "$R" /bin/sh -c '/usr/local/bin/sabyos-live-persist help >/dev/null && /usr/local/bin/sabyos-debian13 help >/dev/null && /usr/local/bin/sabyos-theme list >/dev/null && /usr/local/bin/sabyos-media --info /usr/share/sounds/sabyos-longhorn/longhorn-startup.ogg >/dev/null && /usr/local/bin/sabyos-recovery --list-backups >/dev/null && /usr/local/bin/sabyos-recovery --scan-windows >/dev/null && /usr/local/bin/sabyos-chromebook --help >/dev/null && /usr/local/bin/sabyos-recovery --help | grep -q "rescue-files" && echo "helpers ok"'
+          sudo umount "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev" || true
+      - name: Fix dpkg status and check package database
+        run: |
+          set -euo pipefail
+          R=work/rootfs
+          sudo python3 tools/fix-dpkg-status.py "$R"
+          sudo python3 - <<'PY'
+          data = open("work/rootfs/var/lib/dpkg/status", encoding="utf-8", errors="replace").read()
+          blocks = [b for b in data.split("\n\n") if "Package:" in b]
+          pkgs = {}
+          for b in blocks:
+              p = a = ""
+              for line in b.splitlines():
+                  if line.startswith("Package:"):
+                      p = line.split(":", 1)[1].strip()
+                  elif line.startswith("Architecture:"):
+                      a = line.split(":", 1)[1].strip()
+              if p:
+                  pkgs.setdefault(p, set()).add(a)
+          assert len(blocks) >= 1285, len(blocks)
+          assert "amd64" in pkgs.get("libc6", set()) and "i386" in pkgs.get("libc6", set()), pkgs.get("libc6")
+          print("dpkg status ok: %d stanzas, libc6 %s" % (len(blocks), sorted(pkgs["libc6"])))
+          PY
+          R=work/rootfs
+          sudo mount --bind /dev "$R/dev"
+          sudo mount --bind /dev/pts "$R/dev/pts"
+          sudo mount -t proc proc "$R/proc"
+          sudo mount -t sysfs sys "$R/sys"
+          sudo cp /etc/resolv.conf "$R/etc/resolv.conf"
+          set +e
+          sudo chroot "$R" dpkg --audit
+          A=$?
+          sudo chroot "$R" apt-get -o APT::Sandbox::User=root check > /tmp/aptcheck.log 2>&1
+          B=$?
+          set -e
+          echo "dpkg --audit rc=$A  apt-get check rc=$B"
+          test "$A" = "0" && test "$B" = "0"
+          # No ISO and testdisk in the live rootfs, but no broken deps either.
+          sudo chroot "$R" /bin/sh -c 'dpkg -s libc6:amd64 | grep -q "Status: install ok installed" && dpkg -s libc6:i386 | grep -q "Status: install ok installed" && echo "libc6 amd64+i386 installed"'
+          sudo umount "$R/sys" "$R/proc" "$R/dev/pts" "$R/dev" || true
+      - name: Apply sabyOS theme and clean caches
+        run: |
+          set -euo pipefail
+          R=work/rootfs
+          sudo -E env PYTHONPATH="$PWD/$R/usr/lib/python3/dist-packages" SABYOS_ROOT="$PWD/$R" PYTHONDONTWRITEBYTECODE=1 \
+            python3 "$R/usr/local/bin/sabyos-theme" system-apply saby-green
+          sudo rm -rf "$R/usr/share/sabyos/themes/ocean-blue" "$R/usr/share/sabyos/themes/test-custom" "$R/usr/share/sabyos/themes/my-theme"
+          sudo find "$R" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo find "$R" -name "*.pyc" -delete 2>/dev/null || true
+          sudo grep -q "SABYOS_VERSION=1.6.0.20" "$R/etc/sabyos-release"
+          sudo bash tools/fix-permissions.sh "$R"
+          test -x "$R/usr/local/bin/sabyos-media" && test -x "$R/usr/local/bin/sabyos-recovery" && test -x "$R/usr/local/bin/sabyos-live-persist" && test -x "$R/usr/local/bin/sabyos-debian13" && test -x "$R/usr/local/bin/sabyos-theme" && test -x "$R/usr/local/bin/sabyos-chromebook" && test -x "$R/usr/local/bin/sabyos-pnp-session"
+          test -f "$R/usr/share/applications/sabyos-chromebook.desktop"
+          sudo grep -q 'After=local-fs.target systemd-udev-trigger.service' "$R/etc/systemd/system/sabyos-pnp.service"
+          ! sudo grep -q 'graphical.target' "$R/etc/systemd/system/sabyos-pnp.service" "$R/etc/systemd/system/sabyos-pnp-online.service"
+          ! sudo grep -q 'Before=display-manager' "$R/etc/systemd/system/sabyos-pnp.service" "$R/etc/systemd/system/sabyos-pnp-online.service"
+          sudo grep -q 'sabyos.pnp=0' work/stage/boot/grub/grub.cfg
+          sudo grep -q 'sabyos.pnp=0' work/stage/isolinux/isolinux.cfg
+          sudo grep -q 'Copy Windows files to a USB disk' "$R/usr/local/bin/sabyos-recovery"
+          echo "overlay files and permissions ok"
+      - name: Pack squashfs and build ISO
+        run: |
+          set -euo pipefail
+          sudo mksquashfs work/rootfs work/stage/live/filesystem.squashfs \
+            -comp gzip -Xcompression-level 9 -b 1M -noappend -all-root -no-xattrs -wildcards \
+            -e 'proc/*' 'sys/*' 'tmp/*' 'run/*' 'dev/shm/*' 'dev/pts/*' > /dev/null
+          sudo sh -c 'stat -c %s work/stage/live/filesystem.squashfs > work/stage/live/filesystem.size'
+          ls -l work/stage/live/filesystem.squashfs
+          xorriso -as mkisofs \
+            -iso-level 3 -full-iso9660-filenames \
+            -volid SABYOS_1_6_0 \
+            -publisher "sabyOS" \
+            -preparer "sabyOS 1.6.0 ISO builder" \
+            -A "sabyOS 1.6.0 Green Bloom amd64" \
+            -isohybrid-mbr "work/stage/isolinux/isohdpfx.bin" \
+            -c isolinux/boot.cat \
+            -b isolinux/isolinux.bin -no-emul-boot -boot-load-size 4 -boot-info-table \
+            -eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \
+            -isohybrid-gpt-basdat -rock -joliet -joliet-long \
+            -o sabyOS-1.6.0-amd64.iso work/stage
+          SIZE=$(stat -c %s sabyOS-1.6.0-amd64.iso)
+          echo "ISO size: $SIZE"
+          test "$SIZE" -lt 1500000000
+          sha256sum sabyOS-1.6.0-amd64.iso | tee iso.sha256
+      - name: Make the Chromebook Recovery Utility .bin and check it
+        run: |
+          set -euo pipefail
+          python3 tools/make-cru-image.py sabyOS-1.6.0-amd64.iso
+          ls -l sabyOS-1.6.0-amd64.iso sabyOS-1.6.0-amd64.bin
+          python3 tools/make-cru-image.py --check sabyOS-1.6.0-amd64.bin
+          cmp sabyOS-1.6.0-amd64.iso sabyOS-1.6.0-amd64.bin
+          echo "The .bin file has the same bytes as the ISO."
+      - name: Upload ISO and .bin to the release
+        run: |
+          set -euo pipefail
+          gh release edit v1.6.0 --repo "$GITHUB_REPOSITORY" --title "sabyOS 1.6.0 Green Bloom" --notes "$(cat overlay/usr/share/sabyos/release-notes-1.6.0.txt)"
+          gh release upload v1.6.0 sabyOS-1.6.0-amd64.iso sabyOS-1.6.0-amd64.bin --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view v1.6.0 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | {name, size, url, digest}'
