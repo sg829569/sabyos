@@ -770,3 +770,29 @@ Hotfix 27 (update 1.6.0.26)
     finds one.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.26.
+
+Hotfix 28 (update 1.6.0.27)
+---------------------------
+- Wi-Fi: try a static IP address when DHCP times out.
+  * If the router does not give an IP address to the computer (DHCP
+    timeout), sabyos-network-setup connect now finds the router itself.
+    It tests the usual home-router subnets (192.168.1.x, 192.168.0.x,
+    10.0.0.x and others) and uses ARP to find the router, without DHCP.
+    Then it picks a free address near the router (from .250 down) and
+    saves a static IP address, gateway and DNS in the saved Wi-Fi
+    profile: router address as DNS, then 1.1.1.1 and 8.8.8.8.
+  * If the static IP works, sabyOS keeps it in the profile and the
+    network connects with it after a reboot. A new Connect in Settings
+    first tries DHCP again, then falls back to the static IP again.
+  * New command: sudo sabyos-network-setup static-ip "SSID" [ROUTER_IP]
+    tries the static IP directly. Add ROUTER_IP (for example 192.168.1.1,
+    from the Wi-Fi details on a phone) when the router uses a different
+    address. This command needs the saved Wi-Fi password.
+  * The Wi-Fi report now has a "Static IP fallback (Hotfix 28)" section
+    with every saved profile's IPv4 method, address and gateway, and the
+    list of gateway addresses that sabyOS tries.
+  * A router that does not answer DHCP can still be found this way only
+    if it accepts this computer on its network. If it does not answer
+    ARP either, sabyOS says so and keeps DHCP for the next try.
+- The stable and beta update feeds and /etc/sabyos-release are version
+  1.6.0.27.

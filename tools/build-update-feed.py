@@ -516,6 +516,26 @@ HOTFIX27 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.26.'
 )
 
+HOTFIX28 = (
+    ' Hotfix 28 (update 1.6.0.27): static IP fallback when Wi-Fi DHCP '
+    'times out. When the router does not give an IP address (DHCP timeout), '
+    'sabyos-network-setup connect now tests one address in each usual '
+    'home-router subnet (192.168.1.x, 192.168.0.x, 10.0.0.x and others), '
+    'finds the router with ARP (no DHCP server needed), picks a free host '
+    'address near the router (from .250 down) and saves a static IP address '
+    '(/24), gateway and DNS (router, 1.1.1.1, 8.8.8.8) in the Wi-Fi '
+    'profile. If it works the profile stays static and auto-connects after '
+    'a reboot; a new Connect in Settings tries DHCP first, then the static '
+    'IP again. New command sudo sabyos-network-setup static-ip "SSID" '
+    '[ROUTER_IP] tries the static IP directly (needs the saved Wi-Fi '
+    'password; give the router address from the phone Wi-Fi details for '
+    'other subnets). The Wi-Fi report has a "Static IP fallback (Hotfix '
+    '28)" section with every saved profile IPv4 method, address and '
+    'gateway. If the router does not answer ARP either, sabyOS says so and '
+    'keeps DHCP for the next try. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.27.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -546,7 +566,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -590,7 +610,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.26"
+    version = "1.6.0.27"
     codename = "Green Bloom"
     released = "2026-12-24"
     if os.path.isdir(files_dir):

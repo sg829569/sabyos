@@ -6,6 +6,7 @@ Usage:
   sabyos-network-setup scan              JSON list of Wi-Fi networks
   sabyos-network-setup connect SSID      connect to Wi-Fi (password on stdin)
   sabyos-network-setup connect SSID hidden   connect to a hidden Wi-Fi network
+  sabyos-network-setup static-ip SSID [GATEWAY]  try a static IP (no DHCP)
   sabyos-network-setup wifi-report       save a Wi-Fi problem report file
   sabyos-network-setup disconnect        disconnect the active Wi-Fi
   sabyos-network-setup wifi on|off       turn the Wi-Fi radio on or off
@@ -21,10 +22,12 @@ The helper uses NetworkManager (nmcli). It does not need Python modules
 outside the standard library. QR codes need libzbar0 and ffmpeg.
 """
 import glob
+import ipaddress
 import json
 import os
 import pwd
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -62,6 +65,18 @@ def root_path(path):
 
 MAC_CONF_DIR = os.environ.get("SABYOS_NM_CONFD", "") or root_path("/etc/NetworkManager/conf.d")
 MAC_CONF = os.path.join(MAC_CONF_DIR, "90-sabyos-random-mac.conf")
+
+# Router gateway addresses used by many home Internet providers and Wi-Fi
+# brands. The static IP fallback tests one address in each /24 subnet, then
+# finds the router with ARP (a DHCP server is not needed).
+FALLBACK_GATEWAYS = (
+    "192.168.1.1", "192.168.0.1", "192.168.1.254", "192.168.0.254",
+    "10.0.0.1", "10.0.0.138", "10.0.1.1", "10.1.1.1",
+    "192.168.8.1", "192.168.18.1", "192.168.31.1", "192.168.2.1",
+    "192.168.100.1", "192.168.88.1", "192.168.4.1", "192.168.50.1",
+    "192.168.178.1", "172.16.0.1",
+)
+ARP_TABLE = os.environ.get("SABYOS_ARP_TABLE", "") or root_path("/proc/net/arp")
 
 
 def which_tool(name, fallbacks):
@@ -469,19 +484,24 @@ def saved_wifi_info(nm):
     return info
 
 
-def wifi_modify_base(nm, uuid, hidden, password=None, key_mgmt=None):
+def wifi_modify_base(nm, uuid, hidden, password=None, key_mgmt=None,
+                     ipv4_method="auto"):
     """nmcli command that makes a profile auto-connect and get an IPv4 address.
 
     When a password is given it is stored in the profile (psk-flags=0), so
     sabyOS does not ask for it again. Wi-Fi power saving is off for the
-    profile because it can block the DHCP reply on some Wi-Fi cards.
+    profile because it can block the DHCP reply on some Wi-Fi cards. With
+    ipv4_method="auto" old static IP values are removed from the profile.
     """
     cmd = [nm, "connection", "modify", "uuid", uuid,
            "802-11-wireless.powersave", "2",
-           "ipv4.method", "auto",
+           "ipv4.method", ipv4_method,
            "ipv6.method", "auto",
            "connection.autoconnect", "yes",
            "connection.autoconnect-retries", "0"]
+    if ipv4_method == "auto":
+        cmd += ["ipv4.addresses", "", "ipv4.gateway", "", "ipv4.dns", "",
+                "ipv4.ignore-auto-dns", "no"]
     if hidden:
         cmd += ["802-11-wireless.hidden", "yes"]
     if key_mgmt == "none":
@@ -684,11 +704,21 @@ def build_wifi_report(nm, ssid, hidden, had_password, steps, result, message):
             code, out = run([nm, "-f",
                              "802-11-wireless-security.key-mgmt,802-11-wireless-security.psk-flags,"
                              "802-11-wireless-security.auth-alg,802-11-wireless.cloned-mac-address,"
-                             "802-11-wireless.bssid,ipv4.method,ipv4.dhcp-client-id,ipv6.method,"
+                             "802-11-wireless.bssid,ipv4.method,ipv4.addresses,"
+                             "ipv4.gateway,ipv4.dns,ipv4.dhcp-client-id,ipv6.method,"
                              "connection.autoconnect,connection.autoconnect-retries,802-11-wireless.powersave",
                              "connection", "show", "uuid", prof["uuid"]], 6)
             lines.append("profile: %s (%s)" % (prof["name"], prof["uuid"]))
             lines.append((out or "").strip())
+        lines.append("")
+        lines.append("--- Static IP fallback (Hotfix 28) ---")
+        lines.append("gateway guesses: " + ", ".join(FALLBACK_GATEWAYS))
+        for prof in wifi_profile_rows(nm):
+            method = _nmcli_get(nm, prof["uuid"], "ipv4.method")
+            addr = _nmcli_get(nm, prof["uuid"], "ipv4.addresses")
+            gw = _nmcli_get(nm, prof["uuid"], "ipv4.gateway")
+            lines.append("%s: IPv4 method=%s address=%s gateway=%s" % (
+                prof["name"], method or "-", addr or "-", gw or "-"))
         lines.append("")
         lines.append("--- NetworkManager journal (last 70 lines) ---")
         journalctl = which_tool("journalctl", ["/usr/bin/journalctl", "/bin/journalctl"])
@@ -759,6 +789,187 @@ def cmd_wifi_report():
         return 1
     emit({"ok": True, "report": path})
     return 0
+
+
+def probe_addresses(gateways):
+    """One probe address (/24) in each different gateway subnet."""
+    addrs = []
+    seen = set()
+    for gw in gateways:
+        parts = gw.split(".")
+        if len(parts) != 4:
+            continue
+        net = ".".join(parts[:3])
+        if net in seen:
+            continue
+        seen.add(net)
+        last = "251" if (net + ".251") not in gateways else "250"
+        addrs.append(net + "." + last + "/24")
+    return addrs
+
+
+def arp_entries(device=""):
+    """IP -> MAC for neighbors that answered ARP (read /proc/net/arp)."""
+    found = {}
+    try:
+        with open(ARP_TABLE, encoding="utf-8", errors="replace") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 6:
+                    continue
+                ip, flags, mac, dev = parts[0], parts[2].lower(), parts[3], parts[5]
+                if flags != "0x2" or not mac or mac == "00:00:00:00:00:00":
+                    continue
+                if device and dev != device:
+                    continue
+                found[ip] = mac
+    except OSError:
+        pass
+    return found
+
+
+def send_arp_probes(ips):
+    """Send a small UDP packet to each IP, so the kernel sends ARP requests."""
+    socks = []
+    for ip in ips:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setblocking(False)
+            sock.sendto(b"\x00", (ip, 9))
+            socks.append(sock)
+        except OSError:
+            pass
+    return socks
+
+
+def probe_arp(ips, device="", wait=1.5):
+    """Ask the kernel to resolve the IPs with ARP and return the ARP table."""
+    entries = arp_entries(device)
+    missing = [ip for ip in ips if ip not in entries]
+    if not missing:
+        return entries
+    socks = send_arp_probes(missing)
+    deadline = time.time() + wait
+    try:
+        while time.time() < deadline:
+            time.sleep(0.1)
+            entries = arp_entries(device)
+            if all(ip in entries for ip in missing):
+                break
+    finally:
+        for sock in socks:
+            try:
+                sock.close()
+            except OSError:
+                pass
+    return entries
+
+
+def pick_gateway(gateways, entries):
+    for gw in gateways:
+        if gw in entries:
+            return gw
+    return ""
+
+
+def free_ip_candidates(gateway, count=12):
+    """Host addresses to try, from .250 down, in the gateway's /24 subnet."""
+    prefix = gateway.rsplit(".", 1)[0]
+    return ["%s.%d" % (prefix, n) for n in range(250, 250 - count, -1)]
+
+
+def pick_free_ip(gateway, entries, count=12):
+    for ip in free_ip_candidates(gateway, count):
+        if ip != gateway and ip not in entries:
+            return ip
+    return ""
+
+
+def wifi_device_name(nm):
+    rows = [r for r in device_rows(nm) if r["type"] in ("wifi", "802-11-wireless")]
+    for row in rows:
+        if row["state"] == "connected":
+            return row["device"]
+    return rows[0]["device"] if rows else ""
+
+
+def restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step):
+    """Put a profile back to DHCP after a failed static IP test."""
+    cmd = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt)
+    step(cmd, 15)
+
+
+def try_static_fallback(nm, ssid, hidden, password, key_mgmt, prof, step, note=None,
+                        gateways=None):
+    """Get an IP address without DHCP: find the router and set a static IP.
+
+    The profile first gets one test address in each usual home-router subnet
+    (no gateway, no DNS). ARP finds the router (a DHCP server is not needed),
+    a free host address is picked, and the profile is saved with that static
+    address, gateway and DNS. Returns {ok, ip, gateway, dns} or {ok: False,
+    error}.
+    """
+    if note is None:
+        note = lambda text: None
+    if not prof:
+        return {"ok": False, "error": "No saved Wi-Fi profile."}
+    uuid = prof["uuid"]
+    gw_list = list(gateways or FALLBACK_GATEWAYS)
+    addrs = probe_addresses(gw_list)
+    if not addrs:
+        return {"ok": False, "error": "No router gateway address to try."}
+    note("static IP test: try routers at " + ", ".join(gw_list))
+    probe = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
+                             ipv4_method="manual")
+    probe += ["ipv4.addresses", ",".join(addrs),
+              "ipv4.gateway", "", "ipv4.dns", "",
+              "ipv4.ignore-auto-dns", "yes", "ipv6.method", "ignore"]
+    code, out = step(probe, 15)
+    if code != 0:
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False, "error": "Could not start the static IP test."}
+    code, out = step([nm, "--wait", "25", "connection", "up", "uuid", uuid], 30)
+    if code != 0:
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False,
+                "error": "The Wi-Fi connection did not start for the static IP test."}
+    device = wifi_device_name(nm)
+    entries = probe_arp(gw_list, device, wait=2.0)
+    gateway = pick_gateway(gw_list, entries)
+    if not gateway:
+        note("static IP test: no router answered ARP at those gateway addresses")
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False, "error": "No router answered at the usual gateway addresses."}
+    note("static IP test: router found at " + gateway)
+    candidates = [c for c in free_ip_candidates(gateway) if c != gateway]
+    can_entries = probe_arp(candidates, device, wait=1.2)
+    entries.update(can_entries)
+    ip = pick_free_ip(gateway, entries)
+    if not ip:
+        note("static IP test: no free address found on " + gateway.rsplit(".", 1)[0] + ".0/24")
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False, "error": "No free IP address was found near the router."}
+    dns = gateway + ",1.1.1.1,8.8.8.8"
+    final = wifi_modify_base(nm, uuid, hidden, password or None, key_mgmt,
+                             ipv4_method="manual")
+    final += ["ipv4.addresses", ip + "/24",
+              "ipv4.gateway", gateway, "ipv4.dns", dns,
+              "ipv4.ignore-auto-dns", "yes", "ipv6.method", "auto"]
+    code, out = step(final, 15)
+    if code == 0:
+        code, out = step([nm, "--wait", "30", "connection", "up", "uuid", uuid], 35)
+    if code != 0:
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False, "error": "The router did not accept the static IP address."}
+    device = wifi_device_name(nm) or device
+    after = probe_arp([gateway], device, wait=2.0)
+    if gateway not in after:
+        note("static IP test: router %s did not answer with address %s" % (gateway, ip))
+        restore_dhcp_profile(nm, uuid, hidden, password, key_mgmt, step)
+        return {"ok": False, "error": "The router did not answer with the static IP address."}
+    note("static IP works: address %s/24, router %s, DNS %s" % (ip, gateway, dns))
+    return {"ok": True, "ip": ip, "gateway": gateway, "dns": dns}
 
 
 def cmd_connect(ssid, hidden=False):
@@ -878,6 +1089,21 @@ def cmd_connect(ssid, hidden=False):
                 emit({"ok": True, "saved": True})
                 return 0
 
+    # No DHCP address: try a static IP without DHCP (find the router with ARP).
+    fallback = {"ok": False}
+    if dhcp:
+        prof = pick_wifi_profile(nm, ssid) or prof
+        if prof:
+            km = "sae" if use_sae else ("none" if use_open else None)
+            fallback = try_static_fallback(nm, ssid, hidden, pw or None, km, prof,
+                                           step, note=steps.append)
+            if fallback.get("ok"):
+                emit({"ok": True, "saved": True,
+                      "static_ip": fallback["ip"], "gateway": fallback["gateway"],
+                      "note": "DHCP timed out. sabyOS found the router at %s and set a "
+                              "static IP address %s." % (fallback["gateway"], fallback["ip"])})
+                return 0
+
     message = friendly_connect_error(last_out[0], ssid, bool(pw))
     extra = []
     if random_on:
@@ -893,9 +1119,84 @@ def cmd_connect(ssid, hidden=False):
             extra.append("This computer has a Realtek rtw88 Wi-Fi card. sabyOS added the rtw88 "
                          "power fix (/etc/modprobe.d/sabyos-rtw88.conf). Restart the computer "
                          "once after the update, then try again.")
+        if not fallback.get("ok"):
+            extra.append("sabyOS also tried a static IP address without DHCP, but the router "
+                         "did not answer. Make sure the router is on and that it allows this "
+                         "computer. If you know the router IP address (for example from your "
+                         "phone's Wi-Fi details), run: sudo sabyos-network-setup static-ip "
+                         "\"%s\" ROUTER_IP" % ssid)
     if extra:
         message += "\n\n" + "\n".join(extra)
     return fail(message)
+
+
+def cmd_static_ip(ssid, gateway_arg=""):
+    """Try a static IP on a saved Wi-Fi profile without waiting for DHCP."""
+    nm = nmcli_path()
+    if not nm:
+        emit({"ok": False, "error": "NetworkManager (nmcli) is not installed."})
+        return 1
+    if not ssid:
+        emit({"ok": False, "error": "No network name was selected."})
+        return 1
+    gateway = (gateway_arg or "").strip()
+    if gateway:
+        try:
+            ipaddress.IPv4Address(gateway)
+        except ValueError:
+            emit({"ok": False, "error": "The router address is not a correct IPv4 address "
+                                         "(for example 192.168.1.1)."})
+            return 1
+        gateways = [gateway]
+    else:
+        gateways = list(FALLBACK_GATEWAYS)
+    pw = ""
+    if not sys.stdin.isatty():
+        try:
+            pw = sys.stdin.readline().rstrip("\r\n")
+        except Exception:
+            pw = ""
+    steps = ["sabyOS static IP: network=%r gateway=%s password_given=%s"
+             % (ssid, gateway or "auto", bool(pw))]
+
+    def step(cmd, timeout):
+        code, out = run(cmd, timeout)
+        steps.append("$ " + _nmcli_display_cmd(cmd, pw))
+        if (out or "").strip():
+            steps.append((out or "").strip())
+        steps.append("(exit code %s)" % code)
+        return code, out
+
+    def fail(message, need_password=False):
+        report_path = wifi_report_path()
+        try:
+            text = build_wifi_report(nm, ssid, False, bool(pw), steps, "FAILED", message)
+            _write_report(report_path, text)
+        except Exception:
+            pass
+        result = {"ok": False, "error": message, "report": report_path}
+        if need_password:
+            result["need_password"] = True
+        emit(result)
+        return 1
+
+    if not PREFIX:
+        _reload_nm_conf()
+    prof = pick_wifi_profile(nm, ssid)
+    if not prof or (not pw and not profile_stores_password(nm, prof)):
+        return fail('The Wi-Fi password for "%s" is not saved yet. Connect once with the '
+                    'password, then try the static IP.' % ssid, need_password=True)
+    km = profile_key_mgmt(nm, prof) or ("wpa-psk" if pw else None)
+    if pw and km == "none":
+        km = "wpa-psk"
+    result = try_static_fallback(nm, ssid, False, pw or None, km, prof, step,
+                                 note=steps.append, gateways=gateways)
+    if result.get("ok"):
+        emit({"ok": True, "static_ip": result["ip"], "gateway": result["gateway"],
+              "dns": result["dns"],
+              "note": "Static IP %s works. Router: %s." % (result["ip"], result["gateway"])})
+        return 0
+    return fail(result.get("error") or "The static IP test failed.")
 
 
 def cmd_disconnect():
@@ -1175,6 +1476,9 @@ def main():
     if cmd == "connect":
         return cmd_connect(sys.argv[2] if len(sys.argv) > 2 else "",
                            len(sys.argv) > 3 and sys.argv[3] == "hidden")
+    if cmd == "static-ip":
+        return cmd_static_ip(sys.argv[2] if len(sys.argv) > 2 else "",
+                             sys.argv[3] if len(sys.argv) > 3 else "")
     if cmd == "disconnect":
         return cmd_disconnect()
     if cmd == "wifi":

@@ -412,6 +412,18 @@ the fingerprint PAM blocks are written only by `sabyos-fingerprint login on`
 built in (`CONFIG_PINCTRL_AMD=y`); `i2c-hid-acpi`, `hid-multitouch`,
 `psmouse` and `elan_i2c` are already in the kernel package.
 
+**Hotfix 28 (1.6.0.27) files for a rebuild:** no new packages and no live
+boot menu change. Copy the overlay as before. The changed files are
+`usr/local/bin/sabyos-network-setup` (static IP fallback when DHCP times
+out: ARP gateway search in common home-router subnets, free address
+choice, static profile save, restore to DHCP on failure, new `static-ip
+SSID [GATEWAY]` command, "Static IP fallback (Hotfix 28)" report section),
+`etc/sabyos-release` and the release notes. `sabyos-settings` is not
+changed. `sabyos-network-setup` uses only the Python 3 standard library
+(`socket`, `ipaddress`) and `nmcli`; the static IP test reads
+`/proc/net/arp` and sends small UDP packets to make the kernel send ARP
+requests.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

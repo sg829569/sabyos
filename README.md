@@ -256,6 +256,23 @@ driver for the same Wi-Fi card is the Realtek WLAN driver
 (`netrtwlane.inf` / `rtwlane.sys`, version 2024.x), not the Linux `rtw88`
 driver.
 
+**Hotfix 28 (sabyOS 1.6.0.27):** **Wi-Fi static IP fallback when DHCP times
+out.** When the router does not give an IP address (`IP configuration could
+not be reserved` / DHCP timeout), `sabyos-network-setup connect` now tries
+to get an address without DHCP: it tests one address in each usual
+home-router subnet (`192.168.1.x`, `192.168.0.x`, `10.0.0.x` and others),
+uses ARP to find the router (no DHCP server is needed), picks a free
+address near the router (from `.250` down) and saves a static IP address
+(`/24`), gateway and DNS (router, `1.1.1.1`, `8.8.8.8`) in the Wi-Fi
+profile. If that works, the profile stays static and auto-connects after a
+reboot; a new Connect in Settings tries DHCP first, then the static IP
+again. New command `sudo sabyos-network-setup static-ip "SSID" [ROUTER_IP]`
+tries it directly (for example with the router address from a phone's
+Wi-Fi details); it needs the saved Wi-Fi password. The Wi-Fi report has a
+new "Static IP fallback (Hotfix 28)" section with every profile's IPv4
+method, address and gateway. A router that does not answer ARP either
+cannot be reached this way; sabyOS then keeps DHCP for the next try.
+
 **Hotfix 24 (sabyOS 1.6.0.23):** Fixed the **Wi-Fi QR scanner camera**:
 before, it started a new ffmpeg process for each frame, so the webcam
 preview was dark and slow (about one frame per second; webcams send dark
@@ -1610,6 +1627,11 @@ Not tested end-to-end yet:
   checked on the host with a fake busctl, fprintd tools and sandbox PAM
   files; the Settings binary was rebuilt, but no real Wi-Fi, touchpad or
   fingerprint hardware was available, and the Qt window was not run)
+- The Hotfix 28 static IP fallback on the real laptop and router: finding
+  the router with ARP, a free address, and Internet access with the static
+  IP (the helper was checked on the host with a fake nmcli, a fake ARP
+  table and a sandbox root; no real Wi-Fi hardware or router was available,
+  and no real DHCP timeout was tested)
 
 ## Project layout
 
