@@ -71,8 +71,7 @@ static int is_shell_window(HWND h)
     wchar_t cls[64];
     GetClassNameW(h, cls, 64);
     return !wcscmp(cls, L"Shell_TrayWnd") || !wcscmp(cls, L"Progman") ||
-           !wcscmp(cls, L"SHELLDLL_DefView") || !wcscmp(cls, L"SysListView32") ||
-           !wcscmp(cls, L"SabyOSMetaWindow");
+           !wcscmp(cls, L"SHELLDLL_DefView") || !wcscmp(cls, L"SysListView32");
 }
 
 static BOOL CALLBACK hide_cb(HWND h, LPARAM lp)

@@ -223,7 +223,7 @@ class XWindowAttributes(ctypes.Structure):
 
 
 class XClassHint(ctypes.Structure):
-    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+    _fields_ = [("res_name", ctypes.c_void_p), ("res_class", ctypes.c_void_p)]
 
 
 class XColor(ctypes.Structure):
@@ -277,6 +277,8 @@ class X11Backend:
 
     def __init__(self):
         self.x = ctypes.CDLL("libX11.so.6")
+        self._err_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        self._err_cb = self._err_type(self._on_xerror)
         self._proto()
         dpy = self.x.XOpenDisplay(None)
         if not dpy:
@@ -291,8 +293,6 @@ class X11Backend:
         self.width = self.x.XDisplayWidth(self.dpy, self.screen)
         self.height = self.x.XDisplayHeight(self.dpy, self.screen)
         self._atoms = {}
-        self._err_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
-        self._err_cb = self._err_type(self._on_xerror)
         self.x.XSetErrorHandler(self._err_cb)
         for name in ATOM_NAMES:
             self._atoms[name] = self.x.XInternAtom(self.dpy, name.encode(), 0)
@@ -455,16 +455,15 @@ class X11Backend:
         ch = XClassHint()
         if not self.x.XGetClassHint(self.dpy, win, ctypes.byref(ch)):
             return "", ""
-        name = (ch.res_name or b"").decode("utf-8", "replace")
-        cls = (ch.res_class or b"").decode("utf-8", "replace")
         # XGetClassHint allocates both strings with Xmalloc.
         try:
+            name = ctypes.string_at(ch.res_name).decode("utf-8", "replace") if ch.res_name else ""
+            cls = ctypes.string_at(ch.res_class).decode("utf-8", "replace") if ch.res_class else ""
+        finally:
             if ch.res_name:
-                self.x.XFree(ctypes.cast(ch.res_name, ctypes.c_void_p))
+                self.x.XFree(ctypes.c_void_p(ch.res_name))
             if ch.res_class:
-                self.x.XFree(ctypes.cast(ch.res_class, ctypes.c_void_p))
-        except Exception:
-            pass
+                self.x.XFree(ctypes.c_void_p(ch.res_class))
         return name, cls
 
     def window_info(self, win):
@@ -777,7 +776,14 @@ class X11Backend:
         if not pix:
             log("XCreatePixmap failed")
             return False
-        img_ptr = self.x.XCreateImage(self.dpy, self.visual, self.depth, 2, 0, None,
+        # XCreateImage does not allocate pixel memory when data is NULL, so
+        # pass our own buffer.  It stays alive in this function until after
+        # XPutImage; img.data is cleared before XDestroyImage so Xlib does not
+        # free Python memory.
+        buf = ctypes.create_string_buffer(w * h * 4)
+        ctypes.memmove(buf, pixels, w * h * 4)
+        img_ptr = self.x.XCreateImage(self.dpy, self.visual, self.depth, 2, 0,
+                                      ctypes.cast(buf, ctypes.c_void_p),
                                       w, h, 32, 0)
         if not img_ptr:
             self.x.XFreePixmap(self.dpy, pix)
@@ -786,24 +792,16 @@ class X11Backend:
         img = ctypes.cast(img_ptr, ctypes.POINTER(XImage)).contents
         ok = False
         if img.bits_per_pixel == 32 and img.byte_order == 0 and \
-           img.red_mask == 0xFF0000 and img.green_mask == 0xFF00 and img.blue_mask == 0xFF:
-            stride = img.bytes_per_line
-            if stride == w * 4:
-                ctypes.memmove(img.data, pixels, w * h * 4)
-                self.x.XPutImage(self.dpy, pix, self.gc, img_ptr, 0, 0, 0, 0, w, h)
-                ok = True
-            else:
-                rowbuf = (ctypes.c_char * stride)()
-                for y in range(h):
-                    ctypes.memmove(rowbuf, pixels[y * w * 4:(y + 1) * w * 4], w * 4)
-                    ctypes.memmove(img.data + y * stride, rowbuf, stride)
-                self.x.XPutImage(self.dpy, pix, self.gc, img_ptr, 0, 0, 0, 0, w, h)
-                ok = True
+           img.red_mask == 0xFF0000 and img.green_mask == 0xFF00 and \
+           img.blue_mask == 0xFF and img.bytes_per_line == w * 4 and img.data:
+            self.x.XPutImage(self.dpy, pix, self.gc, img_ptr, 0, 0, 0, 0, w, h)
+            ok = True
         else:
-            log("unsupported root visual (bpp=%s order=%s masks=%x/%x/%x)" %
+            log("unsupported root visual (bpp=%s order=%s masks=%x/%x/%x stride=%s data=%s)" %
                 (img.bits_per_pixel, img.byte_order, img.red_mask,
-                 img.green_mask, img.blue_mask))
-        # Free the XImage and its data (Xlib allocated the data).
+                 img.green_mask, img.blue_mask, img.bytes_per_line, bool(img.data)))
+        # Free the XImage structure only (its data points to our Python buffer).
+        img.data = None
         try:
             destroy_fn = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)(img.f.destroy_image)
             destroy_fn(img_ptr)
