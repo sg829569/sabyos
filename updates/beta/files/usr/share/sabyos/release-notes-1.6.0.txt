@@ -1084,16 +1084,19 @@ Hotfix 31 (update 1.6.0.30)
     Client mouse bindings of the Openbox config now focus a window only
     when it has no focus. This is in the stock
     /etc/xdg/openbox/LXDE/rc.xml and sabyos-installed-fix updates
-    ~/.config/openbox/lxde-rc.xml for every user at boot. It helps every
-    app, also the Steam client and the in-game overlay.
+    ~/.config/openbox/lxde-rc.xml for every user at boot. sabyos-theme
+    also applies the fix whenever it writes an Openbox config, so the live
+    session (sabyos-first-run at login), theme switches, new users
+    (/etc/skel) and the installed system all get the fixed file. It helps
+    every app, also the Steam client and the in-game overlay.
   * sabyos-lockdown-ue4ss: "UE4SS was not installed: [Errno 13] Permission
     denied: /var/lib/sabyos/lockdown-ue4ss/...zip.part-..." happened when
     a normal user ran the command while the system zip cache was empty.
     The helper now saves the zip in ~/.cache/sabyos/lockdown-ue4ss/ when
     /var/lib/sabyos/lockdown-ue4ss/ is not writable, still reads a valid
     zip from the system cache, and uses a temporary folder when neither
-    cache can be written. "status" shows cached_zip.user_path and
-    user_exists.
+    cache can be written and removes it after the install. "status" shows
+    cached_zip.user_path and user_exists.
   * DexLauncher's Load button (DexPatch for LOCKDOWN Protocol) could stop
     with ld.so errors from LD_PRELOAD: "wrong ELF class: ELFCLASS32" and
     "libc.so.6: version 'GLIBC_2.38' not found". DexLauncher starts

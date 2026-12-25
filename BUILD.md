@@ -538,12 +538,16 @@ and `~/.local/share/DexPatch/dexpatch/DexPatch.dll` in the game's Proton
 prefix and runs `wine64 C:\DexHelper.exe inject ...` without `LD_PRELOAD`
 and `LD_AUDIT`. Changed files: `usr/local/bin/sabyos-lockdown-ue4ss` (zip
 cache fallback to `~/.cache/sabyos/lockdown-ue4ss/` when
-`/var/lib/sabyos/lockdown-ue4ss/` is not writable; `status` shows
-`cached_zip.user_path` and `user_exists`), `etc/xdg/openbox/LXDE/rc.xml`
+`/var/lib/sabyos/lockdown-ue4ss/` is not writable; temp fallback folder
+is removed after the install; `status` shows `cached_zip.user_path` and
+`user_exists`), `etc/xdg/openbox/LXDE/rc.xml`
 (Client mouse bindings focus only an unfocused window; Steam menu click
 fix), `usr/local/bin/sabyos-installed-fix` (`openbox_click_focus_fix`
 applies the same to `~/.config/openbox/lxde-rc.xml` in `fix_openbox`),
-`usr/local/bin/sabyos-check-deps` (requires `sabyos-lockdown-dexpatch`),
+`usr/local/bin/sabyos-theme` (`openbox_click_focus_fix` in `update_openbox`,
+so `/etc/skel` and user configs written at login or theme switch get the
+fixed Client mouse bindings), `usr/local/bin/sabyos-check-deps` (requires
+`sabyos-lockdown-dexpatch`),
 `etc/sabyos-release` and the release notes. The update feed gains one file
 (632). The ISO carries the new helper only.
 

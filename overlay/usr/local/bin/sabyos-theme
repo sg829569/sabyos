@@ -812,11 +812,54 @@ def update_lxsession(text, theme):
     ])
 
 
+_OB_CLIENT_RE = re.compile(r'(<context name="Client">)(.*?)(</context>)', re.S)
+_OB_FOCUS_ACTION_RE = re.compile(
+    r'(?m)^([ \t]*)<action name="Focus"/>[ \t]*(\r?)$')
+_OB_FOCUS_IF = (
+    '<action name="If">\n'
+    '{i}  <query>\n'
+    '{i}    <focused>no</focused>\n'
+    '{i}  </query>\n'
+    '{i}  <then>\n'
+    '{i}    <action name="Focus"/>\n'
+    '{i}  </then>\n'
+    '{i}</action>'
+)
+
+
+def openbox_click_focus_fix(text):
+    """Do not send a Focus request on clicks in an already focused window.
+
+    Openbox then sends an unfocus event before every pointer click. Steam's
+    menus (the client and the in-game overlay) close again or lose the click
+    when that happens (ValveSoftware/steam-for-linux issue 9273). Focus the
+    window only when it has no focus yet. The edit runs once per config and
+    keeps CRLF line ends.
+    """
+    def fix_client(match):
+        block = match.group(2)
+        if "<focused>" in block:
+            return match.group(0)
+        eol = "\r\n" if "\r\n" in block else "\n"
+
+        def repl(fm):
+            lines = _OB_FOCUS_IF.format(i=fm.group(1)).split("\n")
+            return eol.join(lines) + fm.group(2)
+
+        block = _OB_FOCUS_ACTION_RE.sub(repl, block)
+        return match.group(1) + block + match.group(3)
+    return _OB_CLIENT_RE.sub(fix_client, text, count=1)
+
+
 def update_openbox(text=None, theme=None, content=None):
     src = content if content is not None else (text or "")
-    return re.sub(r"(<theme>.*?<name>)[^<]*(</name>)",
-                  lambda m: m.group(1) + theme["openbox_theme"] + m.group(2),
-                  src, count=1, flags=re.S)
+    out = re.sub(r"(<theme>.*?<name>)[^<]*(</name>)",
+                 lambda m: m.group(1) + theme["openbox_theme"] + m.group(2),
+                 src, count=1, flags=re.S)
+    # Older configs (for example /etc/skel from an older ISO, copied to a new
+    # user home) still focus on every click; fix them when the theme is
+    # written (Hotfix 36).
+    return openbox_click_focus_fix(out)
 
 
 # --------------------------------------------------------------------------

@@ -691,6 +691,22 @@ def _cache_zips():
     return paths
 
 
+def _drop_temp_zip(zip_path):
+    """Remove a zip from the temporary fallback folder and that folder."""
+    if not zip_path:
+        return
+    folder = os.path.dirname(zip_path)
+    try:
+        os.unlink(zip_path)
+    except OSError:
+        pass
+    if os.path.basename(folder).startswith("sabyos-ue4ss-"):
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
 def _ensure_zip(explicit=None):
     """Return (zip_path, manifest, source). Raises RuntimeError on failure."""
     if explicit:
@@ -767,16 +783,15 @@ def _ensure_zip(explicit=None):
                 os.chmod(tmp, 0o644)
                 os.replace(tmp, cache)
             except OSError:
+                manifest["name"] = ZIP_NAME
+                manifest["path"] = tmp
                 return tmp, manifest, source
             manifest["name"] = ZIP_NAME
             manifest["path"] = cache
             return cache, manifest, "download"
         return tmp, manifest, source
     except Exception as exc:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        _drop_temp_zip(tmp)
         raise RuntimeError(_short_error(exc))
 
 
@@ -1064,10 +1079,7 @@ def _cmd_install(explicit=None):
         return 1 if errors else 0
     finally:
         if source == "download-tmp":
-            try:
-                os.unlink(zip_path)
-            except OSError:
-                pass
+            _drop_temp_zip(zip_path)
 
 
 def _cmd_auto():
@@ -1125,10 +1137,7 @@ def _cmd_auto():
                     installed_any = True
             finally:
                 if source == "download-tmp":
-                    try:
-                        os.unlink(zip_path)
-                    except OSError:
-                        pass
+                    _drop_temp_zip(zip_path)
             if source == "download":
                 _log("auto: downloaded %s to %s" % (ZIP_NAME, zip_path))
     if not installed_any:

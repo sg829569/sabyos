@@ -281,16 +281,20 @@ cache and DexPatch injection.**
   `steam-for-linux#9273`; Steam has the same option under Settings >
   Interface > Enable context menu focus compatibility mode). The Client
   mouse bindings of the Openbox config now focus a window only when it
-  has no focus. The stock `/etc/xdg/openbox/LXDE/rc.xml` is changed, and
+  has no focus. The stock `/etc/xdg/openbox/LXDE/rc.xml` is changed,
   `sabyos-installed-fix` updates `~/.config/openbox/lxde-rc.xml` for
-  every user at boot (the next boot or desktop login uses it).
+  every user at boot (the next boot or desktop login uses it), and
+  `sabyos-theme` applies the same fix whenever it writes an Openbox config
+  (the live session at login through `sabyos-first-run`, theme switches,
+  new users from `/etc/skel` and installed systems).
 - **UE4SS helper cache.** `sabyos-lockdown-ue4ss` failed with
   `UE4SS was not installed: [Errno 13] Permission denied:
   /var/lib/sabyos/lockdown-ue4ss/...zip.part-...` when a normal user ran
   it and the system cache had no zip. It now saves the zip in
   `~/.cache/sabyos/lockdown-ue4ss/` when `/var/lib/sabyos/lockdown-ue4ss/`
   is not writable, still uses a valid zip in the system cache, and falls
-  back to a temporary folder when neither cache can be written.
+  back to a temporary folder when neither cache can be written (the
+  helper removes that folder after the install).
   `sabyos-lockdown-ue4ss status` shows `cached_zip.user_path` and
   `user_exists`.
 - **DexPatch injection (DexLauncher).** DexLauncher's Load button could
@@ -1901,8 +1905,9 @@ Not tested end-to-end yet:
   was run and the systemd ordering was not measured on real hardware
 - The Hotfix 36 Steam context menu fix, UE4SS cache fallback and DexPatch
   helper on the real laptop and in the game: the Openbox focus change was
-  checked on the stock and user config XML (structure, idempotence, CRLF)
-  and in the live ISO, `sabyos-lockdown-ue4ss` was tested on the host with
+  checked on the stock and user config XML (structure, idempotence, CRLF,
+  in `sabyos-theme` and `sabyos-installed-fix`) and in the live ISO,
+  `sabyos-lockdown-ue4ss` was tested on the host with
   a read-only system cache and the real UE4SS zip, and
   `sabyos-lockdown-dexpatch` was tested with a fake `/proc`, Proton wine64,
   prefix and helper files; no real Steam client, Steam overlay, DexLauncher,
