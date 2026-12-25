@@ -1,13 +1,19 @@
 [Unit]
 Description=sabyOS Plug and Play (get missing drivers when online)
+# Hotfix 32: live ISO only, and only after the desktop has started. The
+# sabyos-pnp-wait pre-start returns at once when sabyos-pnp.service already
+# saw the desktop (marker /run/sabyos-pnp-desktop-seen).
 After=network-online.target sabyos-pnp.service
+ConditionKernelCommandLine=boot=live
 ConditionKernelCommandLine=!sabyos.pnp=0
 ConditionPathExists=/usr/local/bin/sabyos-pnp
+ConditionPathExists=/usr/local/bin/sabyos-pnp-wait
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/local/bin/sabyos-pnp-wait 900
 ExecStart=/usr/local/bin/sabyos-pnp online
-TimeoutStartSec=240
+TimeoutStartSec=960
 TimeoutStopSec=15
 KillMode=control-group
 Nice=10

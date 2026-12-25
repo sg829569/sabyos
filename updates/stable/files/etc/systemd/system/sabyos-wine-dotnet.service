@@ -1,0 +1,23 @@
+[Unit]
+Description=sabyOS Wine .NET support (Wine Mono for all Wine installs)
+# Hotfix 32: download Wine Mono for every Wine install, verify it and update
+# existing Wine prefixes. Installed systems only: the live ISO has about 8 MB
+# free and the 85 MB MSI would use RAM at every live boot. On live, run
+# "sudo sabyos-wine-dotnet fix" when an app needs .NET. The unit has no
+# "done" condition so it runs again at each boot; it exits at once when
+# every Wine install, user cache and prefix already has Mono.
+After=network-online.target local-fs.target
+Wants=network-online.target
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=/usr/local/bin/sabyos-wine-dotnet
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-wine-dotnet --auto
+TimeoutStartSec=1500
+TimeoutStopSec=20
+Nice=15
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

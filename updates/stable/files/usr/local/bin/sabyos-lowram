@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.29"
+LOWRAM_STAMP="lowram-1.6.0.31"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -153,16 +153,22 @@ for svc in apt-daily.timer apt-daily.service apt-daily-upgrade.timer \
     systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
 done
 
-# On 4 GB machines and smaller, keep the session lighter still. Stop the
-# background update check, package refresh and PackageKit jobs until the user
-# asks for updates or installs an app. On very small machines also stop the
-# plug-and-play online helper.
+# Hotfix 32: the sabyOS background update check is not needed at idle on
+# 8 GB and smaller machines (LXDE gaming PCs included). sabyOS Update still
+# checks when the user opens it, and the boot updater still applies updates.
+for svc in sabyos-update-check.timer sabyos-update-check.service \
+           sabyos-update-check-boot.service; do
+    systemctl stop "$svc" >/dev/null 2>&1 || true
+    systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+done
+
+# On 4 GB machines and smaller, keep the session lighter still: stop
+# PackageKit jobs until the user installs an app. On very small machines
+# also stop the plug-and-play online helper.
 if [ "${mem_kb:-0}" -lt 5000000 ]; then
     if [ "${mem_kb:-0}" -lt 1200000 ]; then
         systemctl stop sabyos-pnp-online.service >/dev/null 2>&1 || true
     fi
-    systemctl stop sabyos-update-check.timer >/dev/null 2>&1 || true
-    systemctl disable sabyos-update-check.timer >/dev/null 2>&1 || true
 
     # Keep ModemManager and the network wait job off on very small machines.
     # (Hotfix 30: the background package timers are stopped and masked above

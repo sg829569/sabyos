@@ -6,7 +6,7 @@ Modes:
   file   a 2 GB /swapfile on the installed disk (storage only, not RAM).
          Not available on the live USB because the live overlay is in RAM.
 
-On installed systems with 4 GB RAM or less, the default is "file" (a 2 GB
+On installed systems with 8 GB RAM or less, the default is "file" (a 2 GB
 disk swap file created at boot). On larger systems the default is "none".
 The setting is saved in /etc/sabyos/swap.conf and changed in sabyOS Settings.
 
@@ -30,7 +30,7 @@ ZRAM_DROPIN = ROOT + "/etc/systemd/system/zramswap.service.d/disable.conf"
 ZRAM_WANT = ROOT + "/etc/systemd/system/multi-user.target.wants/zramswap.service"
 FSTAB_LINE = "/swapfile none swap sw 0 0"
 DEFAULT_SIZE_MB = 2048
-LOW_RAM_KB = 4194304
+LOW_RAM_KB = 8388608
 ZRAM_RULE = """# sabyOS: zram uses RAM for swap. This build uses disk swap or no swap.
 # The condition is false, so zramswap.service never starts.
 [Unit]
@@ -56,7 +56,7 @@ def total_ram_kb():
 
 
 def default_mode():
-    """Disk swap file is the default on installed systems with <= 4 GB RAM."""
+    """Disk swap file is the default on installed systems with <= 8 GB RAM."""
     if not os.path.exists(INSTALLED_MARKER):
         return "none"
     mem_kb = total_ram_kb()

@@ -909,3 +909,46 @@ Hotfix 31 (update 1.6.0.30)
     the service above.
 - The stable and beta update feeds and /etc/sabyos-release are version
   1.6.0.30.
+- Hotfix 32 (update 1.6.0.31): .NET and DLL support for Wine, Plug and Play
+  only when the live desktop starts, and less RAM use on LXDE and 8 GB PCs.
+  * .NET support for all Wine installs: new helper sabyos-wine-dotnet and
+    service sabyos-wine-dotnet.service read the Wine Mono version and
+    SHA-256 that each Wine build expects from appwiz.cpl, download the
+    matching wine-mono MSI from dl.winehq.org, check its SHA-256, keep it in
+    /var/lib/sabyos/wine-mono/, copy it to every user cache
+    (~/.cache/wine/) and update existing Wine prefixes (.wine, .wine32,
+    .wine-proton, .wine-sabyos, .wine-sabyos32, .wine-sabywine,
+    .wine-sabywine32) with "wineboot -u". This covers Wine 11 (Mono
+    10.4.1), sabyWine and Wine 12 (Mono 11.3.0). The service runs at each
+    boot on installed systems and exits at once when everything is ready.
+    The ISO has no room for the 85 MB MSIs; on the live ISO run "sudo
+    sabyos-wine-dotnet fix" when an app needs .NET.
+  * sabyos-win-runner lets Wine install Mono from the cached MSI during
+    prefix setup and for existing prefixes (it hides only the Gecko prompt),
+    and its error messages point to the new helpers.
+  * DLL support: the ISO now includes cabextract and xz-utils, and installed
+    systems install them in the background. New command sabyos-wine-dlls
+    runs the bundled winetricks quietly on Wine prefixes (list, install,
+    --all, --prefix) with common verbs such as vcrun2022, vb6run and d3dx9.
+    sabyos-check-deps checks cabextract and the new helpers.
+  * Plug and Play for live boot only, when the desktop shows up:
+    sabyos-pnp.service and sabyos-pnp-online.service now have
+    ConditionKernelCommandLine=boot=live, so installed systems skip them.
+    New sabyos-pnp-wait runs as ExecStartPre and waits for LXDE or KDE
+    Plasma to start (not the login screen or early boot); the first success
+    writes /run/sabyos-pnp-desktop-seen. The old 25 second start limit was
+    too short once the services wait for the desktop, so it is now 960
+    seconds.
+  * RAM reducer for LXDE and 8 GB PCs: on 8 GB and less, sabyos-lxde-desktop
+    now skips the PCManFM desktop process (about 44 MB RSS) too and draws a
+    solid background; the LXDE autostart no longer starts xcompmgr (about
+    4 MB plus X pixmap memory; sabyos-win-runner still starts it for
+    transparent overlay apps and sabyos-lxde-tune stops an old one). The
+    login update check (sabyos-update-login.desktop) now runs only in KDE
+    Plasma. Low RAM mode (8 GB and less) stops and masks the
+    sabyos-update-check timer and services at idle; the Low RAM stamp is
+    lowram-1.6.0.31. Installed systems with 8 GB RAM or less now use the
+    2 GB disk swap file by default (was 4 GB or less); Settings shows the
+    new 8 GB text.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.31.

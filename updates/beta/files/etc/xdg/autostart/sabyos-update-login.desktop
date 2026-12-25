@@ -7,4 +7,4 @@ Icon=sabyos-update
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
-OnlyShowIn=KDE;LXDE;
+OnlyShowIn=KDE;

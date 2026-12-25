@@ -270,6 +270,46 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 32 (sabyOS 1.6.0.31):** **.NET and DLL support for Wine, Plug and
+Play only when the live desktop starts, and a RAM reducer for LXDE and
+8 GB PCs.** New helper `/usr/local/bin/sabyos-wine-dotnet` and service
+`sabyos-wine-dotnet.service` give every Wine install Wine Mono (the Wine
+.NET runtime). The helper reads the Wine Mono version and SHA-256 that each
+Wine build expects from `appwiz.cpl` (Wine 11.0: Mono 10.4.1, sabyWine and
+Wine 12.0-rc2: Mono 11.3.0), downloads `wine-mono-<version>-x86.msi` from
+`dl.winehq.org`, verifies the SHA-256 and keeps it in
+`/var/lib/sabyos/wine-mono/`. It copies the MSI to `/home/*/.cache/wine/`
+and `/etc/skel/.cache/wine/` and runs `wineboot -u` as the prefix owner
+with `mshtml` hidden for existing prefixes (`.wine`, `.wine32`,
+`.wine-proton`, `.wine-sabyos`, `.wine-sabyos32`, `.wine-sabywine`,
+`.wine-sabywine32`) that have no Mono yet. The service runs at each boot on
+installed systems and exits at once when everything is ready. The 85 MB
+MSIs do not fit the ISO, so the live ISO does not download them at boot:
+run `sudo sabyos-wine-dotnet fix` there when an app needs .NET.
+`sabyos-win-runner` now lets Wine install Mono from the cached MSI for new
+and existing prefixes (it hides only the Gecko prompt) and its error
+dialogs point to the new helpers. **DLL support:** the ISO adds `cabextract`
+and `xz-utils`, and installed systems install them in the background. New
+command `sabyos-wine-dlls` runs the bundled `winetricks` quietly on Wine
+prefixes (`list`, `install [VERBS...]`, `--all`, `--prefix PATH`) with
+common verbs such as `vcrun2022`, `vb6run` and `d3dx9`. **Plug and Play**
+`sabyos-pnp.service` and `sabyos-pnp-online.service` now have
+`ConditionKernelCommandLine=boot=live`, so installed systems skip them.
+New `/usr/local/bin/sabyos-pnp-wait` runs as `ExecStartPre` and waits for
+the desktop session (LXDE or KDE Plasma), not early boot or the login
+screen; the first success writes `/run/sabyos-pnp-desktop-seen` so the
+second service returns at once. The start limit is 960 seconds. **RAM
+reducer:** on 8 GB and less, `sabyos-lxde-desktop` now skips the PCManFM
+desktop process (about 44 MB RSS) too and draws a solid background
+(`SABYOS_LXDE_DESKTOP=1` forces icons), and the LXDE autostart no longer
+starts `xcompmgr` (about 4 MB plus X pixmap memory; `sabyos-win-runner`
+still starts it for transparent overlay apps and `sabyos-lxde-tune` stops
+an old one). `sabyos-update-login.desktop` now runs only in KDE Plasma.
+Low RAM mode (8 GB and less) stops and masks the `sabyos-update-check`
+timer and services at idle, and its stamp is `lowram-1.6.0.31`. Installed
+systems with 8 GB RAM or less now use the 2 GB disk swap file by default
+(was 4 GB or less); Settings shows the new 8 GB text.
+
 **Hotfix 31 (sabyOS 1.6.0.30):** **Steam games such as LOCKDOWN Protocol
 run on AMD graphics.** Newer Steam Proton versions use DXVK 2.7/3.x and
 vkd3d-proton, which need the Vulkan features of `VK_KHR_maintenance5` and
@@ -1188,12 +1228,16 @@ normal Linux programs. Nothing runs in a web page.
   services are masked, KWin uses the XRender backend without animations,
   PackageKit and ModemManager are stopped at idle, the apt hook no longer
   starts PackageKit, optional kded5 modules stay off, and sabyOS Store
-  loads the Debian package list only when needed. There is no zram
+  loads the Debian package list only when needed. **Hotfix 32:** on 8 GB
+  and less the background `sabyos-update-check` timer and services are
+  stopped and masked at idle, and on LXDE the PCManFM desktop process and
+  the xcompmgr compositor are skipped (about 48 MB less RAM at idle;
+  `SABYOS_LXDE_DESKTOP=1` brings the desktop icons back). There is no zram
   swap in RAM
 - **Swap memory setting**: in **sabyOS Settings > Swap memory** choose **No
   swap** or **Swap file on disk** (2 GB on the installed disk only). Installed
-  PCs with 4 GB RAM or less use the disk swap file by default; larger PCs use
-  no swap. The live USB always uses no swap
+  PCs with 8 GB RAM or less use the disk swap file by default (Hotfix 32;
+  was 4 GB); larger PCs use no swap. The live USB always uses no swap
 - **Crazy Error**: a joke app in the Start menu. Click **Start Crazy Error**
   for fake sabyOS error windows in time with an original fast tune. The
   windows are normal non-modal desktop windows; a small Stop pill, **Esc** or
@@ -1205,9 +1249,10 @@ normal Linux programs. Nothing runs in a web page.
   you sign in. LXDE is for 8 GB, 4 GB or less RAM and starts with lxpanel,
   Openbox, PCManFM, LXTerminal, LXRandR and logout. KDE Plasma stays the
   default. **Super+L** locks the screen in LXDE with `slock`; the logout
-  button on the panel returns to the lock screen. On LXDE with 5 GB RAM or
-  less, PCManFM desktop icons are skipped for a solid green background and
-  animations, thumbnails and screen blanking are off
+  button on the panel returns to the lock screen. On LXDE with 8 GB RAM or
+  less (Hotfix 32; was 5 GB), PCManFM desktop icons and the xcompmgr
+  compositor are skipped for a solid green background, and animations,
+  thumbnails and screen blanking are off
 - **Desktop version badge**: turn on **Show the sabyOS version on the
   desktop** in **sabyOS Settings > Desktop version** to show `sabyOS 1.4.0`
   at the bottom right in KDE Plasma or LXDE. The badge stays behind windows
@@ -1227,6 +1272,10 @@ normal Linux programs. Nothing runs in a web page.
   itself at live login. Open **Plug and Play Drivers** in the menu or run
   `sabyos-pnp gui`. The Recovery boot entries pass `sabyos.pnp=0` and skip
   the check completely
+- **Hotfix 32:** Plug and Play is for the live ISO only (installed systems
+  skip it) and starts when the desktop session shows up, not during early
+  boot or at the login screen. `sabyos-pnp-wait` waits for LXDE or KDE
+  Plasma and writes `/run/sabyos-pnp-desktop-seen`
 - **Temporary drivers (live boot):** packages go into the RAM overlay. They
   work for this live session and disappear at reboot
 - **Permanent drivers (installed OS):** the same helper installs packages to
@@ -1435,8 +1484,12 @@ normal Linux programs. Nothing runs in a web page.
   files, command tools, MSI installer, MSVC runtimes, MSXML and common
   controls) with basic 32-bit X11 and font libraries. Wine 12 (needs
   Internet and an installed disk) adds a combined 32-bit and 64-bit runtime
-  and 32-bit DXVK DLLs, but apps that need .NET or missing DLLs may still
-  fail with error 53
+  and 32-bit DXVK DLLs. .NET apps use Wine Mono, which
+  `sabyos-wine-dotnet` downloads and installs for every Wine install on
+  installed systems (run `sudo sabyos-wine-dotnet fix` on live or to install
+  it now), and `sabyos-wine-dlls` installs common DLLs with winetricks
+  (cabextract is included); some apps with other .NET versions or missing
+  DLLs may still fail with error 53
 - Windows kernel drivers (`.sys`) cannot run in Linux. sabyOS maps the
   hardware to native Linux drivers instead
 - Games with kernel anti-cheat (Easy Anti-Cheat, BattlEye) do not run
@@ -1700,6 +1753,13 @@ Not tested end-to-end yet:
   but the Mesa 25.0 upgrade was not run on a real Debian 12 system and no
   real Vulkan driver, Steam, Proton or LOCKDOWN Protocol session was
   available to test
+- The Hotfix 32 .NET/DLL support, Plug and Play wait and LXDE RAM changes on
+  the real laptop: Wine Mono auto-install was tested on the host with real
+  Wine 11.0 and Wine 12.0-rc2 (not with a .NET application), and the helper,
+  services and scripts were checked with sandbox roots and fake commands; the
+  live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
+  Play start order and RAM use, but no real Windows .NET app or DLL installer
+  was run and the systemd ordering was not measured on real hardware
 
 
 ## Project layout

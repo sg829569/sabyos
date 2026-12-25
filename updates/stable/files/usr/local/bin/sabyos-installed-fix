@@ -288,7 +288,12 @@ def fix_kwin(path):
 
 
 def fix_lxde_autostart(home):
-    """Add the light LXDE compositor to a user's own LXDE autostart file."""
+    """Remove the LXDE compositor autostart line from a user's LXDE autostart.
+
+    Hotfix 32: the normal LXDE desktop runs without xcompmgr (about 4 MB RSS
+    plus X pixmap memory at idle). sabyos-win-runner starts the compositor
+    only for transparent overlay apps.
+    """
     path = os.path.join(home, ".config", "lxsession", "LXDE", "autostart")
     if not os.path.isfile(path):
         return
@@ -297,12 +302,13 @@ def fix_lxde_autostart(home):
             text = fh.read()
     except OSError:
         return
-    if "sabyos-compositor" in text:
+    if "sabyos-compositor" not in text:
         return
-    new = text
+    lines = [line for line in text.splitlines()
+             if "sabyos-compositor" not in line]
+    new = "\n".join(lines)
     if new and not new.endswith("\n"):
         new += "\n"
-    new += "@/usr/local/bin/sabyos-compositor\n"
     owner, mode = _owner_mode(path)
     _write_preserve(path, new, owner, mode)
 
@@ -987,11 +993,12 @@ def ensure_browser_alternatives():
 
 
 def ensure_low_ram_swap():
-    """On installed 4 GB or smaller PCs, default to a 2 GB disk swap file.
+    """On installed 8 GB or smaller PCs, default to a 2 GB disk swap file.
 
     A user choice saved by the new Settings app has SABYOS_SWAP_CHOICE="user"
     and is never changed here. Old default "none" configs are migrated once,
-    so a 4 GB PC has a safety buffer before the OOM killer.
+    so an 8 GB gaming PC has a safety buffer before the OOM killer.
+    (Hotfix 32: the limit was 4 GB before.)
     """
     if not os.path.exists(INSTALLED_MARKER):
         return
@@ -1004,7 +1011,7 @@ def ensure_low_ram_swap():
                     break
     except (OSError, ValueError, IndexError):
         return
-    if mem_kb <= 0 or mem_kb > 4194304:
+    if mem_kb <= 0 or mem_kb > 8388608:
         return
     path = "/etc/sabyos/swap.conf"
     text = ""
@@ -1022,7 +1029,7 @@ def ensure_low_ram_swap():
     if not mode_ok:
         new_text = (
             "# sabyOS swap settings. Change in sabyOS Settings > Swap memory.\n"
-            "# 4 GB PCs get a 2 GB disk swap file by default so games have a safety buffer.\n"
+            "# 8 GB PCs and smaller get a 2 GB disk swap file by default so games have a safety buffer.\n"
             'SABYOS_SWAP_MODE="file"\n'
             'SABYOS_SWAP_SIZE_MB="2048"\n'
             'SABYOS_SWAP_CHOICE="default"\n'
@@ -1178,18 +1185,29 @@ def ensure_sudo_mode():
 
 
 def ensure_archives():
-    """Install 7-Zip support for Ark on older installed systems (Hotfix 26).
+    """Install archive tools on older installed systems (Hotfix 26, 32).
 
     Ark opens .7z, .rar, .zip and other archives only when the 7z command
-    is installed. New ISOs include p7zip-full and unrar-free. Installed
-    systems install them from apt in the background (at most one try per
-    day). The boot does not wait for it.
+    is installed. Winetricks needs cabextract for Windows DLL installers.
+    New ISOs include p7zip-full, unrar-free, cabextract and xz-utils.
+    Installed systems install the missing ones from apt in the background
+    (at most one try per day). The boot does not wait for it.
     """
     if not os.path.exists(INSTALLED_MARKER):
         return
-    if os.path.exists("/usr/bin/7z") or os.path.exists("/usr/bin/7zz"):
+    missing = []
+    if not (os.path.exists("/usr/bin/7z") or os.path.exists("/usr/bin/7zz")):
+        missing.append("p7zip-full")
+    if not (os.path.exists("/usr/bin/unrar-free")
+            or os.path.exists("/usr/bin/unrar")):
+        missing.append("unrar-free")
+    if not os.path.exists("/usr/bin/cabextract"):
+        missing.append("cabextract")
+    if not (os.path.exists("/usr/bin/xz") or os.path.exists("/bin/xz")):
+        missing.append("xz-utils")
+    if not missing:
         return
-    marker = "/var/lib/sabyos/7zip-install-tried"
+    marker = "/var/lib/sabyos/archives-install-tried"
     try:
         if (os.path.exists(marker)
                 and (time.time() - os.path.getmtime(marker)) < 86400):
@@ -1209,8 +1227,8 @@ def ensure_archives():
         "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
         "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false update >/dev/null 2>&1; "
         "%s -o APT::Sandbox::User=root -o Acquire::Check-Date=false -y --no-install-recommends "
-        "install p7zip-full unrar-free >/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
-        % (apt, apt, marker)
+        "install %s >/dev/null 2>&1; mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, apt, " ".join(missing), marker)
     )
     try:
         subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
@@ -1450,6 +1468,38 @@ def ensure_gpu_vulkan_fix():
         pass
 
 
+def ensure_wine_dotnet():
+    """Enable and start the Wine .NET (Wine Mono) service (Hotfix 32).
+
+    New ISOs have sabyos-wine-dotnet.service enabled. The update feed cannot
+    carry multi-user.target.wants symlinks, so add it here. Start the
+    service in the background after an update; it exits at once when every
+    Wine install, user cache and prefix already has Mono.
+    """
+    helper = "/usr/local/bin/sabyos-wine-dotnet"
+    unit = "/etc/systemd/system/sabyos-wine-dotnet.service"
+    wants = "/etc/systemd/system/multi-user.target.wants"
+    link = wants + "/sabyos-wine-dotnet.service"
+    if not os.path.isfile(helper) or not os.path.isfile(unit):
+        return
+    try:
+        if os.path.isdir(wants) and not os.path.lexists(link):
+            os.symlink(unit, link)
+    except OSError:
+        pass
+    try:
+        subprocess.run(["systemctl", "daemon-reload"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=20)
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(["systemctl", "start", "--no-block", "sabyos-wine-dotnet.service"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
 def _safe_call(func, *args):
     try:
         return func(*args)
@@ -1471,7 +1521,7 @@ def main():
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs,
                  ensure_fingerprint_support, ensure_gpu_vulkan_fix,
-                 ensure_low_ram_swap):
+                 ensure_wine_dotnet, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

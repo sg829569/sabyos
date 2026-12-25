@@ -594,6 +594,43 @@ HOTFIX31 = (
     'version 1.6.0.30.'
 )
 
+HOTFIX32 = (
+    ' Hotfix 32 (update 1.6.0.31): .NET and DLL support for Wine, Plug and '
+    'Play only when the live desktop starts, and less RAM use on LXDE and '
+    '8 GB PCs. New helper sabyos-wine-dotnet and service '
+    'sabyos-wine-dotnet.service (installed systems only; no done marker, so '
+    'it checks again at each boot and exits at once when ready) read the '
+    'Wine Mono version and SHA-256 that each Wine install expects from '
+    'appwiz.cpl, download the matching wine-mono MSI from dl.winehq.org, '
+    'verify it, keep it in /var/lib/sabyos/wine-mono, copy it to '
+    '/home/*/.cache/wine and /etc/skel/.cache/wine and run wineboot -u as '
+    'the owner for existing prefixes (.wine, .wine32, .wine-proton, '
+    '.wine-sabyos, .wine-sabyos32, .wine-sabywine, .wine-sabywine32) that '
+    'have no Mono yet. This covers Wine 11 (Mono 10.4.1), sabyWine and '
+    'Wine 12 (Mono 11.3.0). The 85 MB MSIs do not fit the ISO, so the live '
+    'ISO does not download them at boot: run "sudo sabyos-wine-dotnet fix" '
+    'there when an app needs .NET. sabyos-win-runner installs Mono from the '
+    'cached MSI for new and existing prefixes (it hides only the Gecko '
+    'prompt) and points error dialogs to the new helpers. New package '
+    'cabextract (and xz-utils) for winetricks; installed systems install '
+    'them in the background. New command sabyos-wine-dlls runs the bundled '
+    'winetricks quietly (list, install, --all, --prefix) for common DLL '
+    'verbs such as vcrun2022, vb6run and d3dx9. sabyos-pnp.service and '
+    'sabyos-pnp-online.service now have ConditionKernelCommandLine=boot=live '
+    '(live ISO only) and wait for the desktop session with the new '
+    'sabyos-pnp-wait pre-start (marker /run/sabyos-pnp-desktop-seen), with a '
+    '960 second start limit. RAM reducer: on 8 GB and less, '
+    'sabyos-lxde-desktop also skips the PCManFM desktop process (about '
+    '44 MB) for a solid background, the LXDE autostart no longer starts '
+    'xcompmgr (about 4 MB plus X pixmap memory; overlay apps start it on '
+    'demand), the login update check runs only in KDE Plasma and Low RAM '
+    'mode stops and masks the sabyos-update-check timer and services at '
+    'idle. The Low RAM stamp is lowram-1.6.0.31. Installed 8 GB PCs now use '
+    'the 2 GB disk swap file by default (was 4 GB), and Settings shows the '
+    'new 8 GB text. Stable and beta update feeds and /etc/sabyos-release '
+    'are version 1.6.0.31.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -624,7 +661,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -668,9 +705,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.30"
+    version = "1.6.0.31"
     codename = "Green Bloom"
-    released = "2026-12-24"
+    released = "2026-12-25"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

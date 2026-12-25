@@ -400,6 +400,24 @@ else
     export WINEFSYNC="${WINEFSYNC:-1}"
 fi
 export WINEARCH="$ARCH"
+# Hotfix 32: .NET (Wine Mono) for all Wine installs. The boot service
+# sabyos-wine-dotnet keeps the matching Wine Mono MSI in
+# /var/lib/sabyos/wine-mono and copies it to every user cache. Copy it here
+# too for users created after the last boot. Wine installs Mono from
+# ~/.cache/wine during prefix setup. Without the MSI, hide the Mono prompt
+# as before.
+WINE_MONO_CACHED=0
+mkdir -p "$HOME/.cache/wine" 2>/dev/null || true
+for _msi in /var/lib/sabyos/wine-mono/wine-mono-*-x86.msi; do
+    [ -f "$_msi" ] || continue
+    _base="${_msi##*/}"
+    if [ ! -f "$HOME/.cache/wine/$_base" ]; then
+        cp -f "$_msi" "$HOME/.cache/wine/$_base" 2>/dev/null || true
+    fi
+done
+if ls "$HOME"/.cache/wine/wine-mono-*.msi >/dev/null 2>&1; then
+    WINE_MONO_CACHED=1
+fi
 echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX ===" >>"$LOG" 2>&1 || true
 # Keep useful error lines in the log; fixme messages are only noise.
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
@@ -447,10 +465,15 @@ if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$READY" ]; then
         echo "=== sabyOS Wine setup: $(date) ==="
     } >>"$LOG"
     # Hide the Mono/Gecko installer prompts only while Wine builds the
-    # profile. Apps still get the normal prompt when they need those parts.
+    # profile. With the cached Wine Mono MSI (Hotfix 32), Wine installs
+    # Mono during wineboot and only the Gecko prompt is hidden.
     setup_overrides="${WINEDLLOVERRIDES:-}"
-    setup_overrides="${setup_overrides:+$setup_overrides;}mscoree,mshtml="
-    WINEDLLOVERRIDES="$setup_overrides" timeout 180 "$WINE_CMD" wineboot -u >>"$LOG" 2>&1 || true
+    if [ "$WINE_MONO_CACHED" = "1" ]; then
+        setup_overrides="${setup_overrides:+$setup_overrides;}mshtml="
+    else
+        setup_overrides="${setup_overrides:+$setup_overrides;}mscoree,mshtml="
+    fi
+    WINEDLLOVERRIDES="$setup_overrides" timeout 240 "$WINE_CMD" wineboot -u >>"$LOG" 2>&1 || true
     if [ -x "$WINE_ROOT/bin/wineserver" ]; then
         timeout 20 "$WINE_ROOT/bin/wineserver" -w >/dev/null 2>&1 || true
     elif command -v wineserver >/dev/null 2>&1; then
@@ -465,17 +488,43 @@ if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$READY" ]; then
     fi
 fi
 
+# Existing prefixes from older sabyOS builds get Wine Mono one time when the
+# MSI is already in the cache (the boot service normally does this).
+if [ "$WINE_MONO_CACHED" = "1" ] && [ ! -d "$WINEPREFIX/drive_c/windows/mono" ] && \
+   [ ! -f "$WINEPREFIX/.sabyos-mono-ready" ]; then
+    echo "=== sabyOS Wine Mono setup: $(date) ===" >>"$LOG"
+    mono_overrides="${WINEDLLOVERRIDES:-}"
+    case ",$mono_overrides," in
+        *,mscoree=*) ;;
+        *)
+            mono_overrides="${mono_overrides:+$mono_overrides;}mshtml="
+            WINEDLLOVERRIDES="$mono_overrides" timeout 300 "$WINE_CMD" wineboot -u >>"$LOG" 2>&1 || true
+            if [ -x "$WINE_ROOT/bin/wineserver" ]; then
+                timeout 20 "$WINE_ROOT/bin/wineserver" -w >/dev/null 2>&1 || true
+            fi
+            ;;
+    esac
+    touch "$WINEPREFIX/.sabyos-mono-ready" 2>/dev/null || true
+fi
+
 # One-time setup for the modern compatibility layer profile. A native DXVK
 # override is only added when the bundled DXVK DLLs are really copied in and
 # Vulkan works. Older sabyOS builds set native d3d overrides without DXVK,
 # which made DirectX apps fail to start.
-# Hide the Wine Mono and Gecko installer prompts. Without Wine Mono, .NET
-# apps cannot use the prompt anyway, and many games and Adobe AIR apps hang
-# behind the prompt before they start. Apps that ship their own runtime work.
-case ",${WINEDLLOVERRIDES:-}," in
-    *,mscoree=*) ;;
-    *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=" ;;
-esac
+# Hide the Wine Mono and Gecko installer prompts when Wine Mono is not in
+# the cache (many games and Adobe AIR apps hang behind the prompt). With the
+# cached MSI (Hotfix 32), Mono is installed, so hide only the Gecko prompt.
+if [ "$WINE_MONO_CACHED" = "1" ]; then
+    case ",${WINEDLLOVERRIDES:-}," in
+        *,mshtml=*) ;;
+        *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mshtml=" ;;
+    esac
+else
+    case ",${WINEDLLOVERRIDES:-}," in
+        *,mscoree=*) ;;
+        *) export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml=" ;;
+    esac
+fi
 # Use Windows 10 mode for the standard Wine profile too. Newer games and
 # launchers check the Windows version before they start.
 if [ ! -f "$WINEPREFIX/.sabyos-win10" ]; then
@@ -624,13 +673,13 @@ if [ "$rc" -ne 0 ]; then
         if [ -f "$WINE_ROOT/lib/wine/i386-windows/cmd.exe" ] || \
            [ -f /opt/wine-stable/lib/wine/i386-windows/cmd.exe ] || \
            [ -d /opt/wine-devel/lib/wine/i386-windows ]; then
-            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. Apps that need .NET or extra DLLs may still not run.\n\nLog file:\n$LOG"
+            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. For .NET apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         else
-            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support.\n\nLog file:\n$LOG"
+            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support. For .NET apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         fi
         show_error "Windows app failed" "$text"
     else
-        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nsome apps need extra DLLs, .NET or 3D drivers that are not included.\n\nLog file:\n$LOG"
+        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nSome apps need extra DLLs, .NET or 3D drivers. For .NET run 'sudo sabyos-wine-dotnet fix'. For extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
     fi
 fi
 exit "$rc"

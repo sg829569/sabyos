@@ -9,6 +9,13 @@ if [ "${mem_kb:-0}" -lt 8388608 ]; then low=1; fi
 if grep -qw 'sabyos.lowram=1' /proc/cmdline 2>/dev/null; then low=1; fi
 [ "$low" = "1" ] || exit 0
 
+# Hotfix 32: the normal LXDE desktop runs without a compositor (no xcompmgr
+# autostart). Stop one left over from an older autostart; transparent overlay
+# apps start the compositor again on demand.
+if command -v pkill >/dev/null 2>&1; then
+    pkill -x xcompmgr >/dev/null 2>&1 || true
+fi
+
 # Keep the screen on while a game is running. Games in LXDE have no D-Bus
 # screensaver inhibitor, so a blank screen can look like a freeze.
 if command -v xset >/dev/null 2>&1; then

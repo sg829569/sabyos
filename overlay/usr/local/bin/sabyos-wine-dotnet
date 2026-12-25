@@ -1,0 +1,530 @@
+#!/usr/bin/python3
+"""sabyOS Wine .NET support: Wine Mono for every Wine install (Hotfix 32).
+
+Wine installs Wine Mono (the Wine .NET Framework replacement) from
+~/.cache/wine/wine-mono-<version>-x86.msi during wineboot. Each Wine build
+expects one exact Wine Mono version and SHA-256; both are stored as strings
+in lib/wine/x86_64-windows/appwiz.cpl. This helper:
+
+  1. finds every Wine install (/opt/wine-stable, /opt/sabyos-wine, other
+     /opt/wine* folders and the Wine selected by sabyos-wine-version),
+  2. reads the expected Wine Mono version and SHA-256 from appwiz.cpl,
+  3. downloads the MSI from dl.winehq.org, checks the SHA-256 and keeps it in
+     /var/lib/sabyos/wine-mono/ (the ISO has no room for the 85 MB MSIs),
+  4. copies the MSI to /home/*/.cache/wine/ and /etc/skel/.cache/wine/,
+  5. runs "wineboot -u" (as the prefix owner, with mshtml hidden) for every
+     existing Wine prefix that has no Mono yet: .wine, .wine32, .wine-proton,
+     .wine-sabyos, .wine-sabyos32, .wine-sabywine, .wine-sabywine32.
+
+Usage: sabyos-wine-dotnet status   JSON report
+       sabyos-wine-dotnet fix      install Wine Mono now (exit 1 on failure)
+       sabyos-wine-dotnet --auto   boot service: quiet exit when nothing is
+                                   needed; failures retry at the next boot
+"""
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+ROOT = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+CACHE_DIR = ROOT + "/var/lib/sabyos/wine-mono"
+LOG = ROOT + "/var/log/sabyos-wine-dotnet.log"
+WINE_DIRS = ("/opt/wine-stable", "/opt/sabyos-wine", "/opt/wine-devel",
+             "/opt/wine-staging", "/opt/sabywine", "/opt/sabyos-wine12")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+VERSION_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*$")
+
+
+def log(message):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def file_ok(path, sha256):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+    except OSError:
+        return False
+    return sha256_file(path) == sha256
+
+
+def parse_mono(cpl_path):
+    """Return (version, sha256) for Wine Mono from appwiz.cpl strings."""
+    try:
+        with open(cpl_path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    strings = [s.decode("ascii", "ignore")
+               for s in re.findall(rb"[\x20-\x7e]{3,}", data)]
+    for index, text in enumerate(strings):
+        if "winemono.php" not in text:
+            continue
+        version = None
+        sha = None
+        for prev in reversed(strings[max(0, index - 8):index]):
+            item = prev.strip()
+            if sha is None and HEX64_RE.match(item):
+                sha = item
+                continue
+            if version is None and VERSION_RE.match(item):
+                version = item
+                break
+        if version and sha:
+            return version, sha
+    return None
+
+
+def discover_runtimes(root):
+    """Find Wine installs and the Wine Mono version each one expects."""
+    seen = set()
+    roots = []
+
+    def add(path):
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if path in seen:
+            return
+        seen.add(path)
+        wine = os.path.join(path, "bin", "wine")
+        if os.path.isfile(wine) and os.access(wine, os.X_OK):
+            roots.append(path)
+
+    for name in WINE_DIRS:
+        add(root + name)
+    opt = root + "/opt"
+    try:
+        for name in sorted(os.listdir(opt)):
+            if "wine" in name.lower():
+                add(os.path.join(opt, name))
+    except OSError:
+        pass
+    if os.path.isfile(root + "/usr/lib/wine/x86_64-windows/appwiz.cpl"):
+        add(root + "/usr")
+    for path in list(roots):
+        cpl = os.path.join(path, "lib", "wine", "x86_64-windows", "appwiz.cpl")
+        if not os.path.isfile(cpl):
+            cpl = os.path.join(path, "lib", "wine", "i386-windows", "appwiz.cpl")
+        if not os.path.isfile(cpl):
+            # A Wine folder below /opt without appwiz.cpl is not a full install.
+            roots.remove(path)
+    runtimes = []
+    for path in roots:
+        info = None
+        for arch in ("x86_64-windows", "i386-windows"):
+            cpl = os.path.join(path, "lib", "wine", arch, "appwiz.cpl")
+            if os.path.isfile(cpl):
+                info = parse_mono(cpl)
+                if info:
+                    break
+        if not info:
+            log("Wine at %s: no Wine Mono version in appwiz.cpl; skipped." % path)
+            continue
+        version, sha = info
+        msi = "wine-mono-%s-x86.msi" % version
+        runtimes.append({
+            "root": path,
+            "wine": os.path.join(path, "bin", "wine"),
+            "mono": version,
+            "sha256": sha.lower(),
+            "msi": msi,
+            "url": "https://dl.winehq.org/wine/wine-mono/%s/%s" % (version, msi),
+            "cache_file": os.path.join(CACHE_DIR, msi),
+        })
+    return runtimes
+
+
+def selected_wine(root, runtimes):
+    helper = root + "/usr/local/bin/sabyos-wine-version"
+    if os.path.isfile(helper) and os.access(helper, os.X_OK):
+        try:
+            res = subprocess.run([helper, "path"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=15,
+                                 text=True)
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if lines and os.access(lines[0], os.X_OK):
+                return lines[0]
+        except Exception:
+            pass
+    for rt in runtimes:
+        if os.access(rt["wine"], os.X_OK):
+            return rt["wine"]
+    return None
+
+
+def home_dirs(root):
+    homes = []
+    base = root + "/home"
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(base, name)
+        if os.path.isdir(path):
+            homes.append(path)
+    skel = root + "/etc/skel"
+    if os.path.isdir(skel):
+        homes.append(skel)
+    return homes
+
+
+def find_prefixes(homes):
+    prefixes = []
+    for home in homes:
+        if home.endswith("/etc/skel"):
+            continue
+        try:
+            names = sorted(os.listdir(home))
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(".wine"):
+                continue
+            prefix = os.path.join(home, name)
+            if (os.path.isdir(prefix)
+                    and os.path.isfile(os.path.join(prefix, "system.reg"))
+                    and os.path.isdir(os.path.join(prefix, "drive_c"))):
+                prefixes.append((home, prefix))
+    return prefixes
+
+
+def mono_installed(prefix):
+    mono = os.path.join(prefix, "drive_c", "windows", "mono")
+    try:
+        return os.path.isdir(mono) and bool(os.listdir(mono))
+    except OSError:
+        return False
+
+
+def network_ready():
+    for host in ("dl.winehq.org", "winehq.org"):
+        try:
+            with socket.create_connection((host, 443), timeout=5):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def wait_for_network(max_wait=90):
+    if os.environ.get("SABYOS_WINE_DOTNET_WAIT") == "0":
+        return network_ready()
+    deadline = time.time() + max_wait
+    while True:
+        if network_ready():
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(4)
+
+
+def download_file(url, out):
+    tools = []
+    curl = shutil.which("curl")
+    wget = shutil.which("wget")
+    if curl:
+        tools.append([curl, "-fsSL", "--retry", "2", "--connect-timeout", "15",
+                      "--max-time", "900", "-o", out, url])
+    if wget:
+        tools.append([wget, "-q", "-T", "30", "-O", out, url])
+    for cmd in tools:
+        try:
+            if os.path.exists(out):
+                os.unlink(out)
+        except OSError:
+            pass
+        try:
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=960)
+        except Exception:
+            continue
+        if res.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+            return True
+    try:
+        if os.path.exists(out):
+            os.unlink(out)
+    except OSError:
+        pass
+    return False
+
+
+def ensure_cached(rt):
+    """Make sure the verified MSI is in the system cache. Return True on ok."""
+    dst = rt["cache_file"]
+    if file_ok(dst, rt["sha256"]):
+        return True
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+    except OSError:
+        pass
+    tmp = dst + ".part"
+    log("Downloading Wine Mono %s from %s" % (rt["mono"], rt["url"]))
+    if not download_file(rt["url"], tmp):
+        log("Download failed for " + rt["msi"])
+        return False
+    got = sha256_file(tmp)
+    if got != rt["sha256"]:
+        log("SHA-256 mismatch for %s: got %s, expected %s"
+            % (rt["msi"], got, rt["sha256"]))
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+    try:
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+    except OSError as exc:
+        log("Could not save %s: %s" % (dst, exc))
+        return False
+    log("Wine Mono %s saved to %s" % (rt["mono"], dst))
+    return True
+
+
+def install_home_msi(home, rt):
+    """Copy the cached MSI into <home>/.cache/wine for Wine to find it."""
+    src = rt["cache_file"]
+    dst_dir = os.path.join(home, ".cache", "wine")
+    dst = os.path.join(dst_dir, rt["msi"])
+    if file_ok(dst, rt["sha256"]):
+        return True
+    if not file_ok(src, rt["sha256"]):
+        return False
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        tmp = dst + ".sabyos-tmp"
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, 0o644)
+        if os.geteuid() == 0:
+            st = os.stat(home)
+            if st.st_uid != 0:
+                for path in (os.path.join(home, ".cache"), dst_dir, tmp):
+                    try:
+                        os.chown(path, st.st_uid, st.st_gid)
+                    except OSError:
+                        pass
+        os.replace(tmp, dst)
+    except OSError as exc:
+        log("Could not copy %s to %s: %s" % (rt["msi"], home, exc))
+        return False
+    return True
+
+
+def wine_candidates(prefix, runtimes, default_wine, root):
+    cands = []
+
+    def add(path):
+        if path and os.access(path, os.X_OK) and path not in cands:
+            cands.append(path)
+
+    if "sabywine" in os.path.basename(prefix):
+        add(root + "/opt/sabyos-wine/bin/wine")
+    add(default_wine)
+    for rt in runtimes:
+        if file_ok(rt["cache_file"], rt["sha256"]):
+            add(rt["wine"])
+    return cands
+
+
+def update_prefix(home, prefix, runtimes, default_wine):
+    """Run wineboot -u so Wine installs Wine Mono into the prefix."""
+    if mono_installed(prefix):
+        return True
+    try:
+        st = os.stat(prefix)
+    except OSError:
+        return True
+    euid = os.geteuid()
+    if euid != 0 and st.st_uid != euid:
+        log("Skip prefix owned by another user: " + prefix)
+        return False
+    cands = wine_candidates(prefix, runtimes, default_wine, ROOT)
+    if not cands:
+        log("No Wine binary found for prefix " + prefix)
+        return False
+    for wine in cands:
+        wine_root = os.path.dirname(os.path.dirname(wine))
+        wineboot = os.path.join(wine_root, "bin", "wineboot")
+        if os.access(wineboot, os.X_OK):
+            cmd = [wineboot, "-u"]
+        else:
+            cmd = [wine, "wineboot", "-u"]
+        env = dict(os.environ)
+        env.update({"HOME": home, "WINEPREFIX": prefix,
+                    "WINEDLLOVERRIDES": "mshtml=", "WINEDEBUG": "-all",
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "LANG": "C", "LC_ALL": "C"})
+        use_env = env
+        if euid == 0 and st.st_uid != 0:
+            try:
+                user = pwd.getpwuid(st.st_uid).pw_name
+            except KeyError:
+                log("Skip prefix (no user for uid %d): %s" % (st.st_uid, prefix))
+                return False
+            runuser = shutil.which("runuser") or "/usr/sbin/runuser"
+            cmd = [runuser, "-u", user, "--", "env", "HOME=" + home,
+                   "WINEPREFIX=" + prefix, "WINEDLLOVERRIDES=mshtml=",
+                   "WINEDEBUG=-all", "PATH=/usr/local/bin:/usr/bin:/bin",
+                   "LANG=C", "LC_ALL=C"] + cmd
+            use_env = dict(os.environ)
+        log("Wine Mono: updating prefix %s with %s" % (prefix, wine))
+        try:
+            subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=300, cwd=home, env=use_env, check=False)
+        except subprocess.TimeoutExpired:
+            log("Timeout updating prefix " + prefix)
+            continue
+        except Exception as exc:
+            log("Error updating prefix %s: %s" % (prefix, exc))
+            continue
+        if mono_installed(prefix):
+            log("Wine Mono installed in " + prefix)
+            return True
+    log("Wine Mono was not installed in " + prefix)
+    return False
+
+
+def collect_state(root):
+    runtimes = discover_runtimes(root)
+    homes = home_dirs(root)
+    prefixes = find_prefixes(homes)
+    return runtimes, homes, prefixes
+
+
+def cmd_status(root):
+    runtimes, homes, prefixes = collect_state(root)
+    data = {
+        "cache": CACHE_DIR,
+        "log": LOG,
+        "runtimes": [],
+        "prefixes": [],
+        "homes_missing_msi": [],
+    }
+    for rt in runtimes:
+        data["runtimes"].append({
+            "root": rt["root"],
+            "mono": rt["mono"],
+            "sha256": rt["sha256"],
+            "msi": rt["msi"],
+            "url": rt["url"],
+            "cache_file": rt["cache_file"],
+            "cached": file_ok(rt["cache_file"], rt["sha256"]),
+        })
+    for home, prefix in prefixes:
+        data["prefixes"].append({"home": home, "path": prefix,
+                                 "mono": mono_installed(prefix)})
+    for home in homes:
+        for rt in runtimes:
+            path = os.path.join(home, ".cache", "wine", rt["msi"])
+            if not file_ok(path, rt["sha256"]):
+                data["homes_missing_msi"].append(path)
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def cmd_run(root, auto=False):
+    runtimes, homes, prefixes = collect_state(root)
+    if not runtimes:
+        if not auto:
+            print("No Wine install found. Nothing to do.")
+        log("No Wine install found; nothing to do.")
+        return 0
+    cache_missing = [rt for rt in runtimes
+                     if not file_ok(rt["cache_file"], rt["sha256"])]
+    home_missing = any(
+        not file_ok(os.path.join(home, ".cache", "wine", rt["msi"]), rt["sha256"])
+        for rt in runtimes for home in homes)
+    pending = [(home, prefix) for home, prefix in prefixes
+               if not mono_installed(prefix)]
+    if not cache_missing and not home_missing and not pending:
+        if not auto:
+            print("Wine Mono is ready for all Wine installs and prefixes.")
+        return 0
+    failed = False
+    if cache_missing:
+        wait_for_network(90 if auto else 60)
+        for rt in cache_missing:
+            if not ensure_cached(rt):
+                failed = True
+    any_cached = False
+    for rt in runtimes:
+        if not file_ok(rt["cache_file"], rt["sha256"]):
+            failed = True
+            continue
+        any_cached = True
+        for home in homes:
+            if not install_home_msi(home, rt):
+                failed = True
+                log("Could not copy %s to %s" % (rt["msi"], home))
+    if pending and not any_cached:
+        log("No cached Wine Mono MSI; prefixes wait for the next try.")
+        failed = True
+    elif pending:
+        default_wine = selected_wine(root, runtimes)
+        for home, prefix in pending:
+            if not update_prefix(home, prefix, runtimes, default_wine):
+                failed = True
+    if failed:
+        if auto:
+            log("Wine Mono setup is not complete; it will try again at the next boot.")
+            return 0
+        print("Wine Mono setup is not complete. See %s" % LOG, file=sys.stderr)
+        return 1
+    message = "Wine Mono is ready for all Wine installs and prefixes."
+    if not auto:
+        print(message)
+    log(message)
+    return 0
+
+
+def main(argv):
+    root = ROOT
+    mode = "fix"
+    for arg in argv:
+        if arg in ("status", "--status"):
+            mode = "status"
+        elif arg in ("--auto", "auto"):
+            mode = "auto"
+        elif arg in ("fix", "--fix", "install"):
+            mode = "fix"
+        elif arg in ("-h", "--help"):
+            print("Usage: sabyos-wine-dotnet [status|fix|--auto]")
+            return 0
+        else:
+            print("Unknown option: " + arg, file=sys.stderr)
+            print("Usage: sabyos-wine-dotnet [status|fix|--auto]", file=sys.stderr)
+            return 2
+    if mode == "status":
+        return cmd_status(root)
+    return cmd_run(root, auto=(mode == "auto"))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

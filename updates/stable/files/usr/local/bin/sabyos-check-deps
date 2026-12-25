@@ -18,6 +18,8 @@ REQUIRED_COMMANDS = [
     "x-www-browser",
     # 7-Zip: Ark uses 7z for .7z, .rar, .zip and other archive types.
     "7z",
+    # cabextract: winetricks uses it for Windows DLL installers (Hotfix 32).
+    "cabextract",
     # sabyOS Storage Space (Recovery mode) disk tools.
     "sfdisk", "partx", "partprobe", "lsblk", "blkid", "resize2fs",
     "e2fsck", "dumpe2fs",
@@ -27,6 +29,9 @@ REQUIRED_FILES = [
     "/usr/local/bin/sabyos-touchpad",
     "/usr/local/bin/sabyos-fingerprint",
     "/usr/local/bin/sabyos-gpu-fix",
+    "/usr/local/bin/sabyos-wine-dotnet",
+    "/usr/local/bin/sabyos-wine-dlls",
+    "/usr/local/bin/sabyos-pnp-wait",
     "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
     "/usr/lib/polkit-1/polkitd",
 ]

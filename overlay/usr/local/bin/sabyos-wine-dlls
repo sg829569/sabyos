@@ -1,0 +1,212 @@
+#!/bin/bash
+# sabyOS Windows DLL helper (Hotfix 32).
+# Installs common Microsoft DLLs and runtimes into Wine prefixes with the
+# bundled winetricks. cabextract and xz-utils are included for winetricks
+# (new ISOs and installed systems after the update).
+#
+# Usage: sabyos-wine-dlls list
+#        sabyos-wine-dlls install [VERBS...]
+#        sabyos-wine-dlls install --all [VERBS...]
+#        sabyos-wine-dlls install --prefix PREFIX [VERBS...]
+#        sabyos-wine-dlls [--prefix PREFIX] VERB [VERB...]
+#
+# Without a list of verbs, "install" uses vcrun2022 and vb6run. Without
+# --prefix or --all, the existing Wine prefixes of the current user
+# (~/.wine, ~/.wine32, ~/.wine-sabyos, ~/.wine-sabyos32, ~/.wine-sabywine,
+# ~/.wine-sabywine32) are updated. Log: ~/.cache/sabyos-wine-dlls.log.
+# .NET Framework apps use Wine Mono: "sudo sabyos-wine-dotnet fix".
+set -u
+
+ROOT="${SABYOS_ROOT:-}"
+ROOT="${ROOT%/}"
+WINETRICKS="${SABYOS_WINETRICKS:-/usr/local/bin/winetricks}"
+DEFAULT_VERBS=(vcrun2022 vb6run)
+COMMON_VERBS="vcrun2022 vcrun2019 vb6run d3dx9 gdiplus msxml6 riched20 mfc42"
+PREFIX_NAMES=(".wine" ".wine32" ".wine-proton" ".wine-sabyos" ".wine-sabyos32" ".wine-sabywine" ".wine-sabywine32")
+
+usage() {
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+show_list() {
+    cat <<'EOF'
+Common Windows DLL and runtime verbs for sabyos-wine-dlls install:
+  vcrun2022   Visual C++ 2015-2022 runtime (msvcp140, vcruntime140 and more)
+  vcrun2019   Visual C++ 2015-2019 runtime
+  vb6run      Visual Basic 6 runtime
+  d3dx9       DirectX 9 d3dx9 DLLs (d3dx9_24 to d3dx9_43)
+  gdiplus     GDI+ (gdiplus.dll)
+  msxml6      MSXML 6
+  riched20    RichEdit 2.0/3.0 (riched20, msftedit)
+  mfc42       Microsoft Foundation Classes 4.2
+Any other winetricks verb is accepted too.
+.NET Framework apps use Wine Mono: "sudo sabyos-wine-dotnet fix" installs it.
+EOF
+}
+
+if [ "$#" -lt 1 ]; then
+    usage >&2
+    exit 2
+fi
+case "${1:-}" in
+    -h|--help|help) usage; exit 0 ;;
+    list|--list|verbs) show_list; exit 0 ;;
+esac
+
+ACTION="install"
+if [ "${1:-}" = "install" ] || [ "${1:-}" = "add" ]; then
+    shift
+fi
+PREFIX=""
+ALL=0
+VERBS=()
+while [ "$#" -ge 1 ]; do
+    case "$1" in
+        --all) ALL=1; shift ;;
+        --prefix)
+            PREFIX="${2:-}"
+            shift 2 || shift
+            ;;
+        --prefix=*)
+            PREFIX="${1#--prefix=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --) shift; break ;;
+        -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+while [ "$#" -ge 1 ]; do
+    VERBS+=("$1")
+    shift
+done
+if [ "${#VERBS[@]}" -eq 0 ]; then
+    VERBS=("${DEFAULT_VERBS[@]}")
+fi
+
+if [ ! -x "$WINETRICKS" ]; then
+    echo "winetricks is not installed ($WINETRICKS)." >&2
+    exit 1
+fi
+if ! command -v cabextract >/dev/null 2>&1; then
+    echo "cabextract is missing. Winetricks needs it for Windows DLL installers." >&2
+    echo "Install it with: sudo apt-get install -y cabextract xz-utils" >&2
+    echo "On an installed sabyOS system it is installed automatically at boot." >&2
+    exit 1
+fi
+for tool in curl wget; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "Warning: $tool is missing; winetricks may fail to download files." >&2
+    fi
+done
+
+sabywine_wine() {
+    if [ -x "$ROOT/opt/sabyos-wine/bin/wine" ]; then
+        echo "$ROOT/opt/sabyos-wine/bin/wine"
+        return 0
+    fi
+    return 1
+}
+
+pick_wine() {
+    local prefix="$1" sel=""
+    case "$(basename "$prefix")" in
+        *sabywine*) sabywine_wine && return 0 ;;
+    esac
+    if [ -x "$ROOT/usr/local/bin/sabyos-wine-version" ]; then
+        sel="$("$ROOT/usr/local/bin/sabyos-wine-version" path 2>/dev/null | head -n 1)"
+        if [ -n "$sel" ] && [ -x "$sel" ]; then
+            echo "$sel"
+            return 0
+        fi
+    fi
+    for cand in "$ROOT/opt/wine-stable/bin/wine" "$ROOT/opt/sabyos-wine/bin/wine" \
+                "$ROOT"/opt/wine*/bin/wine "$ROOT/usr/bin/wine"; do
+        if [ -x "$cand" ]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+LOG=""
+run_winetricks() {
+    local home="$1" prefix="$2" user="${3:-}" owner=""
+    local wine log
+    if [ ! -f "$prefix/system.reg" ] || [ ! -d "$prefix/drive_c" ]; then
+        echo "SKIP $prefix (no Wine prefix)"
+        return 1
+    fi
+    wine="$(pick_wine "$prefix")" || {
+        echo "FAIL $prefix (no Wine binary found)"
+        return 1
+    }
+    log="${XDG_CACHE_HOME:-$home/.cache}/sabyos-wine-dlls.log"
+    echo "==> $prefix ($(basename "$wine")): winetricks -q ${VERBS[*]}"
+    if [ "$(id -u)" = "0" ] && [ -n "$user" ]; then
+        runuser -u "$user" -- env HOME="$home" WINEPREFIX="$prefix" WINE="$wine" \
+            WINEDEBUG=-all "$WINETRICKS" -q "${VERBS[@]}"
+    else
+        HOME="$home" WINEPREFIX="$prefix" WINE="$wine" WINEDEBUG=-all \
+            "$WINETRICKS" -q "${VERBS[@]}"
+    fi
+    local rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "OK   $prefix"
+    else
+        echo "FAIL $prefix (winetricks exit code $rc)"
+    fi
+    return "$rc"
+}
+
+declare -a TARGETS=()
+if [ -n "$PREFIX" ]; then
+    PREFIX="${PREFIX%/}"
+    TARGETS+=("$PREFIX")
+elif [ "$ALL" = "1" ]; then
+    for home in "$ROOT"/home/*; do
+        [ -d "$home" ] || continue
+        for name in "${PREFIX_NAMES[@]}"; do
+            p="$home/$name"
+            if [ -f "$p/system.reg" ] && [ -d "$p/drive_c" ]; then
+                TARGETS+=("$p")
+            fi
+        done
+    done
+else
+    HOME_DIR="${HOME:-}"
+    if [ -z "$HOME_DIR" ]; then
+        echo "HOME is not set." >&2
+        exit 1
+    fi
+    for name in "${PREFIX_NAMES[@]}"; do
+        p="$HOME_DIR/$name"
+        if [ -f "$p/system.reg" ] && [ -d "$p/drive_c" ]; then
+            TARGETS+=("$p")
+        fi
+    done
+fi
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+    echo "No existing Wine prefix found. Start a Windows app once or use --prefix PATH." >&2
+    exit 1
+fi
+
+failed=0
+for p in "${TARGETS[@]}"; do
+    user=""
+    if [ "$(id -u)" = "0" ]; then
+        owner="$(stat -c '%U' "$p" 2>/dev/null || true)"
+        home="$(getent passwd "$owner" 2>/dev/null | cut -d: -f6)"
+        [ -n "$home" ] || home="$(dirname "$p")"
+        user="$owner"
+    else
+        home="$(dirname "$p")"
+    fi
+    run_winetricks "$home" "$p" "$user" || failed=1
+done
+exit "$failed"

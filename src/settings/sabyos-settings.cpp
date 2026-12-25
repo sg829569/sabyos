@@ -850,9 +850,9 @@ private:
     // ---- System: swap memory ----
     QWidget *buildSystemPage() {
         QVBoxLayout *body = nullptr;
-        QWidget *page = makePage("System", "Swap memory (4 GB PCs and games)", body);
+        QWidget *page = makePage("System", "Swap memory (8 GB PCs and games)", body);
         QVBoxLayout *cl = nullptr;
-        QFrame *card = makeCard("Swap memory (4 GB PCs and games)", cl);
+        QFrame *card = makeCard("Swap memory (8 GB PCs and games)", cl);
         mSwapStatus = statusLabel("Current setting: No swap");
         cl->addWidget(mSwapStatus);
         mSwapNone = new QRadioButton("No swap (uses no RAM and no disk)");
@@ -862,7 +862,7 @@ private:
         cl->addWidget(mSwapNone);
         cl->addWidget(mSwapFile);
         cl->addWidget(hintLabel(
-            "sabyOS does not use zram swap in RAM. Installed PCs with 4 GB RAM or less use a 2 GB disk swap file "
+            "sabyOS does not use zram swap in RAM. Installed PCs with 8 GB RAM or less use a 2 GB disk swap file "
             "by default so games have a safety buffer. It needs free disk space. The live USB runs from RAM, so "
             "disk swap is only available after sabyOS is installed."));
         cl->addSpacing(4);

@@ -492,6 +492,40 @@ do not fit the ISO free space); the installed system downloads them from
 unit file; `sabyos-update` runs `sabyos-installed-fix` after applying an
 update, which enables and starts the service.
 
+**Hotfix 32 (1.6.0.31) files for a rebuild:** the ISO adds the packages
+`cabextract` and `xz-utils` (winetricks needs cabextract; both are small).
+Copy the overlay as before. New files: `usr/local/bin/sabyos-wine-dotnet`
+(mode 0755; Python 3 standard library only; `status`, `fix`, `--auto`),
+`usr/local/bin/sabyos-wine-dlls` (mode 0755; bash wrapper for the bundled
+winetricks), `usr/local/bin/sabyos-pnp-wait` (mode 0755; sh),
+`etc/systemd/system/sabyos-wine-dotnet.service` (oneshot,
+`ConditionKernelCommandLine=!boot=live`, `After=network-online.target
+local-fs.target`, `TimeoutStartSec=1500`) and the symlink
+`etc/systemd/system/multi-user.target.wants/sabyos-wine-dotnet.service ->
+/etc/systemd/system/sabyos-wine-dotnet.service`. Changed files:
+`etc/systemd/system/sabyos-pnp.service` and `sabyos-pnp-online.service`
+(`ConditionKernelCommandLine=boot=live`,
+`ExecStartPre=/usr/local/bin/sabyos-pnp-wait`, `TimeoutStartSec=960`),
+`etc/systemd/system-preset/90-sabyos-vmware.preset` (enables
+`sabyos-wine-dotnet.service`), `etc/xdg/lxsession/LXDE/autostart` (no
+`sabyos-compositor` line), `etc/xdg/autostart/sabyos-update-login.desktop`
+(`OnlyShowIn=KDE;`), `usr/local/bin/sabyos-lxde-desktop` (8 GB limit),
+`usr/local/bin/sabyos-lxde-tune` (stops an old xcompmgr on low RAM),
+`usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.31`, masks
+`sabyos-update-check.timer`, `sabyos-update-check.service` and
+`sabyos-update-check-boot.service` on 8 GB and less),
+`usr/local/bin/sabyos-swap` (`LOW_RAM_KB = 8388608`),
+`usr/local/bin/sabyos-installed-fix` (removes the compositor line from user
+LXDE autostart files, `ensure_low_ram_swap` 8 GB limit, `ensure_archives`
+adds `cabextract`/`xz-utils`, new `ensure_wine_dotnet` creates the wants
+symlink and starts the service), `usr/local/bin/sabyos-win-runner` (installs
+Wine Mono from the cached MSI, hides only the Gecko prompt when the MSI
+exists, new error hints), `usr/local/bin/sabyos-check-deps` (`cabextract`,
+new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
+`etc/sabyos-release` and the release notes. The ISO still has no room for
+the Wine Mono MSIs (85 MB per version); installed systems download them
+from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit
