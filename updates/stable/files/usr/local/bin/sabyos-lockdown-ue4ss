@@ -657,9 +657,10 @@ def _zip_manifest(path):
                      "ue4ss/ue4ss-settings.ini"):
             if need not in mapping:
                 raise ValueError("not a UE4SS zip (missing %s)" % need)
+        info_by_low = dict((rel.lower(), info) for rel, info in files)
         core = {}
         for low in ("dwmapi.dll", "ue4ss/ue4ss.dll"):
-            core[low] = hashlib.sha256(zf.read(mapping[low])).hexdigest()
+            core[low] = hashlib.sha256(zf.read(info_by_low[low])).hexdigest()
     return {"path": path, "name": os.path.basename(path), "sha256": sha256,
             "size": size, "files": files,
             "dwmapi": mapping["dwmapi.dll"],
@@ -683,7 +684,12 @@ def _ensure_zip(explicit=None):
     if envzip:
         if not os.path.isfile(envzip):
             raise RuntimeError("SABYOS_UE4SS_ZIP not found: " + envzip)
-        manifest = _zip_manifest(envzip)
+        try:
+            manifest = _zip_manifest(envzip)
+        except zipfile.BadZipFile:
+            raise RuntimeError("SABYOS_UE4SS_ZIP is not a zip file")
+        except ValueError as exc:
+            raise RuntimeError(str(exc))
         if manifest["sha256"] != ZIP_SHA256:
             raise RuntimeError("SABYOS_UE4SS_ZIP is not the pinned UE4SS zip")
         return envzip, manifest, "env"
@@ -1113,6 +1119,11 @@ def _cmd_undo():
         win64 = inst["win64"]
         owner = inst["owner"]
         actions = []
+        # Only remove files of our own install (marker file). Without the
+        # marker the folder may hold an older UE4SS of the user: then only
+        # restored backups are touched.
+        marker = os.path.join(win64, *MARKER_FILE.split("/"))
+        ours = os.path.isfile(marker)
         for rel in UE4SS_FILES:
             dest = os.path.join(win64, *rel.split("/"))
             bpath = dest + BACKUP_SUFFIX
@@ -1124,28 +1135,28 @@ def _cmd_undo():
                 except OSError:
                     pass
                 continue
-            if os.path.isfile(dest) or os.path.islink(dest):
+            if ours and (os.path.isfile(dest) or os.path.islink(dest)):
                 try:
                     os.unlink(dest)
                     actions.append(("removed", rel))
                 except OSError:
                     pass
-        marker = os.path.join(win64, *MARKER_FILE.split("/"))
-        if os.path.isfile(marker):
+        if ours:
             try:
                 os.unlink(marker)
             except OSError:
                 pass
-        dirs = set()
-        for rel in UE4SS_FILES:
-            parts = rel.split("/")[:-1]
-            for k in range(1, len(parts) + 1):
-                dirs.add("/".join(parts[:k]))
-        for rel in sorted(dirs, key=lambda d: -d.count("/")):
-            try:
-                os.rmdir(os.path.join(win64, *rel.split("/")))
-            except OSError:
-                pass
+        if ours:
+            dirs = set()
+            for rel in UE4SS_FILES:
+                parts = rel.split("/")[:-1]
+                for k in range(1, len(parts) + 1):
+                    dirs.add("/".join(parts[:k]))
+            for rel in sorted(dirs, key=lambda d: -d.count("/")):
+                try:
+                    os.rmdir(os.path.join(win64, *rel.split("/")))
+                except OSError:
+                    pass
         try:
             _write_file(os.path.join(win64, OFF_FILE),
                         "sabyOS UE4SS support is off for this install\n",
@@ -1155,12 +1166,12 @@ def _cmd_undo():
         removed = sum(1 for a, _ in actions if a == "removed")
         restored = sum(1 for a, _ in actions if a == "restored")
         print("Game: %s" % win64)
-        if removed or restored:
+        if removed or restored or ours:
             changed = True
             print("  removed %d files, restored %d old files"
                   % (removed, restored))
         else:
-            print("  UE4SS was not installed here")
+            print("  UE4SS was not installed here (only backups are restored)")
         print("  marked off (the boot check will leave this folder alone)")
     for prefix in coll["prefixes"]:
         res = _undo_prefix_override(prefix)

@@ -1010,7 +1010,7 @@
     {
       "path": "usr/local/bin/sabyos-lockdown-ue4ss",
       "url": "files/usr/local/bin/sabyos-lockdown-ue4ss",
-      "sha256": "c7d44b5676c677999e88b28a271cde8da96cf450909231482c61c15f5b41f697",
+      "sha256": "6314ec36c2f796d6ed4aee187e2ad53676184d2c1a2f28bb3ef9e7c1f21ca88a",
       "mode": "0755"
     },
     {
