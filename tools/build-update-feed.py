@@ -704,6 +704,28 @@ HOTFIX35 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.34.'
 )
 
+HOTFIX36 = (
+    ' Hotfix 36 (update 1.6.0.35): Steam menus on LXDE, UE4SS helper cache '
+    'and DexPatch injection. LXDE/Openbox: the Client mouse bindings now '
+    'focus a window only when it has no focus, so Openbox does not send an '
+    'unfocus event before every click; this fixes the Steam client and Steam '
+    'in-game overlay context menus that lost clicks (Valve issue 9273). The '
+    'fix is in the stock /etc/xdg/openbox/LXDE/rc.xml and in '
+    '~/.config/openbox/lxde-rc.xml for every user (sabyos-installed-fix at '
+    'boot). sabyos-lockdown-ue4ss now saves the zip in '
+    '~/.cache/sabyos/lockdown-ue4ss/ when /var/lib/sabyos/lockdown-ue4ss/ '
+    'is not writable (no more Permission denied for normal users), reads a '
+    'valid zip from the system cache and uses a temporary folder when both '
+    'caches cannot be written; status shows cached_zip.user_path and '
+    'user_exists. New command sabyos-lockdown-dexpatch loads DexPatch into '
+    'the running LOCKDOWN Protocol with DexLauncher\'s downloaded '
+    'DexHelper.exe and DexPatch.dll through Proton wine64 without '
+    'LD_PRELOAD and LD_AUDIT, so the ld.so GLIBC_2.38 and ELFCLASS32 errors '
+    'from the game environment do not stop the injection; options: status, '
+    'help. sabyos-check-deps checks the new helper. Stable and beta update '
+    'feeds and /etc/sabyos-release are version 1.6.0.35.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -734,7 +756,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -778,7 +800,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.34"
+    version = "1.6.0.35"
     codename = "Green Bloom"
     released = "2026-12-25"
     if os.path.isdir(files_dir):

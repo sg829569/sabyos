@@ -30,7 +30,9 @@ Usage:
   sabyos-lockdown-ue4ss help           Show this text
 Close LOCKDOWN Protocol before you run it. The first install needs
 Internet: the zip is kept in the sabyOS repository under extras/ue4ss/ and
-saved in /var/lib/sabyos/lockdown-ue4ss/. Put mod folders in
+saved in /var/lib/sabyos/lockdown-ue4ss/. When that folder is not writable
+(for example when a normal user runs the command), the zip goes to
+~/.cache/sabyos/lockdown-ue4ss/ instead. Put mod folders in
 Win64/ue4ss/Mods (Lua, C++ and ImGui mods) and LogicMods .pak files in
 LockdownProtocol/Content/Paks/LogicMods. SABYOS_ROOT, SABYOS_UE4SS_URL and
 SABYOS_UE4SS_ZIP are used by host tests only.
@@ -669,6 +671,26 @@ def _zip_manifest(path):
             "core": core}
 
 
+def _user_cache_zip():
+    """Zip path in the per-user cache (XDG_CACHE_HOME or ~/.cache)."""
+    base = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if not base or not os.path.isabs(base):
+        home = os.path.expanduser("~")
+        base = os.path.join(home, ".cache") if home else ""
+    if not base:
+        return ""
+    return os.path.join(base, "sabyos", "lockdown-ue4ss", ZIP_NAME)
+
+
+def _cache_zips():
+    """Zip cache places, system first, then the per-user cache."""
+    paths = [root_path(os.path.join(CACHE_DIR, ZIP_NAME))]
+    user = _user_cache_zip()
+    if user and user not in paths:
+        paths.append(user)
+    return paths
+
+
 def _ensure_zip(explicit=None):
     """Return (zip_path, manifest, source). Raises RuntimeError on failure."""
     if explicit:
@@ -693,8 +715,10 @@ def _ensure_zip(explicit=None):
         if manifest["sha256"] != ZIP_SHA256:
             raise RuntimeError("SABYOS_UE4SS_ZIP is not the pinned UE4SS zip")
         return envzip, manifest, "env"
-    cache = root_path(os.path.join(CACHE_DIR, ZIP_NAME))
-    if os.path.isfile(cache):
+    caches = _cache_zips()
+    for cache in caches:
+        if not os.path.isfile(cache):
+            continue
         try:
             manifest = _zip_manifest(cache)
             if manifest["sha256"] == ZIP_SHA256:
@@ -702,12 +726,22 @@ def _ensure_zip(explicit=None):
         except (OSError, ValueError, zipfile.BadZipFile):
             pass
     url = os.environ.get("SABYOS_UE4SS_URL", ZIP_URL)
-    tmp = cache + ".part-%d" % os.getpid()
+    tmp = None
+    cache = None
+    for candidate in caches:
+        part = candidate + ".part-%d" % os.getpid()
+        try:
+            os.makedirs(os.path.dirname(candidate), exist_ok=True)
+            with open(part, "wb"):
+                pass
+        except OSError:
+            continue
+        tmp, cache = part, candidate
+        break
     source = "download"
-    try:
-        os.makedirs(os.path.dirname(cache), exist_ok=True)
-    except OSError:
+    if tmp is None:
         import tempfile
+        cache = None
         tmp = os.path.join(tempfile.mkdtemp(prefix="sabyos-ue4ss-"),
                            ZIP_NAME)
         source = "download-tmp"
@@ -728,14 +762,16 @@ def _ensure_zip(explicit=None):
         if os.path.getsize(tmp) != ZIP_SIZE or _sha256_file(tmp) != ZIP_SHA256:
             raise RuntimeError("the downloaded file is not the pinned UE4SS zip")
         manifest = _zip_manifest(tmp)
-        try:
-            os.chmod(tmp, 0o644)
-            os.replace(tmp, cache)
+        if cache is not None:
+            try:
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, cache)
+            except OSError:
+                return tmp, manifest, source
             manifest["name"] = ZIP_NAME
             manifest["path"] = cache
             return cache, manifest, "download"
-        except OSError:
-            return tmp, manifest, source
+        return tmp, manifest, source
     except Exception as exc:
         try:
             os.unlink(tmp)
@@ -934,6 +970,7 @@ def _status():
             "state": os.path.isfile(prefix["user_reg"] + REG_STATE_SUFFIX),
         })
     cache = root_path(os.path.join(CACHE_DIR, ZIP_NAME))
+    user_cache = _user_cache_zip()
     launch = coll["launch_options"]
     return {
         "ok": True,
@@ -948,7 +985,10 @@ def _status():
         "steam_libraries": coll["libraries"],
         "installs": installs,
         "prefixes": prefixes,
-        "cached_zip": {"path": cache, "exists": os.path.isfile(cache)},
+        "cached_zip": {"path": cache, "exists": os.path.isfile(cache),
+                       "user_path": user_cache,
+                       "user_exists": bool(user_cache)
+                       and os.path.isfile(user_cache)},
         "launch_options": launch,
         "launch_dwmapi": launch_dwmapi_values(launch),
         "launch_dwmapi_ok": launch_dwmapi_ok(launch),

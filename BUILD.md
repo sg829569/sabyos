@@ -529,6 +529,24 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 36 (1.6.0.35) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New file:
+`usr/local/bin/sabyos-lockdown-dexpatch` (mode 0755; Python 3 standard
+library only; `status`, `help`). It finds the running LOCKDOWN Protocol
+Wine process in `/proc`, stages `~/.local/share/DexLauncher/DexHelper.exe`
+and `~/.local/share/DexPatch/dexpatch/DexPatch.dll` in the game's Proton
+prefix and runs `wine64 C:\DexHelper.exe inject ...` without `LD_PRELOAD`
+and `LD_AUDIT`. Changed files: `usr/local/bin/sabyos-lockdown-ue4ss` (zip
+cache fallback to `~/.cache/sabyos/lockdown-ue4ss/` when
+`/var/lib/sabyos/lockdown-ue4ss/` is not writable; `status` shows
+`cached_zip.user_path` and `user_exists`), `etc/xdg/openbox/LXDE/rc.xml`
+(Client mouse bindings focus only an unfocused window; Steam menu click
+fix), `usr/local/bin/sabyos-installed-fix` (`openbox_click_focus_fix`
+applies the same to `~/.config/openbox/lxde-rc.xml` in `fix_openbox`),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-lockdown-dexpatch`),
+`etc/sabyos-release` and the release notes. The update feed gains one file
+(632). The ISO carries the new helper only.
+
 **Hotfix 35 (1.6.0.34) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New file:
 `usr/local/bin/sabyos-lockdown-ue4ss` (mode 0755; Python 3 standard library

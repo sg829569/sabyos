@@ -270,6 +270,47 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 36 (sabyOS 1.6.0.35):** **Steam menus on LXDE, UE4SS helper
+cache and DexPatch injection.**
+
+- **Steam context menus on LXDE/Openbox.** A right click in the Steam
+  client or in the Steam in-game overlay opened a menu that did not take
+  clicks, and clicks stopped to work. Openbox sends a focus request (and
+  so an unfocus event) before every pointer click; Steam's menus close
+  again or lose the click when that happens (Valve issue
+  `steam-for-linux#9273`; Steam has the same option under Settings >
+  Interface > Enable context menu focus compatibility mode). The Client
+  mouse bindings of the Openbox config now focus a window only when it
+  has no focus. The stock `/etc/xdg/openbox/LXDE/rc.xml` is changed, and
+  `sabyos-installed-fix` updates `~/.config/openbox/lxde-rc.xml` for
+  every user at boot (the next boot or desktop login uses it).
+- **UE4SS helper cache.** `sabyos-lockdown-ue4ss` failed with
+  `UE4SS was not installed: [Errno 13] Permission denied:
+  /var/lib/sabyos/lockdown-ue4ss/...zip.part-...` when a normal user ran
+  it and the system cache had no zip. It now saves the zip in
+  `~/.cache/sabyos/lockdown-ue4ss/` when `/var/lib/sabyos/lockdown-ue4ss/`
+  is not writable, still uses a valid zip in the system cache, and falls
+  back to a temporary folder when neither cache can be written.
+  `sabyos-lockdown-ue4ss status` shows `cached_zip.user_path` and
+  `user_exists`.
+- **DexPatch injection (DexLauncher).** DexLauncher's Load button could
+  stop with ld.so errors from `LD_PRELOAD`: `wrong ELF class: ELFCLASS32`
+  and `libc.so.6: version 'GLIBC_2.38' not found`. DexLauncher starts
+  Proton's `wine64` with the full environment of the running game, and
+  the preload libraries in it need a newer glibc than Debian 12 has. New
+  helper `/usr/local/bin/sabyos-lockdown-dexpatch` does the same steps as
+  DexLauncher's Load button (stage `DexHelper.exe` and the downloaded
+  `DexPatch.dll` in the game's Proton prefix and run `DexHelper.exe
+  inject`) and starts `wine64` without `LD_PRELOAD` and `LD_AUDIT`. It
+  uses the files DexLauncher keeps in
+  `~/.local/share/DexLauncher/DexHelper.exe` and
+  `~/.local/share/DexPatch/dexpatch/DexPatch.dll`, finds the running game
+  in `/proc`, and adds the Proton library folders to `WINEDLLPATH` and
+  `LD_LIBRARY_PATH`. Run it while LOCKDOWN Protocol runs:
+  `sabyos-lockdown-dexpatch` (inject), `sabyos-lockdown-dexpatch status`
+  (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
+  the new helper.
+
 **Hotfix 35 (sabyOS 1.6.0.34):** **UE4SS mods for LOCKDOWN Protocol.**
 LOCKDOWN Protocol can load UE4SS mods under Proton. UE4SS is the Unreal
 Engine script and C++ mod loader: it loads through a native `dwmapi.dll`
@@ -1458,6 +1499,14 @@ normal Linux programs. Nothing runs in a web page.
 
   (use the name of the proxy DLL in your UE4SS folder, for example
   `dwmapi`, `xinput1_3` or `version`)
+- **DexPatch (DexLauncher) with LOCKDOWN Protocol.** DexLauncher's Load
+  button can stop with ld.so `LD_PRELOAD` errors (ELFCLASS32,
+  `GLIBC_2.38` not found) on sabyOS. Run LOCKDOWN Protocol, press Load in
+  DexLauncher once (it downloads DexPatch and unpacks `DexHelper.exe`),
+  then run `sabyos-lockdown-dexpatch` in a terminal while the game runs.
+  It loads DexPatch with a clean `LD_PRELOAD`. `sabyos-lockdown-dexpatch
+  status` shows the game process, Proton wine, prefix and the files it
+  found.
 - Other games from the Steam profile
   <https://steamcommunity.com/id/Jr-steam_404/games/?tab=all> run the same
   way: Linux games natively, Windows games through Proton. Games that need
@@ -1850,6 +1899,16 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 36 Steam context menu fix, UE4SS cache fallback and DexPatch
+  helper on the real laptop and in the game: the Openbox focus change was
+  checked on the stock and user config XML (structure, idempotence, CRLF)
+  and in the live ISO, `sabyos-lockdown-ue4ss` was tested on the host with
+  a read-only system cache and the real UE4SS zip, and
+  `sabyos-lockdown-dexpatch` was tested with a fake `/proc`, Proton wine64,
+  prefix and helper files; no real Steam client, Steam overlay, DexLauncher,
+  DexPatch or LOCKDOWN Protocol session was available, so the Steam menus,
+  the DexHelper run in the real Proton prefix and DexPatch in the game were
+  not verified
 - The Hotfix 35 UE4SS support for LOCKDOWN Protocol on the real laptop and
   in the game: `sabyos-lockdown-ue4ss` was tested on the host with the real
   UE4SS zip and fake Steam libraries, Proton prefixes and `localconfig.vdf`

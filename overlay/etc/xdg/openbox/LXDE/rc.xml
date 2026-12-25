@@ -508,17 +508,42 @@
     </mousebind>
   </context>
 
+  <!-- Click an unfocused window to focus it. Do not ask for focus when the
+       window already has focus: Openbox then sends an unfocus event on every
+       click, and Steam's menus (the client and the in-game overlay) close or
+       lose clicks. See ValveSoftware/steam-for-linux issue 9273. -->
   <context name="Client">
     <mousebind button="Left" action="Press">
-      <action name="Focus"/>
+      <action name="If">
+        <query>
+          <focused>no</focused>
+        </query>
+        <then>
+          <action name="Focus"/>
+        </then>
+      </action>
       <action name="Raise"/>
     </mousebind>
     <mousebind button="Middle" action="Press">
-      <action name="Focus"/>
+      <action name="If">
+        <query>
+          <focused>no</focused>
+        </query>
+        <then>
+          <action name="Focus"/>
+        </then>
+      </action>
       <action name="Raise"/>
     </mousebind>
     <mousebind button="Right" action="Press">
-      <action name="Focus"/>
+      <action name="If">
+        <query>
+          <focused>no</focused>
+        </query>
+        <then>
+          <action name="Focus"/>
+        </then>
+      </action>
       <action name="Raise"/>
     </mousebind>
   </context>

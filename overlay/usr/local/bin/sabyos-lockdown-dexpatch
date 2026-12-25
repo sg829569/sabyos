@@ -1,0 +1,451 @@
+#!/usr/bin/python3
+"""sabyOS LOCKDOWN Protocol DexPatch injection (Hotfix 36).
+
+DexLauncher (the DexPatch launcher for LOCKDOWN Protocol) loads DexPatch into
+the running game with DexHelper.exe, started through the Proton wine64 of the
+game. On sabyOS (Debian 12, glibc 2.36) that start can stop with ld.so errors
+such as:
+
+  ERROR: ld.so: object '.../gameoverlayrenderer.so' from LD_PRELOAD cannot be
+  preloaded ... /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not
+  found ...
+
+DexLauncher gives the helper the full environment of the running game,
+including LD_PRELOAD entries (Steam overlay renderer and launch wrappers)
+that need a newer glibc than Debian 12 has. This helper does the same steps
+as DexLauncher's Load button (stage DexHelper.exe and the downloaded
+DexPatch.dll in the game's Proton prefix and run DexHelper.exe inject) but
+starts wine64 without LD_PRELOAD and LD_AUDIT, so the host loader does not
+load libraries from the game's Steam container.
+
+It uses the files DexLauncher keeps in the user profile:
+  ~/.local/share/DexLauncher/DexHelper.exe
+  ~/.local/share/DexPatch/dexpatch/DexPatch.dll
+Run LOCKDOWN Protocol, press Load in DexLauncher once (it downloads DexPatch
+and unpacks DexHelper.exe), then run this command while the game runs.
+
+Usage:
+  sabyos-lockdown-dexpatch            Inject DexPatch into the running game
+  sabyos-lockdown-dexpatch status     JSON report
+  sabyos-lockdown-dexpatch help       Show this text
+SABYOS_ROOT, SABYOS_PROC, SABYOS_DEXHELPER_EXE and SABYOS_DEXPATCH_DLL are
+used by host tests only.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+PROC = os.environ.get("SABYOS_PROC", "/proc")
+APPID = "2780980"
+GAME_PROC = "LockdownProtocol-Win64-Shipping.exe"
+HELPER_EXE = "DexHelper.exe"
+PATCH_DLL = "DexPatch.dll"
+HELPER_DIR = "DexLauncher"
+PATCH_DIR = ("DexPatch", "dexpatch")
+WINE_PRELOADERS = ("wine64-preloader", "wine-preloader")
+CLEAR_ENV = ("WINESERVERSOCKET", "TEMP", "TMP", "TMPDIR", "LD_PRELOAD",
+             "LD_AUDIT")
+TIMEOUT = 120
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_pe(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
+def _home_dirs():
+    if os.geteuid() != 0 and not PREFIX:
+        home = os.path.expanduser("~")
+        return [home] if home and os.path.isdir(home) else []
+    base = root_path("/home")
+    homes = []
+    try:
+        for name in sorted(os.listdir(base)):
+            path = os.path.join(base, name)
+            if os.path.isdir(path):
+                homes.append(path)
+    except OSError:
+        pass
+    root = root_path("/root")
+    if PREFIX and os.path.isdir(root):
+        homes.append(root)
+    elif not PREFIX and os.geteuid() == 0 and os.path.isdir("/root"):
+        homes.append("/root")
+    return homes
+
+
+def _read_bytes(path, limit=4 * 1024 * 1024):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(limit)
+    except OSError:
+        return b""
+
+
+def _parse_environ(raw):
+    env = {}
+    for item in raw.split(b"\0"):
+        if b"=" not in item:
+            continue
+        key, value = item.split(b"=", 1)
+        if key:
+            env[key.decode("utf-8", "replace")] = value.decode(
+                "utf-8", "replace")
+    return env
+
+
+def _wine_prefix(env):
+    prefix = env.get("WINEPREFIX", "")
+    if not prefix:
+        data = env.get("STEAM_COMPAT_DATA_PATH", "")
+        if data:
+            prefix = os.path.join(data, "pfx")
+    return prefix
+
+
+def _wine_executable(exe, maps_text):
+    """Pick wine64 (first choice) or wine from the process exe and maps."""
+    candidates = []
+    if exe:
+        candidates.append(exe)
+    for line in maps_text.splitlines():
+        idx = line.find(" /")
+        if idx < 0:
+            continue
+        path = line[idx + 1:].strip()
+        if path.endswith(" (deleted)"):
+            path = path[:-10]
+        if path:
+            candidates.append(path)
+    wine64 = None
+    wine = None
+    for path in candidates:
+        name = os.path.basename(path)
+        folder = os.path.dirname(path)
+        if not folder:
+            continue
+        if name in ("wine64",) + WINE_PRELOADERS:
+            if wine64 is None:
+                wine64 = os.path.join(folder, "wine64")
+        elif name == "wine":
+            if wine is None:
+                wine = os.path.join(folder, "wine")
+    for path in (wine64, wine):
+        if path and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _game_processes():
+    """Wine processes of a running LOCKDOWN Protocol, lowest PID first."""
+    found = []
+    try:
+        names = sorted(int(n) for n in os.listdir(PROC) if n.isdigit())
+    except OSError:
+        return found
+    for pid in names:
+        base = os.path.join(PROC, str(pid))
+        if not os.path.isdir(base):
+            continue
+        cmd = _read_bytes(os.path.join(base, "cmdline")).replace(
+            b"\0", b" ").decode("utf-8", "replace")
+        maps = ""
+        if GAME_PROC not in cmd:
+            if "wine" not in cmd:
+                continue
+            maps = _read_bytes(os.path.join(base, "maps")).decode(
+                "utf-8", "replace")
+            if GAME_PROC not in maps:
+                continue
+        else:
+            maps = _read_bytes(os.path.join(base, "maps")).decode(
+                "utf-8", "replace")
+        try:
+            exe = os.readlink(os.path.join(base, "exe"))
+        except OSError:
+            exe = ""
+        env = _parse_environ(_read_bytes(os.path.join(base, "environ")))
+        prefix = _wine_prefix(env)
+        wine = _wine_executable(exe, maps)
+        found.append({
+            "pid": pid,
+            "exe": exe,
+            "cmdline": cmd.strip(),
+            "prefix": prefix,
+            "wine": wine or "",
+            "env": env,
+        })
+    return found
+
+
+def _pick(found):
+    """First process with a Proton prefix and a usable wine64.
+
+    DexLauncher uses the first match; wine-less matches (launcher scripts
+    and container tools) are skipped here.
+    """
+    for item in found:
+        prefix = item["prefix"]
+        if not prefix or not item["wine"]:
+            continue
+        if not os.path.isdir(os.path.join(prefix, "drive_c")):
+            continue
+        return item
+    return None
+
+
+def _dex_paths():
+    helper = os.environ.get("SABYOS_DEXHELPER_EXE", "")
+    patch = os.environ.get("SABYOS_DEXPATCH_DLL", "")
+    data_roots = []
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg and os.path.isabs(xdg) and not PREFIX:
+        data_roots.append(xdg)
+    for home in _home_dirs():
+        data_roots.append(os.path.join(home, ".local", "share"))
+    if not helper:
+        for data in data_roots:
+            cand = os.path.join(data, HELPER_DIR, HELPER_EXE)
+            if os.path.isfile(cand):
+                helper = cand
+                break
+    if not patch:
+        for data in data_roots:
+            cand = os.path.join(data, PATCH_DIR[0], PATCH_DIR[1], PATCH_DLL)
+            if os.path.isfile(cand):
+                patch = cand
+                break
+    return helper, patch
+
+
+def _prefix_user(prefix):
+    users = os.path.join(prefix, "drive_c", "users")
+    if os.path.isdir(os.path.join(users, "steamuser")):
+        return "steamuser"
+    try:
+        names = sorted(n for n in os.listdir(users)
+                       if n.lower() != "public"
+                       and os.path.isdir(os.path.join(users, n)))
+    except OSError:
+        return None
+    return names[0] if names else None
+
+
+def _wine_host_env(env, wine):
+    """Add the Proton library folders of this wine to WINEDLLPATH and
+    LD_LIBRARY_PATH (the same folders the proton script adds)."""
+    files = os.path.dirname(os.path.dirname(wine))
+    dll_paths = [os.path.join(files, "lib64", "wine"),
+                 os.path.join(files, "lib", "wine")]
+    dll_paths = [p for p in dll_paths if os.path.isdir(p)]
+    if dll_paths:
+        env["WINEDLLPATH"] = ":".join(dll_paths)
+    lib_paths = [os.path.join(files, "lib64"), os.path.join(files, "lib")]
+    lib_paths = [p for p in lib_paths if os.path.isdir(p)]
+    if lib_paths:
+        old = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = ":".join(lib_paths + ([old] if old else []))
+
+
+def _copy_file(src, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".sabyos-new-%d" % os.getpid()
+    try:
+        with open(src, "rb") as rf, open(tmp, "wb") as wf:
+            shutil.copyfileobj(rf, wf)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _parse_protocol(text, messages=None):
+    """Read the DexHelper line protocol: '<tag> <text>'."""
+    saw_result = False
+    result = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        tag, _, rest = line.partition(" ")
+        rest = rest.strip()
+        if tag == "result":
+            saw_result = True
+            result = rest.lower() == "yes"
+        elif messages is not None and rest:
+            if tag == "info":
+                messages.append(rest)
+            elif tag == "warn":
+                messages.append("Warning: " + rest)
+            elif tag == "good":
+                messages.append(rest)
+            elif tag == "error":
+                messages.append("Error: " + rest)
+    return saw_result, result
+
+
+def _status():
+    found = _game_processes()
+    game = _pick(found)
+    helper, patch = _dex_paths()
+    patch_sha = None
+    try:
+        if patch and os.path.isfile(patch):
+            patch_sha = _sha256_file(patch)
+    except OSError:
+        patch_sha = None
+    return {
+        "ok": True,
+        "game": "LOCKDOWN Protocol",
+        "appid": APPID,
+        "game_running": bool(found),
+        "processes": [{
+            "pid": p["pid"],
+            "exe": p["exe"],
+            "prefix": p["prefix"],
+            "wine": p["wine"],
+        } for p in found],
+        "wine": game["wine"] if game else None,
+        "prefix": game["prefix"] if game else None,
+        "prefix_user": _prefix_user(game["prefix"]) if game else None,
+        "ld_preload": bool(game and game["env"].get("LD_PRELOAD")),
+        "helper_exe": helper or None,
+        "helper_ok": bool(helper and _is_pe(helper)),
+        "patch_dll": patch or None,
+        "patch_ok": bool(patch and _is_pe(patch)),
+        "patch_sha256": patch_sha,
+    }
+
+
+def _cmd_inject():
+    print("sabyOS LOCKDOWN Protocol DexPatch injection")
+    print("--------------------------------------------")
+    if not os.path.isdir(PROC):
+        print("The process list is not readable: %s" % PROC)
+        return 1
+    found = _game_processes()
+    game = _pick(found)
+    if not game:
+        if found:
+            print("LOCKDOWN Protocol runs, but its Proton wine or prefix"
+                  " was not found.")
+        else:
+            print("LOCKDOWN Protocol is not running.")
+        print("Start the game from Steam, wait until the lobby shows,")
+        print("then run this command again.")
+        return 1
+    prefix = game["prefix"]
+    user = _prefix_user(prefix)
+    if not user:
+        print("Could not find a user folder in the Proton prefix: %s"
+              % prefix)
+        return 1
+    helper, patch = _dex_paths()
+    if not helper or not _is_pe(helper):
+        print("DexHelper.exe was not found: %s"
+              % (helper or "~/.local/share/DexLauncher/DexHelper.exe"))
+        print("Start DexLauncher once and press Load. It downloads DexPatch")
+        print("and unpacks DexHelper.exe. Then run this command again.")
+        return 1
+    if not patch or not _is_pe(patch):
+        print("DexPatch.dll was not downloaded yet: %s"
+              % (patch or "~/.local/share/DexPatch/dexpatch/DexPatch.dll"))
+        print("Start DexLauncher, press Load once (it downloads DexPatch),")
+        print("then run this command again.")
+        return 1
+    win_dll = ("C:\\users\\%s\\AppData\\Local\\DexPatch\\dexpatch\\%s"
+               % (user, PATCH_DLL))
+    dest_dll = os.path.join(prefix, "drive_c", "users", user, "AppData",
+                            "Local", "DexPatch", "dexpatch", PATCH_DLL)
+    try:
+        _copy_file(patch, dest_dll)
+        _copy_file(helper, os.path.join(prefix, "drive_c", HELPER_EXE))
+    except OSError as exc:
+        print("Could not copy the DexPatch files into the Proton prefix: %s"
+              % exc)
+        return 1
+    env = dict(game["env"])
+    removed = [key for key in CLEAR_ENV if key in env]
+    for key in CLEAR_ENV:
+        env.pop(key, None)
+    env["WINEPREFIX"] = prefix
+    env["WINEDEBUG"] = "-all"
+    _wine_host_env(env, game["wine"])
+    cmd = [game["wine"], "C:\\DexHelper.exe", "inject", win_dll]
+    print("Game: %s" % (game["exe"] or game["cmdline"]))
+    print("Proton wine: %s" % game["wine"])
+    print("Prefix: %s" % prefix)
+    print("DexPatch: %s" % patch)
+    if "LD_PRELOAD" in removed or "LD_AUDIT" in removed:
+        print("The helper starts without LD_PRELOAD (the game's preload")
+        print("libraries need a newer glibc than sabyOS has).")
+    print("Loading DexPatch into the game...")
+    try:
+        proc = subprocess.run(cmd, env=env,
+                              cwd=os.path.join(prefix, "drive_c"),
+                              stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print("DexHelper did not finish in %d seconds." % TIMEOUT)
+        return 1
+    except OSError as exc:
+        print("Could not start DexHelper with %s: %s" % (game["wine"], exc))
+        return 1
+    out = proc.stdout.decode("utf-8", "replace")
+    err = proc.stderr.decode("utf-8", "replace")
+    messages = []
+    saw_result, result = _parse_protocol(out, messages)
+    if saw_result and result:
+        print("DexPatch is loaded. Tab opens the menu in the game.")
+        return 0
+    if saw_result:
+        print("DexHelper could not load DexPatch (result no).")
+    else:
+        print("DexHelper stopped before it finished (exit code %d)."
+              % proc.returncode)
+    for line in messages[-8:]:
+        print("  " + line)
+    for line in err.strip().splitlines()[-4:]:
+        print("  " + line)
+    return 1
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args == ["inject"]:
+        return _cmd_inject()
+    if args == ["status"]:
+        print(json.dumps(_status(), indent=2, sort_keys=True))
+        return 0
+    if args[0] in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print("Usage: sabyos-lockdown-dexpatch [status | help]")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
