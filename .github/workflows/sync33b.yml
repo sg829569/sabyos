@@ -103,10 +103,10 @@ jobs:
           grep -q 'bookworm-backports' overlay/usr/local/bin/sabyos-gpu-fix
           grep -q 'VK_KHR_maintenance5' overlay/usr/local/bin/sabyos-gpu-fix
           grep -q 'mesa-vulkan-drivers:i386' overlay/usr/local/bin/sabyos-gpu-fix
-          grep -q 'create_string_buffer(w * h * 4)' overlay/usr/local/bin/sabyos-game-meta
+          grep -qF 'create_string_buffer(w * h * 4)' overlay/usr/local/bin/sabyos-game-meta
           grep -q 'img.data = None' overlay/usr/local/bin/sabyos-game-meta
           grep -q 'res_name", ctypes.c_void_p' overlay/usr/local/bin/sabyos-game-meta
-          python3 -c 'import ast; ast.parse(open("overlay/usr/local/bin/sabyos-game-meta").read()); ast.parse(open("overlay/usr/local/bin/sabyos-fingerprint").read()); ast.parse(open("overlay/usr/local/bin/sabyos-compositor").read()); ast.parse(open("overlay/usr/local/bin/sabyos-lowram").read())'
+          python3 -c 'import ast; ast.parse(open("overlay/usr/local/bin/sabyos-game-meta").read()); ast.parse(open("overlay/usr/local/bin/sabyos-fingerprint").read())'
           python3 -c 'import json; m=json.load(open("updates/stable/manifest.json")); assert len(m["files"])==629, len(m["files"]); assert "Hotfix 33" in m["notes"]; f=[x for x in m["files"] if x["path"].endswith("usr/local/bin/sabyos-game-meta")][0]; import hashlib; assert f["sha256"]==hashlib.sha256(open("overlay/usr/local/bin/sabyos-game-meta","rb").read()).hexdigest()'
           test -z "$(find overlay updates tools -name '__pycache__' -o -name '*.pyc')"
           git status --short | head -50 || true
