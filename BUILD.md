@@ -529,6 +529,48 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 33 (1.6.0.32) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-game-meta` (mode 0755; Python 3 standard library,
+ctypes libX11 and GdkPixbuf through PyGObject, both already in the ISO),
+`usr/lib/sabyos/sabyos-meta-agent.exe` (48,640 bytes, 32-bit Windows PE,
+sha256 `b09772740bd0c3c09b1c2cc81b629dbf1693228b63a2c4770f06d19acb2e1ec7`,
+built with `i686-w64-mingw32-gcc-win32 -Os -s -mwindows` from
+`src/meta/sabyos-meta-agent.c`) and `src/meta/metatest.c` (test program, not
+in the ISO). Changed files: `usr/local/bin/sabyos-compositor` (new lease
+commands `acquire TOKEN`, `release TOKEN`, `stop`; the old start behaviour
+is kept; xcompmgr stops only when this helper started it and no lease is
+left), `usr/local/bin/sabyos-win-runner` (overlay apps always switch to
+GE-Proton 11-19 + umu when installed, also from sabyWine/Proton; compositor
+leases; game meta auto-detect, agent/bridge start and cleanup in the Proton
+and Wine branches; new `--meta`, `--no-meta` flags and `SABYOS_META`),
+`usr/local/bin/sabyos-fingerprint` (SPI/eSPI/HID/I2C/ACPI scan, ELAN SPI
+support table, `builtin_readers` in `status`, new `detect` and `prepare`
+commands; `usb_readers` also contains built-in entries with empty `id` and
+`built_in: true`), `usr/local/bin/sabyos-lowram` (stamp
+`lowram-1.6.0.32`; stops and runtime-masks `bluetooth.service` when
+`/sys/class/bluetooth/hci*` is missing; sets `IconsOnly=1` and
+`tooltips=0` in LXPanel panel copies under `/etc/skel` and `/home/*`; per
+user stamp loop), `etc/xdg/lxpanel/LXDE/panels/panel` (`tooltips=0`,
+`IconsOnly=1`), `usr/local/bin/sabyos-installed-fix`
+(`ensure_fingerprint_spi` runs `sabyos-fingerprint prepare` on installed
+systems with an ELAN SPI sensor, 10 minutes between tries; the
+`ensure_fingerprint_support` install command also runs `prepare`),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-compositor`,
+`sabyos-game-meta`, `/usr/lib/sabyos/sabyos-meta-agent.exe`),
+`usr/local/bin/sabyos-settings` (rebuilt: 375,656 bytes, sha256
+`3e0d1893b5160db0c906d3b79b824b7aa807267a5e6fdad0412cc4c446c37af1`; host
+g++ 13.3 with Debian 12 `qtbase5-dev` 5.15.8 headers and libraries from a
+private sysroot, `CPATH`, `QT_INC`, `QT_LIBDIRS`, `QT_RPATHLINK` and
+`src/settings/build.sh`; the Fingerprint page now reads `builtin_readers`
+and shows detect/prepare hints), `etc/sabyos-release` and the release
+notes. Unity transparency needs GE-Proton 11-19 and umu-launcher from the
+Store extension; the ISO's `libfprint-2-2` 1.94.5 already contains the
+`elanspi` driver and the `70-libfprint-2.rules` udev rule, and `spidev` is
+built into the kernel. The game meta bridge was tested with a stand-in
+Windows program, not with the real Myths of Yamaha mod; its Proton branch
+was not run because GE-Proton is not in the ISO.
+
 **Permissions:** `build-iso.sh` runs `tools/fix-permissions.sh
 /path/to/chroot` automatically before packing (run it by hand if you pack
 the squashfs yourself). It makes folders 755, restores the setuid root bit

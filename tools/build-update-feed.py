@@ -632,6 +632,37 @@ HOTFIX32 = (
     '/etc/sabyos-release are version 1.6.0.31.'
 )
 
+HOTFIX33 = (
+    ' Hotfix 33 (update 1.6.0.32): LXDE RAM, built-in fingerprint readers, '
+    'Unity transparency and FNF fourth-wall game mods. Low RAM mode now stops '
+    'and blocks bluetooth.service when the PC has no Bluetooth adapter (before: '
+    'VMs only, with a permanent mask; now a runtime mask, so a dongle works '
+    'after a reboot), the LXPanel taskbar is icons-only without tooltips, and '
+    'the Low RAM stamp is lowram-1.6.0.32. xcompmgr is started through a lease '
+    '(sabyos-compositor acquire/release TOKEN) and stops when the last overlay '
+    'app closes. sabyos-fingerprint finds built-in readers that are not on USB: '
+    'SPI (ELAN7001/ELAN70A1 touchpad sensors, Goodix GXFPxxxx, Synaptics '
+    'SYNA8xxx), eSPI and HID/I2C; it matches ELAN SPI sensors with the ELAN '
+    'touchpad HID product ID and the libfprint 1.94.5 elanspi list (3057, '
+    '3087, 30c6, 3134, 3148, 30b2, 309f, 241f). New commands '
+    '"sabyos-fingerprint detect" (JSON diagnostic) and "sudo sabyos-fingerprint '
+    'prepare" (bind spidev, restart fprintd); status has builtin_readers; '
+    'Settings > Fingerprint shows built-in readers and next steps; installed '
+    'systems run prepare at boot and after installing fingerprint support. '
+    'sabyos-win-runner always selects GE-Proton 11-19 and umu-launcher for '
+    'overlay apps when installed, also with sabyWine/Proton selected. New FNF '
+    'meta bridge: sabyos-meta-agent.exe (fake Shell_TrayWnd, Progman, '
+    'SHELLDLL_DefView, SysListView32 windows and a canary window, and watches '
+    'the Wine wallpaper) plus sabyos-game-meta (hides lxpanel and the PCManFM '
+    'desktop window, minimizes and restores other windows, shows the requested '
+    'wallpaper on the X root window and in PCManFM, restores everything on '
+    'exit). The runner enables it on LXDE for FNF/Codename Engine/Psych names '
+    'or freaky-windows/hideDesktopIcons NDLL folders, with new --meta and '
+    '--no-meta flags (SABYOS_META). Fake notifications are not changed. '
+    'Stable and beta update feeds and /etc/sabyos-release are version '
+    '1.6.0.32.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -662,7 +693,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -706,7 +737,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.31"
+    version = "1.6.0.32"
     codename = "Green Bloom"
     released = "2026-12-25"
     if os.path.isdir(files_dir):

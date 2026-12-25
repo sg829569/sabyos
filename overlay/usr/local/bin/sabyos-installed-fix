@@ -1337,6 +1337,7 @@ def ensure_fingerprint_support():
         "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
         "%s %s update >/dev/null 2>&1; "
         "%s %s -y --no-install-recommends install fprintd libpam-fprintd >/dev/null 2>&1; "
+        "[ -x /usr/local/bin/sabyos-fingerprint ] && /usr/local/bin/sabyos-fingerprint prepare >/dev/null 2>&1; "
         "systemctl enable --now fprintd.service >/dev/null 2>&1; "
         "mkdir -p /var/lib/sabyos; echo tried > %s"
         % (apt, apt_opts, apt, apt_opts, marker)
@@ -1345,6 +1346,51 @@ def ensure_fingerprint_support():
         subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
+def ensure_fingerprint_spi():
+    """Bind an ELAN SPI touchpad fingerprint sensor to spidev (Hotfix 33).
+
+    Installed systems that already have fprintd get the built-in ELAN sensor
+    prepared once. The kernel keeps the spidev bind, so this returns at once
+    when it is already bound (or when there is no ELAN7001/ELAN70A1 sensor).
+    When the bind fails, the next try is at least 10 minutes later. The live
+    ISO does not need this (sabyos-fingerprint prepare can be run by hand).
+    """
+    if not os.path.exists(INSTALLED_MARKER):
+        return
+    spi_dir = "/sys/bus/spi/devices"
+    try:
+        elan = [n for n in os.listdir(spi_dir)
+                if n.startswith("spi-ELAN7001:") or n.startswith("spi-ELAN70A1:")]
+    except OSError:
+        return
+    if not elan:
+        return
+    try:
+        if os.path.basename(os.readlink(os.path.join(spi_dir, elan[0], "driver"))) == "spidev":
+            return
+    except OSError:
+        pass
+    marker = "/var/lib/sabyos/fprint-spi-tried"
+    try:
+        if os.path.exists(marker) and (time.time() - os.path.getmtime(marker)) < 600:
+            return
+    except OSError:
+        pass
+    if not (os.path.isfile("/usr/local/bin/sabyos-fingerprint")
+            and os.access("/usr/local/bin/sabyos-fingerprint", os.X_OK)):
+        return
+    command = (
+        "/usr/local/bin/sabyos-fingerprint prepare >/dev/null 2>&1; "
+        "mkdir -p /var/lib/sabyos; echo tried > " + marker
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
     except Exception:
         pass
 
@@ -1520,7 +1566,8 @@ def main():
                  ensure_login_sessions, ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs,
-                 ensure_fingerprint_support, ensure_gpu_vulkan_fix,
+                 ensure_fingerprint_support, ensure_fingerprint_spi,
+                 ensure_gpu_vulkan_fix,
                  ensure_wine_dotnet, ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.

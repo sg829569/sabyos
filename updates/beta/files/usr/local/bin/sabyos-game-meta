@@ -1,0 +1,1154 @@
+#!/usr/bin/python3
+# sabyOS Game Meta bridge (Hotfix 33)
+#
+# FNF "fourth wall" mods (for example Myths of Yamaha for FNF Codename Engine)
+# call Windows API functions through their NDLLs to move the game window,
+# change the wallpaper, hide the taskbar, hide the desktop icons and hide all
+# other open windows.  This bridge reads the state file written by
+# sabyos-meta-agent.exe (which runs in the same Wine prefix as the game) and
+# does the matching action on the LXDE desktop:
+#
+#   wallpaper=...   show that image on the X root window (and in PCManFM
+#                   when the desktop icons are visible)
+#   taskbar=0|1     unmap / map the lxpanel windows
+#   icons=0|1       unmap / map the PCManFM desktop window
+#   windows=0|1     iconify / restore all other normal windows
+#   quit            cleanup and exit
+#
+# On exit (SIGTERM from the runner, or state-dir/quit) it restores the panel,
+# the desktop icons, the other windows and the original wallpaper.
+#
+# Usage: sabyos-game-meta --state-dir DIR --prefix WINEPREFIX
+#                         [--title-hint NAME] [--poll SECONDS]
+#
+# This program is part of sabyOS.
+import argparse
+import ctypes
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+# ---------------------------------------------------------------- helpers
+
+
+def log(msg):
+    sys.stdout.write("sabyos-game-meta: %s\n" % msg)
+    sys.stdout.flush()
+
+
+def theme_bg():
+    """Background colour of the current sabyOS theme as (r, g, b)."""
+    name = os.environ.get("SABYOS_META_BG", "").strip()
+    if not name:
+        try:
+            with open("/etc/sabyos/theme", "r") as f:
+                name = f.readline().strip()
+        except OSError:
+            name = "saby-green"
+    if name == "dex-pink":
+        return (0x2A, 0x0A, 0x1F)
+    return (0x0B, 0x17, 0x11)
+
+
+def title_tokens(title_hint):
+    """Lower-case words that identify the game window."""
+    out = []
+    if not title_hint:
+        return out
+    base = os.path.basename(title_hint.replace("\\", "/")).strip().lower()
+    stem = os.path.splitext(base)[0]
+    for h in (base, stem):
+        if len(h) >= 3 and h not in out:
+            out.append(h)
+    for tok in re.split(r"[^a-z0-9]+", stem):
+        if len(tok) >= 3 and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _resolve_ci(path, max_depth=20):
+    """Resolve a path case-insensitively (Windows paths are not case sensitive)."""
+    parts = [p for p in path.split("/") if p]
+    cur = "/"
+    for part in parts[:max_depth]:
+        cand = os.path.join(cur, part)
+        if os.path.lexists(cand):
+            cur = cand
+            continue
+        try:
+            entries = os.listdir(cur)
+        except OSError:
+            return None
+        low = part.lower()
+        match = None
+        for e in entries:
+            if e.lower() == low:
+                match = e
+                break
+        if match is None:
+            return None
+        cur = os.path.join(cur, match)
+    return cur if os.path.isfile(cur) else None
+
+
+def windows_path_to_linux(win_path, prefix):
+    """Convert a Windows path (Z:\\home\\..., C:\\...) to a Linux file path."""
+    if not win_path:
+        return None
+    p = win_path.strip().strip('"').replace("\\", "/")
+    if not p:
+        return None
+    path = None
+    m = re.match(r"^([A-Za-z]):/(.*)$", p)
+    if m:
+        drive, rest = m.group(1).lower(), m.group(2)
+        if drive == "z":
+            path = "/" + rest
+        else:
+            link = os.path.join(prefix, "dosdevices", drive + ":")
+            base = None
+            if os.path.lexists(link):
+                try:
+                    base = os.path.realpath(link)
+                except OSError:
+                    base = None
+            if not base and drive == "c":
+                base = os.path.join(prefix, "drive_c")
+            if not base:
+                return None
+            path = os.path.join(base, rest)
+    elif p.startswith("/"):
+        path = p
+    else:
+        return None
+    path = os.path.normpath(path)
+    if os.path.isfile(path):
+        return path
+    return _resolve_ci(path)
+
+
+def parse_state(text):
+    """Parse the agent state file.  Returns None when it is incomplete."""
+    data = {"wallpaper": "", "taskbar": 1, "icons": 1, "windows": 1, "seq": 0}
+    seen = 0
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        if k == "wallpaper":
+            data["wallpaper"] = v.strip()
+            seen |= 1
+        elif k in ("taskbar", "icons", "windows"):
+            try:
+                data[k] = 1 if int(v.strip()) != 0 else 0
+            except ValueError:
+                return None
+            seen |= 2
+        elif k == "seq":
+            try:
+                data["seq"] = int(v.strip())
+            except ValueError:
+                data["seq"] = 0
+    if seen != 3:
+        return None
+    return data
+
+
+# ---------------------------------------------------------------- X11 backend
+
+ATOM_NAMES = (
+    "_NET_CLIENT_LIST",
+    "_NET_CLIENT_LIST_STACKING",
+    "_NET_ACTIVE_WINDOW",
+    "_NET_WM_NAME",
+    "UTF8_STRING",
+    "_NET_WM_PID",
+    "_NET_WM_WINDOW_TYPE",
+    "_NET_WM_STATE",
+    "WM_STATE",
+    "_NET_WM_STATE_HIDDEN",
+    "_XROOTPMAP_ID",
+    "ESETROOT_PMAP_ID",
+    "_NET_WM_WINDOW_TYPE_DESKTOP",
+    "_NET_WM_WINDOW_TYPE_DOCK",
+    "_NET_WM_WINDOW_TYPE_TOOLBAR",
+    "_NET_WM_WINDOW_TYPE_MENU",
+    "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+    "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+    "_NET_WM_WINDOW_TYPE_TOOLTIP",
+    "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+    "_NET_WM_WINDOW_TYPE_COMBO",
+    "_NET_WM_WINDOW_TYPE_DND",
+    "_NET_WM_WINDOW_TYPE_SPLASH",
+    "_NET_WM_STATE_SKIP_TASKBAR",
+    "_NET_WM_STATE_SKIP_PAGER",
+    "PIXMAP",
+)
+
+SHELL_TITLES = {"sabyos taskbar", "program manager", "sabyos meta window"}
+SHELL_CLASSES = {"shell_traywnd", "progman", "shelldll_defview", "syslistview32",
+                 "sabyosmetawindow"}
+EXCLUDE_TYPES = {
+    "_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK",
+    "_NET_WM_WINDOW_TYPE_TOOLBAR", "_NET_WM_WINDOW_TYPE_MENU",
+    "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU", "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+    "_NET_WM_WINDOW_TYPE_TOOLTIP", "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+    "_NET_WM_WINDOW_TYPE_COMBO", "_NET_WM_WINDOW_TYPE_DND",
+    "_NET_WM_WINDOW_TYPE_SPLASH",
+}
+EXCLUDE_STATES = {"_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"}
+
+
+class XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+        ("class_", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("screen", ctypes.c_void_p),
+    ]
+
+
+class XClassHint(ctypes.Structure):
+    _fields_ = [("res_name", ctypes.c_char_p), ("res_class", ctypes.c_char_p)]
+
+
+class XColor(ctypes.Structure):
+    _fields_ = [("pixel", ctypes.c_ulong), ("red", ctypes.c_ushort),
+                ("green", ctypes.c_ushort), ("blue", ctypes.c_ushort),
+                ("flags", ctypes.c_char), ("pad", ctypes.c_char)]
+
+
+class XClientMessageData(ctypes.Union):
+    _fields_ = [("b", ctypes.c_char * 20), ("s", ctypes.c_short * 10),
+                ("l", ctypes.c_long * 5)]
+
+
+class XClientMessageEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", XClientMessageData)]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [("type", ctypes.c_int), ("xclient", XClientMessageEvent),
+                ("pad", ctypes.c_long * 24)]
+
+
+class XImageFuncs(ctypes.Structure):
+    _fields_ = [("create_image", ctypes.c_void_p),
+                ("destroy_image", ctypes.c_void_p),
+                ("get_pixel", ctypes.c_void_p),
+                ("put_pixel", ctypes.c_void_p),
+                ("sub_image", ctypes.c_void_p),
+                ("add_pixel", ctypes.c_void_p)]
+
+
+class XImage(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
+        ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int),
+        ("bitmap_unit", ctypes.c_int), ("bitmap_bit_order", ctypes.c_int),
+        ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
+        ("bytes_per_line", ctypes.c_int), ("bits_per_pixel", ctypes.c_int),
+        ("red_mask", ctypes.c_ulong), ("green_mask", ctypes.c_ulong),
+        ("blue_mask", ctypes.c_ulong), ("obdata", ctypes.c_void_p),
+        ("f", XImageFuncs),
+    ]
+
+
+class X11Backend:
+    """Real X11 backend: ctypes libX11 + GdkPixbuf for wallpaper scaling."""
+
+    def __init__(self):
+        self.x = ctypes.CDLL("libX11.so.6")
+        self._proto()
+        dpy = self.x.XOpenDisplay(None)
+        if not dpy:
+            raise RuntimeError("cannot open X display")
+        self.dpy = ctypes.c_void_p(dpy)
+        self.screen = self.x.XDefaultScreen(self.dpy)
+        self.root = self.x.XRootWindow(self.dpy, self.screen)
+        self.visual = self.x.XDefaultVisual(self.dpy, self.screen)
+        self.depth = self.x.XDefaultDepth(self.dpy, self.screen)
+        self.gc = self.x.XDefaultGC(self.dpy, self.screen)
+        self.colormap = self.x.XDefaultColormap(self.dpy, self.screen)
+        self.width = self.x.XDisplayWidth(self.dpy, self.screen)
+        self.height = self.x.XDisplayHeight(self.dpy, self.screen)
+        self._atoms = {}
+        self._err_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        self._err_cb = self._err_type(self._on_xerror)
+        self.x.XSetErrorHandler(self._err_cb)
+        for name in ATOM_NAMES:
+            self._atoms[name] = self.x.XInternAtom(self.dpy, name.encode(), 0)
+        self.orig_bg = theme_bg()
+        self.pcmanfm_conf = os.path.expanduser("~/.config/pcmanfm/LXDE/pcmanfm.conf")
+        self.orig_conf = self._read_file(self.pcmanfm_conf)
+        self.orig_pcmanfm = self._parse_pcmanfm(self.orig_conf)
+        self.pcmanfm_modified = False
+        self.root_pixmaps = []
+        self.root_pixmap_active = False
+        self.mod_wallpaper = None
+
+    # -- ctypes setup
+    def _proto(self):
+        x = self.x
+        P, UL, I, CI = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_char_p
+        x.XOpenDisplay.argtypes = [CI]
+        x.XOpenDisplay.restype = P
+        x.XCloseDisplay.argtypes = [P]
+        x.XDefaultScreen.argtypes = [P]
+        x.XDefaultScreen.restype = I
+        x.XRootWindow.argtypes = [P, I]
+        x.XRootWindow.restype = UL
+        x.XDefaultVisual.argtypes = [P, I]
+        x.XDefaultVisual.restype = P
+        x.XDefaultDepth.argtypes = [P, I]
+        x.XDefaultDepth.restype = I
+        x.XDefaultGC.argtypes = [P, I]
+        x.XDefaultGC.restype = P
+        x.XDefaultColormap.argtypes = [P, I]
+        x.XDefaultColormap.restype = UL
+        x.XDisplayWidth.argtypes = [P, I]
+        x.XDisplayWidth.restype = I
+        x.XDisplayHeight.argtypes = [P, I]
+        x.XDisplayHeight.restype = I
+        x.XInternAtom.argtypes = [P, CI, I]
+        x.XInternAtom.restype = UL
+        x.XGetAtomName.argtypes = [P, UL]
+        x.XGetAtomName.restype = P
+        x.XFree.argtypes = [P]
+        x.XFree.restype = I
+        x.XGetWindowProperty.argtypes = [P, UL, UL, ctypes.c_long, ctypes.c_long, I, UL,
+                                         ctypes.POINTER(UL), ctypes.POINTER(I),
+                                         ctypes.POINTER(UL), ctypes.POINTER(UL),
+                                         ctypes.POINTER(P)]
+        x.XGetWindowProperty.restype = I
+        x.XGetWindowAttributes.argtypes = [P, UL, ctypes.POINTER(XWindowAttributes)]
+        x.XGetWindowAttributes.restype = I
+        x.XGetClassHint.argtypes = [P, UL, ctypes.POINTER(XClassHint)]
+        x.XGetClassHint.restype = I
+        x.XQueryTree.argtypes = [P, UL, ctypes.POINTER(UL), ctypes.POINTER(UL),
+                                 ctypes.POINTER(ctypes.POINTER(UL)),
+                                 ctypes.POINTER(ctypes.c_uint)]
+        x.XQueryTree.restype = I
+        x.XIconifyWindow.argtypes = [P, UL, I]
+        x.XIconifyWindow.restype = I
+        for fn in ("XMapWindow", "XUnmapWindow", "XRaiseWindow", "XLowerWindow"):
+            getattr(x, fn).argtypes = [P, UL]
+            getattr(x, fn).restype = I
+        x.XSendEvent.argtypes = [P, UL, I, ctypes.c_long, ctypes.POINTER(XEvent)]
+        x.XSendEvent.restype = I
+        x.XSync.argtypes = [P, I]
+        x.XSync.restype = I
+        x.XCreatePixmap.argtypes = [P, UL, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+        x.XCreatePixmap.restype = UL
+        x.XFreePixmap.argtypes = [P, UL]
+        x.XFreePixmap.restype = I
+        x.XCreateImage.argtypes = [P, P, ctypes.c_uint, I, I, P,
+                                   ctypes.c_uint, ctypes.c_uint, I, I]
+        x.XCreateImage.restype = P
+        x.XPutImage.argtypes = [P, UL, P, P, I, I, I, I, ctypes.c_uint, ctypes.c_uint]
+        x.XPutImage.restype = I
+        x.XSetWindowBackgroundPixmap.argtypes = [P, UL, UL]
+        x.XSetWindowBackgroundPixmap.restype = I
+        x.XSetWindowBackground.argtypes = [P, UL, UL]
+        x.XSetWindowBackground.restype = I
+        x.XClearWindow.argtypes = [P, UL]
+        x.XClearWindow.restype = I
+        x.XChangeProperty.argtypes = [P, UL, UL, UL, I, I, P, I]
+        x.XChangeProperty.restype = I
+        x.XDeleteProperty.argtypes = [P, UL, UL]
+        x.XDeleteProperty.restype = I
+        x.XParseColor.argtypes = [P, UL, CI, ctypes.POINTER(XColor)]
+        x.XParseColor.restype = I
+        x.XAllocColor.argtypes = [P, UL, ctypes.POINTER(XColor)]
+        x.XAllocColor.restype = I
+        x.XSetErrorHandler.argtypes = [self._err_type]
+        x.XSetErrorHandler.restype = P
+
+    def _on_xerror(self, _dpy, _event):
+        return 0
+
+    def close(self):
+        try:
+            self.restore_wallpaper()
+        except Exception as exc:
+            log("restore wallpaper on close failed: %s" % exc)
+        if self.dpy:
+            self.x.XCloseDisplay(self.dpy)
+            self.dpy = None
+
+    # -- small X helpers
+    def atom(self, name):
+        a = self._atoms.get(name)
+        if a:
+            return a
+        a = self.x.XInternAtom(self.dpy, name.encode(), 0)
+        self._atoms[name] = a
+        return a
+
+    def atom_name(self, atom):
+        if not atom:
+            return ""
+        p = self.x.XGetAtomName(self.dpy, atom)
+        if not p:
+            return ""
+        try:
+            return ctypes.string_at(p).decode("utf-8", "replace")
+        finally:
+            self.x.XFree(p)
+
+    def prop(self, win, name):
+        atom = self.atom(name)
+        if not atom:
+            return None
+        actual_type = ctypes.c_ulong(0)
+        actual_format = ctypes.c_int(0)
+        nitems = ctypes.c_ulong(0)
+        bytes_after = ctypes.c_ulong(0)
+        data = ctypes.c_void_p()
+        rc = self.x.XGetWindowProperty(self.dpy, win, atom, 0, 65536, 0, 0,
+                                       ctypes.byref(actual_type),
+                                       ctypes.byref(actual_format),
+                                       ctypes.byref(nitems),
+                                       ctypes.byref(bytes_after),
+                                       ctypes.byref(data))
+        if rc != 0 or not data.value:
+            return None
+        try:
+            n = nitems.value
+            if actual_format.value == 32:
+                return list((ctypes.c_ulong * n).from_address(data.value))
+            if actual_format.value == 8:
+                return ctypes.string_at(data.value, n)
+            return None
+        finally:
+            self.x.XFree(data)
+
+    def prop32(self, win, name):
+        v = self.prop(win, name)
+        return v if isinstance(v, list) else None
+
+    def attributes(self, win):
+        a = XWindowAttributes()
+        if not self.x.XGetWindowAttributes(self.dpy, win, ctypes.byref(a)):
+            return None
+        return a
+
+    def class_hint(self, win):
+        ch = XClassHint()
+        if not self.x.XGetClassHint(self.dpy, win, ctypes.byref(ch)):
+            return "", ""
+        name = (ch.res_name or b"").decode("utf-8", "replace")
+        cls = (ch.res_class or b"").decode("utf-8", "replace")
+        # XGetClassHint allocates both strings with Xmalloc.
+        try:
+            if ch.res_name:
+                self.x.XFree(ctypes.cast(ch.res_name, ctypes.c_void_p))
+            if ch.res_class:
+                self.x.XFree(ctypes.cast(ch.res_class, ctypes.c_void_p))
+        except Exception:
+            pass
+        return name, cls
+
+    def window_info(self, win):
+        a = self.attributes(win)
+        if a is None:
+            return None
+        name, cls = self.class_hint(win)
+        title = ""
+        raw = self.prop(win, "_NET_WM_NAME")
+        if isinstance(raw, bytes):
+            title = raw.decode("utf-8", "replace")
+        if not title:
+            raw = self.prop(win, "WM_NAME")
+            if isinstance(raw, bytes):
+                title = raw.decode("utf-8", "replace")
+        types = [self.atom_name(t) for t in (self.prop32(win, "_NET_WM_WINDOW_TYPE") or [])]
+        states = [self.atom_name(t) for t in (self.prop32(win, "_NET_WM_STATE") or [])]
+        pids = self.prop32(win, "_NET_WM_PID") or []
+        return {
+            "id": int(win),
+            "title": title,
+            "res_name": name,
+            "res_class": cls,
+            "pid": int(pids[0]) if pids else 0,
+            "types": types,
+            "states": states,
+            "mapped": a.map_state == 2,
+            "override_redirect": bool(a.override_redirect),
+            "width": a.width,
+            "height": a.height,
+            "active": False,
+        }
+
+    def _query_children(self, win):
+        r = ctypes.c_ulong(0)
+        p = ctypes.c_ulong(0)
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        n = ctypes.c_uint(0)
+        if not self.x.XQueryTree(self.dpy, win, ctypes.byref(r), ctypes.byref(p),
+                                 ctypes.byref(children), ctypes.byref(n)):
+            return []
+        out = [int(children[i]) for i in range(n.value)] if children else []
+        if children:
+            self.x.XFree(children)
+        return out
+
+    def client_windows(self):
+        ids = self.prop32(self.root, "_NET_CLIENT_LIST_STACKING")
+        if not ids:
+            ids = self.prop32(self.root, "_NET_CLIENT_LIST")
+        if not ids:
+            ids = []
+            for w in self._query_children(self.root):
+                a = self.attributes(w)
+                if a is not None and not a.override_redirect:
+                    ids.append(w)
+        out = []
+        for w in ids:
+            info = self.window_info(w)
+            if info:
+                out.append(info)
+        return out
+
+    def _desktop_candidates(self):
+        ids = []
+        seen = set()
+        for info in self.client_windows():
+            if any("DESKTOP" in t for t in info["types"]) or \
+               "pcmanfm" in info["res_name"].lower() or \
+               "pcmanfm" in info["res_class"].lower():
+                if info["id"] not in seen:
+                    seen.add(info["id"])
+                    ids.append(info["id"])
+        for w in self._query_children(self.root):
+            if w in seen:
+                continue
+            info = self.window_info(w)
+            if info and any("DESKTOP" in t for t in info["types"]):
+                seen.add(w)
+                ids.append(w)
+        return ids
+
+    def active_window(self):
+        ids = self.prop32(self.root, "_NET_ACTIVE_WINDOW")
+        return int(ids[0]) if ids else 0
+
+    def window_exists(self, win):
+        return self.attributes(win) is not None
+
+    def is_iconic(self, win):
+        states = [self.atom_name(t) for t in (self.prop32(win, "_NET_WM_STATE") or [])]
+        if "_NET_WM_STATE_HIDDEN" in states:
+            return True
+        wm = self.prop32(win, "WM_STATE")
+        return bool(wm) and int(wm[0]) == 3
+
+    # -- actions
+    def panel_windows(self):
+        out = []
+        for info in self.client_windows():
+            if not info["mapped"]:
+                continue
+            cls = (info["res_class"] + " " + info["res_name"]).lower()
+            title = info["title"].lower()
+            if "lxpanel" in cls or title.startswith("lxpanel"):
+                out.append(info["id"])
+        return out
+
+    def desktop_windows(self):
+        out = []
+        for w in self._desktop_candidates():
+            info = self.window_info(w)
+            if info and info["mapped"] and not self._is_shell_info(info):
+                out.append(w)
+        if not out:
+            # PCManFM desktop without _NET_WM_WINDOW_TYPE_DESKTOP.
+            for info in self.client_windows():
+                if info["mapped"] and "pcmanfm" in (info["res_name"] + info["res_class"]).lower():
+                    title = info["title"].lower()
+                    if title in ("desktop", "pcmanfm", "") or "desktop" in title:
+                        out.append(info["id"])
+        return out
+
+    @staticmethod
+    def _is_shell_info(info):
+        t = info["title"].strip().lower()
+        c = (info["res_name"] + " " + info["res_class"]).lower()
+        return t in SHELL_TITLES or any(k in c for k in SHELL_CLASSES)
+
+    def unmap_window(self, win):
+        self.x.XUnmapWindow(self.dpy, win)
+        self.x.XSync(self.dpy, 0)
+
+    def map_window(self, win):
+        self.x.XMapWindow(self.dpy, win)
+        self.x.XRaiseWindow(self.dpy, win)
+        self.x.XSync(self.dpy, 0)
+
+    def iconify(self, win):
+        self.x.XIconifyWindow(self.dpy, win, self.screen)
+        self.x.XSync(self.dpy, 0)
+
+    def activate(self, win):
+        ev = XEvent()
+        ev.xclient.type = 33  # ClientMessage
+        ev.xclient.window = win
+        ev.xclient.message_type = self.atom("_NET_ACTIVE_WINDOW")
+        ev.xclient.format = 32
+        ev.xclient.data.l[0] = 2  # pager / tool
+        ev.xclient.data.l[1] = 0  # CurrentTime
+        ev.xclient.data.l[2] = 0
+        self.x.XSendEvent(self.dpy, self.root, 0,
+                          (1 << 20) | (1 << 19), ctypes.byref(ev))
+        self.x.XSync(self.dpy, 0)
+
+    # -- wallpaper
+    @staticmethod
+    def _read_file(path):
+        try:
+            with open(path, "r", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    @staticmethod
+    def _parse_pcmanfm(conf):
+        out = {"wallpaper": "", "mode": ""}
+        if not conf:
+            return out
+        section = ""
+        for line in conf.splitlines():
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                section = s[1:-1].strip()
+            elif section == "desktop" and "=" in s:
+                k, v = s.split("=", 1)
+                k, v = k.strip(), v.strip()
+                if k == "wallpaper":
+                    out["wallpaper"] = v
+                elif k == "wallpaper_mode":
+                    out["mode"] = v
+        return out
+
+    @staticmethod
+    def _set_pcmanfm_conf(conf, path, mode):
+        lines = (conf or "[desktop]\n").splitlines()
+        out = []
+        section = ""
+        have_wp = have_mode = False
+        for line in lines:
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                if section == "desktop":
+                    if not have_wp:
+                        out.append("wallpaper=" + path)
+                        have_wp = True
+                    if not have_mode:
+                        out.append("wallpaper_mode=" + mode)
+                        have_mode = True
+                section = s[1:-1].strip()
+                out.append(line)
+                continue
+            if section == "desktop" and "=" in s:
+                k = s.split("=", 1)[0].strip()
+                if k == "wallpaper":
+                    out.append("wallpaper=" + path)
+                    have_wp = True
+                    continue
+                if k == "wallpaper_mode":
+                    out.append("wallpaper_mode=" + mode)
+                    have_mode = True
+                    continue
+            out.append(line)
+        if section == "desktop":
+            if not have_wp:
+                out.append("wallpaper=" + path)
+            if not have_mode:
+                out.append("wallpaper_mode=" + mode)
+        if not any(l.strip() == "[desktop]" for l in out):
+            out = ["[desktop]", "wallpaper=" + path, "wallpaper_mode=" + mode] + out
+        return "\n".join(out) + "\n"
+
+    def _pcmanfm_run(self, path, mode):
+        try:
+            subprocess.run(["pcmanfm", "--set-wallpaper=" + path,
+                            "--wallpaper-mode=" + mode],
+                           timeout=6, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+            return True
+        except Exception as exc:
+            log("pcmanfm --set-wallpaper failed: %s" % exc)
+            return False
+
+    def _pcmanfm_apply(self, path, mode="crop"):
+        conf = self._read_file(self.pcmanfm_conf) or self.orig_conf or "[desktop]\n"
+        new_conf = self._set_pcmanfm_conf(conf, path, mode)
+        try:
+            os.makedirs(os.path.dirname(self.pcmanfm_conf), exist_ok=True)
+            tmp = self.pcmanfm_conf + ".sabyos-meta.tmp"
+            with open(tmp, "w") as f:
+                f.write(new_conf)
+            os.replace(tmp, self.pcmanfm_conf)
+        except OSError as exc:
+            log("cannot write pcmanfm.conf: %s" % exc)
+        self.pcmanfm_modified = True
+        return self._pcmanfm_run(path, mode)
+
+    @staticmethod
+    def _render_bgrx(path, w, h, bg):
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        pb = GdkPixbuf.Pixbuf.new_from_file(path)
+        sw, sh = pb.get_width(), pb.get_height()
+        if sw <= 0 or sh <= 0:
+            raise ValueError("empty image")
+        scale = max(w / float(sw), h / float(sh))
+        nw = max(w, int(round(sw * scale)))
+        nh = max(h, int(round(sh * scale)))
+        canvas = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)
+        r, g, b = bg
+        canvas.fill((r << 16) | (g << 8) | b)
+        scaled = pb.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
+        ox, oy = (w - nw) // 2, (h - nh) // 2
+        sx, sy = max(0, -ox), max(0, -oy)
+        cw, ch = min(nw, w), min(nh, h)
+        scaled.copy_area(sx, sy, cw, ch, canvas, max(0, ox), max(0, oy))
+        pixels = canvas.get_pixels()
+        rs = canvas.get_rowstride()
+        nch = canvas.get_n_channels()
+        out = bytearray(w * h * 4)
+        for y in range(h):
+            row = pixels[y * rs:y * rs + w * nch]
+            o = y * w * 4
+            if nch == 4:
+                out[o:o + w * 4:4] = row[2::4]
+                out[o + 1:o + w * 4:4] = row[1::4]
+                out[o + 2:o + w * 4:4] = row[0::4]
+            else:
+                out[o:o + w * 4:4] = row[2::3]
+                out[o + 1:o + w * 4:4] = row[1::3]
+                out[o + 2:o + w * 4:4] = row[0::3]
+        # BGRX for a little-endian 24-bit TrueColor visual: alpha byte = 0.
+        out[3::4] = bytes(len(out) // 4)
+        return bytes(out)
+
+    def _solid_pixel(self, rgb):
+        col = XColor()
+        hexs = "#%02X%02X%02X" % rgb
+        if not self.x.XParseColor(self.dpy, self.colormap, hexs.encode(), ctypes.byref(col)):
+            return 0
+        if not self.x.XAllocColor(self.dpy, self.colormap, ctypes.byref(col)):
+            return 0
+        return int(col.pixel)
+
+    def _set_pixmap_prop(self, name, pix):
+        val = ctypes.c_ulong(pix)
+        self.x.XChangeProperty(self.dpy, self.root, self.atom(name),
+                               self.atom("PIXMAP"), 32, 0,
+                               ctypes.cast(ctypes.pointer(val), ctypes.c_void_p), 1)
+
+    def _root_pixmap(self, path):
+        try:
+            pixels = self._render_bgrx(path, self.width, self.height, self.orig_bg)
+        except Exception as exc:
+            log("cannot load wallpaper image %s: %s" % (path, exc))
+            return False
+        w, h = self.width, self.height
+        pix = self.x.XCreatePixmap(self.dpy, self.root, w, h, self.depth)
+        if not pix:
+            log("XCreatePixmap failed")
+            return False
+        img_ptr = self.x.XCreateImage(self.dpy, self.visual, self.depth, 2, 0, None,
+                                      w, h, 32, 0)
+        if not img_ptr:
+            self.x.XFreePixmap(self.dpy, pix)
+            log("XCreateImage failed")
+            return False
+        img = ctypes.cast(img_ptr, ctypes.POINTER(XImage)).contents
+        ok = False
+        if img.bits_per_pixel == 32 and img.byte_order == 0 and \
+           img.red_mask == 0xFF0000 and img.green_mask == 0xFF00 and img.blue_mask == 0xFF:
+            stride = img.bytes_per_line
+            if stride == w * 4:
+                ctypes.memmove(img.data, pixels, w * h * 4)
+                self.x.XPutImage(self.dpy, pix, self.gc, img_ptr, 0, 0, 0, 0, w, h)
+                ok = True
+            else:
+                rowbuf = (ctypes.c_char * stride)()
+                for y in range(h):
+                    ctypes.memmove(rowbuf, pixels[y * w * 4:(y + 1) * w * 4], w * 4)
+                    ctypes.memmove(img.data + y * stride, rowbuf, stride)
+                self.x.XPutImage(self.dpy, pix, self.gc, img_ptr, 0, 0, 0, 0, w, h)
+                ok = True
+        else:
+            log("unsupported root visual (bpp=%s order=%s masks=%x/%x/%x)" %
+                (img.bits_per_pixel, img.byte_order, img.red_mask,
+                 img.green_mask, img.blue_mask))
+        # Free the XImage and its data (Xlib allocated the data).
+        try:
+            destroy_fn = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)(img.f.destroy_image)
+            destroy_fn(img_ptr)
+        except Exception:
+            pass
+        if not ok:
+            self.x.XFreePixmap(self.dpy, pix)
+            return False
+        self._set_pixmap_prop("_XROOTPMAP_ID", pix)
+        self._set_pixmap_prop("ESETROOT_PMAP_ID", pix)
+        self.x.XSetWindowBackgroundPixmap(self.dpy, self.root, pix)
+        self.x.XClearWindow(self.dpy, self.root)
+        self.x.XSync(self.dpy, 0)
+        self.root_pixmaps.append(int(pix))
+        self.root_pixmap_active = True
+        return True
+
+    def set_wallpaper(self, path, _pcmanfm=None):
+        """Show path as the wallpaper.  Returns True on success."""
+        if not path or not os.path.isfile(path):
+            return False
+        ok_root = self._root_pixmap(path)
+        ok_pc = False
+        if self.desktop_windows():
+            ok_pc = self._pcmanfm_apply(path, "crop")
+        self.mod_wallpaper = path
+        return ok_root or ok_pc
+
+    def restore_wallpaper(self):
+        """Go back to the original desktop wallpaper and free our pixmaps."""
+        self.mod_wallpaper = None
+        if self.pcmanfm_modified:
+            if self.orig_conf is not None:
+                try:
+                    with open(self.pcmanfm_conf, "w") as f:
+                        f.write(self.orig_conf)
+                except OSError as exc:
+                    log("cannot restore pcmanfm.conf: %s" % exc)
+            orig = self.orig_pcmanfm
+            if orig.get("wallpaper"):
+                self._pcmanfm_run(orig["wallpaper"], orig.get("mode") or "crop")
+            self.pcmanfm_modified = False
+        if self.root_pixmap_active:
+            try:
+                pix = self._solid_pixel(self.orig_bg)
+                self.x.XSetWindowBackground(self.dpy, self.root, pix)
+                self.x.XClearWindow(self.dpy, self.root)
+                self.x.XDeleteProperty(self.dpy, self.root, self.atom("_XROOTPMAP_ID"))
+                self.x.XDeleteProperty(self.dpy, self.root, self.atom("ESETROOT_PMAP_ID"))
+                for p in self.root_pixmaps:
+                    self.x.XFreePixmap(self.dpy, p)
+                self.root_pixmaps = []
+                self.x.XSync(self.dpy, 0)
+            except Exception as exc:
+                log("root wallpaper restore failed: %s" % exc)
+            self.root_pixmap_active = False
+
+
+# ---------------------------------------------------------------- bridge logic
+
+
+class MetaBridge:
+    """State machine: agent state -> desktop actions, with full restore."""
+
+    def __init__(self, backend, prefix, title_hint=""):
+        self.b = backend
+        self.prefix = prefix
+        self.hints = title_tokens(title_hint)
+        self.prev = {"wallpaper": "", "taskbar": 1, "icons": 1, "windows": 1}
+        self.hidden_panel = []
+        self.hidden_desktop = []
+        self.hidden_windows = []
+        self.prev_active = 0
+        self.mod_wallpaper = None
+        self.last_wall_req = ""
+        self.active = False
+
+    # -- window classification
+    def _cmdline(self, pid):
+        if not pid:
+            return ""
+        try:
+            with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+                return f.read().replace(b"\0", b" ").decode("utf-8", "replace").lower()
+        except OSError:
+            return ""
+
+    def is_shell(self, info):
+        t = (info.get("title") or "").strip().lower()
+        c = ((info.get("res_name") or "") + " " + (info.get("res_class") or "")).lower()
+        return t in SHELL_TITLES or any(k in c for k in SHELL_CLASSES)
+
+    def is_game(self, info):
+        if not self.hints:
+            return False
+        hay = ((info.get("title") or "") + " " +
+               (info.get("res_name") or "") + " " +
+               (info.get("res_class") or "")).lower()
+        cmd = self._cmdline(info.get("pid") or 0)
+        for h in self.hints:
+            if h in hay or (cmd and h in cmd):
+                return True
+        return False
+
+    def should_minimize(self, info):
+        if not info.get("mapped", True):
+            return False
+        if info.get("override_redirect"):
+            return False
+        if self.is_shell(info) or self.is_game(info):
+            return False
+        types = set(info.get("types") or [])
+        if types & EXCLUDE_TYPES:
+            return False
+        states = set(info.get("states") or [])
+        if states & EXCLUDE_STATES:
+            return False
+        cls = ((info.get("res_name") or "") + " " + (info.get("res_class") or "")).lower()
+        if "lxpanel" in cls or "xcompmgr" in cls or "openbox" in cls:
+            return False
+        return True
+
+    # -- actions
+    def hide_taskbar(self):
+        if self.hidden_panel:
+            return
+        wins = self.b.panel_windows()
+        self.hidden_panel = list(wins)
+        for w in wins:
+            self.b.unmap_window(w)
+        log("taskbar hidden (%d panel window(s))" % len(wins))
+
+    def show_taskbar(self):
+        wins, self.hidden_panel = self.hidden_panel, []
+        for w in wins:
+            if self.b.window_exists(w):
+                self.b.map_window(w)
+        if wins:
+            log("taskbar restored")
+
+    def hide_icons(self):
+        if self.hidden_desktop:
+            return
+        wins = self.b.desktop_windows()
+        self.hidden_desktop = list(wins)
+        for w in wins:
+            self.b.unmap_window(w)
+        log("desktop icons hidden (%d window(s))" % len(wins) if wins else
+            "desktop icons: no PCManFM desktop window (light desktop mode)")
+
+    def show_icons(self, reapply_wallpaper=True):
+        wins, self.hidden_desktop = self.hidden_desktop, []
+        for w in wins:
+            if self.b.window_exists(w):
+                self.b.map_window(w)
+        if wins:
+            log("desktop icons restored")
+            if reapply_wallpaper and self.mod_wallpaper:
+                self.b.set_wallpaper(self.mod_wallpaper)
+
+    def hide_windows(self):
+        if self.hidden_windows:
+            return
+        self.prev_active = int(self.b.active_window() or 0)
+        saved = []
+        for info in self.b.client_windows():
+            if not self.should_minimize(info):
+                continue
+            saved.append(info["id"])
+        for w in reversed(saved):  # top-most first
+            self.b.iconify(w)
+        self.hidden_windows = saved
+        log("other windows minimized (%d)" % len(saved))
+
+    def show_windows(self):
+        saved, self.hidden_windows = self.hidden_windows, []
+        for w in saved:
+            if self.b.window_exists(w):
+                self.b.activate(w)
+                time.sleep(0.02)
+        if saved:
+            log("other windows restored (%d)" % len(saved))
+        if self.prev_active and self.b.window_exists(self.prev_active):
+            time.sleep(0.05)
+            self.b.activate(self.prev_active)
+        self.prev_active = 0
+
+    def apply_wallpaper_request(self, req):
+        if req == self.last_wall_req:
+            return
+        self.last_wall_req = req
+        if not req:
+            self.restore_wallpaper()
+            return
+        lpath = windows_path_to_linux(req, self.prefix)
+        if not lpath:
+            log("wallpaper file not found: %s" % req)
+            return
+        if self.b.set_wallpaper(lpath):
+            self.mod_wallpaper = lpath
+            log("wallpaper applied: %s" % lpath)
+        else:
+            log("wallpaper could not be applied: %s" % lpath)
+
+    def restore_wallpaper(self):
+        self.mod_wallpaper = None
+        try:
+            self.b.restore_wallpaper()
+        except Exception as exc:
+            log("wallpaper restore failed: %s" % exc)
+
+    # -- state entry points
+    def apply_state(self, state):
+        if not isinstance(state, dict):
+            return
+        for key in ("taskbar", "icons", "windows"):
+            val = 1 if state.get(key, 1) else 0
+            if val != self.prev[key]:
+                if key == "taskbar":
+                    if val == 0:
+                        self.hide_taskbar()
+                    else:
+                        self.show_taskbar()
+                elif key == "icons":
+                    if val == 0:
+                        self.hide_icons()
+                    else:
+                        self.show_icons()
+                else:
+                    if val == 0:
+                        self.hide_windows()
+                    else:
+                        self.show_windows()
+                self.prev[key] = val
+                self.active = (val == 0) or self.active
+        wall = state.get("wallpaper", "") or ""
+        if wall != self.prev["wallpaper"]:
+            self.prev["wallpaper"] = wall
+            self.apply_wallpaper_request(wall)
+
+    def mark_active(self, state):
+        if state.get("taskbar") == 0 or state.get("icons") == 0 or \
+           state.get("windows") == 0 or state.get("wallpaper"):
+            self.active = True
+
+    def cleanup(self):
+        log("restoring desktop")
+        try:
+            self.show_windows()
+        except Exception as exc:
+            log("window restore failed: %s" % exc)
+        self.mod_wallpaper = None
+        try:
+            self.restore_wallpaper()
+        except Exception as exc:
+            log("wallpaper restore failed: %s" % exc)
+        try:
+            self.show_icons(reapply_wallpaper=False)
+        except Exception as exc:
+            log("desktop icons restore failed: %s" % exc)
+        try:
+            self.show_taskbar()
+        except Exception as exc:
+            log("taskbar restore failed: %s" % exc)
+        self.active = False
+
+
+# ---------------------------------------------------------------- main loop
+
+_stop = False
+
+
+def _on_signal(_signum, _frame):
+    global _stop
+    _stop = True
+
+
+def read_state_file(path):
+    try:
+        with open(path, "r", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    return parse_state(text)
+
+
+def run_loop(bridge, state_dir, poll=0.08, max_seconds=0.0):
+    state_file = os.path.join(state_dir, "state.txt")
+    quit_file = os.path.join(state_dir, "quit")
+    start = time.monotonic()
+    bridge.active = False
+    while not _stop:
+        if os.path.exists(quit_file) or not os.path.isdir(state_dir):
+            break
+        st = read_state_file(state_file)
+        if st is not None:
+            try:
+                bridge.apply_state(st)
+                bridge.mark_active(st)
+            except Exception as exc:
+                log("apply_state error: %s" % exc)
+        if max_seconds and time.monotonic() - start >= max_seconds:
+            break
+        time.sleep(poll)
+    if bridge.active or bridge.hidden_panel or bridge.hidden_desktop or \
+       bridge.hidden_windows or bridge.mod_wallpaper:
+        bridge.cleanup()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="sabyos-game-meta")
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--prefix", default=os.environ.get("WINEPREFIX", os.path.expanduser("~/.wine")))
+    ap.add_argument("--title-hint", default="")
+    ap.add_argument("--poll", type=float, default=0.08)
+    ap.add_argument("--max-seconds", type=float, default=0.0,
+                    help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    if not os.path.isdir(args.state_dir):
+        log("state dir not found: %s" % args.state_dir)
+        return 0
+    try:
+        backend = X11Backend()
+    except Exception as exc:
+        log("X11 backend not available: %s" % exc)
+        return 0
+    bridge = MetaBridge(backend, args.prefix, args.title_hint)
+    log("started (state dir %s, hints: %s)" % (args.state_dir, ", ".join(bridge.hints) or "-"))
+    try:
+        run_loop(bridge, args.state_dir, args.poll, args.max_seconds)
+    finally:
+        if bridge.active or bridge.hidden_panel or bridge.hidden_desktop or \
+           bridge.hidden_windows or bridge.mod_wallpaper:
+            try:
+                bridge.cleanup()
+            except Exception as exc:
+                log("cleanup error: %s" % exc)
+        backend.close()
+    log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,9 +3,18 @@
 
 Usage:
   sabyos-fingerprint status
-      JSON: reader, USB fingerprint hardware, saved fingerprints and sign-in
-      setting. USB fingerprint hardware that fprintd/libfprint does not
-      support is listed too (usb_readers), with its USB ID.
+      JSON: reader, fingerprint hardware, saved fingerprints and sign-in
+      setting. Hardware that fprintd/libfprint does not support is listed too:
+      USB readers in usb_readers, and built-in readers that are not on USB
+      (SPI / eSPI / I2C, for example an ELAN sensor in the touchpad) in
+      builtin_readers. Both lists are also in the combined hardware list.
+  sabyos-fingerprint detect
+      JSON diagnostic for built-in readers: SPI, HID, I2C and ACPI devices,
+      ELAN touchpad model, libfprint support and hints. Run it when a built-in
+      reader is not found.
+  sudo sabyos-fingerprint prepare
+      Bind an ELAN SPI touchpad fingerprint sensor (ELAN7001/ELAN70A1) to the
+      spidev driver, restart fprintd and show the result.
   sudo sabyos-fingerprint enroll FINGER [USER]
       Add a fingerprint and turn on fingerprint sign-in.
   sudo sabyos-fingerprint delete FINGER|all [USER]
@@ -72,6 +81,30 @@ FP_USB_VENDORS = {
     "0483": "STMicroelectronics",
 }
 
+# Built-in fingerprint sensors (Hotfix 33).  Many laptops put the reader in
+# the touchpad and wire it to SPI or eSPI.  Those readers never appear in
+# lsusb.  ELAN ELAN7001/ELAN70A1 are the “fingerprint in touchpad” sensors;
+# libfprint 1.94.5 (the version in sabyOS 1.6.0) has the elanspi driver for
+# them, keyed by the HID product ID of the companion ELAN touchpad.
+ELANSPI_V5_PIDS = {"3057", "3087", "30c6", "3134", "3148", "30b2", "309f", "241f"}
+ELANSPI_V10_PIDS = ELANSPI_V5_PIDS | {"2766", "3128"}
+HID_BUS_NAMES = {"0003": "usb", "0005": "bluetooth", "0018": "i2c", "001c": "spi",
+                 "0011": "virtual"}
+
+
+def fp_acpi_kind(acpi_id):
+    """Class of a built-in fingerprint ACPI ID ('' when it is not one)."""
+    a = (acpi_id or "").upper()
+    if a in ("ELAN7001", "ELAN70A1"):
+        return "elan-spi"
+    if re.fullmatch(r"ELAN7[0-9A-F]{3}", a):
+        return "elan-spi-unknown"
+    if re.fullmatch(r"GXFP[0-9A-F]{4}", a):
+        return "goodix"
+    if re.fullmatch(r"SYNA8[0-9A-F]{3}", a):
+        return "synaptics"
+    return ""
+
 
 def _sysfs_text(path):
     try:
@@ -106,16 +139,30 @@ def usb_fingerprint_readers():
             continue
         product = _sysfs_text(os.path.join(folder, "product"))
         manufacturer = _sysfs_text(os.path.join(folder, "manufacturer"))
-        text = (product + " " + manufacturer).lower()
-        # Touchpads, mice, keyboards and hubs are not fingerprint readers even
-        # when they come from the same vendor (for example ELAN touchpads).
-        if text.strip() == "hub" or any(bad in text for bad in (
-                "touchpad", "touch pad", "trackpad", "mouse", "keyboard",
-                "receiver", " hub")):
-            continue
+        # Some touchpads with a built-in reader have a second USB interface
+        # (vendor specific) and the product name only says "Touchpad".  Read
+        # the interface strings of this device too.
+        iface_texts = []
+        try:
+            for other in os.listdir(base):
+                if other.startswith(entry + ":") and os.path.isdir(os.path.join(base, other)):
+                    it = _sysfs_text(os.path.join(base, other, "interface"))
+                    if it:
+                        iface_texts.append(it)
+        except OSError:
+            pass
+        iface_text = " ".join(iface_texts)
+        text = (product + " " + manufacturer + " " + iface_text).lower()
         vendor = FP_USB_VENDORS.get(vid, "")
         by_name = ("fingerprint" in text or "biometric" in text
                    or "fpc sensor" in text)
+        # Touchpads, mice, keyboards and hubs are not fingerprint readers even
+        # when they come from the same vendor (for example ELAN touchpads) -
+        # unless a fingerprint function is named on the device itself.
+        if not by_name and (text.strip() == "hub" or any(bad in text for bad in (
+                "touchpad", "touch pad", "trackpad", "mouse", "keyboard",
+                "receiver", " hub"))):
+            continue
         by_id = (
             (vid == "04f3" and pid.startswith("0c"))
             or (vid == "06cb" and (pid.startswith("00") or pid.startswith("01")))
@@ -140,8 +187,338 @@ def usb_fingerprint_readers():
             "name": name,
             "vendor": vendor or manufacturer or vid,
             "product": product or pid,
+            "bus": "usb",
+            "built_in": False,
         })
     return found
+
+
+def hid_devices():
+    """HID devices from sysfs (/sys/bus/hid/devices)."""
+    base = os.environ.get("SABYOS_HID_DEVICES") or root_path("/sys/bus/hid/devices")
+    out = []
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for entry in entries:
+        folder = os.path.join(base, entry)
+        if not os.path.isdir(folder):
+            continue
+        uevent = _sysfs_text(os.path.join(folder, "uevent"))
+        modalias = _sysfs_text(os.path.join(folder, "modalias"))
+        name = ""
+        bus = vid = pid = ""
+        for line in uevent.splitlines():
+            if line.startswith("HID_NAME="):
+                name = line.split("=", 1)[1].strip()
+            elif line.startswith("HID_ID="):
+                parts = line.split("=", 1)[1].strip().split(":")
+                if len(parts) == 3:
+                    bus = parts[0].lower()
+                    vid = parts[1][-4:].lower()
+                    pid = parts[2][-4:].lower()
+        if (not vid or not pid) and modalias:
+            m = re.search(r"b([0-9a-fA-F]{4}).*v([0-9a-fA-F]{8})p([0-9a-fA-F]{8})", modalias)
+            if m:
+                bus = m.group(1).lower()
+                vid = m.group(2)[-4:].lower()
+                pid = m.group(3)[-4:].lower()
+        if not vid or not pid:
+            m = re.search(r"([0-9a-fA-F]{4}):([0-9a-fA-F]{4}):([0-9a-fA-F]{4})", entry)
+            if m:
+                bus, vid, pid = m.group(1).lower(), m.group(2).lower(), m.group(3).lower()
+        if not re.fullmatch(r"[0-9a-f]{4}", vid) or not re.fullmatch(r"[0-9a-f]{4}", pid):
+            continue
+        driver = ""
+        try:
+            driver = os.path.basename(os.readlink(os.path.join(folder, "driver")))
+        except OSError:
+            pass
+        out.append({"entry": entry, "bus": bus, "vid": vid, "pid": pid,
+                    "name": name, "driver": driver})
+    return out
+
+
+def input_devices():
+    """Input devices from /proc/bus/input/devices (touchpad names and IDs)."""
+    path = os.environ.get("SABYOS_INPUT_DEVICES") or root_path("/proc/bus/input/devices")
+    text = _sysfs_text(path)
+    if not text:
+        return []
+    out = []
+    cur = None
+    for line in text.splitlines() + [""]:
+        if not line.strip():
+            if cur and cur.get("vid") and cur.get("pid"):
+                out.append(cur)
+            cur = None
+            continue
+        if line.startswith("I:"):
+            if cur is None:
+                cur = {}
+            m = re.search(r"Bus=([0-9a-fA-F]+)\s+Vendor=([0-9a-fA-F]+)\s+Product=([0-9a-fA-F]+)", line)
+            if m:
+                cur["bus"] = m.group(1).lower().zfill(4)
+                cur["vid"] = m.group(2).lower().zfill(4)
+                cur["pid"] = m.group(3).lower().zfill(4)
+        elif line.startswith("N:"):
+            if cur is None:
+                cur = {}
+            m = re.search(r'Name="([^"]*)"', line)
+            if m:
+                cur["name"] = m.group(1)
+    return out
+
+
+def spi_devices():
+    """SPI devices from sysfs (/sys/bus/spi/devices) with ACPI ID and driver."""
+    base = os.environ.get("SABYOS_SPI_DEVICES") or root_path("/sys/bus/spi/devices")
+    out = []
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for entry in entries:
+        if not entry.startswith("spi-") or not os.path.isdir(os.path.join(base, entry)):
+            continue
+        tail = entry[4:]
+        acpi_id = tail.rsplit(":", 1)[0] if ":" in tail else tail
+        acpi_id = acpi_id.upper()
+        folder = os.path.join(base, entry)
+        modalias = _sysfs_text(os.path.join(folder, "modalias"))
+        if modalias.startswith("acpi:"):
+            mod_id = modalias.split(":", 2)[1].upper()
+            if mod_id:
+                acpi_id = mod_id
+        driver = ""
+        try:
+            driver = os.path.basename(os.readlink(os.path.join(folder, "driver")))
+        except OSError:
+            pass
+        out.append({"entry": entry, "acpi_id": acpi_id, "driver": driver,
+                    "bound": bool(driver), "modalias": modalias})
+    return out
+
+
+def acpi_devices():
+    """ACPI devices that look like built-in fingerprint sensors."""
+    base = os.environ.get("SABYOS_ACPI_DEVICES") or root_path("/sys/bus/acpi/devices")
+    out = []
+    try:
+        entries = sorted(os.listdir(base))
+    except OSError:
+        return out
+    seen = set()
+    for entry in entries:
+        acpi_id = entry.rsplit(":", 1)[0].upper() if ":" in entry else entry.upper()
+        if not fp_acpi_kind(acpi_id) or acpi_id in seen:
+            continue
+        if not os.path.isdir(os.path.join(base, entry)):
+            continue
+        seen.add(acpi_id)
+        out.append({"entry": entry, "id": acpi_id})
+    return out
+
+
+def scan_builtin():
+    """Find fingerprint hardware that is not on the USB bus.
+
+    Returns a dict with raw bus data and builtin_readers.  Host tests can
+    point SABYOS_SPI_DEVICES, SABYOS_HID_DEVICES, SABYOS_ACPI_DEVICES and
+    SABYOS_INPUT_DEVICES to fixture folders/files.
+    """
+    spi = spi_devices()
+    hid = hid_devices()
+    inputs = input_devices()
+    acpi = acpi_devices()
+
+    # Touchpads that can belong to an ELAN fingerprint sensor.
+    touchpads = []
+    tp_seen = set()
+    for src, devs in (("hid", hid), ("input", inputs)):
+        for d in devs:
+            name = (d.get("name") or "").lower()
+            vid, pid = d.get("vid", ""), d.get("pid", "")
+            if vid != "04f3":
+                continue
+            is_tp = ("touchpad" in name or "touch pad" in name or "trackpad" in name
+                     or (src == "hid" and d.get("bus") in ("0018", "001c")))
+            if not is_tp:
+                continue
+            tid = "04f3:%s" % pid
+            if tid in tp_seen:
+                continue
+            tp_seen.add(tid)
+            touchpads.append({"id": tid, "pid": pid, "name": d.get("name") or tid,
+                              "bus": HID_BUS_NAMES.get(d.get("bus", ""), d.get("bus", "")),
+                              "source": src})
+
+    def pick_touchpad():
+        # Prefer a touchpad on SPI (bus 001c) or I2C (0018).
+        for tp in touchpads:
+            if tp["bus"] in ("spi", "i2c"):
+                return tp
+        return touchpads[0] if touchpads else None
+
+    readers = []
+    seen_hw = set()
+    covered_acpi = set()
+
+    for d in spi:
+        aid = d["acpi_id"]
+        kind = fp_acpi_kind(aid)
+        if not kind:
+            continue
+        covered_acpi.add(aid)
+        tp = pick_touchpad() if kind.startswith("elan") else None
+        tp_id = tp["id"] if tp else ""
+        tp_pid = tp["pid"] if tp else ""
+        supported = None
+        note = ""
+        if kind == "elan-spi":
+            if not tp_id:
+                note = ("ELAN SPI fingerprint sensor found. The companion ELAN touchpad was not "
+                        "found in the HID/input lists, so support cannot be checked; run "
+                        "'sudo sabyos-fingerprint prepare' and try again.")
+            elif tp_pid in ELANSPI_V5_PIDS:
+                supported = True
+                note = ("Supported by libfprint 1.94.5 (elanspi driver, touchpad %s). "
+                        "The sensor needs the spidev driver and fprintd." % tp_id)
+            elif tp_pid in ELANSPI_V10_PIDS:
+                supported = False
+                note = ("Touchpad %s needs libfprint 1.94.10 or newer; the libfprint 1.94.5 "
+                        "in sabyOS 1.6.0 does not list it yet." % tp_id)
+            else:
+                supported = False
+                note = ("Touchpad %s is not in the libfprint 1.94.5 elanspi list, so the "
+                        "sensor model is not supported yet." % tp_id)
+        elif kind == "goodix":
+            supported = False
+            note = ("Goodix SPI fingerprint sensor. libfprint 1.94.5 has no driver for it "
+                    "(it needs a separate Goodix driver).")
+        elif kind == "synaptics":
+            supported = False
+            note = ("Synaptics SPI fingerprint sensor. libfprint 1.94.5 has no driver for it.")
+        else:
+            supported = False
+            note = "ELAN SPI device; libfprint 1.94.5 does not know this ACPI ID."
+        if kind.startswith("elan"):
+            name = ("%s fingerprint sensor (built into the touchpad, SPI%s)" %
+                    (aid, (", touchpad " + tp_id) if tp_id else ""))
+            vendor = "ELAN"
+            bus = "spi"
+        elif kind == "goodix":
+            name = "%s fingerprint sensor (Goodix, built in, SPI)" % aid
+            vendor = "Goodix"
+            bus = "spi"
+        else:
+            name = "%s fingerprint sensor (Synaptics, built in, SPI)" % aid
+            vendor = "Synaptics"
+            bus = "spi"
+        hw = "spi:" + d["entry"]
+        if hw in seen_hw:
+            continue
+        seen_hw.add(hw)
+        readers.append({
+            "id": "",
+            "name": name,
+            "vendor": vendor,
+            "product": aid,
+            "bus": bus,
+            "built_in": True,
+            "acpi_id": aid,
+            "hw_id": hw,
+            "entry": d["entry"],
+            "touchpad_id": tp_id,
+            "driver": d["driver"],
+            "driver_ready": d["bound"],
+            "supported": supported,
+            "support": ("supported" if supported is True else
+                        "unsupported" if supported is False else "unknown"),
+            "kind": kind,
+            "note": note,
+        })
+
+    # ACPI devices without a SPI device node (eSPI sensors such as GXFP5130,
+    # or a SPI sensor that has no driver yet).
+    for d in acpi:
+        aid = d["id"]
+        if aid in covered_acpi:
+            continue
+        kind = fp_acpi_kind(aid)
+        if not kind:
+            continue
+        hw = "acpi:" + aid
+        if hw in seen_hw:
+            continue
+        seen_hw.add(hw)
+        if kind.startswith("elan"):
+            vendor = "ELAN"
+            name = "%s fingerprint sensor (built into the touchpad, ACPI/SPI)" % aid
+            bus = "spi"
+            note = ("ELAN SPI fingerprint sensor is present in ACPI but has no SPI device "
+                    "under /sys/bus/spi/devices yet. Run 'sudo sabyos-fingerprint prepare'.")
+        elif kind == "goodix":
+            vendor = "Goodix"
+            name = "%s fingerprint sensor (Goodix, built in, ACPI/eSPI)" % aid
+            bus = "espi" if aid.upper() == "GXFP5130" else "acpi"
+            note = ("Goodix built-in fingerprint sensor. libfprint 1.94.5 has no driver "
+                    "for it (it needs a separate Goodix driver).")
+        else:
+            vendor = "Synaptics"
+            name = "%s fingerprint sensor (Synaptics, built in, ACPI)" % aid
+            bus = "acpi"
+            note = "Synaptics built-in fingerprint sensor. libfprint 1.94.5 has no driver for it."
+        readers.append({
+            "id": "", "name": name, "vendor": vendor, "product": aid, "bus": bus,
+            "built_in": True, "acpi_id": aid, "hw_id": hw, "entry": d["entry"],
+            "touchpad_id": "", "driver": "", "driver_ready": False,
+            "supported": False, "support": "unsupported", "kind": kind, "note": note,
+        })
+
+    # HID fingerprint sensors on I2C or SPI (for example Goodix I2C-HID).
+    for d in hid:
+        if d["bus"] not in ("0018", "001c"):
+            continue
+        name_l = (d.get("name") or "").lower()
+        if not ("fingerprint" in name_l or "biometric" in name_l
+                or "fpc sensor" in name_l or d["vid"] in ("10a5", "1c7a")):
+            continue
+        if "touchpad" in name_l or "trackpad" in name_l:
+            continue
+        hw = "hid:%s:%s:%s" % (d["bus"], d["vid"], d["pid"])
+        if hw in seen_hw:
+            continue
+        # Already listed on the USB bus?
+        if any(u.get("id") == "%s:%s" % (d["vid"], d["pid"]) for u in usb_fingerprint_readers()):
+            continue
+        seen_hw.add(hw)
+        vendor = FP_USB_VENDORS.get(d["vid"], d["vid"])
+        bus = HID_BUS_NAMES.get(d["bus"], d["bus"])
+        readers.append({
+            "id": "",
+            "name": d.get("name") or ("%s fingerprint sensor (HID over %s)" % (vendor, bus.upper())),
+            "vendor": vendor, "product": d["pid"], "bus": bus, "built_in": True,
+            "acpi_id": "", "hw_id": hw, "entry": d["entry"], "touchpad_id": "",
+            "driver": d.get("driver", ""), "driver_ready": False,
+            "supported": False, "support": "unsupported", "kind": "hid",
+            "note": ("HID fingerprint sensor on %s. Check the HID ID with 'lsusb' only if it also "
+                     "has a USB function; libfprint 1.94.5 lists no matching driver." % bus.upper()),
+        })
+
+    return {
+        "spi": spi,
+        "hid": hid,
+        "input": inputs,
+        "acpi": acpi,
+        "touchpads": touchpads,
+        "builtin_readers": readers,
+    }
+
+
+def builtin_fingerprint_readers():
+    return scan_builtin()["builtin_readers"]
 
 
 def emit(obj):
@@ -402,11 +779,14 @@ def cmd_status():
     missing = support_missing()
     user = current_user()
     usb = usb_fingerprint_readers()
+    builtin = builtin_fingerprint_readers()
     if missing:
         paths, names, prints, dbus_ok = [], [], [], False
     else:
         paths, names, prints, dbus_ok = device_info(user)
     flags = pam_flags()
+    # usb_readers keeps both USB and built-in hardware so older Settings
+    # builds still show a built-in sensor. builtin_readers has the details.
     out = {
         "ok": True,
         "installed": not missing,
@@ -415,9 +795,10 @@ def cmd_status():
         "fingers": FINGERS,
         "readers": names,
         "devices": paths,
-        "usb_readers": usb,
+        "usb_readers": usb + builtin,
+        "builtin_readers": builtin,
         "reader_available": bool(names),
-        "hardware_available": bool(names or usb),
+        "hardware_available": bool(names or usb or builtin),
         "dbus_ok": dbus_ok,
         "enrolled": prints,
         "login_enabled": flags["login_enabled"],
@@ -425,6 +806,137 @@ def cmd_status():
         "sudo_enabled": flags["sudo_enabled"],
     }
     emit(out)
+    return 0
+
+
+def cmd_detect():
+    """JSON diagnostic for built-in (SPI / eSPI / HID / I2C / ACPI) readers."""
+    missing = support_missing()
+    user = current_user()
+    usb = usb_fingerprint_readers()
+    scan = scan_builtin()
+    builtin = scan["builtin_readers"]
+    if missing:
+        paths, names = [], []
+    else:
+        paths, names, _prints, _dbus = device_info(user)
+    hints = []
+    if names:
+        hints.append("fprintd sees a fingerprint reader: " + ", ".join(names))
+    if not usb and not builtin and not names:
+        hints.append("No fingerprint hardware was found on USB, SPI, HID (I2C) or ACPI. "
+                     "If the reader is built into the touchpad, check that it is enabled in the BIOS "
+                     "and run this command again.")
+    for r in builtin:
+        if r["kind"].startswith("elan"):
+            if not r["driver_ready"]:
+                hints.append("%s: run 'sudo sabyos-fingerprint prepare' to bind the spidev driver."
+                             % r["acpi_id"])
+            if r["supported"] is True:
+                if not names:
+                    hints.append("%s (touchpad %s) is supported by libfprint 1.94.5. After "
+                                 "'sudo sabyos-fingerprint prepare', restart the computer; if fprintd "
+                                 "still does not list it, send this output to the sabyOS team."
+                                 % (r["acpi_id"], r["touchpad_id"] or "unknown"))
+            elif r["supported"] is False:
+                hints.append("%s (touchpad %s) is not supported by the libfprint 1.94.5 in this "
+                             "sabyOS version yet: %s"
+                             % (r["acpi_id"], r["touchpad_id"] or "unknown", r["note"]))
+        else:
+            hints.append("%s: %s" % (r["acpi_id"] or r["name"], r["note"]))
+    if builtin and not any(r["driver_ready"] for r in builtin if r["kind"].startswith("elan")) and \
+       any(r["kind"].startswith("elan") for r in builtin):
+        hints.append("An ELAN SPI sensor without the spidev driver bound is normal before "
+                     "'sudo sabyos-fingerprint prepare'.")
+    emit({
+        "ok": True,
+        "installed": not missing,
+        "missing": missing,
+        "readers": names,
+        "devices": paths,
+        "usb_readers": usb,
+        "builtin_readers": builtin,
+        "spidev_driver": os.path.isdir(root_path("/sys/bus/spi/drivers/spidev")),
+        "libfprint_elanspi_pids": sorted(ELANSPI_V5_PIDS),
+        "raw": {
+            "spi": scan["spi"],
+            "hid": scan["hid"],
+            "input": scan["input"],
+            "acpi": scan["acpi"],
+            "touchpads": scan["touchpads"],
+        },
+        "hints": hints,
+    })
+    return 0
+
+
+def prepare_builtin():
+    """Bind ELAN SPI fingerprint sensors to spidev, restart fprintd.
+
+    Returns (prepared, actions, elan_spi_devices).
+    """
+    actions = []
+    scan = scan_builtin()
+    elan_spi = [d for d in scan["spi"] if fp_acpi_kind(d["acpi_id"]).startswith("elan")]
+    prepared = False
+    for d in elan_spi:
+        if d["bound"] and d["driver"] == "spidev":
+            actions.append("%s: already bound to spidev" % d["entry"])
+            prepared = True
+            continue
+        dev_dir = os.path.join(root_path("/sys/bus/spi/devices"), d["entry"])
+        override = os.path.join(dev_dir, "driver_override")
+        if os.path.exists(override):
+            try:
+                with open(override, "w", encoding="utf-8") as fh:
+                    fh.write("spidev")
+                actions.append("%s: driver_override set to spidev" % d["entry"])
+            except OSError as exc:
+                actions.append("%s: driver_override not written (%s)" % (d["entry"], exc))
+        else:
+            actions.append("%s: driver_override is not available on this kernel" % d["entry"])
+        bind = root_path("/sys/bus/spi/drivers/spidev/bind")
+        if not os.path.exists(bind):
+            actions.append("%s: spidev bind file not found (%s); is the spidev driver missing?"
+                           % (d["entry"], bind))
+            continue
+        try:
+            with open(bind, "w", encoding="utf-8") as fh:
+                fh.write(d["entry"])
+            actions.append("%s: bind requested for spidev" % d["entry"])
+            prepared = True
+        except OSError as exc:
+            actions.append("%s: spidev bind failed (%s)" % (d["entry"], exc))
+    if elan_spi and not PREFIX:
+        if os.path.isdir("/sys/bus/spi/devices"):
+            run(["udevadm", "trigger", "--action=change", "--subsystem-match=spi"], 10)
+        run(["systemctl", "restart", "fprintd.service"], 15)
+    return prepared, actions, elan_spi
+
+
+def cmd_prepare():
+    if not require_root("prepare the built-in fingerprint reader"):
+        return 1
+    prepared, actions, elan = prepare_builtin()
+    scan = scan_builtin()
+    user = current_user()
+    if support_missing():
+        paths, names = [], []
+    else:
+        paths, names, _prints, _dbus = device_info(user)
+    if not elan:
+        note = ("No ELAN SPI fingerprint sensor (ELAN7001/ELAN70A1) was found in "
+                "/sys/bus/spi/devices. Other built-in readers cannot be prepared yet; "
+                "run 'sabyos-fingerprint detect' for details.")
+    elif names:
+        note = "The fingerprint reader is ready: " + ", ".join(names)
+    elif prepared:
+        note = ("The built-in ELAN sensor driver was prepared. If fprintd still does not list "
+                "the reader, restart the computer and run 'sabyos-fingerprint detect'.")
+    else:
+        note = "The built-in ELAN sensor could not be prepared. See the actions list."
+    emit({"ok": True, "prepared": prepared, "actions": actions, "readers": names,
+          "devices": paths, "builtin_readers": scan["builtin_readers"], "note": note})
     return 0
 
 
@@ -461,11 +973,14 @@ def cmd_enroll(finger, user):
         low = (out or "").lower()
         hint = ""
         if "no device" in low or "no such device" in low:
-            usb = usb_fingerprint_readers()
+            usb = usb_fingerprint_readers() + builtin_fingerprint_readers()
             if usb:
-                found = ", ".join("%s (USB %s)" % (d["name"], d["id"]) for d in usb)
+                found = ", ".join(d["name"] + ((" (USB %s)" % d["id"]) if d.get("id") else "")
+                                  for d in usb)
                 hint = ("\nThe fingerprint service has no driver for the reader found on this computer: "
                         + found + ".")
+                if any(d.get("built_in") for d in usb):
+                    hint += " Run 'sabyos-fingerprint detect' for details."
             else:
                 hint = "\nNo fingerprint reader was found. Check that the reader is on (some laptops turn it off in the BIOS) and try again."
         elif "not authorized" in low or "not permitted" in low:
@@ -604,9 +1119,13 @@ def cmd_install_support():
         emit({"ok": False, "error": "Fingerprint support was not installed: " + ", ".join(missing) +
               ". Connect the computer to the Internet and try again.", "output": clean_output(out)})
         return 1
+    note = "Fingerprint support is installed."
     if not PREFIX:
+        prepared, _actions, elan = prepare_builtin()
         run(["systemctl", "enable", "--now", "fprintd.service"], 15, env)
-    emit({"ok": True, "installed": True, "note": "Fingerprint support is installed.", "output": clean_output(out)})
+        if elan and prepared:
+            note += " The built-in ELAN SPI fingerprint sensor was bound to the spidev driver."
+    emit({"ok": True, "installed": True, "note": note, "output": clean_output(out)})
     return 0
 
 
@@ -617,6 +1136,10 @@ def main():
     cmd = sys.argv[1]
     if cmd == "status":
         return cmd_status()
+    if cmd == "detect":
+        return cmd_detect()
+    if cmd == "prepare":
+        return cmd_prepare()
     if cmd == "enroll":
         return cmd_enroll(sys.argv[2] if len(sys.argv) > 2 else "",
                           sys.argv[3] if len(sys.argv) > 3 else "")

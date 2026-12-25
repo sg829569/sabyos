@@ -21,12 +21,19 @@
 # overlays get the 4-core CPU topology. Set SABYOS_OVERLAY_MODE=shape to use
 # the XShape transparency mode instead of the alpha mode.
 # The default runner is saved in ~/.config/sabyos/windows-runner by Settings.
+# --meta (or SABYOS_META=1) turns on the "fourth wall" mod bridge for FNF
+# Codename Engine style games (Myths of Yamaha and others): wallpaper changes,
+# hiding the taskbar and desktop icons, minimizing other windows. --no-meta
+# turns it off. Without a flag the runner turns it on for FNF/Codename/Psych
+# programs (or a folder with the freaky-windows / hideDesktopIcons NDLLs) when
+# LXDE is running.
 set -u
 
 RUNNER=""
 ARCH=""
 ENGINE=""
 OVERLAY="${SABYOS_OVERLAY:-}"
+META="${SABYOS_META:-}"
 PRINT_RUNNER=0
 while [ "$#" -ge 1 ]; do
     case "$1" in
@@ -68,6 +75,14 @@ while [ "$#" -ge 1 ]; do
             ;;
         --no-overlay)
             OVERLAY=0
+            shift
+            ;;
+        --meta)
+            META=1
+            shift
+            ;;
+        --no-meta)
+            META=0
             shift
             ;;
         --print-runner)
@@ -159,9 +174,12 @@ if [ -z "$ENGINE" ]; then
         *) ENGINE="wine" ;;
     esac
 fi
-if [ "$OVERLAY" = "1" ] && [ "$ENGINE" = "wine" ] && \
+if [ "$OVERLAY" = "1" ] && [ "$ENGINE" != "ge-proton" ] && \
    [ -x /opt/sabyos-proton/GE-Proton11-19/proton ] && [ -x /usr/local/bin/umu-run ]; then
     # Overlay apps need the layered window fix from GE-Proton 11-12+.
+    # Hotfix 33: always use GE-Proton 11-19 for overlays, also when another
+    # engine or runner (sabyWine, Proton, ...) was selected. This fixes Unity
+    # transparency on systems where the saved runner is not plain Wine.
     ENGINE="ge-proton"
     RUNNER="proton"
 fi
@@ -188,6 +206,164 @@ show_error() {
 is_unity_dir() {
     [ -n "${1:-}" ] && ls "$1" 2>/dev/null | grep -qix 'UnityPlayer\.dll'
 }
+
+# --- game meta bridge (Hotfix 33) and compositor leases ----------------------
+GAME_META_BRIDGE=/usr/local/bin/sabyos-game-meta
+GAME_META_EXE=/usr/lib/sabyos/sabyos-meta-agent.exe
+META_COMP_TOKEN=""
+META_COMP_ARMED=0
+META_STATE_DIR=""
+META_AGENT_PID=""
+META_BRIDGE_PID=""
+
+# A FNF folder with one of the "fourth wall" NDLLs next to the engine.
+is_fnf_dir() {
+    local dir="${1:-}" f
+    [ -n "$dir" ] || return 1
+    for f in "$dir"/ndlls/*freaky* "$dir"/ndlls/*Freaky* \
+             "$dir"/ndlls/*desktop* "$dir"/ndlls/*Desktop* \
+             "$dir"/ndlls/*window* "$dir"/ndlls/*Window* \
+             "$dir"/mods/*/ndlls/*freaky* "$dir"/mods/*/ndlls/*desktop* \
+             "$dir"/mods/*/ndlls/*Desktop* "$dir"/mods/*/ndlls/*window*; do
+        [ -e "$f" ] && return 0
+    done
+    return 1
+}
+
+# Keep xcompmgr alive while an overlay app runs, and stop it when it closes.
+overlay_compositor_acquire() {
+    [ "${META_COMP_ARMED:-0}" = "1" ] && return 0
+    META_COMP_TOKEN="overlay-$$"
+    if [ -x /usr/local/bin/sabyos-compositor ]; then
+        /usr/local/bin/sabyos-compositor acquire "$META_COMP_TOKEN" >/dev/null 2>&1 || true
+        META_COMP_ARMED=1
+    fi
+}
+
+overlay_compositor_release() {
+    if [ "${META_COMP_ARMED:-0}" = "1" ] && [ -n "${META_COMP_TOKEN:-}" ]; then
+        /usr/local/bin/sabyos-compositor release "$META_COMP_TOKEN" >/dev/null 2>&1 || true
+        META_COMP_ARMED=0
+    fi
+}
+
+meta_cleanup() {
+    if [ -n "${META_STATE_DIR:-}" ] && [ -d "$META_STATE_DIR" ]; then
+        : > "$META_STATE_DIR/quit" 2>/dev/null || true
+    fi
+    if [ -n "${META_AGENT_PID:-}" ]; then
+        kill "$META_AGENT_PID" 2>/dev/null || true
+    fi
+    if [ -n "${META_BRIDGE_PID:-}" ]; then
+        kill -TERM "$META_BRIDGE_PID" 2>/dev/null || true
+        local i=0
+        while kill -0 "$META_BRIDGE_PID" 2>/dev/null && [ "$i" -lt 30 ]; do
+            sleep 0.1
+            i=$((i + 1))
+        done
+        kill -KILL "$META_BRIDGE_PID" 2>/dev/null || true
+        wait "$META_BRIDGE_PID" 2>/dev/null || true
+    fi
+    if [ -n "${META_AGENT_PID:-}" ]; then
+        wait "$META_AGENT_PID" 2>/dev/null || true
+    fi
+    if [ -n "${META_STATE_DIR:-}" ]; then
+        rm -rf "$META_STATE_DIR" 2>/dev/null || true
+    fi
+    META_AGENT_PID=""
+    META_BRIDGE_PID=""
+    META_STATE_DIR=""
+}
+
+sabyos_cleanup() {
+    overlay_compositor_release
+    meta_cleanup
+}
+trap sabyos_cleanup EXIT
+
+# Start the Windows meta agent and the Linux bridge (meta_start WINE_CMD [proton]).
+meta_start() {
+    local wine_cmd="${1:-}" style="${2:-}" agent_win i=0 _pdir=""
+    [ "${META:-0}" = "1" ] || return 0
+    if [ -n "$wine_cmd" ] && [ ! -x "$wine_cmd" ]; then
+        echo "=== game meta: Wine command not found; bridge disabled ===" >>"$LOG"
+        return 0
+    fi
+    if [ -z "$wine_cmd" ]; then
+        echo "=== game meta: Wine command not found; bridge disabled ===" >>"$LOG"
+        return 0
+    fi
+    if [ "$style" = "proton" ] && [ ! -f "$WINEPREFIX/system.reg" ]; then
+        # Do not race umu-launcher while it creates a new Proton profile.
+        echo "=== game meta: Proton profile not ready yet; run the game once more for desktop effects ===" >>"$LOG"
+        return 0
+    fi
+    META_STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/sabyos-meta-$$"
+    rm -rf "$META_STATE_DIR" 2>/dev/null || true
+    mkdir -p "$META_STATE_DIR" 2>/dev/null || { META_STATE_DIR=""; return 0; }
+    chmod 700 "$META_STATE_DIR" 2>/dev/null || true
+    agent_win="Z:$(printf '%s' "$META_STATE_DIR" | sed 's#/#\\#g')"
+    "$GAME_META_BRIDGE" --state-dir "$META_STATE_DIR" --prefix "$WINEPREFIX" \
+        --title-hint "$META_TITLE_HINT" >>"$LOG" 2>&1 &
+    META_BRIDGE_PID=$!
+    if [ "$style" = "proton" ]; then
+        _pdir="$(dirname "$(dirname "$wine_cmd")")"
+        env LD_LIBRARY_PATH="$_pdir/lib64:$_pdir/lib:${LD_LIBRARY_PATH:-}" \
+            WINEPREFIX="$WINEPREFIX" "$wine_cmd" "$GAME_META_EXE" "$agent_win" >>"$LOG" 2>&1 &
+    else
+        WINEPREFIX="$WINEPREFIX" "$wine_cmd" "$GAME_META_EXE" "$agent_win" >>"$LOG" 2>&1 &
+    fi
+    META_AGENT_PID=$!
+    while [ "$i" -lt 40 ]; do
+        [ -f "$META_STATE_DIR/agent.ready" ] && break
+        kill -0 "$META_AGENT_PID" 2>/dev/null || break
+        sleep 0.1
+        i=$((i + 1))
+    done
+    if [ -f "$META_STATE_DIR/agent.ready" ]; then
+        echo "=== game meta bridge active (title hint: ${META_TITLE_HINT:-none}) ===" >>"$LOG"
+    else
+        echo "=== game meta bridge: agent did not start; desktop stays unchanged ===" >>"$LOG"
+        meta_cleanup
+    fi
+}
+
+# Decide if the game meta bridge should run.
+case "${META:-}" in
+    1|yes|on|true) META=1 ;;
+    0|no|off|false) META=0 ;;
+    "") META="" ;;
+    *) META="" ;;
+esac
+case "${1:-}" in
+    __exe|__msi|__bat) _meta_target="${2:-}" ;;
+    *) _meta_target="${1:-}" ;;
+esac
+META_TITLE_HINT=""
+[ -n "_meta_target" ] || _meta_target=""
+if [ -n "$_meta_target" ]; then
+    META_TITLE_HINT="$(basename "$_meta_target" 2>/dev/null || true)"
+fi
+if [ -z "$META" ] && [ "${1:-}" != "__msi" ] && [ "${1:-}" != "__bat" ] && \
+   [ -n "$_meta_target" ] && [ -n "${DISPLAY:-}" ] && \
+   pgrep -x lxpanel >/dev/null 2>&1 && [ -x "$GAME_META_BRIDGE" ] && \
+   [ -f "$GAME_META_EXE" ]; then
+    _mbase="$(basename "$_meta_target" 2>/dev/null | tr 'A-Z' 'a-z')"
+    case "$_mbase" in
+        *funkin*|*codename*|*psych*|*fnf*|*myths*) META=1 ;;
+    esac
+    if [ -z "$META" ] && is_fnf_dir "$(dirname "$_meta_target" 2>/dev/null || true)"; then
+        META=1
+    fi
+fi
+if [ "$META" = "1" ]; then
+    if [ ! -x "$GAME_META_BRIDGE" ] || [ ! -f "$GAME_META_EXE" ]; then
+        echo "Note: the game meta bridge is not installed; continuing without it." >&2
+        META=0
+    fi
+else
+    META=0
+fi
 
 # Return true only when Vulkan has a real device. Software renderers such as
 # llvmpipe/lavapipe (common in VMware with vmwgfx, in QEMU, and with the
@@ -290,7 +466,7 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
             fi
             export WINE_LAYERED_OVERLAY_DIRECT="${WINE_LAYERED_OVERLAY_DIRECT:-1}"
             export mesa_glthread="${mesa_glthread:-true}"
-            /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
+            overlay_compositor_acquire
             echo "=== overlay mode: layered window transparency enabled (${SABYOS_OVERLAY_MODE:-alpha}) ===" >>"$LOG" 2>&1 || true
             if ! vulkan_usable; then
                 echo "=== overlay mode: no hardware Vulkan (Safe graphics boot?) ===" >>"$LOG" 2>&1 || true
@@ -315,6 +491,13 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         fi
         echo "=== sabyOS Windows layer: $ENGINE ($PROTON_PATH) ===" >>"$LOG" 2>&1 || true
         set -- "$PROTON_FILE" ${PROTON_ARGS[@]+"${PROTON_ARGS[@]}"}
+        if [ "${META:-0}" = "1" ]; then
+            if [ -x "$PROTON_PATH/files/bin/wine" ]; then
+                meta_start "$PROTON_PATH/files/bin/wine" proton
+            else
+                echo "=== game meta: $PROTON_PATH/files/bin/wine not found; bridge disabled ===" >>"$LOG"
+            fi
+        fi
         if [ -t 1 ] || [ -t 2 ]; then
             "$UMU_RUN" "$@" 2>&1 | tee -a "$LOG"
             rc=${PIPESTATUS[0]}
@@ -322,6 +505,8 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
             "$UMU_RUN" "$@" >>"$LOG" 2>&1
             rc=$?
         fi
+        overlay_compositor_release
+        meta_cleanup
         if [ "$rc" -ne 0 ]; then
             show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nEngine: $ENGINE with umu-launcher\nLog file:\n$LOG"
         fi
@@ -423,8 +608,9 @@ echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
 if [ "$OVERLAY" = "1" ]; then
     # Transparent windows need a running X compositor. On LXDE this starts
-    # xcompmgr; on Plasma it makes sure KWin compositing is on.
-    /usr/local/bin/sabyos-compositor >/dev/null 2>&1 || true
+    # xcompmgr; on Plasma it makes sure KWin compositing is on. Hotfix 33:
+    # the compositor is held by a lease and stops when the app closes.
+    overlay_compositor_acquire
     export mesa_glthread="${mesa_glthread:-true}"
     if [ "$ENGINE" != "ge-proton" ]; then
         echo "Note: transparent windows need GE-Proton 11-12 or newer (Store > Extensions > Windows Compatibility Layer). With the current engine the window background can stay black." >&2
@@ -651,6 +837,10 @@ if [ "$OVERLAY" = "1" ] && is_unity_dir "$UNITY_DIR"; then
     esac
 fi
 
+if [ "${META:-0}" = "1" ] && [ "${MODE:-exe}" != "__msi" ] && [ "${MODE:-exe}" != "__bat" ]; then
+    meta_start "$WINE_CMD" wine
+fi
+
 if [ -t 1 ] || [ -t 2 ]; then
     "$WINE_CMD" "$@" 2>&1 | tee -a "$LOG"
     rc=${PIPESTATUS[0]}
@@ -658,6 +848,8 @@ else
     "$WINE_CMD" "$@" >>"$LOG" 2>&1
     rc=$?
 fi
+overlay_compositor_release
+meta_cleanup
 
 if [ "$rc" -ne 0 ]; then
     {

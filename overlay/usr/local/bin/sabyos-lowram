@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.31"
+LOWRAM_STAMP="lowram-1.6.0.32"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -210,6 +210,13 @@ for home in /etc/skel /home/*; do
     # and effects went back to the light defaults at each login.
     if [ "$(cat "$cfg/sabyos-lowram.stamp" 2>/dev/null || true)" = "$LOWRAM_STAMP" ]; then
         continue
+    fi
+    # Hotfix 33: lighter LXPanel taskbar - icons only (no text labels) and no
+    # tooltips. This saves GTK label and tooltip work on low-RAM LXDE PCs.
+    lxp="$cfg/lxpanel/LXDE/panels/panel"
+    if [ -f "$lxp" ]; then
+        sed -i 's/IconsOnly=0/IconsOnly=1/; s/tooltips=1/tooltips=0/' "$lxp" 2>/dev/null || true
+        fix_home_owner "$home" "$lxp"
     fi
     python3 - "$cfg/kwinrc" "${mem_kb:-0}" <<'PY'
 import configparser, os, sys
@@ -446,11 +453,15 @@ if [ "$(cat "$LOWRAM_SYS_STAMP" 2>/dev/null || true)" != "$LOWRAM_STAMP" ]; then
     echo "$LOWRAM_STAMP" > "$LOWRAM_SYS_STAMP" 2>/dev/null || true
 fi
 
-if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
+# Hotfix 33: Bluetooth is not needed on low-RAM systems without a Bluetooth
+# adapter (most desktops and VMs). Stop it and block it until the next boot;
+# laptops with an adapter keep Bluetooth, and a machine without an adapter can
+# use a USB dongle again after a reboot. (Before, this was done in VMs only,
+# and with a permanent mask.)
+if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
     if [ -e /lib/systemd/system/bluetooth.service ] || [ -e /usr/lib/systemd/system/bluetooth.service ]; then
         systemctl stop bluetooth.service >/dev/null 2>&1 || true
-        systemctl disable bluetooth.service >/dev/null 2>&1 || true
-        systemctl mask bluetooth.service >/dev/null 2>&1 || true
+        systemctl mask --runtime bluetooth.service >/dev/null 2>&1 || true
     fi
 fi
 

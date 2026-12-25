@@ -270,6 +270,45 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 33 (sabyOS 1.6.0.32):** **LXDE RAM, built-in fingerprint readers,
+Unity transparency and FNF "fourth wall" game mods.** On 8 GB and less,
+Low RAM mode now stops and runtime-masks `bluetooth.service` when the PC has
+no Bluetooth adapter (before: VMs only, with a permanent mask), the LXPanel
+taskbar is icons-only without tooltips (`IconsOnly=1`, `tooltips=0`), and
+the Low RAM stamp is `lowram-1.6.0.32`. `sabyos-compositor` has
+`acquire TOKEN` / `release TOKEN` lease commands: `sabyos-win-runner` holds
+a lease while a transparent overlay app runs and `xcompmgr` stops when the
+last lease ends (fewer RAM and CPU at idle). Overlay apps now always use
+GE-Proton 11-19 with umu-launcher when installed, also when sabyWine or
+Proton is the saved runner (this fixes Unity transparency under other
+runners). `sabyos-fingerprint` also finds fingerprint readers that are not
+on USB: SPI (ELAN7001/ELAN70A1 "fingerprint in touchpad" sensors, Goodix
+GXFPxxxx, Synaptics SYNA8xxx), eSPI, HID (I2C) and ACPI devices. It matches
+an ELAN SPI sensor with the ELAN touchpad HID product ID and the elanspi
+table of libfprint 1.94.5 (touchpads 3057, 3087, 30c6, 3134, 3148, 30b2,
+309f, 241f). New commands `sabyos-fingerprint detect` (JSON diagnostic:
+SPI/HID/I2C/ACPI devices, touchpad model, libfprint support, hints) and
+`sudo sabyos-fingerprint prepare` (bind `spidev`, restart fprintd); `status`
+has a new `builtin_readers` list, and built-in entries are also in
+`usb_readers` with an empty `id` for older Settings builds. Settings >
+Fingerprint shows built-in readers and what to do next. Installed systems
+with an ELAN SPI sensor run `prepare` at boot (at most every 10 minutes)
+and after installing fingerprint support. For FNF Codename Engine mods such
+as Myths of Yamaha, new `/usr/lib/sabyos/sabyos-meta-agent.exe` (Windows PE)
+and `/usr/local/bin/sabyos-game-meta` (Python + libX11/GdkPixbuf) let the
+mods' NDLL calls act on the LXDE desktop: the helper owns fake
+`Shell_TrayWnd`, `Progman`, `SHELLDLL_DefView` and `SysListView32` windows
+and a small invisible canary window and watches the Wine desktop wallpaper;
+the bridge hides/maps the lxpanel windows and the PCManFM desktop window,
+minimizes and restores the other normal windows, shows the requested
+wallpaper on the X root window (scaled and cropped) and in PCManFM, and
+restores everything when the game exits. The runner enables the bridge
+automatically on LXDE for FNF/Codename Engine/Psych style names or folders
+with freaky-windows / hideDesktopIcons / window NDLLs, with new `--meta` and
+`--no-meta` flags (`SABYOS_META=1/0`). Fake notifications and in-game window
+effects are not changed. `sabyos-check-deps` checks `sabyos-compositor`,
+`sabyos-game-meta` and the agent exe.
+
 **Hotfix 32 (sabyOS 1.6.0.31):** **.NET and DLL support for Wine, Plug and
 Play only when the live desktop starts, and a RAM reducer for LXDE and
 8 GB PCs.** New helper `/usr/local/bin/sabyos-wine-dotnet` and service
@@ -1763,6 +1802,17 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 33 built-in fingerprint scan, game meta bridge and Unity overlay
+  changes on the real laptop: the ELAN SPI/HID/ACPI scan was checked with
+  fixture sysfs trees, and `detect`/`prepare`/`status` were tested with
+  fake fprintd and system commands; no real ELAN or other built-in reader was
+  available, so no fingerprint was enrolled and `prepare` was not run on
+  real hardware. The game meta helper and bridge were tested with a
+  stand-in Windows program (wallpaper change, taskbar/icons/windows hide and
+  restore) under Wine in QEMU, not with the real Myths of Yamaha mod; the
+  Proton branch of the bridge and the real Mate Engine Unity overlay were not
+  run (GE-Proton is not in the ISO), and the 8 GB LXDE RAM use was only
+  measured in QEMU, not on the real laptop
 
 
 ## Project layout

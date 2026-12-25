@@ -3,9 +3,28 @@
 # other overlay apps under Wine/Proton).
 #   KDE Plasma: make sure KWin compositing is on and that apps cannot block it.
 #   LXDE / other X11: start the light xcompmgr (no shadows, no fades).
+#
+# Usage:
+#   sabyos-compositor                  make sure compositing is on
+#   sabyos-compositor acquire TOKEN    keep compositing on while TOKEN is held
+#   sabyos-compositor release TOKEN    drop TOKEN; stop xcompmgr when no lease
+#                                      is left (only if this helper started it)
+#   sabyos-compositor stop             drop all leases and stop our xcompmgr
+# Hotfix 33: the Windows runner uses acquire/release so xcompmgr stops again
+# when the overlay app closes (less RAM and CPU on LXDE).
 set -u
-# Plasma has its own compositor (KWin). Do not start a second one.
-if pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin >/dev/null 2>&1; then
+
+ACTION="${1:-start}"
+TOKEN="$(printf '%s' "${2:-}" | tr -cd 'A-Za-z0-9_.-')"
+[ -n "$TOKEN" ] || TOKEN="default"
+LEASE_DIR="${SABYOS_COMPOSITOR_DIR:-${XDG_RUNTIME_DIR:-/tmp}/sabyos-compositor-$(id -u)}"
+PID_FILE="$LEASE_DIR/.xcompmgr.pid"
+
+plasma_active() {
+    pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin >/dev/null 2>&1
+}
+
+plasma_ensure() {
     # Transparent overlay windows need KWin compositing. "Allow applications
     # to block compositing" must be off, or a 3D app can turn compositing off
     # and the window gets a black box in place of transparency.
@@ -21,18 +40,97 @@ if pgrep -x kwin_x11 >/dev/null 2>&1 || pgrep -x kwin >/dev/null 2>&1; then
                 qdbus org.kde.KWin /Compositor resume >/dev/null 2>&1 || true
         fi
     fi
-    exit 0
-fi
-# Only an X11 session needs this.
-[ -n "${DISPLAY:-}" ] || exit 0
-if pgrep -x xcompmgr >/dev/null 2>&1; then
-    exit 0
-fi
-COMP=/usr/bin/xcompmgr
-if [ ! -x "$COMP" ]; then
-    COMP="$(command -v xcompmgr 2>/dev/null || true)"
-fi
-[ -n "${COMP:-}" ] && [ -x "$COMP" ] || exit 0
-# xcompmgr exits by itself when another composite manager owns the screen.
-setsid "$COMP" -n >/dev/null 2>&1 &
-exit 0
+}
+
+# Print the PID of the xcompmgr started by this helper, if it is still alive.
+own_xcompmgr_pid() {
+    local pid
+    [ -r "$PID_FILE" ] || return 1
+    pid="$(tr -cd '0-9' < "$PID_FILE" 2>/dev/null)"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "xcompmgr" ] || return 1
+    printf '%s\n' "$pid"
+}
+
+xcompmgr_start() {
+    local comp pid
+    if pgrep -x xcompmgr >/dev/null 2>&1; then
+        return 0
+    fi
+    comp=/usr/bin/xcompmgr
+    [ -x "$comp" ] || comp="$(command -v xcompmgr 2>/dev/null || true)"
+    [ -n "${comp:-}" ] && [ -x "$comp" ] || return 1
+    mkdir -p "$LEASE_DIR" 2>/dev/null || true
+    chmod 700 "$LEASE_DIR" 2>/dev/null || true
+    # xcompmgr exits by itself when another composite manager owns the screen.
+    setsid "$comp" -n >/dev/null 2>&1 &
+    pid=$!
+    printf '%s\n' "$pid" >"$PID_FILE" 2>/dev/null || true
+    return 0
+}
+
+# True when at least one lease file is in the lease directory.
+have_leases() {
+    local f
+    for f in "$LEASE_DIR"/*; do
+        [ -e "$f" ] || continue
+        case "${f##*/}" in
+            .xcompmgr.pid|*.log) continue ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+case "$ACTION" in
+    acquire)
+        mkdir -p "$LEASE_DIR" 2>/dev/null || true
+        chmod 700 "$LEASE_DIR" 2>/dev/null || true
+        : > "$LEASE_DIR/$TOKEN" 2>/dev/null || true
+        if plasma_active; then
+            plasma_ensure
+            exit 0
+        fi
+        [ -n "${DISPLAY:-}" ] || exit 0
+        xcompmgr_start
+        exit 0
+        ;;
+    release)
+        rm -f "$LEASE_DIR/$TOKEN" 2>/dev/null || true
+        if plasma_active; then
+            exit 0
+        fi
+        if have_leases; then
+            exit 0
+        fi
+        pid="$(own_xcompmgr_pid 2>/dev/null || true)"
+        if [ -n "${pid:-}" ]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+        rm -f "$PID_FILE" 2>/dev/null || true
+        exit 0
+        ;;
+    stop)
+        if plasma_active; then
+            exit 0
+        fi
+        rm -f "$LEASE_DIR"/* 2>/dev/null || true
+        pid="$(own_xcompmgr_pid 2>/dev/null || true)"
+        if [ -n "${pid:-}" ]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+        rm -f "$PID_FILE" 2>/dev/null || true
+        exit 0
+        ;;
+    start|*)
+        if plasma_active; then
+            plasma_ensure
+            exit 0
+        fi
+        # Only an X11 session needs this.
+        [ -n "${DISPLAY:-}" ] || exit 0
+        xcompmgr_start
+        exit 0
+        ;;
+esac

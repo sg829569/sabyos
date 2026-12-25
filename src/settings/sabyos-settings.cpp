@@ -1686,7 +1686,8 @@ private:
         mFingerLoginApply->setEnabled(false);
         ll->addLayout(applyRow(mFingerLoginApply));
         body->addWidget(loginCard);
-        body->addWidget(hintLabel("Terminal commands: sabyos-fingerprint status, sudo sabyos-fingerprint login on|off, "
+        body->addWidget(hintLabel("Terminal commands: sabyos-fingerprint status, sabyos-fingerprint detect, "
+                                  "sudo sabyos-fingerprint prepare, sudo sabyos-fingerprint login on|off, "
                                   "sudo sabyos-fingerprint install-support."));
         body->addStretch(1);
 
@@ -1724,15 +1725,31 @@ private:
         mFingerHasReader = o.value("reader_available").toBool(false);
         mFingerLoginCur = o.value("login_enabled").toBool(false);
         bool dbusOk = o.value("dbus_ok").toBool(false);
-        QStringList readers, usbReaders, enrolled, shown;
+        QStringList readers, usbReaders, builtinReaders, builtinNotes, enrolled, shown;
+        bool builtinSupported = false, builtinUnprepared = false;
         for (const QJsonValue &v : o.value("readers").toArray()) readers.append(v.toString());
         for (const QJsonValue &v : o.value("usb_readers").toArray()) {
             QJsonObject d = v.toObject();
+            // Hotfix 33: built-in readers are listed in builtin_readers with
+            // full details; skip them here so they are not shown twice.
+            if (d.value("built_in").toBool(false)) continue;
             QString name = d.value("name").toString().trimmed();
             QString id = d.value("id").toString().trimmed();
             if (name.isEmpty()) name = "Fingerprint reader";
             if (!id.isEmpty()) name += " (USB " + id + ")";
             usbReaders.append(name);
+        }
+        for (const QJsonValue &v : o.value("builtin_readers").toArray()) {
+            QJsonObject d = v.toObject();
+            QString name = d.value("name").toString().trimmed();
+            if (name.isEmpty()) name = "Built-in fingerprint reader";
+            QString note = d.value("note").toString().trimmed();
+            if (!note.isEmpty()) builtinNotes.append(note);
+            if (d.value("support").toString() == "supported") {
+                builtinSupported = true;
+                if (!d.value("driver_ready").toBool(false)) builtinUnprepared = true;
+            }
+            builtinReaders.append(name);
         }
         for (const QJsonValue &v : o.value("enrolled").toArray()) enrolled.append(v.toString());
         mFingerEnrolled = enrolled;
@@ -1751,12 +1768,14 @@ private:
             if (!enrolled.isEmpty()) mFingerList->setCurrentRow(0);
         }
         const QString usbText = usbReaders.join(", ");
+        const QStringList hwFound = usbReaders + builtinReaders;
+        const QString allText = hwFound.join(", ");
         if (!mFingerInstalled) {
-            mFingerStatus->setText(usbReaders.isEmpty()
+            mFingerStatus->setText(hwFound.isEmpty()
                 ? QString("Fingerprint support is not installed.")
-                : ("Fingerprint hardware found: " + usbText + ". Fingerprint support is not installed."));
-            mFingerReaderHint->setText((usbReaders.isEmpty() ? QString() :
-                                        "Found on the USB bus: " + usbText + ". ") +
+                : ("Fingerprint hardware found: " + allText + ". Fingerprint support is not installed."));
+            mFingerReaderHint->setText((hwFound.isEmpty() ? QString() :
+                                        "Fingerprint hardware found: " + allText + ". ") +
                                        "Click Install fingerprint support to add fprintd and libpam-fprintd. "
                                        "On an installed system without Wi-Fi, connect an Ethernet cable or phone USB "
                                        "tethering first.");
@@ -1767,12 +1786,34 @@ private:
                 : ("Saved fingerprints for " + userName() + ": " + shown.join(", ") + "."));
         } else if (!dbusOk) {
             mFingerStatus->setText("Fingerprint support is installed, but the reader service did not answer.");
-            mFingerReaderHint->setText((usbReaders.isEmpty() ? QString() :
-                                        "Fingerprint hardware found: " + usbText + ". ") +
+            mFingerReaderHint->setText((hwFound.isEmpty() ? QString() :
+                                        "Fingerprint hardware found: " + allText + ". ") +
                                        "Restart the computer and try again. If it still does not answer, run "
                                        "sabyos-fingerprint status in a terminal.");
+        } else if (!builtinReaders.isEmpty()) {
+            mFingerStatus->setText("Fingerprint hardware found: " + allText + ".");
+            QString hint;
+            if (builtinSupported && !builtinUnprepared) {
+                hint = "The Linux fingerprint service (fprintd) does not list this built-in sensor yet. "
+                       "Run 'sudo sabyos-fingerprint prepare' in a terminal, then restart the computer. "
+                       "If it still does not appear, run 'sabyos-fingerprint detect' in a terminal.";
+            } else if (builtinSupported) {
+                hint = "This built-in sensor model is supported by libfprint 1.94.5, but it needs the "
+                       "spidev driver. Run 'sudo sabyos-fingerprint prepare' in a terminal, then restart "
+                       "the computer.";
+            } else {
+                hint = "The Linux fingerprint service (libfprint 1.94.5) does not support this built-in "
+                       "reader model yet, so Settings cannot add a fingerprint for it. Run "
+                       "'sabyos-fingerprint detect' in a terminal and send the output to the sabyOS team. "
+                       "A supported USB reader can be used instead.";
+            }
+            if (!builtinNotes.isEmpty()) hint += "\n\n" + builtinNotes.join("\n");
+            if (!usbReaders.isEmpty()) {
+                hint += "\n\nThe USB reader " + usbText + " is not supported by fprintd yet either.";
+            }
+            mFingerReaderHint->setText(hint);
         } else if (!usbReaders.isEmpty()) {
-            mFingerStatus->setText("Fingerprint hardware found: " + usbText + ".");
+            mFingerStatus->setText("Fingerprint hardware found: " + allText + ".");
             mFingerReaderHint->setText("The Linux fingerprint service (fprintd) does not support this reader yet, "
                                        "so Settings cannot add a fingerprint for it. Run sabyos-fingerprint status "
                                        "in a terminal and send the USB ID to the sabyOS team. A supported USB "

@@ -955,3 +955,62 @@ Hotfix 31 (update 1.6.0.30)
     new 8 GB text.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.31.
+- Hotfix 33 (update 1.6.0.32): LXDE RAM, built-in fingerprint readers,
+  Unity transparency and FNF "fourth wall" game mods.
+  * LXDE RAM: on 8 GB and less, Low RAM mode now stops and blocks
+    bluetooth.service when the computer has no Bluetooth adapter (before,
+    this happened in virtual machines only, and with a permanent mask; now a
+    USB dongle works again after a reboot). The LXPanel taskbar is lighter:
+    icons only without text labels and no tooltips. The Low RAM stamp is
+    lowram-1.6.0.32. xcompmgr (about 4 MB plus X memory) is started by a
+    lease for transparent overlay apps and stops again when the last overlay
+    app closes (before, it stayed on after the app closed).
+  * Built-in fingerprint readers: sabyos-fingerprint now also finds readers
+    that are not on USB: SPI, eSPI, HID (I2C) and ACPI devices. An ELAN
+    fingerprint sensor built into the touchpad (ACPI ELAN7001 / ELAN70A1,
+    SPI) is matched with the ELAN touchpad HID product ID. libfprint 1.94.5
+    (the version in sabyOS 1.6.0) supports touchpads 3057, 3087, 30c6,
+    3134, 3148, 30b2, 309f and 241f through its elanspi driver. New commands:
+    "sabyos-fingerprint detect" prints a JSON report (SPI, HID, I2C, ACPI,
+    touchpad model, support and hints) and "sudo sabyos-fingerprint prepare"
+    binds an ELAN SPI sensor to the spidev driver, restarts fprintd and
+    reports the result. The status JSON has a new builtin_readers list (the
+    entries are also in usb_readers for older Settings builds). Settings >
+    Fingerprint shows built-in readers and what to do next. Installed
+    systems also run "sabyos-fingerprint prepare" at boot (10 minutes
+    between tries) and after installing fingerprint support. Readers whose
+    model libfprint 1.94.5 does not support yet (other ELAN touchpad IDs,
+    Goodix GXFPxxxx, Synaptics SYNA8xxx, HID/I2C sensors) are listed with
+    their details so the output can be reported.
+  * Unity transparency: sabyos-win-runner now always uses GE-Proton 11-19
+    with umu-launcher for overlay apps (Unity desktop pets such as Mate
+    Engine) when they are installed, also when sabyWine, Proton or another
+    runner or engine was selected. Before, the switch happened only for the
+    plain Wine engine, so Unity overlays stayed black under other runners.
+    The compositor is held with a lease (sabyos-compositor acquire/release
+    TOKEN) and stops when the app closes.
+  * FNF Codename Engine "fourth wall" mods (for example Myths of Yamaha):
+    new Windows helper sabyos-meta-agent.exe and Linux bridge
+    sabyos-game-meta. The helper runs in the game's Wine profile and owns
+    fake "Shell_TrayWnd", "Progman", "SHELLDLL_DefView" and "SysListView32"
+    windows plus a small invisible canary window, and it watches the Wine
+    desktop wallpaper setting. The mods' NDLL calls (hide_taskbar,
+    hide_window_icon/desktopIcons, hide_windows, change_wallpaper) now take
+    effect on the LXDE desktop: the lxpanel windows are unmapped, the
+    PCManFM desktop window is unmapped (when desktop icons are enabled),
+    other normal windows are minimized and restored, and the wallpaper is
+    shown on the X root window (scaled and cropped) and in PCManFM. The
+    game's own window keeps focus. Window moves, resizes and title changes
+    already work through OpenFL; the title bar follows them. When the game
+    exits or the mod restores the desktop, everything is put back (windows,
+    wallpaper, icons, taskbar). sabyos-win-runner turns the bridge on
+    automatically on LXDE for FNF/Codename Engine/Psych style program names
+    or a folder with freaky-windows / hideDesktopIcons / window NDLLs, and
+    has new --meta and --no-meta flags (SABYOS_META=1/0). With Proton the
+    bridge starts when the Proton profile already exists; the first run of a
+    new profile only creates it. Fake notifications and in-game window
+    effects are not desktop features and are not changed.
+  * sabyos-check-deps now checks sabyos-compositor, sabyos-game-meta and
+    /usr/lib/sabyos/sabyos-meta-agent.exe.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.32.

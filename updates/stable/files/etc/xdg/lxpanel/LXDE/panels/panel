@@ -78,8 +78,8 @@ Plugin {
     type = taskbar
     expand=1
     Config {
-        tooltips=1
-        IconsOnly=0
+        tooltips=0
+        IconsOnly=1
         AcceptSkipPager=1
         ShowIconified=1
         ShowMapped=1

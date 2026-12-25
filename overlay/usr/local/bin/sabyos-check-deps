@@ -32,6 +32,9 @@ REQUIRED_FILES = [
     "/usr/local/bin/sabyos-wine-dotnet",
     "/usr/local/bin/sabyos-wine-dlls",
     "/usr/local/bin/sabyos-pnp-wait",
+    "/usr/local/bin/sabyos-compositor",
+    "/usr/local/bin/sabyos-game-meta",
+    "/usr/lib/sabyos/sabyos-meta-agent.exe",
     "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
     "/usr/lib/polkit-1/polkitd",
 ]
