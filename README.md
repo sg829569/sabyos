@@ -270,6 +270,33 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 35 (sabyOS 1.6.0.34):** **UE4SS mods for LOCKDOWN Protocol.**
+LOCKDOWN Protocol can load UE4SS mods under Proton. UE4SS is the Unreal
+Engine script and C++ mod loader: it loads through a native `dwmapi.dll`
+proxy next to the game executable (`LockdownProtocol/Binaries/Win64`) and
+keeps its files in a `ue4ss` folder (`UE4SS.dll`, `UE4SS-settings.ini`,
+built-in mods and `Mods/`). New helper
+`/usr/local/bin/sabyos-lockdown-ue4ss` installs the UE4SS experimental build
+`v3.0.1-1012-gc838a8ac` (MIT license; the zip is kept in the sabyOS
+repository under `extras/ue4ss/`, because the ISO has no room for it) into
+every LOCKDOWN Protocol folder in the Steam libraries and downloads it once
+into `/var/lib/sabyos/lockdown-ue4ss/`. Proton loads a native `dwmapi.dll`
+only when Wine is told to: the helper sets `"dwmapi"="native,builtin"` in
+`[Software\Wine\DllOverrides]` in the game's Proton prefix
+(`compatdata/2780980/pfx/user.reg`). Old files that differ are kept as
+`*.sabyos-backup`. Installed systems run the helper at boot and after an
+update through `sabyos-installed-fix` (`--auto`, in the background); it
+skips folders with a `ue4ss.sabyos-off` file (from `undo`) or another
+UE4SS build, and retries at the next boot when offline. Commands:
+`sabyos-lockdown-ue4ss` (install), `sabyos-lockdown-ue4ss install ZIP`
+(install another UE4SS zip, for example from Nexus),
+`sabyos-lockdown-ue4ss status` (JSON) and `sabyos-lockdown-ue4ss undo`
+(remove UE4SS, restore backups and remove the `dwmapi` setting). Put mods
+in `Win64/ue4ss/Mods/` and LogicMods `.pak` files in
+`LockdownProtocol/Content/Paks/LogicMods/`. Close LOCKDOWN Protocol before
+you run the helper, then start it again. `sabyos-check-deps` checks the
+helper.
+
 **Hotfix 34 (sabyOS 1.6.0.33):** **LOCKDOWN Protocol starts again (Vulkan
 renderer fix).** LOCKDOWN Protocol could stop with the Unreal dialog
 `Result failed with error DXGI_ERROR_INVALID_CALL` at `D3D11Query.cpp:366`.
@@ -1823,6 +1850,14 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 35 UE4SS support for LOCKDOWN Protocol on the real laptop and
+  in the game: `sabyos-lockdown-ue4ss` was tested on the host with the real
+  UE4SS zip and fake Steam libraries, Proton prefixes and `localconfig.vdf`
+  files (install, download and cache, existing-file backups, custom zip,
+  auto, undo and status), and the published ISO was checked for the new
+  helper and the pinned zip in `extras/ue4ss/`; no real Steam, Proton,
+  LOCKDOWN Protocol or ImGui mod session was available, so UE4SS loading
+  in the game and the user's own ImGui mod were not run or verified
 - The Hotfix 34 LOCKDOWN Protocol renderer fix on the real laptop and in the
   game: `sabyos-lockdown-fix` was tested on the host with fake Steam
   libraries, Proton/Wine prefixes and `localconfig.vdf` files (create, update,

@@ -529,6 +529,26 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 35 (1.6.0.34) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New file:
+`usr/local/bin/sabyos-lockdown-ue4ss` (mode 0755; Python 3 standard library
+only; `install [ZIP]`, `status`, `undo`, `--auto`). It installs the UE4SS
+build `v3.0.1-1012-gc838a8ac` (`dwmapi.dll` + `ue4ss/`) into every LOCKDOWN
+Protocol `Win64` folder and sets `"dwmapi"="native,builtin"` in
+`[Software\Wine\DllOverrides]` of the game's Proton prefix `user.reg`
+(`compatdata/2780980/pfx`). New folder `extras/ue4ss/` in the repository
+(not in the ISO, not in the overlay): `UE4SS_v3.0.1-1012-gc838a8ac.zip`
+(7,181,826 B, sha256 in `extras/ue4ss/README.md`), `LICENSE` (MIT) and
+`README.md`. Installed systems download the zip from
+`raw.githubusercontent.com/sg829569/sabyos/main/extras/ue4ss/` into
+`/var/lib/sabyos/lockdown-ue4ss/`; the ISO has no room for the 7.2 MB zip.
+Changed files: `usr/local/bin/sabyos-installed-fix` (new
+`ensure_lockdown_ue4ss` starts `sabyos-lockdown-ue4ss --auto` in the
+background at boot and after an update), `usr/local/bin/sabyos-check-deps`
+(requires `sabyos-lockdown-ue4ss`), `etc/sabyos-release` and the release
+notes. The update feed gains one file (631). The ISO carries the helper
+only.
+
 **Hotfix 34 (1.6.0.33) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New file:
 `usr/local/bin/sabyos-lockdown-fix` (mode 0755; Python 3 standard library

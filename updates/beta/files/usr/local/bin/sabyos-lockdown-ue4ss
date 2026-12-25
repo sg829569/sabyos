@@ -1,0 +1,1216 @@
+#!/usr/bin/python3
+"""sabyOS LOCKDOWN Protocol UE4SS support (Hotfix 35).
+
+LOCKDOWN Protocol (Steam app 2780980, Unreal Engine 5.5) is a Windows game
+that runs under Proton. UE4SS is the Unreal Engine script and C++ mod
+loader. UE4SS loads into the game through a native dwmapi.dll proxy and
+keeps its files in a ue4ss folder next to the game executable:
+
+  LockdownProtocol/Binaries/Win64/dwmapi.dll
+  LockdownProtocol/Binaries/Win64/ue4ss/UE4SS.dll
+  LockdownProtocol/Binaries/Win64/ue4ss/UE4SS-settings.ini
+  LockdownProtocol/Binaries/Win64/ue4ss/Mods/
+
+This helper installs the UE4SS experimental build v3.0.1-1012-gc838a8ac
+(the build from the user's link) into every LOCKDOWN Protocol Win64 folder
+in the Steam libraries. Proton only loads a native dwmapi.dll when Wine is
+told to use it, so the helper also sets "dwmapi"="native,builtin" in the
+[Software\\Wine\\DllOverrides] key of the game's Proton prefix
+(compatdata/2780980/pfx/user.reg). Files that differ are kept as
+*.sabyos-backup before they are replaced.
+
+Usage:
+  sabyos-lockdown-ue4ss                Install UE4SS (pinned build)
+  sabyos-lockdown-ue4ss install [ZIP]  Same; install another UE4SS zip
+                                       (for example one from Nexus)
+  sabyos-lockdown-ue4ss status         JSON report
+  sabyos-lockdown-ue4ss undo           Remove UE4SS and the dwmapi override
+  sabyos-lockdown-ue4ss --auto         Boot/update mode: install when
+                                       missing; quiet; writes a log
+  sabyos-lockdown-ue4ss help           Show this text
+Close LOCKDOWN Protocol before you run it. The first install needs
+Internet: the zip is kept in the sabyOS repository under extras/ue4ss/ and
+saved in /var/lib/sabyos/lockdown-ue4ss/. Put mod folders in
+Win64/ue4ss/Mods (Lua, C++ and ImGui mods) and LogicMods .pak files in
+LockdownProtocol/Content/Paks/LogicMods. SABYOS_ROOT, SABYOS_UE4SS_URL and
+SABYOS_UE4SS_ZIP are used by host tests only.
+"""
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+APPID = "2780980"
+GAME_NAME = "LOCKDOWN Protocol"
+UE4SS_VERSION = "v3.0.1-1012-gc838a8ac"
+ZIP_NAME = "UE4SS_v3.0.1-1012-gc838a8ac.zip"
+ZIP_SHA256 = "4cbb48e18d5d7d920df7c742a871749b725116241b7b9e33788e191e891a73ff"
+ZIP_SIZE = 7181826
+ZIP_URL = ("https://raw.githubusercontent.com/sg829569/sabyos/main/"
+           "extras/ue4ss/" + ZIP_NAME)
+CACHE_DIR = "/var/lib/sabyos/lockdown-ue4ss"
+LOG = "/var/log/sabyos-lockdown-ue4ss.log"
+LOCK = "/run/lock/sabyos-lockdown-ue4ss.lock"
+STEAM_RELS = (".steam/steam", ".local/share/Steam", ".steam/root",
+              ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+WIN64_PARTS = ("LockdownProtocol", "Binaries", "Win64")
+DWMAPI_FILE = "dwmapi.dll"
+UE4SS_DLL = "ue4ss/UE4SS.dll"
+UE4SS_SETTINGS = "ue4ss/UE4SS-settings.ini"
+MARKER_FILE = "ue4ss/sabyos-lockdown-ue4ss.txt"
+OFF_FILE = "ue4ss.sabyos-off"
+BACKUP_SUFFIX = ".sabyos-backup"
+REG_STATE_SUFFIX = ".sabyos-ue4ss-state"
+OVERRIDE_VALUE = "native,builtin"
+REG_SECTION = "Software\\\\Wine\\\\DllOverrides"
+CORE_SHA256 = {
+    "dwmapi.dll":
+        "cfbd121b9e464b3ff35baba0f065d860aaffa7eb90f703748cd8e5b7730fa97e",
+    "ue4ss/ue4ss.dll":
+        "d0107f63e567313cb6a15c505b5db2bdba38130964a04e019bda7611c6178022",
+}
+# Files of the pinned UE4SS zip (relative to Win64). undo removes or restores
+# these; other files (user mods) are left alone.
+UE4SS_FILES = (
+    "dwmapi.dll",
+    "ue4ss/LICENSE",
+    "ue4ss/UE4SS-settings.ini",
+    "ue4ss/UE4SS.dll",
+    "ue4ss/Mods/mods.json",
+    "ue4ss/Mods/mods.txt",
+    "ue4ss/Mods/BPML_GenericFunctions/Scripts/main.lua",
+    "ue4ss/Mods/BPModLoaderMod/load_order.txt",
+    "ue4ss/Mods/BPModLoaderMod/Scripts/main.lua",
+    "ue4ss/Mods/CheatManagerEnablerMod/Scripts/main.lua",
+    "ue4ss/Mods/ConsoleCommandsMod/Scripts/dump_object.lua",
+    "ue4ss/Mods/ConsoleCommandsMod/Scripts/main.lua",
+    "ue4ss/Mods/ConsoleCommandsMod/Scripts/set.lua",
+    "ue4ss/Mods/ConsoleCommandsMod/Scripts/summon_unloaded_assets.lua",
+    "ue4ss/Mods/ConsoleEnablerMod/Scripts/main.lua",
+    "ue4ss/Mods/Keybinds/Scripts/main.lua",
+    "ue4ss/Mods/LineTraceMod/Scripts/main.lua",
+    "ue4ss/Mods/shared/UEHelpers/UEHelpers.lua",
+    "ue4ss/Mods/SplitScreenMod/Scripts/main.lua",
+)
+DWMAPI_LAUNCH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])dwmapi(?:\.dll)?=([A-Za-z,]+)", re.I)
+REG_KEY_RE = re.compile(
+    r'^(\s*)"((?:\\.|[^"\\])*)"(\s*=\s*)"((?:\\.|[^"\\])*)"(.*)$')
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def _log(text):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+    try:
+        path = root_path(LOG)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def _lock():
+    """Return a lock file handle, None when locking is not possible (non-root
+    manual run), or False when another run holds the lock."""
+    try:
+        path = root_path(LOCK)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fh = open(path, "w")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return False
+    except OSError:
+        return fh
+    return fh
+
+
+def _read_text(path):
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+        return fh.read()
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _chown(path, owner):
+    if owner is not None and os.geteuid() == 0:
+        try:
+            os.chown(path, owner[0], owner[1])
+        except OSError:
+            pass
+
+
+def _makedirs_owned(folder, owner=None):
+    missing = []
+    cur = folder
+    while cur and not os.path.isdir(cur):
+        missing.append(cur)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    for path in reversed(missing):
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            continue
+        except OSError:
+            return
+        try:
+            os.chmod(path, 0o755)
+        except OSError:
+            pass
+        _chown(path, owner)
+
+
+def _write_bytes(path, data, owner=None, mode=0o644):
+    _makedirs_owned(os.path.dirname(path), owner)
+    tmp = path + ".sabyos-tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    _chown(tmp, owner)
+    os.replace(tmp, path)
+
+
+def _write_file(path, text, owner=None, mode=0o644):
+    _write_bytes(path, text.encode("utf-8"), owner, mode)
+
+
+# ------------------------------------------------------------------ Steam ---
+
+def _home_dirs():
+    if os.geteuid() != 0 and not PREFIX:
+        home = os.path.expanduser("~")
+        return [home] if home and os.path.isdir(home) else []
+    base = root_path("/home")
+    homes = []
+    try:
+        for name in sorted(os.listdir(base)):
+            path = os.path.join(base, name)
+            if os.path.isdir(path):
+                homes.append(path)
+    except OSError:
+        pass
+    root = root_path("/root")
+    if PREFIX and os.path.isdir(root):
+        homes.append(root)
+    elif not PREFIX and os.geteuid() == 0 and os.path.isdir("/root"):
+        homes.append("/root")
+    return homes
+
+
+def _steam_libraries(home):
+    roots = []
+    for rel in STEAM_RELS:
+        path = os.path.join(home, rel)
+        if os.path.isdir(path):
+            real = os.path.realpath(path)
+            if real not in roots:
+                roots.append(real)
+    libraries = []
+    for root in roots:
+        steamapps = os.path.join(root, "steamapps")
+        if not os.path.isdir(steamapps):
+            continue
+        real = os.path.realpath(steamapps)
+        if real not in libraries:
+            libraries.append(real)
+        vdf = os.path.join(steamapps, "libraryfolders.vdf")
+        try:
+            text = _read_text(vdf)
+        except OSError:
+            continue
+        for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+            path = match.group(1).replace("\\\\", "\\")
+            other = os.path.join(path, "steamapps")
+            if os.path.isdir(other):
+                real = os.path.realpath(other)
+                if real not in libraries:
+                    libraries.append(real)
+    return libraries
+
+
+def _ci_child(directory, name):
+    exact = os.path.join(directory, name)
+    if os.path.exists(exact):
+        return exact
+    try:
+        for entry in sorted(os.listdir(directory)):
+            if entry.lower() == name.lower():
+                return os.path.join(directory, entry)
+    except OSError:
+        pass
+    return None
+
+
+def _find_win64(game):
+    cur = game
+    for part in WIN64_PARTS:
+        nxt = _ci_child(cur, part)
+        if not nxt or not os.path.isdir(nxt):
+            return None
+        cur = nxt
+    return cur
+
+
+def _vdf_app_value(text, appid, wanted):
+    tokens = []
+    for match in re.finditer(r'"((?:\\.|[^"\\])*)"|([{}])', text):
+        if match.group(1) is not None:
+            value = re.sub(r'\\(["\\])', r'\1', match.group(1))
+            tokens.append(("s", value))
+        else:
+            tokens.append(("b", match.group(2)))
+    stack = []
+    i = 0
+    while i < len(tokens):
+        kind, val = tokens[i]
+        if kind == "s":
+            if i + 1 < len(tokens) and tokens[i + 1] == ("b", "{"):
+                stack.append(val)
+                i += 2
+                continue
+            if (appid in stack and i + 1 < len(tokens)
+                    and tokens[i + 1][0] == "s"):
+                if val == wanted:
+                    return tokens[i + 1][1]
+                i += 2
+                continue
+            i += 1
+            continue
+        if val == "}":
+            if stack:
+                stack.pop()
+        i += 1
+    return None
+
+
+def _steam_launch_options(homes):
+    for home in homes:
+        for rel in STEAM_RELS:
+            userdata = os.path.join(home, rel, "userdata")
+            if not os.path.isdir(userdata):
+                continue
+            try:
+                names = sorted(os.listdir(userdata))
+            except OSError:
+                continue
+            for name in names:
+                vdf = os.path.join(userdata, name, "config", "localconfig.vdf")
+                if not os.path.isfile(vdf):
+                    continue
+                try:
+                    value = _vdf_app_value(_read_text(vdf), APPID,
+                                           "LaunchOptions")
+                except OSError:
+                    value = None
+                if value:
+                    return value
+    return ""
+
+
+def launch_dwmapi_values(options):
+    return [m.group(1).lower()
+            for m in DWMAPI_LAUNCH_RE.finditer(options or "")]
+
+
+def launch_dwmapi_ok(options):
+    values = launch_dwmapi_values(options)
+    if not values:
+        return None
+    for value in values:
+        parts = value.split(",")
+        if "n" in parts and "b" in parts:
+            return True
+    return False
+
+
+def _collect():
+    homes = _home_dirs()
+    libraries = []
+    installs = []
+    seen_libs = set()
+    seen_w64 = set()
+    for home in homes:
+        try:
+            st = os.stat(home)
+            owner = (st.st_uid, st.st_gid)
+        except OSError:
+            owner = None
+        for library in _steam_libraries(home):
+            if library not in seen_libs:
+                seen_libs.add(library)
+                libraries.append(library)
+            common = os.path.join(library, "common")
+            try:
+                names = sorted(os.listdir(common))
+            except OSError:
+                names = []
+            for name in names:
+                low = name.strip().lower()
+                if "lockdown" not in low or "protocol" not in low:
+                    continue
+                game = os.path.join(common, name)
+                if not os.path.isdir(game):
+                    continue
+                win64 = _find_win64(game)
+                if not win64:
+                    continue
+                real = os.path.realpath(win64)
+                if real in seen_w64:
+                    continue
+                seen_w64.add(real)
+                installs.append({"home": home, "library": library,
+                                 "game": game, "win64": win64,
+                                 "owner": owner})
+    prefixes = []
+    seen_pfx = set()
+    for library in libraries:
+        pfx = os.path.join(library, "compatdata", APPID, "pfx")
+        if pfx in seen_pfx:
+            continue
+        seen_pfx.add(pfx)
+        reg = os.path.join(pfx, "user.reg")
+        prefixes.append({"prefix": pfx, "user_reg": reg,
+                         "exists": os.path.isfile(reg)})
+    return {"homes": homes, "libraries": libraries, "installs": installs,
+            "prefixes": prefixes,
+            "launch_options": _steam_launch_options(homes)}
+
+
+# ------------------------------------------------------ Wine user.reg ------
+
+def _reg_unescape(value):
+    return re.sub(r"\\(.)", r"\1", value)
+
+
+def reg_dwmapi_entries(text):
+    """Return {key: value} for dwmapi entries in Wine's DllOverrides key."""
+    entries = {}
+    section = None
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and "]" in s:
+            section = s[1:s.index("]")].strip().lower()
+            continue
+        if section != REG_SECTION.lower() or "=" not in s:
+            continue
+        m = REG_KEY_RE.match(raw)
+        if not m:
+            continue
+        key = _reg_unescape(m.group(2))
+        if key.lstrip("*").lower() in ("dwmapi", "dwmapi.dll"):
+            entries[key] = _reg_unescape(m.group(4))
+    return entries
+
+
+def _reg_section(lines, section):
+    target = section.lower()
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith("[") and "]" in s:
+            name = s[1:s.index("]")].strip().lower()
+            if name == target:
+                j = i + 1
+                while j < len(lines) and not lines[j].strip().startswith("["):
+                    j += 1
+                return i, j
+        i += 1
+    return None, None
+
+
+def set_dwmapi_override(text, value=OVERRIDE_VALUE):
+    """Set "dwmapi"="native,builtin" in [Software\\\\Wine\\\\DllOverrides].
+
+    Returns (new_text, state). state is None when the text already has the
+    override. state records what undo needs to put the old values back.
+    """
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=False)
+    sec_idx, sec_end = _reg_section(lines, REG_SECTION)
+    state = {"added_section": False, "added": [], "changed": {}}
+    if sec_idx is None:
+        body = text
+        if body and not body.endswith(nl):
+            body += nl
+        if body and not body.endswith(nl + nl):
+            body += nl
+        body += "[%s] %d%s\"*dwmapi\"=\"%s\"%s" % (
+            REG_SECTION, int(time.time()), nl, value, nl)
+        state["added_section"] = True
+        state["added"].append("*dwmapi")
+        return body, state
+    out = list(lines)
+    found = 0
+    changed = False
+    for k in range(sec_idx + 1, sec_end):
+        m = REG_KEY_RE.match(out[k])
+        if not m:
+            continue
+        key = _reg_unescape(m.group(2))
+        if key.lstrip("*").lower() not in ("dwmapi", "dwmapi.dll"):
+            continue
+        found += 1
+        old = _reg_unescape(m.group(4))
+        if old == value:
+            continue
+        state["changed"][key] = old
+        out[k] = '%s"%s"%s"%s"%s' % (m.group(1), m.group(2), m.group(3),
+                                     value, m.group(5))
+        changed = True
+    if found == 0:
+        out.insert(sec_idx + 1, '"*dwmapi"="%s"' % value)
+        state["added"].append("*dwmapi")
+        changed = True
+    if not changed:
+        return text, None
+    new = nl.join(out)
+    if text.endswith(nl) and not new.endswith(nl):
+        new += nl
+    return new, state
+
+
+def restore_dwmapi_override(text, state, value=OVERRIDE_VALUE):
+    """Undo set_dwmapi_override with its state record."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=False)
+    sec_idx, sec_end = _reg_section(lines, REG_SECTION)
+    if sec_idx is None:
+        return text
+    drop = set(k.lower() for k in state.get("added", []))
+    restore = dict((k.lower(), v)
+                   for k, v in state.get("changed", {}).items())
+    out = []
+    for k, raw in enumerate(lines):
+        if sec_idx < k < sec_end:
+            m = REG_KEY_RE.match(raw)
+            if m:
+                key = _reg_unescape(m.group(2))
+                low = key.lower()
+                cur = _reg_unescape(m.group(4))
+                if low in drop and cur == value:
+                    continue
+                if low in restore and cur == value:
+                    raw = '%s"%s"%s"%s"%s' % (m.group(1), m.group(2),
+                                               m.group(3), restore.pop(low),
+                                               m.group(5))
+        out.append(raw)
+    if state.get("added_section"):
+        kept = []
+        k = 0
+        while k < len(out):
+            s = out[k].strip()
+            if (s.startswith("[") and "]" in s
+                    and s[1:s.index("]")].strip().lower()
+                    == REG_SECTION.lower()):
+                j = k + 1
+                while j < len(out) and not out[j].strip().startswith("["):
+                    j += 1
+                content = [x for x in out[k + 1:j]
+                           if x.strip() and not x.strip().startswith("#")]
+                if not content:
+                    k = j
+                    continue
+            kept.append(out[k])
+            k += 1
+        out = kept
+    new = nl.join(out)
+    if text.endswith(nl) and not new.endswith(nl):
+        new += nl
+    return new
+
+
+def _apply_prefix_override(prefix):
+    path = prefix["user_reg"]
+    result = {"path": path, "action": "missing", "before": {},
+              "after": {}}
+    if not os.path.isfile(path):
+        return result
+    try:
+        st = os.stat(path)
+        old = _read_text(path)
+    except OSError:
+        result["action"] = "error"
+        return result
+    result["before"] = reg_dwmapi_entries(old)
+    new, state = set_dwmapi_override(old)
+    if state is None:
+        result["action"] = "unchanged"
+        result["after"] = result["before"]
+        return result
+    state["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        _write_file(path, new, (st.st_uid, st.st_gid),
+                    stat.S_IMODE(st.st_mode))
+        _write_file(path + REG_STATE_SUFFIX,
+                    json.dumps(state, indent=2, sort_keys=True) + "\n",
+                    (st.st_uid, st.st_gid), 0o644)
+    except OSError:
+        result["action"] = "error"
+        return result
+    result["action"] = "updated"
+    result["after"] = reg_dwmapi_entries(new)
+    return result
+
+
+def _undo_prefix_override(prefix):
+    path = prefix["user_reg"]
+    state_path = path + REG_STATE_SUFFIX
+    result = {"path": path, "action": "none"}
+    if not (os.path.isfile(path) and os.path.isfile(state_path)):
+        return result
+    try:
+        st = os.stat(path)
+        state = json.loads(_read_text(state_path))
+        old = _read_text(path)
+        new = restore_dwmapi_override(old, state)
+        if new != old:
+            _write_file(path, new, (st.st_uid, st.st_gid),
+                        stat.S_IMODE(st.st_mode))
+        os.unlink(state_path)
+        result["action"] = "restored"
+    except (OSError, ValueError):
+        result["action"] = "error"
+    return result
+
+
+# ------------------------------------------------------------- UE4SS zip ---
+
+def _short_error(exc):
+    if isinstance(exc, urllib.error.URLError):
+        return str(exc.reason)
+    text = str(exc).strip() or exc.__class__.__name__
+    return text.splitlines()[0][:200]
+
+
+def _zip_manifest(path):
+    """Inspect a UE4SS zip and return its manifest.
+
+    Raises ValueError for unsafe paths or a zip that is not UE4SS.
+    """
+    sha256 = _sha256_file(path)
+    size = os.path.getsize(path)
+    with zipfile.ZipFile(path) as zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        if not infos:
+            raise ValueError("the zip file is empty")
+        total = 0
+        names = []
+        for info in infos:
+            name = info.filename.replace("\\", "/")
+            parts = [p for p in name.split("/") if p]
+            if name.startswith("/") or not parts or ".." in parts:
+                raise ValueError("unsafe path in zip: " + name)
+            if ":" in parts[0]:
+                raise ValueError("unsafe path in zip: " + name)
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError("symlink in zip: " + name)
+            total += info.file_size
+            if total > 200 * 1024 * 1024:
+                raise ValueError("the zip file is too large")
+            names.append((parts, info))
+        lows = set("/".join(p).lower() for p, _ in names)
+        strip = 0
+        if "dwmapi.dll" not in lows:
+            firsts = set(p[0].lower() for p, _ in names if len(p) > 1)
+            if len(firsts) == 1 and all(len(p) > 1 for p, _ in names):
+                strip = 1
+        files = []
+        mapping = {}
+        for parts, info in names:
+            rel = "/".join(parts[strip:])
+            low = rel.lower()
+            if low in mapping:
+                raise ValueError("duplicate path in zip: " + rel)
+            mapping[low] = rel
+            files.append((rel, info))
+        for need in ("dwmapi.dll", "ue4ss/ue4ss.dll",
+                     "ue4ss/ue4ss-settings.ini"):
+            if need not in mapping:
+                raise ValueError("not a UE4SS zip (missing %s)" % need)
+        core = {}
+        for low in ("dwmapi.dll", "ue4ss/ue4ss.dll"):
+            core[low] = hashlib.sha256(zf.read(mapping[low])).hexdigest()
+    return {"path": path, "name": os.path.basename(path), "sha256": sha256,
+            "size": size, "files": files,
+            "dwmapi": mapping["dwmapi.dll"],
+            "ue4ss_dll": mapping["ue4ss/ue4ss.dll"],
+            "settings": mapping["ue4ss/ue4ss-settings.ini"],
+            "core": core}
+
+
+def _ensure_zip(explicit=None):
+    """Return (zip_path, manifest, source). Raises RuntimeError on failure."""
+    if explicit:
+        if not os.path.isfile(explicit):
+            raise RuntimeError("zip file not found: " + explicit)
+        try:
+            return explicit, _zip_manifest(explicit), "file"
+        except zipfile.BadZipFile:
+            raise RuntimeError("not a zip file: " + explicit)
+        except ValueError as exc:
+            raise RuntimeError(str(exc))
+    envzip = os.environ.get("SABYOS_UE4SS_ZIP", "")
+    if envzip:
+        if not os.path.isfile(envzip):
+            raise RuntimeError("SABYOS_UE4SS_ZIP not found: " + envzip)
+        manifest = _zip_manifest(envzip)
+        if manifest["sha256"] != ZIP_SHA256:
+            raise RuntimeError("SABYOS_UE4SS_ZIP is not the pinned UE4SS zip")
+        return envzip, manifest, "env"
+    cache = root_path(os.path.join(CACHE_DIR, ZIP_NAME))
+    if os.path.isfile(cache):
+        try:
+            manifest = _zip_manifest(cache)
+            if manifest["sha256"] == ZIP_SHA256:
+                return cache, manifest, "cache"
+        except (OSError, ValueError, zipfile.BadZipFile):
+            pass
+    url = os.environ.get("SABYOS_UE4SS_URL", ZIP_URL)
+    tmp = cache + ".part-%d" % os.getpid()
+    source = "download"
+    try:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+    except OSError:
+        import tempfile
+        tmp = os.path.join(tempfile.mkdtemp(prefix="sabyos-ue4ss-"),
+                           ZIP_NAME)
+        source = "download-tmp"
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "sabyos-lockdown-ue4ss/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp, \
+                open(tmp, "wb") as fh:
+            total = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 64 * 1024 * 1024:
+                    raise RuntimeError("the download is too large")
+                fh.write(chunk)
+        if os.path.getsize(tmp) != ZIP_SIZE or _sha256_file(tmp) != ZIP_SHA256:
+            raise RuntimeError("the downloaded file is not the pinned UE4SS zip")
+        manifest = _zip_manifest(tmp)
+        try:
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, cache)
+            return cache, manifest, "download"
+        except OSError:
+            return tmp, manifest, source
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise RuntimeError(_short_error(exc))
+
+
+def _read_marker(win64):
+    path = os.path.join(win64, "ue4ss", "sabyos-lockdown-ue4ss.txt")
+    try:
+        text = _read_text(path)
+    except OSError:
+        return None
+    marker = {}
+    for line in text.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            marker[key.strip()] = value.strip()
+    return marker
+
+
+def _marker_text(manifest):
+    now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+    version = (UE4SS_VERSION if manifest["sha256"] == ZIP_SHA256
+               else "other")
+    return ("sabyOS LOCKDOWN Protocol UE4SS support\n"
+            "version=%s\n"
+            "zip=%s\n"
+            "zip_sha256=%s\n"
+            "dwmapi_sha256=%s\n"
+            "ue4ss_dll_sha256=%s\n"
+            "installed=%s\n" % (
+                version, manifest["name"], manifest["sha256"],
+                manifest["core"]["dwmapi.dll"],
+                manifest["core"]["ue4ss/ue4ss.dll"], now))
+
+
+def _has_core(win64):
+    return (os.path.isfile(os.path.join(win64, DWMAPI_FILE))
+            and os.path.isfile(os.path.join(win64, "ue4ss", "UE4SS.dll"))
+            and os.path.isfile(os.path.join(win64, "ue4ss",
+                                            "UE4SS-settings.ini")))
+
+
+def _core_matches(win64, core):
+    try:
+        if _sha256_file(os.path.join(win64, DWMAPI_FILE)) != core["dwmapi.dll"]:
+            return False
+        if _sha256_file(os.path.join(win64, "ue4ss", "UE4SS.dll")) \
+                != core["ue4ss/ue4ss.dll"]:
+            return False
+    except OSError:
+        return False
+    return os.path.isfile(os.path.join(win64, "ue4ss",
+                                       "UE4SS-settings.ini"))
+
+
+def _up_to_date(win64, zip_sha256, core):
+    if not _core_matches(win64, core):
+        return False
+    marker = _read_marker(win64)
+    return bool(marker and marker.get("zip_sha256") == zip_sha256)
+
+
+def _up_to_date_pinned(win64):
+    return _up_to_date(win64, ZIP_SHA256, CORE_SHA256)
+
+
+def _is_off(win64):
+    return os.path.isfile(os.path.join(win64, OFF_FILE))
+
+
+def _other_build(win64):
+    marker = _read_marker(win64)
+    return bool(marker and marker.get("zip_sha256")
+                and marker.get("zip_sha256") != ZIP_SHA256)
+
+
+def _install_one(inst, manifest, zip_path):
+    """Extract UE4SS into one Win64 folder. Returns a list of actions."""
+    win64 = inst["win64"]
+    owner = inst["owner"]
+    actions = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for rel, info in manifest["files"]:
+            dest = os.path.join(win64, *rel.split("/"))
+            data = zf.read(info)
+            try:
+                _makedirs_owned(os.path.dirname(dest), owner)
+            except OSError:
+                actions.append(("error", rel))
+                continue
+            if os.path.islink(dest):
+                try:
+                    os.unlink(dest)
+                except OSError:
+                    actions.append(("error", rel))
+                    continue
+            if os.path.isdir(dest):
+                actions.append(("error", rel))
+                continue
+            action = "created"
+            if os.path.isfile(dest):
+                try:
+                    with open(dest, "rb") as fh:
+                        same = fh.read() == data
+                except OSError:
+                    same = False
+                if same:
+                    continue
+                action = "updated"
+                bpath = dest + BACKUP_SUFFIX
+                if not os.path.lexists(bpath):
+                    try:
+                        shutil.copy2(dest, bpath)
+                        _chown(bpath, owner)
+                        actions.append(("backup", rel))
+                    except OSError:
+                        pass
+            try:
+                _write_bytes(dest, data, owner, 0o644)
+            except OSError:
+                actions.append(("error", rel))
+                continue
+            actions.append((action, rel))
+    try:
+        _write_file(os.path.join(win64, *MARKER_FILE.split("/")),
+                    _marker_text(manifest), owner, 0o644)
+        actions.append(("marker", MARKER_FILE))
+    except OSError:
+        actions.append(("error", MARKER_FILE))
+    off = os.path.join(win64, OFF_FILE)
+    if os.path.lexists(off):
+        try:
+            os.unlink(off)
+            actions.append(("on", OFF_FILE))
+        except OSError:
+            pass
+    return actions
+
+
+# -------------------------------------------------------------- commands ---
+
+def _status():
+    coll = _collect()
+    installs = []
+    for inst in coll["installs"]:
+        win64 = inst["win64"]
+        marker = _read_marker(win64)
+        dpath = os.path.join(win64, DWMAPI_FILE)
+        upath = os.path.join(win64, "ue4ss", "UE4SS.dll")
+        try:
+            dsha = _sha256_file(dpath) if os.path.isfile(dpath) else None
+        except OSError:
+            dsha = None
+        try:
+            usha = _sha256_file(upath) if os.path.isfile(upath) else None
+        except OSError:
+            usha = None
+        mods = []
+        moddir = os.path.join(win64, "ue4ss", "Mods")
+        try:
+            mods = sorted(n for n in os.listdir(moddir)
+                          if os.path.isdir(os.path.join(moddir, n)))
+        except OSError:
+            pass
+        installs.append({
+            "win64": win64,
+            "game": inst["game"],
+            "library": inst["library"],
+            "ue4ss": _has_core(win64),
+            "pinned": bool(marker
+                           and marker.get("zip_sha256") == ZIP_SHA256),
+            "version": marker.get("version") if marker else None,
+            "zip_sha256": marker.get("zip_sha256") if marker else None,
+            "dwmapi_sha256": dsha,
+            "ue4ss_dll_sha256": usha,
+            "off": _is_off(win64),
+            "mods": mods,
+        })
+    prefixes = []
+    for prefix in coll["prefixes"]:
+        entries = {}
+        if prefix["exists"]:
+            try:
+                entries = reg_dwmapi_entries(_read_text(prefix["user_reg"]))
+            except OSError:
+                entries = {}
+        prefixes.append({
+            "path": prefix["user_reg"],
+            "exists": prefix["exists"],
+            "dwmapi": entries,
+            "override_ok": any(v.lower() == OVERRIDE_VALUE
+                               for v in entries.values()),
+            "state": os.path.isfile(prefix["user_reg"] + REG_STATE_SUFFIX),
+        })
+    cache = root_path(os.path.join(CACHE_DIR, ZIP_NAME))
+    launch = coll["launch_options"]
+    return {
+        "ok": True,
+        "game": GAME_NAME,
+        "appid": APPID,
+        "ue4ss_version": UE4SS_VERSION,
+        "zip_url": ZIP_URL,
+        "zip_sha256": ZIP_SHA256,
+        "found": bool(installs),
+        "installed": any(i["ue4ss"] for i in installs),
+        "homes": coll["homes"],
+        "steam_libraries": coll["libraries"],
+        "installs": installs,
+        "prefixes": prefixes,
+        "cached_zip": {"path": cache, "exists": os.path.isfile(cache)},
+        "launch_options": launch,
+        "launch_dwmapi": launch_dwmapi_values(launch),
+        "launch_dwmapi_ok": launch_dwmapi_ok(launch),
+    }
+
+
+def _cmd_install(explicit=None):
+    coll = _collect()
+    installs = coll["installs"]
+    print("sabyOS LOCKDOWN Protocol UE4SS support")
+    print("---------------------------------------")
+    if not installs:
+        print("LOCKDOWN Protocol was not found in a Steam library yet.")
+        print("Install and start the game once, then run this command again.")
+        return 1
+    try:
+        zip_path, manifest, source = _ensure_zip(explicit)
+    except (ValueError, RuntimeError, OSError, zipfile.BadZipFile) as exc:
+        print("UE4SS was not installed: %s" % exc)
+        return 1
+    errors = 0
+    try:
+        for inst in installs:
+            win64 = inst["win64"]
+            if _up_to_date(win64, manifest["sha256"], manifest["core"]):
+                marker = _read_marker(win64) or {}
+                print("Game: %s" % win64)
+                print("  UE4SS is already installed (%s)"
+                      % (marker.get("version") or "same files"))
+                continue
+            actions = _install_one(inst, manifest, zip_path)
+            created = sum(1 for a, _ in actions if a == "created")
+            updated = sum(1 for a, _ in actions if a == "updated")
+            backups = sum(1 for a, _ in actions if a == "backup")
+            errors += sum(1 for a, _ in actions if a == "error")
+            print("Game: %s" % win64)
+            label = (UE4SS_VERSION if manifest["sha256"] == ZIP_SHA256
+                     else manifest["name"])
+            print("  installed UE4SS %s: %d new files, %d replaced"
+                  % (label, created, updated))
+            if backups:
+                print("  %d old files kept as *.sabyos-backup" % backups)
+        any_prefix = False
+        for prefix in coll["prefixes"]:
+            res = _apply_prefix_override(prefix)
+            if res["action"] == "missing":
+                continue
+            any_prefix = True
+            print("Proton profile: %s" % prefix["user_reg"])
+            if res["action"] == "updated":
+                print("  set dwmapi=native,builtin (Proton now loads the"
+                      " UE4SS dwmapi.dll)")
+            elif res["action"] == "unchanged":
+                print("  dwmapi=native,builtin is already set")
+            else:
+                print("  could not change user.reg")
+                errors += 1
+        if not any_prefix:
+            print("Note: the LOCKDOWN Protocol Proton profile"
+                  " (compatdata/2780980) does not exist yet.")
+            print("  Start the game once, close it, then run"
+                  " sabyos-lockdown-ue4ss again.")
+            print("  Or add this Steam Launch Option:"
+                  " WINEDLLOVERRIDES=\"dwmapi=n,b\" %command%")
+        if launch_dwmapi_ok(coll["launch_options"]) is False:
+            print("Note: the Steam Launch Options set dwmapi without the"
+                  " builtin fallback.")
+            print("  Use WINEDLLOVERRIDES=\"dwmapi=n,b\" %command% or"
+                  " remove that part.")
+        print("Mods folder: %s"
+              % os.path.join(installs[0]["win64"], "ue4ss", "Mods"))
+        print("Close LOCKDOWN Protocol, then start it again.")
+        return 1 if errors else 0
+    finally:
+        if source == "download-tmp":
+            try:
+                os.unlink(zip_path)
+            except OSError:
+                pass
+
+
+def _cmd_auto():
+    lock = _lock()
+    if lock is False:
+        return 0
+    coll = _collect()
+    installs = coll["installs"]
+    if not installs:
+        _log("auto: no LOCKDOWN Protocol Steam install found")
+        return 0
+    active = [i for i in installs if not _is_off(i["win64"])]
+    if not active:
+        _log("auto: every LOCKDOWN Protocol install is marked off (undo)")
+        return 0
+    todo = []
+    others = []
+    for inst in active:
+        if _other_build(inst["win64"]):
+            others.append(inst["win64"])
+        else:
+            todo.append(inst)
+    if others:
+        _log("auto: other UE4SS build installed; kept it (" +
+             ", ".join(others) + ")")
+    if not todo:
+        return 0
+    pending = [i for i in todo if not _up_to_date_pinned(i["win64"])]
+    installed_any = any(_up_to_date_pinned(i["win64"]) for i in todo)
+    if pending:
+        try:
+            zip_path, manifest, source = _ensure_zip(None)
+        except Exception as exc:
+            _log("auto: UE4SS download failed (%s); will retry later" % exc)
+            zip_path = None
+        if zip_path:
+            try:
+                for inst in pending:
+                    try:
+                        actions = _install_one(inst, manifest, zip_path)
+                    except Exception as exc:
+                        _log("auto: could not install UE4SS in %s (%s)"
+                             % (inst["win64"], _short_error(exc)))
+                        continue
+                    created = sum(1 for a, _ in actions if a == "created")
+                    updated = sum(1 for a, _ in actions if a == "updated")
+                    if any(a == "error" for a, _ in actions):
+                        _log("auto: UE4SS installed in %s with errors"
+                             % inst["win64"])
+                    else:
+                        _log("auto: installed UE4SS %s in %s (%d new,"
+                             " %d replaced)"
+                             % (UE4SS_VERSION, inst["win64"], created,
+                                updated))
+                    installed_any = True
+            finally:
+                if source == "download-tmp":
+                    try:
+                        os.unlink(zip_path)
+                    except OSError:
+                        pass
+            if source == "download":
+                _log("auto: downloaded %s to %s" % (ZIP_NAME, zip_path))
+    if not installed_any:
+        return 0
+    changed = []
+    for prefix in coll["prefixes"]:
+        try:
+            res = _apply_prefix_override(prefix)
+        except Exception:
+            continue
+        if res["action"] == "updated":
+            changed.append(prefix["user_reg"])
+    if changed:
+        _log("auto: added dwmapi=native,builtin to " + ", ".join(changed))
+    if not pending:
+        _log("auto: every LOCKDOWN Protocol install already has UE4SS")
+    return 0
+
+
+def _cmd_undo():
+    coll = _collect()
+    installs = coll["installs"]
+    print("sabyOS LOCKDOWN Protocol UE4SS support")
+    print("---------------------------------------")
+    if not installs:
+        print("LOCKDOWN Protocol was not found in a Steam library yet.")
+        return 1
+    changed = False
+    for inst in installs:
+        win64 = inst["win64"]
+        owner = inst["owner"]
+        actions = []
+        for rel in UE4SS_FILES:
+            dest = os.path.join(win64, *rel.split("/"))
+            bpath = dest + BACKUP_SUFFIX
+            if os.path.isfile(bpath):
+                try:
+                    os.replace(bpath, dest)
+                    _chown(dest, owner)
+                    actions.append(("restored", rel))
+                except OSError:
+                    pass
+                continue
+            if os.path.isfile(dest) or os.path.islink(dest):
+                try:
+                    os.unlink(dest)
+                    actions.append(("removed", rel))
+                except OSError:
+                    pass
+        marker = os.path.join(win64, *MARKER_FILE.split("/"))
+        if os.path.isfile(marker):
+            try:
+                os.unlink(marker)
+            except OSError:
+                pass
+        dirs = set()
+        for rel in UE4SS_FILES:
+            parts = rel.split("/")[:-1]
+            for k in range(1, len(parts) + 1):
+                dirs.add("/".join(parts[:k]))
+        for rel in sorted(dirs, key=lambda d: -d.count("/")):
+            try:
+                os.rmdir(os.path.join(win64, *rel.split("/")))
+            except OSError:
+                pass
+        try:
+            _write_file(os.path.join(win64, OFF_FILE),
+                        "sabyOS UE4SS support is off for this install\n",
+                        owner, 0o644)
+        except OSError:
+            pass
+        removed = sum(1 for a, _ in actions if a == "removed")
+        restored = sum(1 for a, _ in actions if a == "restored")
+        print("Game: %s" % win64)
+        if removed or restored:
+            changed = True
+            print("  removed %d files, restored %d old files"
+                  % (removed, restored))
+        else:
+            print("  UE4SS was not installed here")
+        print("  marked off (the boot check will leave this folder alone)")
+    for prefix in coll["prefixes"]:
+        res = _undo_prefix_override(prefix)
+        if res["action"] == "restored":
+            changed = True
+            print("Proton profile: %s" % prefix["user_reg"])
+            print("  removed the dwmapi=native,builtin setting")
+        elif res["action"] == "error":
+            print("Proton profile: %s" % prefix["user_reg"])
+            print("  could not change user.reg")
+    print("Run sabyos-lockdown-ue4ss to install UE4SS again.")
+    return 0 if changed else 1
+
+
+def main():
+    args = sys.argv[1:]
+    mode = "install"
+    explicit = None
+    auto = False
+    for arg in args:
+        if arg in ("--auto", "auto"):
+            auto = True
+        elif arg == "status":
+            mode = "status"
+        elif arg == "undo":
+            mode = "undo"
+        elif arg in ("install", "apply", "fix"):
+            mode = "install"
+        elif arg in ("help", "-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        elif arg.startswith("-"):
+            print("Usage: sabyos-lockdown-ue4ss"
+                  " [install [ZIP] | status | undo | --auto]")
+            return 2
+        elif explicit is None:
+            explicit = arg
+        else:
+            print("Usage: sabyos-lockdown-ue4ss"
+                  " [install [ZIP] | status | undo | --auto]")
+            return 2
+    if mode == "status":
+        print(json.dumps(_status(), indent=2, sort_keys=True))
+        return 0
+    if auto:
+        return _cmd_auto()
+    if mode == "undo":
+        return _cmd_undo()
+    return _cmd_install(explicit)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

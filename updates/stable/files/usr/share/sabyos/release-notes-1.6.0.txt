@@ -1037,3 +1037,38 @@ Hotfix 31 (update 1.6.0.30)
   * sabyos-check-deps now checks sabyos-lockdown-fix.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.33.
+- Hotfix 35 (update 1.6.0.34): UE4SS support for LOCKDOWN Protocol.
+  * LOCKDOWN Protocol (Steam) can load UE4SS mods under Proton. UE4SS is
+    the Unreal Engine script and C++ mod loader: it loads through a native
+    dwmapi.dll proxy next to the game executable and keeps its files in a
+    ue4ss folder (UE4SS.dll, UE4SS-settings.ini, built-in mods and Mods/).
+  * New command sabyos-lockdown-ue4ss installs the UE4SS experimental build
+    v3.0.1-1012-gc838a8ac (from the user's link; MIT license) into
+    LOCKDOWN Protocol/LockdownProtocol/Binaries/Win64 in every Steam
+    library. The 7.2 MB zip has no room in the ISO; it is kept in the
+    sabyOS repository under extras/ue4ss/ and downloaded once into
+    /var/lib/sabyos/lockdown-ue4ss/ (size and sha256 are checked).
+  * The helper also sets "dwmapi"="native,builtin" in
+    [Software\Wine\DllOverrides] in the game's Proton prefix
+    (compatdata/2780980/pfx/user.reg), so Proton loads the native UE4SS
+    dwmapi.dll and can still fall back to Wine's builtin one. Files that
+    differ are kept as *.sabyos-backup before they are replaced.
+  * Commands: sabyos-lockdown-ue4ss (install or repair), "install ZIP"
+    (install another UE4SS zip, for example from Nexus, offline),
+    "status" (JSON, includes mods and the Proton setting), "undo" (remove
+    the UE4SS files of the pinned zip, restore backups and remove the
+    dwmapi setting; the folder gets a ue4ss.sabyos-off file so the boot
+    check leaves it alone) and --auto.
+  * Installed systems run sabyos-installed-fix at boot and after an
+    update; ensure_lockdown_ue4ss starts sabyos-lockdown-ue4ss --auto in
+    the background. The boot check skips folders marked off or with
+    another UE4SS build, retries at the next boot when offline, and adds
+    the Proton setting when the game profile appears later.
+  * Mods go in Win64/ue4ss/Mods/<Name> (Lua scripts/main.lua, C++
+    dlls/main.dll, ImGui mods; enable them in Mods/mods.txt or enabled.txt
+    as the mod says). LogicMods .pak/.utoc/.ucas files go in
+    LockdownProtocol/Content/Paks/LogicMods. Close the game before you
+    run the helper, then start it again.
+  * sabyos-check-deps now checks sabyos-lockdown-ue4ss.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.34.

@@ -681,6 +681,29 @@ HOTFIX34 = (
     '/etc/sabyos-release are version 1.6.0.33.'
 )
 
+HOTFIX35 = (
+    ' Hotfix 35 (update 1.6.0.34): UE4SS support for LOCKDOWN Protocol. '
+    'The game can load UE4SS mods under Proton. UE4SS is the Unreal Engine '
+    'script and C++ mod loader; it loads through a native dwmapi.dll proxy '
+    'next to the game executable and keeps its files in a ue4ss folder '
+    '(UE4SS.dll, UE4SS-settings.ini, built-in mods and Mods/). New command '
+    'sabyos-lockdown-ue4ss installs the UE4SS experimental build '
+    'v3.0.1-1012-gc838a8ac (MIT license) into LOCKDOWN Protocol/Lockdown'
+    'Protocol/Binaries/Win64 in every Steam library. The 7.2 MB zip is not '
+    'in the ISO; it is kept in the sabyOS repository under extras/ue4ss/ '
+    'and downloaded once into /var/lib/sabyos/lockdown-ue4ss/. The helper '
+    'also sets "dwmapi"="native,builtin" in the DllOverrides key of the game '
+    'Proton prefix (compatdata/2780980/pfx/user.reg), so Proton loads the '
+    'native UE4SS dwmapi.dll. Old files that differ are kept as '
+    '*.sabyos-backup. Options: install [ZIP] (for example a Nexus UE4SS '
+    'zip), undo, status, --auto. Installed systems run it at boot and after '
+    'an update through sabyos-installed-fix in the background; folders with '
+    'ue4ss.sabyos-off (undo) or another UE4SS build are kept. Mods go in '
+    'Win64/ue4ss/Mods; LogicMods .pak files go in LockdownProtocol/Content/'
+    'Paks/LogicMods. sabyos-check-deps checks the helper. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.34.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -711,7 +734,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -755,7 +778,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.33"
+    version = "1.6.0.34"
     codename = "Green Bloom"
     released = "2026-12-25"
     if os.path.isdir(files_dir):
