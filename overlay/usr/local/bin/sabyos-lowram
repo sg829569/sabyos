@@ -187,6 +187,11 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     fi
 fi
 
+# Apply the runtime masks now, so units that start later in boot (for
+# example sabyos-update-check-boot.service, which runs after this service)
+# see them without a reboot. (Hotfix 32)
+systemctl daemon-reload >/dev/null 2>&1 || true
+
 for home in /etc/skel /home/*; do
     [ -d "$home" ] || continue
     cfg="$home/.config"

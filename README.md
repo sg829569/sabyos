@@ -306,7 +306,8 @@ starts `xcompmgr` (about 4 MB plus X pixmap memory; `sabyos-win-runner`
 still starts it for transparent overlay apps and `sabyos-lxde-tune` stops
 an old one). `sabyos-update-login.desktop` now runs only in KDE Plasma.
 Low RAM mode (8 GB and less) stops and masks the `sabyos-update-check`
-timer and services at idle, and its stamp is `lowram-1.6.0.31`. Installed
+timer and services at idle and reloads systemd so the masks apply at once,
+and its stamp is `lowram-1.6.0.31`. Installed
 systems with 8 GB RAM or less now use the 2 GB disk swap file by default
 (was 4 GB or less); Settings shows the new 8 GB text.
 
@@ -1230,7 +1231,8 @@ normal Linux programs. Nothing runs in a web page.
   starts PackageKit, optional kded5 modules stay off, and sabyOS Store
   loads the Debian package list only when needed. **Hotfix 32:** on 8 GB
   and less the background `sabyos-update-check` timer and services are
-  stopped and masked at idle, and on LXDE the PCManFM desktop process and
+  stopped and masked at idle (with a `systemd daemon-reload` so the masks
+  apply at once), and on LXDE the PCManFM desktop process and
   the xcompmgr compositor are skipped (about 48 MB less RAM at idle;
   `SABYOS_LXDE_DESKTOP=1` brings the desktop icons back). There is no zram
   swap in RAM
