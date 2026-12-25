@@ -513,8 +513,10 @@ local-fs.target`, `TimeoutStartSec=1500`) and the symlink
 `usr/local/bin/sabyos-lxde-tune` (stops an old xcompmgr on low RAM),
 `usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.31`, masks
 `sabyos-update-check.timer`, `sabyos-update-check.service` and
-`sabyos-update-check-boot.service` on 8 GB and less, then
-`systemctl daemon-reload` so the runtime masks apply at once),
+`sabyos-update-check-boot.service` on 8 GB and less with per-boot
+`/run/systemd/system/<unit>.d/50-sabyos-lowram.conf` drop-ins
+(`ConditionPathExists=!/run/sabyos-lowram`), then
+`systemctl daemon-reload`),
 `usr/local/bin/sabyos-swap` (`LOW_RAM_KB = 8388608`),
 `usr/local/bin/sabyos-installed-fix` (removes the compositor line from user
 LXDE autostart files, `ensure_low_ram_swap` 8 GB limit, `ensure_archives`

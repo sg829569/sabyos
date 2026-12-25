@@ -156,10 +156,18 @@ done
 # Hotfix 32: the sabyOS background update check is not needed at idle on
 # 8 GB and smaller machines (LXDE gaming PCs included). sabyOS Update still
 # checks when the user opens it, and the boot updater still applies updates.
+# These unit files live in /etc/systemd/system, where a runtime mask in
+# /run/systemd/system is shadowed by the /etc file. Use per-boot drop-ins
+# instead: the ConditionPathExists line skips each unit while
+# /run/sabyos-lowram exists (the file is removed at reboot), so the units
+# return by themselves after a normal boot. Stop any that are already
+# running; systemd is reloaded below so the drop-ins apply at once.
 for svc in sabyos-update-check.timer sabyos-update-check.service \
            sabyos-update-check-boot.service; do
     systemctl stop "$svc" >/dev/null 2>&1 || true
-    systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
+    mkdir -p "/run/systemd/system/$svc.d" 2>/dev/null || true
+    printf '[Unit]\nConditionPathExists=!/run/sabyos-lowram\n' \
+        > "/run/systemd/system/$svc.d/50-sabyos-lowram.conf" 2>/dev/null || true
 done
 
 # On 4 GB machines and smaller, keep the session lighter still: stop
@@ -187,9 +195,9 @@ if [ "${mem_kb:-0}" -lt 5000000 ]; then
     fi
 fi
 
-# Apply the runtime masks now, so units that start later in boot (for
-# example sabyos-update-check-boot.service, which runs after this service)
-# see them without a reboot. (Hotfix 32)
+# Apply the runtime masks and the new drop-ins now, so units that start
+# later in boot (for example sabyos-update-check-boot.service, which runs
+# after this service) see them without a reboot. (Hotfix 32)
 systemctl daemon-reload >/dev/null 2>&1 || true
 
 for home in /etc/skel /home/*; do

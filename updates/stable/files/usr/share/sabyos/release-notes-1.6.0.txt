@@ -945,10 +945,12 @@ Hotfix 31 (update 1.6.0.30)
     4 MB plus X pixmap memory; sabyos-win-runner still starts it for
     transparent overlay apps and sabyos-lxde-tune stops an old one). The
     login update check (sabyos-update-login.desktop) now runs only in KDE
-    Plasma. Low RAM mode (8 GB and less) stops and masks the
-    sabyos-update-check timer and services at idle and reloads systemd so
-    the runtime masks apply at once; the Low RAM stamp is lowram-1.6.0.31.
-    Installed systems with 8 GB RAM or less now use the
+    Plasma. Low RAM mode (8 GB and less) stops and blocks the
+    sabyos-update-check timer and services at idle with per-boot systemd
+    drop-ins (ConditionPathExists=!/run/sabyos-lowram) and reloads systemd
+    so they stay off for the rest of the boot; a reboot clears them. The
+    Low RAM stamp is lowram-1.6.0.31. Installed systems with 8 GB RAM or
+    less now use the
     2 GB disk swap file by default (was 4 GB or less); Settings shows the
     new 8 GB text.
   * The stable and beta update feeds and /etc/sabyos-release are version

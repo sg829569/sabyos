@@ -624,11 +624,12 @@ HOTFIX32 = (
     '44 MB) for a solid background, the LXDE autostart no longer starts '
     'xcompmgr (about 4 MB plus X pixmap memory; overlay apps start it on '
     'demand), the login update check runs only in KDE Plasma and Low RAM '
-    'mode stops and masks the sabyos-update-check timer and services at '
-    'idle and reloads systemd so the masks apply at once. The Low RAM stamp '
-    'is lowram-1.6.0.31. Installed 8 GB PCs now use the 2 GB disk swap file '
-    'by default (was 4 GB), and Settings shows the new 8 GB text. Stable and '
-    'beta update feeds and /etc/sabyos-release are version 1.6.0.31.'
+    'mode stops and blocks the sabyos-update-check timer and services at '
+    'idle with per-boot systemd drop-ins and a reload (a reboot clears '
+    'them). The Low RAM stamp is lowram-1.6.0.31. Installed 8 GB PCs now '
+    'use the 2 GB disk swap file by default (was 4 GB), and Settings shows '
+    'the new 8 GB text. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.31.'
 )
 
 NOTES = (
