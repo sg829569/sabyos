@@ -270,6 +270,27 @@ command `sudo sabyos-network-setup fix-internet ["SSID"]` repairs the
 connected Wi-Fi without waiting for DHCP. The Wi-Fi report has a new
 "Internet test (Hotfix 29)" section with the device DNS servers.
 
+**Hotfix 34 (sabyOS 1.6.0.33):** **LOCKDOWN Protocol starts again (Vulkan
+renderer fix).** LOCKDOWN Protocol could stop with the Unreal dialog
+`Result failed with error DXGI_ERROR_INVALID_CALL` at `D3D11Query.cpp:366`.
+This error comes from the game's Direct3D 11 (DXVK) renderer. New helper
+`/usr/local/bin/sabyos-lockdown-fix` writes the native Vulkan renderer
+(`DefaultGraphicsRHI=DefaultGraphicsRHI_Vulkan`) into the game's saved
+`Engine.ini` in every Steam/Proton profile it finds (all Steam libraries,
+`~/.wine-proton` and the other sabyOS Wine profiles). The Vulkan renderer
+uses Vulkan directly and does not use DXVK or vkd3d-proton, so the D3D11
+query crash cannot happen. The old file is kept as
+`Engine.ini.sabyos-backup`. Installed systems run the fix at boot through
+`sabyos-installed-fix`, and after a sabyOS update. It sets Vulkan when the
+renderer is not set, `Default` or DirectX 11, and keeps Vulkan or DirectX 12.
+Commands: `sabyos-lockdown-fix` (apply Vulkan), `sabyos-lockdown-fix dx12`
+(try DirectX 12 with vkd3d-proton), `sabyos-lockdown-fix dx11` (back to
+DirectX 11), `sabyos-lockdown-fix undo` (restore the backup; the boot check
+leaves that profile alone) and `sabyos-lockdown-fix status` (JSON, also
+shows renderer flags in the game's Steam Launch Options). Close the game
+before you apply it, and remove `-dx11` / `-d3d11` from the game's Steam
+Launch Options if you added them. `sabyos-check-deps` checks the helper.
+
 **Hotfix 33 (sabyOS 1.6.0.32):** **LXDE RAM, built-in fingerprint readers,
 Unity transparency and FNF "fourth wall" game mods.** On 8 GB and less,
 Low RAM mode now stops and runtime-masks `bluetooth.service` when the PC has
@@ -1802,6 +1823,13 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 34 LOCKDOWN Protocol renderer fix on the real laptop and in the
+  game: `sabyos-lockdown-fix` was tested on the host with fake Steam
+  libraries, Proton/Wine prefixes and `localconfig.vdf` files (create, update,
+  backup, undo, dx12, auto and status), and the published ISO was checked for
+  the new helper; the real game, Steam, Proton and Vulkan renderer on the AMD
+  Picasso laptop were not available to test, so the crash itself was not
+  reproduced or confirmed fixed
 - The Hotfix 33 built-in fingerprint scan, game meta bridge and Unity overlay
   changes on the real laptop: the ELAN SPI/HID/ACPI scan was checked with
   fixture sysfs trees, and `detect`/`prepare`/`status` were tested with

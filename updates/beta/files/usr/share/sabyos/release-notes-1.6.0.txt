@@ -1014,3 +1014,26 @@ Hotfix 31 (update 1.6.0.30)
     /usr/lib/sabyos/sabyos-meta-agent.exe.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.32.
+- Hotfix 34 (update 1.6.0.33): LOCKDOWN Protocol Vulkan renderer fix.
+  * LOCKDOWN Protocol (Steam) could stop with the Unreal error "Result
+    failed with error DXGI_ERROR_INVALID_CALL" at D3D11Query.cpp:366 when it
+    used the Direct3D 11 (DXVK) renderer under Proton. The game's saved
+    Engine.ini can select the native Vulkan renderer (UE5 Vulkan RHI), which
+    uses Vulkan directly and does not need DXVK or vkd3d-proton.
+  * New command sabyos-lockdown-fix finds the LOCKDOWN Protocol profile in
+    every Steam library and in the sabyOS Wine/Proton profiles, keeps a copy
+    of the old Engine.ini as Engine.ini.sabyos-backup, and sets
+    DefaultGraphicsRHI=DefaultGraphicsRHI_Vulkan in the
+    [/Script/WindowsTargetPlatform.WindowsTargetSettings] section.
+    "sabyos-lockdown-fix dx12" tries DirectX 12 (vkd3d-proton),
+    "sabyos-lockdown-fix dx11" returns to DirectX 11, and
+    "sabyos-lockdown-fix undo" restores the backup and stops the boot check
+    for that profile. "sabyos-lockdown-fix status" prints a JSON report,
+    including the game's Steam Launch Options renderer flags.
+  * Installed systems run the fix at boot and after an update through
+    sabyos-installed-fix. The boot check sets Vulkan when the renderer is
+    not set, Default or DirectX 11, and keeps Vulkan or DirectX 12.
+    Profiles with an Engine.ini.sabyos-off file (from undo) are left alone.
+  * sabyos-check-deps now checks sabyos-lockdown-fix.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.33.

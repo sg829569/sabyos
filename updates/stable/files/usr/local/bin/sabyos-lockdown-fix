@@ -1,0 +1,652 @@
+#!/usr/bin/python3
+"""sabyOS LOCKDOWN Protocol renderer fix (Hotfix 34).
+
+LOCKDOWN Protocol (Steam app 2780980, Unreal Engine 5.5) can stop with this
+Unreal error when it runs with Direct3D 11 (DXVK) under Proton:
+
+  LowLevelFatalError [File:...D3D11Util.cpp] [Line: 203]
+  Result failed with error DXGI_ERROR_INVALID_CALL
+  at ...D3D11Query.cpp:366
+
+The game keeps its renderer choice in its saved Engine.ini. This helper
+writes the native Vulkan renderer (the UE5 Vulkan RHI, which uses Vulkan
+directly and does not use DXVK or vkd3d-proton) into every LOCKDOWN Protocol
+Steam/Proton profile it finds. Before the first change it keeps a copy of the
+old file as Engine.ini.sabyos-backup.
+
+Usage:
+  sabyos-lockdown-fix            Set the Vulkan renderer (default)
+  sabyos-lockdown-fix dx12       Try DirectX 12 (vkd3d-proton) instead
+  sabyos-lockdown-fix dx11       Back to DirectX 11 (the old, crashing mode)
+  sabyos-lockdown-fix undo       Restore the backup and stay off at boot
+  sabyos-lockdown-fix status     JSON report
+  sabyos-lockdown-fix --auto     Boot/update mode: set Vulkan when unset,
+                                 DX11 or default; keep Vulkan/DX12 and
+                                 profiles marked with Engine.ini.sabyos-off
+Close LOCKDOWN Protocol before you change the renderer.
+SABYOS_ROOT is used by host tests only.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+APPID = "2780980"
+GAME_NAME = "LOCKDOWN Protocol"
+SECTION = "/Script/WindowsTargetPlatform.WindowsTargetSettings"
+RHI_OPTION = "DefaultGraphicsRHI"
+RHI_VULKAN = "DefaultGraphicsRHI_Vulkan"
+RHI_DX12 = "DefaultGraphicsRHI_DX12"
+RHI_DX11 = "DefaultGraphicsRHI_DX11"
+SAVED_TAIL = os.path.join("AppData", "Local", "LockdownProtocol", "Saved",
+                          "Config", "Windows", "Engine.ini")
+BACKUP_SUFFIX = ".sabyos-backup"
+OFF_SUFFIX = ".sabyos-off"
+LOG = "/var/log/sabyos-lockdown-fix.log"
+WINE_PREFIXES = (".wine-proton", ".wine-sabyos", ".wine-sabywine")
+STEAM_RELS = (".steam/steam", ".local/share/Steam", ".steam/root",
+              ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+LAUNCH_FLAG_RE = re.compile(
+    r"(?<!\S)(-dx11|-d3d11|-dx12|-d3d12|-vulkan|LP_DX11=1|LP_DX12=1)(?=\s|$)")
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def _log(text):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+    try:
+        path = root_path(LOG)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def _read_text(path):
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+        return fh.read()
+
+
+def _makedirs_owned(folder, owner=None):
+    missing = []
+    cur = folder
+    while cur and not os.path.isdir(cur):
+        missing.append(cur)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    for path in reversed(missing):
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            continue
+        except OSError:
+            return
+        try:
+            os.chmod(path, 0o755)
+        except OSError:
+            pass
+        if owner is not None and os.geteuid() == 0:
+            try:
+                os.chown(path, owner[0], owner[1])
+            except OSError:
+                pass
+
+
+def _write_file(path, text, owner=None, mode=0o644):
+    _makedirs_owned(os.path.dirname(path), owner)
+    tmp = path + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    if owner is not None and os.geteuid() == 0:
+        try:
+            os.chown(tmp, owner[0], owner[1])
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
+
+def current_rhi(text):
+    """Return the DefaultGraphicsRHI value in the Windows target section."""
+    section = None
+    value = None
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip()
+            continue
+        if section != SECTION or s.startswith((";", "#")) or "=" not in s:
+            continue
+        key, val = s.split("=", 1)
+        if key.strip().lower() == RHI_OPTION.lower():
+            value = val.strip()
+    return value
+
+
+def set_rhi_text(text, value):
+    """Return text with DefaultGraphicsRHI set to value in the target section."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    out = []
+    section = None
+    key_done = False
+    seen = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if section == SECTION and not key_done:
+                out.append("%s=%s" % (RHI_OPTION, value))
+                key_done = True
+            section = s[1:-1].strip()
+            if section == SECTION:
+                seen = True
+            out.append(raw)
+            continue
+        if (section == SECTION and "=" in s and not s.startswith((";", "#"))
+                and s.split("=", 1)[0].strip().lower() == RHI_OPTION.lower()):
+            if not key_done:
+                out.append("%s=%s" % (RHI_OPTION, value))
+                key_done = True
+            continue
+        out.append(raw)
+    if seen:
+        if not key_done:
+            out.append("%s=%s" % (RHI_OPTION, value))
+        return nl.join(out) + nl
+    body = nl.join(out)
+    if body:
+        if not body.endswith(nl):
+            body += nl
+        if not body.endswith(nl + nl):
+            body += nl
+    return body + "[" + SECTION + "]" + nl + "%s=%s" % (RHI_OPTION, value) + nl
+
+
+def remove_rhi_text(text):
+    """Remove DefaultGraphicsRHI from the target section (undo without backup)."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    keep = []
+    section = None
+    changed = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip()
+            keep.append((True, raw))
+            continue
+        if (section == SECTION and "=" in s and not s.startswith((";", "#"))
+                and s.split("=", 1)[0].strip().lower() == RHI_OPTION.lower()):
+            keep.append((False, raw))
+            changed = True
+            continue
+        keep.append((True, raw))
+    if not changed:
+        return text
+    result = []
+    i = 0
+    while i < len(keep):
+        ok, raw = keep[i]
+        s = raw.strip()
+        is_header = ok and s.startswith("[") and s.endswith("]")
+        if is_header and s[1:-1].strip() == SECTION:
+            j = i + 1
+            content = False
+            while j < len(keep):
+                ok2, raw2 = keep[j]
+                s2 = raw2.strip()
+                if ok2 and s2.startswith("[") and s2.endswith("]"):
+                    break
+                if ok2 and s2:
+                    content = True
+                j += 1
+            if not content:
+                i += 1
+                while i < len(keep):
+                    ok2, raw2 = keep[i]
+                    s2 = raw2.strip()
+                    if ok2 and s2.startswith("[") and s2.endswith("]"):
+                        break
+                    if ok2 and not s2:
+                        result.append(raw2)
+                    i += 1
+                continue
+        if ok:
+            result.append(raw)
+        i += 1
+    return nl.join(result) + nl if result else ""
+
+
+def _home_dirs():
+    if os.geteuid() != 0 and not PREFIX:
+        home = os.path.expanduser("~")
+        return [home] if home and os.path.isdir(home) else []
+    base = root_path("/home")
+    homes = []
+    try:
+        for name in sorted(os.listdir(base)):
+            path = os.path.join(base, name)
+            if os.path.isdir(path):
+                homes.append(path)
+    except OSError:
+        pass
+    root = root_path("/root")
+    if PREFIX and os.path.isdir(root):
+        homes.append(root)
+    elif not PREFIX and os.geteuid() == 0 and os.path.isdir("/root"):
+        homes.append("/root")
+    return homes
+
+
+def _steam_libraries(home):
+    roots = []
+    for rel in STEAM_RELS:
+        path = os.path.join(home, rel)
+        if os.path.isdir(path):
+            real = os.path.realpath(path)
+            if real not in roots:
+                roots.append(real)
+    libraries = []
+    for root in roots:
+        steamapps = os.path.join(root, "steamapps")
+        add = False
+        if os.path.isdir(steamapps):
+            real = os.path.realpath(steamapps)
+            if real not in libraries:
+                libraries.append(real)
+            add = True
+        if not add:
+            continue
+        vdf = os.path.join(steamapps, "libraryfolders.vdf")
+        try:
+            text = _read_text(vdf)
+        except OSError:
+            continue
+        for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+            path = match.group(1).replace("\\\\", "\\")
+            other = os.path.join(path, "steamapps")
+            if os.path.isdir(other):
+                real = os.path.realpath(other)
+                if real not in libraries:
+                    libraries.append(real)
+    return libraries
+
+
+def _game_installed(library):
+    common = os.path.join(library, "common")
+    try:
+        names = os.listdir(common)
+    except OSError:
+        return False
+    for name in names:
+        low = name.strip().lower()
+        if "lockdown" in low and "protocol" in low:
+            if os.path.isdir(os.path.join(common, name)):
+                return True
+    return False
+
+
+def _vdf_app_value(text, appid, wanted):
+    tokens = []
+    for match in re.finditer(r'"((?:\\.|[^"\\])*)"|([{}])', text):
+        if match.group(1) is not None:
+            value = re.sub(r'\\(["\\])', r'\1', match.group(1))
+            tokens.append(("s", value))
+        else:
+            tokens.append(("b", match.group(2)))
+    stack = []
+    i = 0
+    while i < len(tokens):
+        kind, val = tokens[i]
+        if kind == "s":
+            if i + 1 < len(tokens) and tokens[i + 1] == ("b", "{"):
+                stack.append(val)
+                i += 2
+                continue
+            if (appid in stack and i + 1 < len(tokens)
+                    and tokens[i + 1][0] == "s"):
+                if val == wanted:
+                    return tokens[i + 1][1]
+                i += 2
+                continue
+            i += 1
+            continue
+        if val == "}":
+            if stack:
+                stack.pop()
+        i += 1
+    return None
+
+
+def _steam_launch_options(homes):
+    for home in homes:
+        for rel in STEAM_RELS:
+            userdata = os.path.join(home, rel, "userdata")
+            if not os.path.isdir(userdata):
+                continue
+            try:
+                names = sorted(os.listdir(userdata))
+            except OSError:
+                continue
+            for name in names:
+                vdf = os.path.join(userdata, name, "config", "localconfig.vdf")
+                if not os.path.isfile(vdf):
+                    continue
+                try:
+                    value = _vdf_app_value(_read_text(vdf), APPID, "LaunchOptions")
+                except OSError:
+                    value = None
+                if value:
+                    return value
+    return ""
+
+
+def _collect_targets():
+    targets = {}
+    order = []
+    libraries = []
+    installed = False
+    homes = _home_dirs()
+
+    def add(path, exists, owner):
+        path = os.path.normpath(path)
+        if path in targets:
+            if exists:
+                targets[path]["exists"] = True
+            return
+        targets[path] = {"path": path, "exists": exists, "owner": owner}
+        order.append(path)
+
+    for home in homes:
+        try:
+            st = os.stat(home)
+            owner = (st.st_uid, st.st_gid)
+        except OSError:
+            owner = None
+        for library in _steam_libraries(home):
+            if library not in libraries:
+                libraries.append(library)
+            game = _game_installed(library)
+            installed = installed or game
+            prefix = os.path.join(library, "compatdata", APPID, "pfx")
+            pattern = os.path.join(prefix, "drive_c", "users", "*",
+                                   SAVED_TAIL)
+            found = sorted(glob.glob(pattern))
+            if found:
+                for path in found:
+                    add(path, True, owner)
+                continue
+            compat = os.path.join(library, "compatdata", APPID)
+            if not (os.path.isdir(compat) or game):
+                continue
+            user = "steamuser"
+            users = os.path.join(prefix, "drive_c", "users")
+            try:
+                candidates = sorted(
+                    name for name in os.listdir(users)
+                    if os.path.isdir(os.path.join(users, name)))
+            except OSError:
+                candidates = []
+            if "steamuser" in candidates:
+                user = "steamuser"
+            elif candidates:
+                user = candidates[0]
+            add(os.path.join(prefix, "drive_c", "users", user, SAVED_TAIL),
+                False, owner)
+        for prefix_name in WINE_PREFIXES:
+            pattern = os.path.join(home, prefix_name, "drive_c", "users", "*",
+                                   SAVED_TAIL)
+            for path in sorted(glob.glob(pattern)):
+                add(path, True, owner)
+    return {
+        "homes": homes,
+        "libraries": libraries,
+        "installed": installed,
+        "paths": order,
+        "targets": [targets[path] for path in order],
+    }
+
+
+def _status():
+    coll = _collect_targets()
+    configs = []
+    for target in coll["targets"]:
+        path = target["path"]
+        exists = os.path.isfile(path)
+        rhi = None
+        if exists:
+            try:
+                rhi = current_rhi(_read_text(path))
+            except OSError:
+                rhi = None
+        configs.append({
+            "path": path,
+            "exists": exists,
+            "rhi": rhi,
+            "backup": os.path.isfile(path + BACKUP_SUFFIX),
+            "auto_off": os.path.isfile(path + OFF_SUFFIX),
+        })
+    launch_options = _steam_launch_options(coll["homes"])
+    flags = LAUNCH_FLAG_RE.findall(launch_options)
+    return {
+        "ok": True,
+        "game": GAME_NAME,
+        "appid": APPID,
+        "target_rhi": RHI_VULKAN,
+        "found": bool(configs),
+        "installed": coll["installed"],
+        "homes": coll["homes"],
+        "steam_libraries": coll["libraries"],
+        "configs": configs,
+        "launch_options": launch_options,
+        "launch_option_flags": flags,
+    }
+
+
+def _apply(value, auto=False):
+    coll = _collect_targets()
+    results = []
+    for target in coll["targets"]:
+        path = target["path"]
+        owner = target["owner"]
+        if auto and os.path.isfile(path + OFF_SUFFIX):
+            continue
+        if not os.path.isfile(path):
+            text = "[%s]\n%s=%s\n" % (SECTION, RHI_OPTION, value)
+            try:
+                _write_file(path, text, owner, 0o644)
+            except OSError:
+                continue
+            results.append({"path": path, "action": "created",
+                            "before": None, "after": value})
+            continue
+        try:
+            old = _read_text(path)
+        except OSError:
+            continue
+        before = current_rhi(old)
+        if auto and before in (RHI_VULKAN, RHI_DX12):
+            results.append({"path": path, "action": "kept",
+                            "before": before, "after": before})
+            continue
+        new = set_rhi_text(old, value)
+        after = current_rhi(new)
+        if new == old and after == value:
+            results.append({"path": path, "action": "unchanged",
+                            "before": before, "after": after})
+            continue
+        bpath = path + BACKUP_SUFFIX
+        if not os.path.isfile(bpath):
+            try:
+                shutil.copy2(path, bpath)
+            except OSError:
+                pass
+        try:
+            st = os.stat(path)
+            _write_file(path, new, (st.st_uid, st.st_gid),
+                        stat.S_IMODE(st.st_mode))
+        except OSError:
+            continue
+        results.append({"path": path, "action": "updated",
+                        "before": before, "after": after})
+    return coll, results
+
+
+def _undo():
+    coll = _collect_targets()
+    results = []
+    for target in coll["targets"]:
+        path = target["path"]
+        bpath = path + BACKUP_SUFFIX
+        if os.path.isfile(bpath):
+            try:
+                old = _read_text(bpath)
+                st = os.stat(path) if os.path.exists(path) else os.stat(bpath)
+                _write_file(path, old, (st.st_uid, st.st_gid),
+                            stat.S_IMODE(st.st_mode))
+                os.unlink(bpath)
+                with open(path + OFF_SUFFIX, "w", encoding="utf-8") as fh:
+                    fh.write("sabyOS renderer fix is off for this profile\n")
+                results.append({"path": path, "action": "restored",
+                                "rhi": current_rhi(old)})
+            except OSError:
+                pass
+            continue
+        if os.path.isfile(path):
+            try:
+                text = _read_text(path)
+                new = remove_rhi_text(text)
+                if new != text:
+                    st = os.stat(path)
+                    _write_file(path, new, (st.st_uid, st.st_gid),
+                                stat.S_IMODE(st.st_mode))
+                    results.append({"path": path, "action": "removed",
+                                    "rhi": current_rhi(new)})
+                else:
+                    results.append({"path": path, "action": "unchanged",
+                                    "rhi": current_rhi(text)})
+                with open(path + OFF_SUFFIX, "w", encoding="utf-8") as fh:
+                    fh.write("sabyOS renderer fix is off for this profile\n")
+            except OSError:
+                pass
+    return coll, results
+
+
+def _clear_off():
+    coll = _collect_targets()
+    for target in coll["targets"]:
+        try:
+            os.unlink(target["path"] + OFF_SUFFIX)
+        except OSError:
+            pass
+
+
+def main():
+    args = sys.argv[1:]
+    mode = "apply"
+    value = RHI_VULKAN
+    auto = False
+    for arg in args:
+        if arg in ("--auto", "auto"):
+            auto = True
+            mode = "apply"
+        elif arg == "status":
+            mode = "status"
+        elif arg == "undo":
+            mode = "undo"
+        elif arg in ("apply", "fix", "vulkan", "--vulkan"):
+            value = RHI_VULKAN
+        elif arg in ("dx12", "d3d12", "--dx12"):
+            value = RHI_DX12
+        elif arg in ("dx11", "d3d11", "--dx11"):
+            value = RHI_DX11
+        elif arg in ("help", "-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        else:
+            print("Usage: sabyos-lockdown-fix [status|undo|dx11|dx12|vulkan|--auto]")
+            return 2
+
+    if mode == "status":
+        print(json.dumps(_status(), indent=2, sort_keys=True))
+        return 0
+
+    if auto:
+        coll, results = _apply(RHI_VULKAN, auto=True)
+        if results:
+            actions = ", ".join("%s (%s)" % (r["action"], r["path"])
+                                for r in results)
+            _log("auto: " + actions)
+        elif coll["targets"]:
+            _log("auto: every LOCKDOWN Protocol profile is already set or off")
+        else:
+            _log("auto: no LOCKDOWN Protocol Steam/Proton profile found")
+        return 0
+
+    if mode == "undo":
+        coll, results = _undo()
+        print("sabyOS LOCKDOWN Protocol renderer fix")
+        print("--------------------------------------")
+        if not results:
+            print("No LOCKDOWN Protocol Engine.ini was found.")
+            return 1
+        for result in results:
+            print("File: " + result["path"])
+            if result["action"] == "restored":
+                print("  restored the backup (renderer: %s)"
+                      % (result.get("rhi") or "not set"))
+            elif result["action"] == "removed":
+                print("  removed the renderer setting")
+            else:
+                print("  nothing to change")
+        print("The boot check will leave this profile alone until you run")
+        print("sabyos-lockdown-fix again or update sabyOS.")
+        return 0
+
+    coll, results = _apply(value, auto=False)
+    _clear_off()
+    print("sabyOS LOCKDOWN Protocol renderer fix")
+    print("--------------------------------------")
+    if not results:
+        print("LOCKDOWN Protocol was not found in a Steam library or a")
+        print("Proton/Wine profile yet. Start the game once, close it, then")
+        print("run sabyos-lockdown-fix again.")
+        return 1
+    changed = False
+    for result in results:
+        print("File: " + result["path"])
+        before = result["before"] or "not set"
+        if result["action"] == "created":
+            print("  created: %s -> %s" % (before, result["after"]))
+            changed = True
+        elif result["action"] == "updated":
+            print("  %s -> %s" % (before, result["after"]))
+            changed = True
+        elif result["action"] == "unchanged":
+            print("  already %s" % result["after"])
+        else:
+            print("  %s -> %s" % (before, result["after"]))
+    status = _status()
+    if status["launch_option_flags"]:
+        print("Note: the Steam Launch Options for LOCKDOWN Protocol contain: "
+              + " ".join(status["launch_option_flags"]))
+        print("  Remove those renderer flags from the launch options.")
+    if changed:
+        print("Close LOCKDOWN Protocol, then start it again.")
+        print("To undo: sabyos-lockdown-fix undo  (or dx12 for DirectX 12)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

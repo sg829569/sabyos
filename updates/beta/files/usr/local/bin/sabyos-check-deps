@@ -29,6 +29,7 @@ REQUIRED_FILES = [
     "/usr/local/bin/sabyos-touchpad",
     "/usr/local/bin/sabyos-fingerprint",
     "/usr/local/bin/sabyos-gpu-fix",
+    "/usr/local/bin/sabyos-lockdown-fix",
     "/usr/local/bin/sabyos-wine-dotnet",
     "/usr/local/bin/sabyos-wine-dlls",
     "/usr/local/bin/sabyos-pnp-wait",

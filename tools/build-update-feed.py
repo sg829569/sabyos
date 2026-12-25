@@ -663,6 +663,24 @@ HOTFIX33 = (
     '1.6.0.32.'
 )
 
+HOTFIX34 = (
+    ' Hotfix 34 (update 1.6.0.33): LOCKDOWN Protocol Vulkan renderer fix. '
+    'The game could stop with the Unreal error "Result failed with error '
+    'DXGI_ERROR_INVALID_CALL" at D3D11Query.cpp:366 when it used the '
+    'Direct3D 11 (DXVK) renderer under Proton. New command '
+    'sabyos-lockdown-fix finds the LOCKDOWN Protocol profile in every Steam '
+    'library and in the sabyOS Wine/Proton profiles, keeps the old saved '
+    'Engine.ini as Engine.ini.sabyos-backup, and sets '
+    'DefaultGraphicsRHI=DefaultGraphicsRHI_Vulkan in the Windows target '
+    'section, so the game uses the native Vulkan renderer (no DXVK or '
+    'vkd3d-proton). Options: dx12, dx11, undo, status, --auto. Installed '
+    'systems run it at boot and after an update through '
+    'sabyos-installed-fix; the boot check sets Vulkan when the renderer is '
+    'not set, Default or DirectX 11, and keeps Vulkan or DirectX 12. '
+    'sabyos-check-deps checks the helper. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.33.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -693,7 +711,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -737,7 +755,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.32"
+    version = "1.6.0.33"
     codename = "Green Bloom"
     released = "2026-12-25"
     if os.path.isdir(files_dir):

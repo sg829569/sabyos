@@ -529,6 +529,19 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 34 (1.6.0.33) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New file:
+`usr/local/bin/sabyos-lockdown-fix` (mode 0755; Python 3 standard library
+only; `status`, `undo`, `dx11`, `dx12`, `vulkan`, `--auto`). It writes
+`DefaultGraphicsRHI=DefaultGraphicsRHI_Vulkan` into the LOCKDOWN Protocol
+saved `Engine.ini` of Steam/Proton and sabyOS Wine profiles and keeps the
+old file as `Engine.ini.sabyos-backup`. Changed files:
+`usr/local/bin/sabyos-installed-fix` (new `ensure_lockdown_vulkan` runs
+`sabyos-lockdown-fix --auto` at boot and after an update),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-lockdown-fix`),
+`etc/sabyos-release` and the release notes. The ISO carries the helper;
+installed systems get it through the update feed.
+
 **Hotfix 33 (1.6.0.32) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New files:
 `usr/local/bin/sabyos-game-meta` (mode 0755; Python 3 standard library,
