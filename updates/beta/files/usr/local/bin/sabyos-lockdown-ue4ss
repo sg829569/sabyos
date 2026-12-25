@@ -731,6 +731,8 @@ def _ensure_zip(explicit=None):
         try:
             os.chmod(tmp, 0o644)
             os.replace(tmp, cache)
+            manifest["name"] = ZIP_NAME
+            manifest["path"] = cache
             return cache, manifest, "download"
         except OSError:
             return tmp, manifest, source
