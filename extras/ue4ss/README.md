@@ -26,3 +26,11 @@ Do not replace this zip with another build without updating `ZIP_NAME`,
 in `overlay/usr/local/bin/sabyos-lockdown-ue4ss` (and the sha256 in
 `BUILD.md` / the release notes if needed). Other UE4SS zips can be
 installed on a machine with `sabyos-lockdown-ue4ss install ZIP`.
+
+Hotfix 37: this zip is not changed. `sabyos-lockdown-ue4ss` writes guarded
+copies of `ue4ss/Mods/ConsoleEnablerMod/Scripts/main.lua` and
+`ue4ss/Mods/CheatManagerEnablerMod/Scripts/main.lua` after it extracts the
+zip (and in place for an existing install). The stock ConsoleEnablerMod
+calls `UnregisterHook()` inside its own `ClientRestart` hook; with this
+UE4SS build the next `ClientRestart` (server join, map travel) then runs
+through a freed callback and can freeze or crash the game.

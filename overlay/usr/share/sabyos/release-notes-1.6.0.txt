@@ -1115,3 +1115,23 @@ Hotfix 31 (update 1.6.0.30)
   * sabyos-check-deps now checks sabyos-lockdown-dexpatch.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.35.
+- Hotfix 37 (update 1.6.0.36): UE4SS server-join fix for LOCKDOWN Protocol.
+  * LOCKDOWN Protocol could freeze or stop when it joined a friend's server
+    with a UE4SS mod loaded. The stock ConsoleEnablerMod of UE4SS calls
+    UnregisterHook() inside its own ClientRestart hook. UE4SS build
+    v3.0.1-1012-gc838a8ac frees that callback, and the next ClientRestart
+    (server join / map travel) runs through freed memory in UE4SS.dll.
+    sabyos-lockdown-ue4ss now writes guarded copies of the two stock
+    scripts ConsoleEnablerMod/Scripts/main.lua and
+    CheatManagerEnablerMod/Scripts/main.lua after the install: the console
+    hook stays registered and does nothing after the console exists, and
+    every engine call in both hooks runs in pcall. Mod files and the
+    pinned UE4SS zip are not changed.
+  * An existing install is updated at boot or after an update by
+    sabyos-lockdown-ue4ss --auto (or by "sabyos-lockdown-ue4ss install"):
+    only these two scripts are replaced, and the old ones are kept as
+    *.sabyos-backup. This works without a new download, also when the zip
+    cache is empty or the computer is offline. "status" shows lua_fix and
+    lua_fix_version.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.36.

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""sabyOS LOCKDOWN Protocol UE4SS support (Hotfix 35).
+"""sabyOS LOCKDOWN Protocol UE4SS support (Hotfix 35, 37).
 
 LOCKDOWN Protocol (Steam app 2780980, Unreal Engine 5.5) is a Windows game
 that runs under Proton. UE4SS is the Unreal Engine script and C++ mod
@@ -18,6 +18,16 @@ told to use it, so the helper also sets "dwmapi"="native,builtin" in the
 [Software\\Wine\\DllOverrides] key of the game's Proton prefix
 (compatdata/2780980/pfx/user.reg). Files that differ are kept as
 *.sabyos-backup before they are replaced.
+
+Hotfix 37 replaces two UE4SS built-in scripts (ConsoleEnablerMod and
+CheatManagerEnablerMod) with guarded copies. The stock ConsoleEnablerMod
+calls UnregisterHook() inside its own ClientRestart hook. With UE4SS build
+v3.0.1-1012-gc838a8ac the next ClientRestart (server join, map travel)
+then runs through a freed callback and can freeze or crash the game. The
+guarded ConsoleEnablerMod keeps its hook registered and does nothing after
+the console exists; both scripts wrap their engine calls in pcall. An old
+install gets only these two scripts replaced (no new download), also when
+the zip cache is missing or the computer is offline.
 
 Usage:
   sabyos-lockdown-ue4ss                Install UE4SS (pinned build)
@@ -81,6 +91,9 @@ CORE_SHA256 = {
     "ue4ss/ue4ss.dll":
         "d0107f63e567313cb6a15c505b5db2bdba38130964a04e019bda7611c6178022",
 }
+# Marker data of the pinned zip (for the patch-only update path).
+_PINNED_MANIFEST = {"name": ZIP_NAME, "sha256": ZIP_SHA256,
+                    "core": CORE_SHA256}
 # Files of the pinned UE4SS zip (relative to Win64). undo removes or restores
 # these; other files (user mods) are left alone.
 UE4SS_FILES = (
@@ -104,6 +117,167 @@ UE4SS_FILES = (
     "ue4ss/Mods/shared/UEHelpers/UEHelpers.lua",
     "ue4ss/Mods/SplitScreenMod/Scripts/main.lua",
 )
+LUA_FIX_VERSION = "1"
+# Guarded copies of the stock UE4SS built-in scripts (relative to Win64).
+# ConsoleEnablerMod: no UnregisterHook() inside its own ClientRestart hook
+# (frees the callback; the join ClientRestart then crashes UE4SS) and pcall
+# around CreateConsole/RemapConsoleKeys. CheatManagerEnablerMod: whole hook
+# body in pcall, no StaticFindObject fallback inside the hook.
+LUA_FIXES = {
+    "ue4ss/Mods/ConsoleEnablerMod/Scripts/main.lua": (
+        r'''--########################
+-- DEFINITIONS
+--########################
+-- state
+local UEHelpers = require("UEHelpers")
+local Pre, Post = -1, -1
+local WasConsoleCreated = false
+-- CONFIGURATION
+-- you can edit the key names to your liking, make sure they match UE names
+local IsDynamicViewport = false
+local KeysToAdd = {
+    UEHelpers.FindFName("Tilde"),
+    UEHelpers.FindFName("F10")
+}
+
+-- sabyOS Hotfix 37: the stock script called UnregisterHook() inside its own
+-- ClientRestart callback. UE4SS then frees that callback, and the next
+-- ClientRestart (server join, map travel) can crash or freeze the game in
+-- UE4SS.dll. This copy keeps the hook registered and does nothing after the
+-- console exists. The engine calls are pcall-guarded so a missing object or
+-- a Lua error only prints a line and never stops ClientRestart.
+
+--########################
+-- OWN LOGIC
+--########################
+local function RemapConsoleKeys()
+    local ok, err = pcall(function()
+        -- Change console key
+        local InputSettings = StaticFindObject("/Script/Engine.Default__InputSettings") ---@cast InputSettings UInputSettings
+        if not InputSettings or not InputSettings:IsValid() then print("[ConsoleEnabler] InputSettings not found, could not change console key\n") return end
+
+        local ConsoleKeys = InputSettings.ConsoleKeys
+        for _, KeyName in ipairs(KeysToAdd) do
+            if KeyName ~= NAME_None then
+                local KeyIsAlreadySet = false
+                for i = 1, #ConsoleKeys do
+                    if ConsoleKeys[i].KeyName == KeyName then
+                        KeyIsAlreadySet = true
+                        break
+                    end
+                end
+                if not KeyIsAlreadySet then
+                    ConsoleKeys[#ConsoleKeys + 1].KeyName = KeyName
+                end
+            end
+        end
+
+        for i = 1, #ConsoleKeys do
+            print(string.format("[ConsoleEnabler] ConsoleKey[%d]: %s\n", i, ConsoleKeys[i].KeyName:ToString()))
+        end
+    end)
+    if not ok then
+        print("[ConsoleEnabler] RemapConsoleKeys failed: " .. tostring(err) .. "\n")
+    end
+end
+
+local function CreateConsole()
+    local ok, err = pcall(function()
+        local Engine = UEHelpers.GetEngine()
+        if not Engine or not Engine:IsValid() then print("[ConsoleEnabler] Was unable to find an instance of UEngine\n") return end
+
+        local ConsoleClass = StaticFindObject("/Script/Engine.Console") ---@type UClass
+        local GameViewport = Engine.GameViewport
+        if not GameViewport or not GameViewport:IsValid() then
+            print("[ConsoleEnabler] GameViewport is invalid\n")
+            return
+        end
+        local ViewportConsole = GameViewport.ViewportConsole
+        if (ViewportConsole and ViewportConsole:IsValid()) then
+            -- Console already exists, let's just remap the keys
+            WasConsoleCreated = true
+            RemapConsoleKeys()
+        elseif (ConsoleClass and ConsoleClass:IsValid()) then
+            local CreatedConsole = StaticConstructObject(ConsoleClass, GameViewport) ---@cast CreatedConsole UConsole
+            if not CreatedConsole or not CreatedConsole:IsValid() then print("[CreateConsole] Was unable to construct an UConsole object\n") return end
+
+            GameViewport.ViewportConsole = CreatedConsole
+            WasConsoleCreated = true
+            RemapConsoleKeys()
+        else
+            print("ConsoleClass, GameViewport, or ViewportConsole is invalid\n")
+        end
+    end)
+    if not ok then
+        print("[ConsoleEnabler] CreateConsole failed: " .. tostring(err) .. "\n")
+    end
+end
+
+
+--########################
+-- ENTRY POINT
+--########################
+
+--- In cases where ClientRestart runs earlier than ExecuteInGameThread
+if (not WasConsoleCreated or IsDynamicViewport) then
+    ExecuteInGameThread(CreateConsole)
+end
+
+--- We only need to create console once since it is a VP singleton.
+--- sabyOS: keep this hook registered. Do NOT call UnregisterHook here.
+Pre, Post = RegisterHook("/Script/Engine.PlayerController:ClientRestart",
+---@param Context RemoteUnrealParam<APlayerController>
+function(Context)
+    if (not WasConsoleCreated or IsDynamicViewport) then
+        CreateConsole()
+    end
+end)
+''').encode("utf-8"),
+    "ue4ss/Mods/CheatManagerEnablerMod/Scripts/main.lua": (
+        r'''-- sabyOS Hotfix 37: the stock script indexed PlayerController.CheatManager
+-- and called StaticConstructObject() directly inside the ClientRestart hook,
+-- and fell back to StaticFindObject() inside the hook. A Lua error or a
+-- missing object in this hook can stop the join handshake. This copy wraps
+-- the whole hook body in pcall and has no StaticFindObject fallback.
+---@param self RemoteUnrealParam<APlayerController>
+---@param NewPawn RemoteUnrealParam<APawn>
+RegisterHook("/Script/Engine.PlayerController:ClientRestart", function(self, NewPawn)
+    local ok, err = pcall(function()
+        local PlayerController = self:get()
+        if not PlayerController or not PlayerController:IsValid() then
+            return
+        end
+
+        local okExisting, ExistingCheatManager = pcall(function()
+            return PlayerController.CheatManager
+        end)
+        if okExisting and ExistingCheatManager and ExistingCheatManager:IsValid() then
+            print("[CheatManagerEnabler] CheatManager already exist, skipping restoration\n")
+            return
+        end
+
+        local CheatManagerClass = PlayerController.CheatClass
+        if not CheatManagerClass or not CheatManagerClass:IsValid() then
+            print("[CheatManagerEnabler] Controller:CheatClass is nullptr, could not enable Cheat Manager\n")
+            return
+        end
+
+        local CreatedCheatManager = StaticConstructObject(CheatManagerClass, PlayerController)
+        if CreatedCheatManager and CreatedCheatManager:IsValid() then
+            print(string.format("[CheatManagerEnabler] Constructed CheatManager [0x%X]\n", CreatedCheatManager:GetAddress()))
+
+            PlayerController.CheatManager = CreatedCheatManager
+            print("[CheatManagerEnabler] Enabled CheatManager\n")
+        else
+            print("[CheatManagerEnabler] Was unable to construct CheatManager, therefore, could not enable Cheat Manager\n")
+        end
+    end)
+    if not ok then
+        print("[CheatManagerEnabler] ClientRestart hook failed: " .. tostring(err) .. "\n")
+    end
+end)
+''').encode("utf-8"),
+}
 DWMAPI_LAUNCH_RE = re.compile(
     r"(?<![A-Za-z0-9_])dwmapi(?:\.dll)?=([A-Za-z,]+)", re.I)
 REG_KEY_RE = re.compile(
@@ -819,10 +993,11 @@ def _marker_text(manifest):
             "zip_sha256=%s\n"
             "dwmapi_sha256=%s\n"
             "ue4ss_dll_sha256=%s\n"
+            "lua_fix=%s\n"
             "installed=%s\n" % (
                 version, manifest["name"], manifest["sha256"],
                 manifest["core"]["dwmapi.dll"],
-                manifest["core"]["ue4ss/ue4ss.dll"], now))
+                manifest["core"]["ue4ss/ue4ss.dll"], LUA_FIX_VERSION, now))
 
 
 def _has_core(win64):
@@ -845,15 +1020,99 @@ def _core_matches(win64, core):
                                        "UE4SS-settings.ini"))
 
 
-def _up_to_date(win64, zip_sha256, core):
+def _lua_fixes_for(manifest):
+    """Return {lower path: (rel path, fixed bytes)} for the built-in UE4SS
+    scripts that this zip holds and sabyOS replaces."""
+    wanted = dict((k.lower(), v) for k, v in LUA_FIXES.items())
+    out = {}
+    for rel, _info in manifest["files"]:
+        low = rel.lower()
+        if low in wanted and low not in out:
+            out[low] = (rel, wanted[low])
+    return out
+
+
+def _lua_fixes_pinned():
+    return dict((rel.lower(), (rel, data)) for rel, data in LUA_FIXES.items())
+
+
+def _lua_fix_ok(win64, fixes):
+    """True when every guarded script is in place with the exact content."""
+    if not fixes:
+        return True
+    for rel, data in fixes.values():
+        path = os.path.join(win64, *rel.split("/"))
+        try:
+            if os.path.islink(path) or not os.path.isfile(path):
+                return False
+            with open(path, "rb") as fh:
+                if fh.read() != data:
+                    return False
+        except OSError:
+            return False
+    return True
+
+
+def _write_marker(win64, manifest, owner):
+    _write_file(os.path.join(win64, *MARKER_FILE.split("/")),
+                _marker_text(manifest), owner, 0o644)
+
+
+def _up_to_date(win64, zip_sha256, core, fixes=None):
     if not _core_matches(win64, core):
         return False
     marker = _read_marker(win64)
-    return bool(marker and marker.get("zip_sha256") == zip_sha256)
+    if not (marker and marker.get("zip_sha256") == zip_sha256):
+        return False
+    if fixes is None:
+        fixes = _lua_fixes_pinned()
+    return _lua_fix_ok(win64, fixes)
 
 
 def _up_to_date_pinned(win64):
-    return _up_to_date(win64, ZIP_SHA256, CORE_SHA256)
+    return _up_to_date(win64, ZIP_SHA256, CORE_SHA256, _lua_fixes_pinned())
+
+
+def _lua_only_needed(win64, zip_sha256, core, fixes):
+    """True when the same UE4SS build is installed and only the guarded
+    built-in scripts are missing (for example an install from Hotfix 35/36)."""
+    if not fixes or not _core_matches(win64, core):
+        return False
+    marker = _read_marker(win64)
+    if not (marker and marker.get("zip_sha256") == zip_sha256):
+        return False
+    return not _lua_fix_ok(win64, fixes)
+
+
+def _apply_lua_fix(win64, owner, fixes):
+    """Write the guarded built-in scripts only; leave all other files alone."""
+    actions = []
+    for low in sorted(fixes):
+        rel, data = fixes[low]
+        dest = os.path.join(win64, *rel.split("/"))
+        try:
+            if os.path.islink(dest) or os.path.isdir(dest):
+                actions.append(("error", rel))
+                continue
+            if os.path.isfile(dest):
+                with open(dest, "rb") as fh:
+                    if fh.read() == data:
+                        continue
+                bpath = dest + BACKUP_SUFFIX
+                if not os.path.lexists(bpath):
+                    try:
+                        shutil.copy2(dest, bpath)
+                        _chown(bpath, owner)
+                        actions.append(("backup", rel))
+                    except OSError:
+                        pass
+            else:
+                _makedirs_owned(os.path.dirname(dest), owner)
+            _write_bytes(dest, data, owner, 0o644)
+            actions.append(("fixed", rel))
+        except OSError:
+            actions.append(("error", rel))
+    return actions
 
 
 def _is_off(win64):
@@ -871,10 +1130,12 @@ def _install_one(inst, manifest, zip_path):
     win64 = inst["win64"]
     owner = inst["owner"]
     actions = []
+    fixes = _lua_fixes_for(manifest)
     with zipfile.ZipFile(zip_path) as zf:
         for rel, info in manifest["files"]:
             dest = os.path.join(win64, *rel.split("/"))
-            data = zf.read(info)
+            low = rel.lower()
+            data = fixes[low][1] if low in fixes else zf.read(info)
             try:
                 _makedirs_owned(os.path.dirname(dest), owner)
             except OSError:
@@ -914,8 +1175,7 @@ def _install_one(inst, manifest, zip_path):
                 continue
             actions.append((action, rel))
     try:
-        _write_file(os.path.join(win64, *MARKER_FILE.split("/")),
-                    _marker_text(manifest), owner, 0o644)
+        _write_marker(win64, manifest, owner)
         actions.append(("marker", MARKER_FILE))
     except OSError:
         actions.append(("error", MARKER_FILE))
@@ -933,6 +1193,7 @@ def _install_one(inst, manifest, zip_path):
 
 def _status():
     coll = _collect()
+    pinned_fixes = _lua_fixes_pinned()
     installs = []
     for inst in coll["installs"]:
         win64 = inst["win64"]
@@ -963,6 +1224,8 @@ def _status():
                            and marker.get("zip_sha256") == ZIP_SHA256),
             "version": marker.get("version") if marker else None,
             "zip_sha256": marker.get("zip_sha256") if marker else None,
+            "lua_fix": _lua_fix_ok(win64, pinned_fixes),
+            "lua_fix_version": marker.get("lua_fix") if marker else None,
             "dwmapi_sha256": dsha,
             "ue4ss_dll_sha256": usha,
             "off": _is_off(win64),
@@ -1026,13 +1289,32 @@ def _cmd_install(explicit=None):
         return 1
     errors = 0
     try:
+        fixes = _lua_fixes_for(manifest)
         for inst in installs:
             win64 = inst["win64"]
-            if _up_to_date(win64, manifest["sha256"], manifest["core"]):
+            if _up_to_date(win64, manifest["sha256"], manifest["core"],
+                           fixes):
                 marker = _read_marker(win64) or {}
                 print("Game: %s" % win64)
                 print("  UE4SS is already installed (%s)"
                       % (marker.get("version") or "same files"))
+                continue
+            if _lua_only_needed(win64, manifest["sha256"],
+                                manifest["core"], fixes):
+                actions = _apply_lua_fix(win64, inst["owner"], fixes)
+                if not any(a == "error" for a, _ in actions):
+                    try:
+                        _write_marker(win64, manifest, inst["owner"])
+                    except OSError:
+                        actions.append(("error", MARKER_FILE))
+                errors += sum(1 for a, _ in actions if a == "error")
+                fixed = sum(1 for a, _ in actions if a == "fixed")
+                backups = sum(1 for a, _ in actions if a == "backup")
+                print("Game: %s" % win64)
+                print("  patched %d UE4SS built-in scripts (server-join fix)"
+                      % fixed)
+                if backups:
+                    print("  %d old files kept as *.sabyos-backup" % backups)
                 continue
             actions = _install_one(inst, manifest, zip_path)
             created = sum(1 for a, _ in actions if a == "created")
@@ -1044,6 +1326,8 @@ def _cmd_install(explicit=None):
                      else manifest["name"])
             print("  installed UE4SS %s: %d new files, %d replaced"
                   % (label, created, updated))
+            if fixes and not any(a == "error" for a, _ in actions):
+                print("  patched UE4SS built-in scripts (server-join fix)")
             if backups:
                 print("  %d old files kept as *.sabyos-backup" % backups)
         any_prefix = False
@@ -1110,36 +1394,64 @@ def _cmd_auto():
     pending = [i for i in todo if not _up_to_date_pinned(i["win64"])]
     installed_any = any(_up_to_date_pinned(i["win64"]) for i in todo)
     if pending:
-        try:
-            zip_path, manifest, source = _ensure_zip(None)
-        except Exception as exc:
-            _log("auto: UE4SS download failed (%s); will retry later" % exc)
-            zip_path = None
-        if zip_path:
+        pinned_fixes = _lua_fixes_pinned()
+        lua_first = [i for i in pending
+                     if _lua_only_needed(i["win64"], ZIP_SHA256,
+                                         CORE_SHA256, pinned_fixes)]
+        zip_todo = [i for i in pending if i not in lua_first]
+        for inst in lua_first:
+            # Same UE4SS build, only the guarded built-in scripts are
+            # missing: patch them from the helper itself, no zip needed.
             try:
-                for inst in pending:
-                    try:
-                        actions = _install_one(inst, manifest, zip_path)
-                    except Exception as exc:
-                        _log("auto: could not install UE4SS in %s (%s)"
-                             % (inst["win64"], _short_error(exc)))
-                        continue
-                    created = sum(1 for a, _ in actions if a == "created")
-                    updated = sum(1 for a, _ in actions if a == "updated")
-                    if any(a == "error" for a, _ in actions):
-                        _log("auto: UE4SS installed in %s with errors"
-                             % inst["win64"])
-                    else:
-                        _log("auto: installed UE4SS %s in %s (%d new,"
-                             " %d replaced)"
-                             % (UE4SS_VERSION, inst["win64"], created,
-                                updated))
-                    installed_any = True
-            finally:
-                if source == "download-tmp":
-                    _drop_temp_zip(zip_path)
-            if source == "download":
-                _log("auto: downloaded %s to %s" % (ZIP_NAME, zip_path))
+                actions = _apply_lua_fix(inst["win64"], inst["owner"],
+                                         pinned_fixes)
+                if not any(a == "error" for a, _ in actions):
+                    _write_marker(inst["win64"], _PINNED_MANIFEST,
+                                  inst["owner"])
+            except OSError as exc:
+                _log("auto: could not patch UE4SS scripts in %s (%s)"
+                     % (inst["win64"], _short_error(exc)))
+                continue
+            if any(a == "error" for a, _ in actions):
+                _log("auto: UE4SS script fix in %s had errors; will retry"
+                     % inst["win64"])
+            else:
+                fixed = sum(1 for a, _ in actions if a == "fixed")
+                _log("auto: patched %d UE4SS built-in scripts in %s"
+                     " (server-join fix)" % (fixed, inst["win64"]))
+            installed_any = True
+        if zip_todo:
+            try:
+                zip_path, manifest, source = _ensure_zip(None)
+            except Exception as exc:
+                _log("auto: UE4SS download failed (%s); will retry later" % exc)
+                zip_path = None
+                source = None
+            if zip_path:
+                try:
+                    for inst in zip_todo:
+                        try:
+                            actions = _install_one(inst, manifest, zip_path)
+                        except Exception as exc:
+                            _log("auto: could not install UE4SS in %s (%s)"
+                                 % (inst["win64"], _short_error(exc)))
+                            continue
+                        created = sum(1 for a, _ in actions if a == "created")
+                        updated = sum(1 for a, _ in actions if a == "updated")
+                        if any(a == "error" for a, _ in actions):
+                            _log("auto: UE4SS installed in %s with errors"
+                                 % inst["win64"])
+                        else:
+                            _log("auto: installed UE4SS %s in %s (%d new,"
+                                 " %d replaced, built-in scripts patched)"
+                                 % (UE4SS_VERSION, inst["win64"], created,
+                                    updated))
+                        installed_any = True
+                finally:
+                    if source == "download-tmp":
+                        _drop_temp_zip(zip_path)
+                if source == "download":
+                    _log("auto: downloaded %s to %s" % (ZIP_NAME, zip_path))
     if not installed_any:
         return 0
     changed = []

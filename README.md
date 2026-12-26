@@ -315,6 +315,32 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 37 (sabyOS 1.6.0.36):** **UE4SS server-join fix for LOCKDOWN
+Protocol.**
+
+- **Freeze when joining a server.** LOCKDOWN Protocol could freeze or stop
+  when it joined a friend's server with a UE4SS mod loaded. The stock
+  `ConsoleEnablerMod` of UE4SS calls `UnregisterHook()` inside its own
+  `ClientRestart` hook. UE4SS build `v3.0.1-1012-gc838a8ac` (the build in
+  `extras/ue4ss/`) frees that callback, and the next `ClientRestart`
+  (server join or map travel) runs through freed memory in `UE4SS.dll`.
+  The pinned `UE4SS.dll` has the same instructions at the fault address of
+  the crash dump from the user's Windows PC (`UE4SS.dll+0x36F265`:
+  `mov rax,[rbx]; mov r9,[rcx+rax]; jmp r9`). `sabyos-lockdown-ue4ss` now
+  writes guarded copies of the two stock scripts
+  `ue4ss/Mods/ConsoleEnablerMod/Scripts/main.lua` and
+  `ue4ss/Mods/CheatManagerEnablerMod/Scripts/main.lua` after the install:
+  the console hook stays registered and does nothing after the console
+  exists, and every engine call in both hooks runs in `pcall` (no
+  `StaticFindObject` fallback inside the hook). Mod files and the pinned
+  UE4SS zip are not changed.
+- **Existing installs.** `sabyos-lockdown-ue4ss install` and `--auto` patch
+  an old install in place: only these two scripts are replaced and the old
+  files are kept as `*.sabyos-backup`. The patch comes from the helper
+  itself, so it works without a new download, also when the zip cache is
+  empty or the computer is offline. `status` shows `lua_fix` and
+  `lua_fix_version`; the marker gets `lua_fix=1`.
+
 **Hotfix 35 (sabyOS 1.6.0.34):** **UE4SS mods for LOCKDOWN Protocol.**
 LOCKDOWN Protocol can load UE4SS mods under Proton. UE4SS is the Unreal
 Engine script and C++ mod loader: it loads through a native `dwmapi.dll`
@@ -1903,6 +1929,17 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 37 UE4SS server-join fix for LOCKDOWN Protocol on the real
+  laptop and in the game: the pinned `UE4SS.dll` was checked for the faulting
+  instruction of the
+  user's Windows crash dump (`UE4SS.dll+0x36F265`), the guarded Lua scripts
+  were run in a mock UE4SS Lua environment (console hook stays registered,
+  no `UnregisterHook`, `pcall` guards) and `sabyos-lockdown-ue4ss` was
+  tested on the host with the real UE4SS zip for fresh installs, old
+  installs with user edits, `--auto` without a zip, custom zips and undo;
+  no real Steam, Proton, LOCKDOWN Protocol, friend server or ImGui mod
+  session was available, so the server join with the user's mod was not
+  run or verified
 - The Hotfix 36 Steam context menu fix, UE4SS cache fallback and DexPatch
   helper on the real laptop and in the game: the Openbox focus change was
   checked on the stock and user config XML (structure, idempotence, CRLF,

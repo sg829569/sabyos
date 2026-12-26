@@ -728,6 +728,25 @@ HOTFIX36 = (
     'feeds and /etc/sabyos-release are version 1.6.0.35.'
 )
 
+HOTFIX37 = (
+    ' Hotfix 37 (update 1.6.0.36): UE4SS server-join fix for LOCKDOWN '
+    'Protocol. The game could freeze or stop when it joined a friend\'s '
+    'server with a UE4SS mod loaded. The stock ConsoleEnablerMod of UE4SS '
+    'calls UnregisterHook() inside its own ClientRestart hook; UE4SS build '
+    'v3.0.1-1012-gc838a8ac frees that callback, and the next ClientRestart '
+    '(server join or map travel) runs through freed memory in UE4SS.dll. '
+    'sabyos-lockdown-ue4ss now writes guarded copies of the two stock '
+    'scripts ConsoleEnablerMod/Scripts/main.lua and CheatManagerEnablerMod/'
+    'Scripts/main.lua after the install: the console hook stays registered '
+    'and does nothing after the console exists, and every engine call in '
+    'both hooks runs in pcall. Mod files and the pinned UE4SS zip are not '
+    'changed. An existing install is patched in place by install or --auto: '
+    'only these two scripts are replaced, the old files are kept as '
+    '*.sabyos-backup, and no new download is needed (also offline or with an '
+    'empty zip cache). status shows lua_fix and lua_fix_version. Stable and '
+    'beta update feeds and /etc/sabyos-release are version 1.6.0.36.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -758,7 +777,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -802,7 +821,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.35"
+    version = "1.6.0.36"
     codename = "Green Bloom"
     released = "2026-12-25"
     if os.path.isdir(files_dir):

@@ -529,6 +529,18 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 37 (1.6.0.36) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/local/bin/sabyos-lockdown-ue4ss` (guarded copies of the stock
+`ConsoleEnablerMod` and `CheatManagerEnablerMod` scripts, written after the
+zip extraction or in place for an existing install; `_lua_fix_ok`,
+`_lua_only_needed`, `_apply_lua_fix`, marker `lua_fix=1`, `status` fields
+`lua_fix` and `lua_fix_version`; `--auto` patches an old install from the
+helper itself without a zip download), `etc/sabyos-release` and the release
+notes. The pinned zip `extras/ue4ss/UE4SS_v3.0.1-1012-gc838a8ac.zip` is
+unchanged (sha256 `4cbb48e18d5d7d920df7c742a871749b725116241b7b9e33788e191e891a73ff`);
+the update feed keeps 632 files. The ISO carries the new helper only.
+
 **Hotfix 36 (1.6.0.35) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New file:
 `usr/local/bin/sabyos-lockdown-dexpatch` (mode 0755; Python 3 standard
