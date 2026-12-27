@@ -335,7 +335,8 @@ app.**
   use a frozen picture of the screen, so menus and tooltips do not open
   while you select.
 - **F10 and Print shortcuts.** In LXDE the Openbox config
-  (`etc/xdg/openbox/LXDE/rc.xml`) binds `F10` and `Print` to
+  (`etc/xdg/openbox/LXDE/rc.xml`) and the default user config
+  (`etc/skel/.config/openbox/lxde-rc.xml`) bind `F10` and `Print` to
   `/usr/local/bin/sabyos-screenshot`; `Print` no longer calls the missing
   `gnome-screenshot`. `sabyos-installed-fix` (`openbox_screenshot_fix`)
   and `sabyos-theme` (`update_openbox`) add the F10 key to old user Openbox

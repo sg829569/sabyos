@@ -390,6 +390,12 @@
       "mode": "0644"
     },
     {
+      "path": "etc/skel/.config/openbox/lxde-rc.xml",
+      "url": "files/etc/skel/.config/openbox/lxde-rc.xml",
+      "sha256": "457b33108506fbce7283161ec965fbd97674484fa8c6611a8a1a044c84b08885",
+      "mode": "0644"
+    },
+    {
       "path": "etc/skel/.mozilla/firefox/sabyos.default/prefs.js",
       "url": "files/etc/skel/.mozilla/firefox/sabyos.default/prefs.js",
       "sha256": "0fd97d20ab404c48965f9fb96f01e5f5147e3c641a93988538c88a55fa6b94a9",
@@ -2222,7 +2228,7 @@
     {
       "path": "usr/share/sabyos/release-notes-1.6.0.txt",
       "url": "files/usr/share/sabyos/release-notes-1.6.0.txt",
-      "sha256": "ffed44e58da7cd2d0baee210fd56037a86e3c496496410d0b7d0fa3223260d78",
+      "sha256": "7801174cce0e13b934fc9edca9dc44f48e33283871c85ead6e1c36ae56362c8c",
       "mode": "0644"
     },
     {

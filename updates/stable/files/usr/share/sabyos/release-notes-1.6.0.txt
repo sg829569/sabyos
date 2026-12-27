@@ -1203,7 +1203,8 @@ Hotfix 31 (update 1.6.0.30)
     Copy, Save, Save as... and New buttons. Save writes PNG files to
     ~/Pictures/Screenshots/ named Screenshot_YYYY-MM-DD_HH-MM-SS.png (a
     number is added when the file already exists).
-  * F10 and Print shortcuts: the LXDE Openbox config binds F10 and Print to
+  * F10 and Print shortcuts: the LXDE Openbox config and the default user
+    config (/etc/skel/.config/openbox/lxde-rc.xml) bind F10 and Print to
     /usr/local/bin/sabyos-screenshot (Print no longer calls the missing
     gnome-screenshot). sabyos-installed-fix and sabyos-theme add the F10
     key to old user Openbox configs. KDE Plasma gets the F10 global
