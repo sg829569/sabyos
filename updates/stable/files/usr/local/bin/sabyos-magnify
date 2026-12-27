@@ -1,0 +1,528 @@
+#!/usr/bin/python3
+"""sabyOS Magnifier - zoom in on the screen.
+
+A small always-on-top pane shows the part of the screen around the mouse
+pointer, magnified 2x (range 1.5x to 8x). Move the mouse to look around.
+Put the mouse inside the pane to use its buttons or mouse wheel:
+
+  * Mouse wheel, + and - buttons, or the + / - keys: change the zoom
+  * Drag the top bar: move the pane
+  * 0: back to 2x zoom
+  * Esc, or the X button: close the magnifier
+
+The pane is never shown inside its own picture. The picture freezes while
+the mouse is inside the pane, so the buttons and the wheel work on the
+frozen picture.
+
+Command line (for tests):
+  sabyos-magnify --screenshot OUT.png                 picture of the window
+  sabyos-magnify --test-image IN.png --screenshot OUT.png
+"""
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return {"icon_theme": "SabyGreen"}
+
+        @staticmethod
+        def apply_qt_icon_theme():
+            pass
+
+        @staticmethod
+        def app_icon(name, size=64, theme_id=None):
+            return None
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
+import sys
+import time
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
+
+APP_NAME = "sabyOS Magnifier"
+ZOOM_MIN = 1.5
+ZOOM_MAX = 8.0
+ZOOM_DEFAULT = 2.0
+ZOOM_STEP = 1.25
+PANE_W = 560
+PANE_H = 360
+BAR_H = 34
+UPDATE_MS = 45
+IDLE_REFRESH = 0.30
+
+FALLBACK_COLORS = {
+    "bg": "#0b1711", "bg_card": "#0f2119", "bg_card_hover": "#143024",
+    "bg_log": "#07110c", "border": "#1f4a35", "border_soft": "#2a6045",
+    "accent": "#2be879", "accent_hover": "#7cf2ae", "accent_text": "#04110b",
+    "text": "#e8f6ee", "text_bright": "#f2fff8", "text_sub": "#b9e6ce",
+    "text_muted": "#8fb8a2", "danger_bg": "#35171a", "err": "#ff8a97",
+}
+
+
+def theme_colors():
+    colors = dict(FALLBACK_COLORS)
+    try:
+        colors.update(_sabyos_theme.colors())
+    except Exception:
+        pass
+    return colors
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers (also used by the tests)
+# ---------------------------------------------------------------------------
+
+def clamp_zoom(zoom, lo=ZOOM_MIN, hi=ZOOM_MAX):
+    try:
+        zoom = float(zoom)
+    except (TypeError, ValueError):
+        zoom = ZOOM_DEFAULT
+    return max(lo, min(hi, zoom))
+
+
+def zoom_in(zoom):
+    return clamp_zoom(zoom * ZOOM_STEP)
+
+
+def zoom_out(zoom):
+    return clamp_zoom(zoom / ZOOM_STEP)
+
+
+def source_rect(cx, cy, sw, sh, screen_w, screen_h, avoid=None):
+    """Pick the part of the screen that the magnifier shows.
+
+    cx, cy: pointer position in picture pixels (relative to the screen)
+    sw, sh: size of the source part in picture pixels
+    avoid:  (x, y, w, h) rectangle of the magnifier pane itself, or None.
+    The rectangle stays inside the screen and does not overlap the pane.
+    Returns (x, y, w, h).
+    """
+    screen_w = max(1, int(screen_w))
+    screen_h = max(1, int(screen_h))
+    sw = max(1, min(int(round(sw)), screen_w))
+    sh = max(1, min(int(round(sh)), screen_h))
+    x = int(round(cx - sw / 2.0))
+    y = int(round(cy - sh / 2.0))
+    x = max(0, min(x, screen_w - sw))
+    y = max(0, min(y, screen_h - sh))
+    if not avoid:
+        return (x, y, sw, sh)
+    ax, ay, aw, ah = [int(round(v)) for v in avoid]
+    pad = 4
+    ax0, ay0, ax1, ay1 = ax - pad, ay - pad, ax + aw + pad, ay + ah + pad
+
+    def hits(px, py):
+        return px < ax1 and px + sw > ax0 and py < ay1 and py + sh > ay0
+
+    if not hits(x, y):
+        return (x, y, sw, sh)
+    candidates = []
+    for px, py in ((ax1, y), (ax0 - sw, y), (x, ay1), (x, ay0 - sh),
+                   (ax1, 0), (0, y), (screen_w - sw, y),
+                   (x, 0), (x, screen_h - sh),
+                   (0, 0), (screen_w - sw, 0), (0, screen_h - sh),
+                   (screen_w - sw, screen_h - sh)):
+        if px < 0 or py < 0 or px + sw > screen_w or py + sh > screen_h:
+            continue
+        if hits(px, py):
+            continue
+        candidates.append((abs(px - x) + abs(py - y), px, py))
+    if candidates:
+        candidates.sort()
+        _dist, px, py = candidates[0]
+        return (px, py, sw, sh)
+    return (x, y, sw, sh)
+
+
+# ---------------------------------------------------------------------------
+# Magnifier window
+# ---------------------------------------------------------------------------
+
+class MagnifierWindow(QtWidgets.QWidget):
+    def __init__(self):
+        super(MagnifierWindow, self).__init__(
+            None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.colors = theme_colors()
+        self.accent = QtGui.QColor(self.colors.get("accent", "#2be879"))
+        self.setWindowTitle(APP_NAME)
+        self.setFixedSize(PANE_W, PANE_H)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.ArrowCursor)
+        try:
+            icon = _sabyos_theme.app_icon("sabyos-magnify", 64)
+            if icon is not None and not icon.isNull():
+                self.setWindowIcon(icon)
+        except Exception:
+            pass
+        self.zoom = ZOOM_DEFAULT
+        self.pixmap = QtGui.QPixmap()
+        self.full = QtGui.QPixmap()
+        self.geom = QtCore.QRect()
+        self.factor = (1.0, 1.0)
+        self.src = (0, 0, 1, 1)
+        self.last_pos = None
+        self.cursor_local = None
+        self.frozen = False
+        self.dragging = False
+        self.drag_offset = QtCore.QPoint()
+        self.hover_btn = None
+        self._last_grab = 0.0
+        self._last_cursor = None
+        self._was_inside = False
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(UPDATE_MS)
+        self._timer.timeout.connect(self._tick)
+
+    # ---- geometry ----
+    def bar_rect(self):
+        return QtCore.QRect(0, 0, self.width(), BAR_H)
+
+    def view_rect(self):
+        return QtCore.QRect(0, BAR_H, self.width(), self.height() - BAR_H)
+
+    def button_rects(self):
+        y = (BAR_H - 24) // 2
+        close = QtCore.QRect(self.width() - 8 - 28, y, 28, 24)
+        plus = QtCore.QRect(close.left() - 6 - 28, y, 28, 24)
+        minus = QtCore.QRect(plus.left() - 4 - 28, y, 28, 24)
+        return {"minus": minus, "plus": plus, "close": close}
+
+    def _button_at(self, pos):
+        for name, rect in self.button_rects().items():
+            if rect.contains(pos):
+                return name
+        return None
+
+    # ---- screen capture ----
+    def _apply_from_full(self, full, geom, fx, fy, pos, pane_global):
+        """Cut the magnified part around pos out of a full screen picture."""
+        if full is None or full.isNull() or geom is None or not geom.isValid():
+            return
+        view = self.view_rect()
+        sw = view.width() / float(self.zoom) * fx
+        sh = view.height() / float(self.zoom) * fy
+        cx = (pos.x() - geom.left()) * fx
+        cy = (pos.y() - geom.top()) * fy
+        avoid = None
+        if pane_global is not None:
+            avoid = ((pane_global.x() - geom.left()) * fx,
+                     (pane_global.y() - geom.top()) * fy,
+                     pane_global.width() * fx, pane_global.height() * fy)
+        x, y, sw, sh = source_rect(cx, cy, sw, sh, full.width(), full.height(), avoid)
+        self.full = full
+        self.geom = geom
+        self.factor = (fx, fy)
+        self.last_pos = QtCore.QPoint(pos)
+        self.cursor_local = (cx, cy)
+        self.src = (x, y, sw, sh)
+        self.pixmap = full.copy(QtCore.QRect(x, y, sw, sh))
+        self.update()
+
+    def _grab(self, pos):
+        app = QtWidgets.QApplication.instance()
+        screen = None
+        try:
+            screen = app.screenAt(pos)
+        except Exception:
+            screen = None
+        if screen is None:
+            screen = self.screen() or app.primaryScreen()
+        if screen is None:
+            return
+        full = screen.grabWindow(0)
+        if full.isNull():
+            return
+        geom = screen.geometry()
+        fx = full.width() / float(max(1, geom.width()))
+        fy = full.height() / float(max(1, geom.height()))
+        pane = QtCore.QRect(self.mapToGlobal(QtCore.QPoint(0, 0)), self.size())
+        self._apply_from_full(full, geom, fx, fy, pos, pane)
+        self._last_grab = time.time()
+
+    def _recrop(self):
+        if self.full is None or self.full.isNull() or self.last_pos is None:
+            return
+        pane = QtCore.QRect(self.mapToGlobal(QtCore.QPoint(0, 0)), self.size())
+        fx, fy = self.factor
+        self._apply_from_full(self.full, self.geom, fx, fy, self.last_pos, pane)
+
+    def _tick(self):
+        if self.dragging or not self.isVisible():
+            return
+        cursor = QtWidgets.QCursor.pos()
+        pane = QtCore.QRect(self.mapToGlobal(QtCore.QPoint(0, 0)), self.size())
+        inside = pane.contains(cursor)
+        if inside:
+            # Freeze the picture while the mouse is on the pane so the
+            # buttons, the wheel and dragging the pane work on a still image.
+            self.frozen = True
+            self._was_inside = True
+            return
+        self.frozen = False
+        self._was_inside = False
+        now = time.time()
+        if cursor != self._last_cursor or self.pixmap.isNull():
+            self._last_cursor = cursor
+            self._grab(cursor)
+        elif now - self._last_grab >= IDLE_REFRESH:
+            self._grab(cursor)
+
+    # ---- zoom ----
+    def set_zoom(self, value):
+        value = clamp_zoom(value)
+        if abs(value - self.zoom) < 1e-6:
+            return
+        self.zoom = value
+        self._recrop()
+        self.update()
+
+    def change_zoom(self, factor):
+        self.set_zoom(self.zoom * factor)
+
+    # ---- painting ----
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
+        rect = self.rect()
+        colors = self.colors
+        view = self.view_rect()
+        painter.fillRect(rect, QtGui.QColor(colors.get("bg", "#0b1711")))
+
+        if not self.pixmap.isNull():
+            painter.drawPixmap(view, self.pixmap)
+            # Small crosshair where the mouse points inside the picture.
+            if self.cursor_local is not None:
+                cx, cy = self.cursor_local
+                sx, sy, sw, sh = self.src
+                if sx <= cx <= sx + sw and sy <= cy <= sy + sh:
+                    px = view.left() + (cx - sx) / float(sw) * view.width()
+                    py = view.top() + (cy - sy) / float(sh) * view.height()
+                    pen = QtGui.QPen(QtGui.QColor(self.accent.red(), self.accent.green(),
+                                                  self.accent.blue(), 170), 1)
+                    painter.setPen(pen)
+                    painter.drawLine(QtCore.QPointF(view.left(), py), QtCore.QPointF(px - 6, py))
+                    painter.drawLine(QtCore.QPointF(px + 6, py), QtCore.QPointF(view.right(), py))
+                    painter.drawLine(QtCore.QPointF(px, view.top()), QtCore.QPointF(px, py - 6))
+                    painter.drawLine(QtCore.QPointF(px, py + 6), QtCore.QPointF(px, view.bottom()))
+        else:
+            painter.setPen(QtGui.QColor(colors.get("text_muted", "#8fb8a2")))
+            font = QtGui.QFont("Ubuntu", 11)
+            painter.setFont(font)
+            painter.drawText(view.adjusted(24, 24, -24, -24),
+                             Qt.AlignCenter | Qt.TextWordWrap,
+                             "Move the mouse over the screen to magnify it.\n"
+                             "Use the mouse wheel or + and - to zoom.")
+
+        # frame + top bar
+        painter.setPen(QtGui.QPen(QtGui.QColor(colors.get("accent", "#2be879")), 2))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(rect.adjusted(1, 1, -1, -1))
+        bar = self.bar_rect()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QtGui.QColor(colors.get("bg_card", "#0f2119")))
+        painter.drawRect(bar.adjusted(2, 2, -2, 0))
+        painter.setPen(QtGui.QPen(QtGui.QColor(colors.get("border", "#1f4a35")), 1))
+        painter.drawLine(2, BAR_H - 1, self.width() - 3, BAR_H - 1)
+
+        font = QtGui.QFont("Ubuntu", 10)
+        font.setWeight(QtGui.QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor(colors.get("text_bright", "#f2fff8")))
+        painter.drawText(QtCore.QRect(12, 0, 200, BAR_H), Qt.AlignVCenter | Qt.AlignLeft,
+                         "sabyOS Magnifier")
+
+        buttons = self.button_rects()
+        zoom_rect = QtCore.QRect(buttons["minus"].left() - 74, 0, 68, BAR_H)
+        painter.setPen(self.accent)
+        painter.drawText(zoom_rect, Qt.AlignVCenter | Qt.AlignRight, "%.1f\u00d7" % self.zoom)
+
+        glyph = QtGui.QColor(colors.get("text_bright", "#f2fff8"))
+        for name in ("minus", "plus", "close"):
+            r = buttons[name]
+            hovered = self.hover_btn == name
+            painter.setPen(Qt.NoPen)
+            if hovered:
+                bg = QtGui.QColor(colors.get("err", "#ff8a97")) if name == "close" \
+                    else self.accent
+                painter.setBrush(bg)
+            else:
+                painter.setBrush(QtGui.QColor(colors.get("button_bg", colors.get("bg_card_hover", "#143024"))))
+            painter.drawRoundedRect(r, 5, 5)
+            if name == "close" and hovered:
+                col = QtGui.QColor(colors.get("accent_text", "#04110b"))
+            elif hovered:
+                col = QtGui.QColor(colors.get("accent_text", "#04110b"))
+            else:
+                col = glyph
+            pen = QtGui.QPen(col, 2)
+            pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+            c = r.center()
+            if name == "minus":
+                painter.drawLine(QtCore.QPoint(c.x() - 6, c.y()), QtCore.QPoint(c.x() + 6, c.y()))
+            elif name == "plus":
+                painter.drawLine(QtCore.QPoint(c.x() - 6, c.y()), QtCore.QPoint(c.x() + 6, c.y()))
+                painter.drawLine(QtCore.QPoint(c.x(), c.y() - 6), QtCore.QPoint(c.x(), c.y() + 6))
+            else:
+                painter.drawLine(QtCore.QPoint(c.x() - 5, c.y() - 5), QtCore.QPoint(c.x() + 5, c.y() + 5))
+                painter.drawLine(QtCore.QPoint(c.x() + 5, c.y() - 5), QtCore.QPoint(c.x() - 5, c.y() + 5))
+        painter.end()
+
+    # ---- input ----
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Escape, Qt.Key_Q):
+            self.close()
+        elif key in (Qt.Key_Plus, Qt.Key_Equal):
+            self.change_zoom(ZOOM_STEP)
+        elif key in (Qt.Key_Minus, Qt.Key_Underscore):
+            self.change_zoom(1.0 / ZOOM_STEP)
+        elif key == Qt.Key_0:
+            self.set_zoom(ZOOM_DEFAULT)
+        else:
+            super(MagnifierWindow, self).keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.pixelDelta().y()
+        if delta > 0:
+            self.change_zoom(ZOOM_STEP)
+        elif delta < 0:
+            self.change_zoom(1.0 / ZOOM_STEP)
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            pos = event.pos()
+            if self.bar_rect().contains(pos):
+                name = self._button_at(pos)
+                if name == "minus":
+                    self.change_zoom(1.0 / ZOOM_STEP)
+                    return
+                if name == "plus":
+                    self.change_zoom(ZOOM_STEP)
+                    return
+                if name == "close":
+                    self.close()
+                    return
+                self.dragging = True
+                self.drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+                self.setCursor(Qt.ClosedHandCursor)
+                return
+        super(MagnifierWindow, self).mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.dragging:
+            self.move(event.globalPos() - self.drag_offset)
+            self.update()
+            return
+        name = self._button_at(event.pos())
+        if name != self.hover_btn:
+            self.hover_btn = name
+            self.update()
+        super(MagnifierWindow, self).mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.dragging:
+            self.dragging = False
+            self.setCursor(Qt.ArrowCursor)
+            self._last_cursor = None
+            self.update()
+            return
+        super(MagnifierWindow, self).mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        if self.hover_btn is not None:
+            self.hover_btn = None
+            self.update()
+        super(MagnifierWindow, self).leaveEvent(event)
+
+    def showEvent(self, event):
+        super(MagnifierWindow, self).showEvent(event)
+        screen = self.screen() or QtWidgets.QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            x = max(area.left(), area.right() - self.width() - 24)
+            y = area.top() + 24
+            self.move(x, y)
+        self._timer.start()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        super(MagnifierWindow, self).hideEvent(event)
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+def arg_value(args, name, default=None):
+    if name in args:
+        idx = args.index(name)
+        if idx + 1 < len(args):
+            return args[idx + 1]
+    return default
+
+
+def main():
+    args = sys.argv[1:]
+    shot_out = arg_value(args, "--screenshot")
+    test_image = arg_value(args, "--test-image")
+    zoom = arg_value(args, "--zoom")
+
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = MagnifierWindow()
+    if zoom:
+        window.zoom = clamp_zoom(zoom)
+    window.show()
+
+    if test_image:
+        fake = QtGui.QPixmap(test_image)
+        if not fake.isNull():
+            geom = QtCore.QRect(0, 0, fake.width(), fake.height())
+            window.move(max(0, fake.width() - window.width() - 24), 24)
+            pane = QtCore.QRect(window.x(), window.y(), window.width(), window.height())
+            pos = arg_value(args, "--test-pos")
+            if pos and "," in pos:
+                tx, ty = [int(v) for v in pos.split(",", 1)]
+            else:
+                tx, ty = fake.width() // 2, fake.height() // 2
+            window._apply_from_full(fake, geom, 1.0, 1.0, QtCore.QPoint(tx, ty), pane)
+            # Keep the fake picture: stop live grabbing in the test.
+            window._timer.stop()
+
+    if shot_out:
+        def do_shot():
+            window.grab().save(shot_out, "PNG")
+            print("Saved window picture " + shot_out)
+            app.quit()
+        QtCore.QTimer.singleShot(900, do_shot)
+
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

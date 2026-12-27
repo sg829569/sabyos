@@ -1193,3 +1193,30 @@ Hotfix 31 (update 1.6.0.30)
     (fewer glibc memory pools). The Low RAM stamp is lowram-1.6.0.37.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.37.
+- Hotfix 39 (update 1.6.0.38): screenshot app (F10) and magnifier app
+  * New sabyOS Screenshot app (/usr/local/bin/sabyos-screenshot, menu entry
+    "sabyOS Screenshot"). Press F10 in any app (or Print on LXDE) to open
+    it. It has four modes: Full screen (all monitors), Region (drag a
+    rectangle with the mouse), Window (click a window) and Free draw (draw
+    around the area with the mouse). Right click or Esc cancels. The
+    preview window copies the screenshot to the clipboard at once and has
+    Copy, Save, Save as... and New buttons. Save writes PNG files to
+    ~/Pictures/Screenshots/ named Screenshot_YYYY-MM-DD_HH-MM-SS.png (a
+    number is added when the file already exists).
+  * F10 and Print shortcuts: the LXDE Openbox config binds F10 and Print to
+    /usr/local/bin/sabyos-screenshot (Print no longer calls the missing
+    gnome-screenshot). sabyos-installed-fix and sabyos-theme add the F10
+    key to old user Openbox configs. KDE Plasma gets the F10 global
+    shortcut [services][sabyos-screenshot.desktop] _launch=F10 in
+    kglobalshortcutsrc, and sabyos-installed-fix adds it to existing user
+    shortcut files.
+  * New sabyOS Magnifier app (/usr/local/bin/sabyos-magnify, menu entry
+    "sabyOS Magnifier"): an always-on-top pane shows the screen around the
+    mouse pointer, 2x by default (range 1.5x to 8x). The mouse wheel, the
+    + and - buttons, or the + and - keys change the zoom; the top bar moves
+    the pane; 0 resets to 2x zoom; Esc or the X button closes it. The pane
+    is not shown in its own picture and the picture freezes while the mouse
+    is on the pane so the buttons work on a still image.
+  * New icons in hicolor sizes 16 to 512 for both apps. sabyos-check-deps
+    checks the two new helpers. The stable and beta update feeds and
+    /etc/sabyos-release are version 1.6.0.38.

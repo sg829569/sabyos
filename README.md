@@ -315,6 +315,49 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 39 (sabyOS 1.6.0.38):** **Screenshot app (F10) and magnifier
+app.**
+
+- **sabyOS Screenshot (F10).** New app `/usr/local/bin/sabyos-screenshot`
+  (menu entry **sabyOS Screenshot**). Press **F10** in any app, or **Print**
+  on LXDE, to open the screenshot window. It has four modes:
+  - **Full screen** - the whole desktop (all monitors in one picture).
+  - **Region** - drag a rectangle with the mouse.
+  - **Window** - click a window; the window under the mouse is outlined
+    and its title is shown.
+  - **Free draw** - draw around the area you want with the mouse; only the
+    inside of the drawn shape is kept.
+  Right click or **Esc** cancels. The preview window copies the screenshot
+  to the clipboard at once (like the Windows 11 Snipping Tool) and has
+  **Copy**, **Save**, **Save as...** and **New** buttons. **Save** writes a
+  PNG file to `~/Pictures/Screenshots/Screenshot_YYYY-MM-DD_HH-MM-SS.png`
+  (a number is added when that name already exists). The screenshot modes
+  use a frozen picture of the screen, so menus and tooltips do not open
+  while you select.
+- **F10 and Print shortcuts.** In LXDE the Openbox config
+  (`etc/xdg/openbox/LXDE/rc.xml`) binds `F10` and `Print` to
+  `/usr/local/bin/sabyos-screenshot`; `Print` no longer calls the missing
+  `gnome-screenshot`. `sabyos-installed-fix` (`openbox_screenshot_fix`)
+  and `sabyos-theme` (`update_openbox`) add the F10 key to old user Openbox
+  configs. In KDE Plasma `etc/xdg/kglobalshortcutsrc` and
+  `etc/skel/.config/kglobalshortcutsrc` add
+  `[services][sabyos-screenshot.desktop]` with `_launch=F10,none,Take
+  Screenshot`, and `sabyos-installed-fix`
+  (`fix_kglobalshortcuts`) adds it to existing user shortcut files.
+- **sabyOS Magnifier.** New app `/usr/local/bin/sabyos-magnify` (menu
+  entry **sabyOS Magnifier**). A small always-on-top pane shows the screen
+  around the mouse pointer, zoomed 2x by default (range 1.5x to 8x). The
+  mouse wheel, the **+** and **-** buttons, or the `+` and `-` keys change
+  the zoom; `0` resets to 2x. Drag the top bar to move the pane; **Esc** or
+  the X button closes it. The pane is never shown inside its own picture,
+  and the picture freezes while the mouse is on the pane, so the buttons
+  and the wheel work on a still image.
+- **Icons and checks.** Both apps have new icons in
+  `usr/share/icons/hicolor/*/apps/` (sizes 16 to 512).
+  `sabyos-check-deps` checks `sabyos-screenshot` and `sabyos-magnify`.
+  The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.38.
+
 **Hotfix 38 (sabyOS 1.6.0.37):** **HDMI output, laptop drivers, Xfinity Wi-Fi
 and low RAM fixes.**
 
@@ -1995,6 +2038,14 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 39 screenshot and magnifier apps on a real desktop session:
+  both apps were checked on the host with offscreen Qt5 windows (mode
+  window, preview, save and clipboard status, region, free draw and window
+  pick overlays with a fake frozen screen, and the magnifier crop, zoom,
+  buttons, wheel and keys) and on the published ISO in QEMU (live LXDE
+  guest: F10 and Print shortcuts, full screen capture, region, free draw,
+  window pick, save, copy, magnifier window and zoom); the KDE Plasma F10
+  shortcut and real multi-monitor setups were not tested
 - The Hotfix 38 HDMI display hotplug and laptop driver helper, the Xfinity
   Wi-Fi MAC change and the low RAM changes on the real laptop and with a
   real HDMI monitor or Xfinity gateway: `sabyos-display-hotplug` and

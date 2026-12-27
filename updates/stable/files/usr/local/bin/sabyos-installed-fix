@@ -353,9 +353,25 @@ def openbox_click_focus_fix(text):
     return _OB_CLIENT_RE.sub(fix_client, text, count=1)
 
 
+def openbox_screenshot_fix(text):
+    """Add the F10 screenshot key and replace the old gnome-screenshot key."""
+    if 'key="F10"' not in text and "<keyboard>" in text:
+        binding = """  <keybind key="F10">
+    <action name="Execute">
+      <command>/usr/local/bin/sabyos-screenshot</command>
+    </action>
+  </keybind>
+"""
+        text = text.replace("<keyboard>", "<keyboard>" + chr(10) + binding, 1)
+    if "gnome-screenshot" in text:
+        text = text.replace("<command>gnome-screenshot -i</command>",
+                            "<command>/usr/local/bin/sabyos-screenshot</command>")
+    return text
+
+
 def fix_openbox(home):
-    """Add Super+L lock, turn off iconify animation and fix click focus for
-    Steam menus in the LXDE Openbox config."""
+    """Add Super+L lock and F10 screenshot keys, turn off iconify animation
+    and fix click focus for Steam menus in the LXDE Openbox config."""
     path = os.path.join(home, ".config", "openbox", "lxde-rc.xml")
     if not os.path.isfile(path):
         return
@@ -375,9 +391,30 @@ def fix_openbox(home):
   </keybind>
 """
         new_text = new_text.replace("<keyboard>", "<keyboard>" + chr(10) + binding, 1)
+    new_text = openbox_screenshot_fix(new_text)
     if new_text != text:
         owner, mode = _owner_mode(path)
         _write_preserve(path, new_text, owner, mode)
+
+
+def fix_kglobalshortcuts(cfg):
+    """Add the F10 screenshot shortcut to KDE's shortcut file (Hotfix 39)."""
+    path = os.path.join(cfg, "kglobalshortcutsrc")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    if "[services][sabyos-screenshot.desktop]" in text:
+        return
+    new = text
+    if new and not new.endswith("\n"):
+        new += "\n"
+    if new.strip():
+        new += "\n"
+    new += "[services][sabyos-screenshot.desktop]\n_launch=F10,none,Take Screenshot\n"
+    owner, mode = _owner_mode(path)
+    _write_preserve(path, new, owner, mode)
 
 
 def fix_user_home(home, fix_fonts=True):
@@ -392,6 +429,7 @@ def fix_user_home(home, fix_fonts=True):
     if fix_fonts:
         fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
     fix_kwin(os.path.join(cfg, "kwinrc"))
+    fix_kglobalshortcuts(cfg)
     fix_lxde_autostart(home)
     if fix_fonts:
         fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Screenshot
+GenericName=Screenshot
+Comment=Take a screenshot of the full screen, a region, a window or a free shape (F10)
+Exec=/usr/local/bin/sabyos-screenshot
+Icon=sabyos-screenshot
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=screenshot;screen;snip;capture;region;window;free;print;f10;
+StartupNotify=false
+X-KDE-Shortcuts=F10

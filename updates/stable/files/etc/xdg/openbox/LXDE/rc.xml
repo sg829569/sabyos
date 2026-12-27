@@ -307,9 +307,12 @@
       </action>
   </keybind>
 
-  <!-- Launch gnome-screenshot when PrintScreen is pressed -->
+  <!-- Open the sabyOS screenshot app with PrintScreen or F10 -->
   <keybind key="Print">
-      <action name="Execute"><command>gnome-screenshot -i</command></action>
+      <action name="Execute"><command>/usr/local/bin/sabyos-screenshot</command></action>
+  </keybind>
+  <keybind key="F10">
+      <action name="Execute"><command>/usr/local/bin/sabyos-screenshot</command></action>
   </keybind>
 
   <!-- Launch LXRandR when Fn+Screen is pressed -->

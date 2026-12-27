@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Magnifier
+GenericName=Screen Magnifier
+Comment=Zoom in on the screen around the mouse pointer
+Exec=/usr/local/bin/sabyos-magnify
+Icon=sabyos-magnify
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=magnifier;magnify;zoom;loupe;screen;accessibility;enlarge;
+StartupNotify=false

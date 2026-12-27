@@ -792,6 +792,32 @@ HOTFIX38 = (
     'are version 1.6.0.37.'
 )
 
+HOTFIX39 = (
+    'Hotfix 39 (sabyOS 1.6.0.38): new sabyOS Screenshot app (menu entry '
+    '"sabyOS Screenshot", /usr/local/bin/sabyos-screenshot). Press F10 in any '
+    'app (or Print on LXDE) to open it. Four modes: Full screen (all '
+    'monitors), Region (drag a rectangle with the mouse), Window (click a '
+    'window) and Free draw (draw around the area with the mouse). Right '
+    'click or Esc cancels. The preview copies the picture to the clipboard '
+    'at once and has Copy, Save, Save as... and New buttons. Save writes PNG '
+    'files to ~/Pictures/Screenshots/ named '
+    'Screenshot_YYYY-MM-DD_HH-MM-SS.png. Openbox (LXDE) binds F10 and Print '
+    'to sabyos-screenshot; Print no longer calls gnome-screenshot. '
+    'sabyos-installed-fix and sabyos-theme add the F10 key to old user '
+    'Openbox configs. KDE Plasma gets the F10 global shortcut '
+    '[services][sabyos-screenshot.desktop] _launch=F10 in kglobalshortcutsrc, '
+    'and sabyos-installed-fix adds it to existing user shortcut files. New '
+    'sabyOS Magnifier app (menu entry "sabyOS Magnifier", '
+    '/usr/local/bin/sabyos-magnify): an always-on-top pane shows the screen '
+    'around the mouse pointer, 2x by default (1.5x to 8x). The mouse wheel, '
+    'the + and - buttons or keys change the zoom, the top bar moves the pane, '
+    '0 resets to 2x and Esc closes it. The pane is not shown in its own '
+    'picture and the picture freezes while the mouse is on the pane. New '
+    'icons in hicolor sizes 16 to 512 for both apps. sabyos-check-deps checks '
+    'both helpers. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.38.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -822,7 +848,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -866,7 +892,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.37"
+    version = "1.6.0.38"
     codename = "Green Bloom"
     released = "2026-12-27"
     if os.path.isdir(files_dir):

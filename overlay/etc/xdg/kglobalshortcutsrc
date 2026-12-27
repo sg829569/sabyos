@@ -6,3 +6,6 @@ _launch=Ctrl+Shift+Esc,none,Task Manager
 
 [sabyos-update.desktop]
 _launch=none,none,sabyOS Update
+
+[services][sabyos-screenshot.desktop]
+_launch=F10,none,Take Screenshot

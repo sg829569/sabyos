@@ -1,0 +1,1184 @@
+#!/usr/bin/python3
+"""sabyOS Screenshot - take a screenshot like in Windows 11.
+
+Press F10 (or open "sabyOS Screenshot" from the menu) and pick one of the
+four ways to take a screenshot:
+
+  * Full screen  - the whole desktop (all monitors)
+  * Region       - drag a rectangle with the mouse
+  * Window       - click a window
+  * Free draw    - draw around the area you want with the mouse
+
+The preview window can copy the picture to the clipboard, save it to
+~/Pictures/Screenshots/, save it somewhere else, or start a new screenshot.
+
+Command line (for scripts and tests):
+  sabyos-screenshot --grab OUT.png          save a full screenshot and exit
+  sabyos-screenshot --screenshot OUT.png    save a picture of the main window
+  sabyos-screenshot --test-preview IN.png --screenshot OUT.png
+"""
+import sys as _sabyos_sys
+if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
+    _sabyos_sys.path.insert(0, "/usr/lib/python3/dist-packages")
+try:
+    import sabyos_theme as _sabyos_theme
+except Exception:
+    class _SabyosThemeStub(object):
+        @staticmethod
+        def qss(text, theme_id=None):
+            import re as _re
+            table = {
+                "bg": "#07110c", "bg_card": "#0c1a13", "bg_card_hover": "#0f2118",
+                "bg_header1": "#0d2c1d", "bg_header2": "#145a38", "bg_header3": "#1f8f58",
+                "border": "#1e4030", "border_soft": "#28513c", "accent": "#2be879",
+                "accent_hover": "#54f294", "accent_text": "#04110b", "text": "#e8f6ee",
+                "text_bright": "#f2fff8", "text_sub": "#b9e6cf", "text_muted": "#94bfa8",
+                "bg_log": "#050d09", "bg_field": "#091510", "button_bg": "#10241a",
+                "button_hover_bg": "#173b2a", "list_bg": "#091510",
+                "selection_bg": "#174a33", "selection_text": "#f2fff8", "good": "#7cf2ae",
+            }
+            return _re.sub(r"@([a-z_0-9]+)", lambda m: table.get(m.group(1), m.group(0)), text)
+
+        @staticmethod
+        def current_id():
+            return "saby-green"
+
+        @staticmethod
+        def normalize(theme_id):
+            return "saby-green"
+
+        @staticmethod
+        def get(theme_id=None):
+            return {"icon_theme": "SabyGreen"}
+
+        @staticmethod
+        def apply_qt_icon_theme():
+            pass
+
+        @staticmethod
+        def app_icon(name, size=64, theme_id=None):
+            return None
+
+    _sabyos_theme = _SabyosThemeStub()
+
+try:
+    _sabyos_theme.apply_qt_icon_theme()
+except Exception:
+    pass
+
+import ctypes
+import math
+import os
+import stat
+import sys
+import time
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt, pyqtSignal
+
+APP_NAME = "sabyOS Screenshot"
+FALLBACK_COLORS = {
+    "bg": "#0b1711", "bg_card": "#0f2119", "bg_card_hover": "#143024",
+    "bg_header1": "#123c27", "bg_header2": "#1a7a4a", "bg_header3": "#2be879",
+    "border": "#1f4a35", "border_soft": "#2a6045", "accent": "#2be879",
+    "accent_hover": "#7cf2ae", "accent_text": "#04110b",
+    "text": "#e8f6ee", "text_bright": "#f2fff8", "text_sub": "#b9e6ce",
+    "text_muted": "#8fb8a2", "bg_log": "#07110c", "bg_field": "#0d1f17",
+    "button_bg": "#143024", "button_hover_bg": "#1b4232",
+    "list_bg": "#0d1f17", "selection_bg": "#176b41",
+    "selection_text": "#f2fff8", "good": "#7cf2ae",
+}
+
+STYLE = """
+* { font-family: "Ubuntu", sans-serif; font-size: 10pt; }
+QMainWindow, QWidget#root { background: @bg; color: @text; }
+QFrame#header {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 @bg_header1, stop:0.55 @bg_header2, stop:1 @bg_header3);
+    border-bottom: 1px solid @accent;
+}
+QLabel#title { font-size: 20pt; font-weight: 600; color: @text_bright; }
+QLabel#subtitle { color: @text_bright; font-size: 10pt; }
+QLabel#step { font-size: 12pt; font-weight: 600; color: @text_bright; }
+QLabel#status { color: @text_muted; }
+QLabel#info { color: @text_sub; }
+QPushButton#modeButton {
+    background: @bg_card; color: @text; border: 1px solid @border;
+    border-radius: 10px; padding: 12px; font-size: 11pt; font-weight: 600;
+}
+QPushButton#modeButton:hover { background: @bg_card_hover; border: 2px solid @accent; }
+QPushButton#modeButton:pressed { background: @selection_bg; }
+QPushButton {
+    background: @button_bg; color: @text; border: 1px solid @border_soft;
+    border-radius: 5px; padding: 9px 18px;
+}
+QPushButton:hover { background: @button_hover_bg; border-color: @accent; }
+QPushButton#primary {
+    background: @accent; color: @accent_text; border: 1px solid @accent;
+    font-weight: 600;
+}
+QPushButton#primary:hover { background: @accent_hover; }
+QLabel#preview {
+    background: @bg_log; color: @text_muted; border: 1px solid @border;
+    border-radius: 6px;
+}
+"""
+
+
+def theme_colors():
+    colors = dict(FALLBACK_COLORS)
+    try:
+        colors.update(_sabyos_theme.colors())
+    except Exception:
+        pass
+    return colors
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers (also used by the tests)
+# ---------------------------------------------------------------------------
+
+def screenshot_dir():
+    return os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots")
+
+
+def default_filename(now=None):
+    t = time.time() if now is None else now
+    return "Screenshot_%s.png" % time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(t))
+
+
+def unique_path(path):
+    """Return path, or path with _2, _3 ... when the file already exists."""
+    if not os.path.exists(path):
+        return path
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    n = 2
+    while True:
+        cand = os.path.join(folder, "%s_%d%s" % (stem, n, ext))
+        if not os.path.exists(cand):
+            return cand
+        n += 1
+
+
+def polygon_bounds(points):
+    """Bounding box (x0, y0, x1, y1) of a list of (x, y) points, or None."""
+    if not points:
+        return None
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def map_rect(rect, widget_size, image_size):
+    """Map a (x, y, w, h) rectangle from widget pixels to image pixels."""
+    ww, wh = widget_size
+    iw, ih = image_size
+    if ww <= 0 or wh <= 0 or iw <= 0 or ih <= 0:
+        return (0, 0, 0, 0)
+    sx = iw / float(ww)
+    sy = ih / float(wh)
+    x = int(round(rect[0] * sx))
+    y = int(round(rect[1] * sy))
+    w = max(1, int(round(rect[2] * sx)))
+    h = max(1, int(round(rect[3] * sy)))
+    x = max(0, min(x, iw - 1))
+    y = max(0, min(y, ih - 1))
+    w = max(1, min(w, iw - x))
+    h = max(1, min(h, ih - y))
+    return (x, y, w, h)
+
+
+def pick_window_at(windows, x, y):
+    """Return the topmost window dict that contains point (x, y), or None.
+
+    windows is a list in bottom-to-top order (as _NET_CLIENT_LIST_STACKING).
+    """
+    for win in reversed(windows or []):
+        if win.get("w", 0) < 4 or win.get("h", 0) < 4:
+            continue
+        if win["x"] <= x < win["x"] + win["w"] and win["y"] <= y < win["y"] + win["h"]:
+            return win
+    return None
+
+
+# ---------------------------------------------------------------------------
+# X11 window list (used by the "Window" mode)
+# ---------------------------------------------------------------------------
+
+class _XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+        ("class_", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p),
+    ]
+
+
+def _x11_load():
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XInternAtom.restype = ctypes.c_ulong
+    x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x11.XGetWindowProperty.restype = ctypes.c_int
+    x11.XGetWindowProperty.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+        ctypes.c_long, ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p)]
+    x11.XFree.argtypes = [ctypes.c_void_p]
+    x11.XGetWindowAttributes.restype = ctypes.c_int
+    x11.XGetWindowAttributes.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XWindowAttributes)]
+    x11.XTranslateCoordinates.restype = ctypes.c_int
+    x11.XTranslateCoordinates.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
+        ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_ulong)]
+    return x11
+
+
+def _x11_prop(x11, dpy, win, atom):
+    actual_type = ctypes.c_ulong()
+    actual_format = ctypes.c_int()
+    nitems = ctypes.c_ulong()
+    bytes_after = ctypes.c_ulong()
+    prop = ctypes.c_void_p()
+    status = x11.XGetWindowProperty(
+        dpy, win, atom, 0, 65536, 0, 0, ctypes.byref(actual_type),
+        ctypes.byref(actual_format), ctypes.byref(nitems),
+        ctypes.byref(bytes_after), ctypes.byref(prop))
+    if status != 0 or not prop.value or nitems.value == 0 or actual_format.value == 0:
+        if prop.value:
+            x11.XFree(prop)
+        return None
+    size = nitems.value * (actual_format.value // 8)
+    data = ctypes.string_at(prop.value, size)
+    x11.XFree(prop)
+    return data, actual_format.value, nitems.value
+
+
+def _x11_ulongs(data, fmt, n):
+    size = fmt // 8
+    out = []
+    for i in range(n):
+        chunk = data[i * size:(i + 1) * size]
+        if len(chunk) < 4:
+            break
+        out.append(int.from_bytes(chunk[:4] if size >= 4 else chunk, "little") if size == 4
+                   else int.from_bytes(chunk[:8], "little"))
+    return out
+
+
+def x11_windows():
+    """Return visible top-level windows (bottom to top).
+
+    Each item is a dict: id, title, x, y, w, h, pid. The coordinates are
+    relative to the root window. Returns an empty list when X11 is not
+    available (for example in an offscreen test).
+    """
+    try:
+        x11 = _x11_load()
+    except Exception:
+        return []
+    try:
+        dpy = x11.XOpenDisplay(None)
+    except Exception:
+        return []
+    if not dpy:
+        return []
+
+    def atom(name):
+        return x11.XInternAtom(dpy, name.encode("ascii"), 0)
+
+    try:
+        root = x11.XDefaultRootWindow(dpy)
+        a_list = atom("_NET_CLIENT_LIST_STACKING")
+        a_list2 = atom("_NET_CLIENT_LIST")
+        a_pid = atom("_NET_WM_PID")
+        a_name = atom("_NET_WM_NAME")
+        a_wname = atom("WM_NAME")
+        a_type = atom("_NET_WM_WINDOW_TYPE")
+        skip_types = {atom("_NET_WM_WINDOW_TYPE_DESKTOP"),
+                      atom("_NET_WM_WINDOW_TYPE_DOCK"),
+                      atom("_NET_WM_WINDOW_TYPE_TOOLTIP")}
+        raw = _x11_prop(x11, dpy, root, a_list) or _x11_prop(x11, dpy, root, a_list2)
+        if not raw:
+            return []
+        ids = _x11_ulongs(raw[0], raw[1], raw[2])
+        me = os.getpid()
+        out = []
+        for win in ids:
+            attrs = _XWindowAttributes()
+            if not x11.XGetWindowAttributes(dpy, win, ctypes.byref(attrs)):
+                continue
+            if attrs.map_state != 2 or attrs.override_redirect:
+                continue
+            if attrs.width < 8 or attrs.height < 8:
+                continue
+            wtype = _x11_prop(x11, dpy, win, a_type)
+            if wtype and wtype[1] == 32:
+                types = _x11_ulongs(wtype[0], wtype[1], wtype[2])
+                if any(t in skip_types for t in types):
+                    continue
+            pid = 0
+            praw = _x11_prop(x11, dpy, win, a_pid)
+            if praw and praw[1] == 32 and praw[2] >= 1:
+                vals = _x11_ulongs(praw[0], praw[1], praw[2])
+                pid = vals[0] if vals else 0
+            if pid == me:
+                continue
+            title = ""
+            for a_key in (a_name, a_wname):
+                traw = _x11_prop(x11, dpy, win, a_key)
+                if traw:
+                    try:
+                        title = traw[0].split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+                    except Exception:
+                        title = ""
+                    if title:
+                        break
+            rx = ctypes.c_int(0)
+            ry = ctypes.c_int(0)
+            child = ctypes.c_ulong(0)
+            if not x11.XTranslateCoordinates(dpy, win, root, 0, 0,
+                                             ctypes.byref(rx), ctypes.byref(ry),
+                                             ctypes.byref(child)):
+                continue
+            out.append({
+                "id": int(win), "title": title or "Window",
+                "x": int(rx.value), "y": int(ry.value),
+                "w": int(attrs.width), "h": int(attrs.height), "pid": int(pid),
+            })
+        return out
+    except Exception:
+        return []
+    finally:
+        try:
+            x11.XCloseDisplay(dpy)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Image helpers
+# ---------------------------------------------------------------------------
+
+def crop_polygon(frozen, points, widget_size):
+    """Cut the polygon (widget coordinates) out of frozen. Returns QPixmap."""
+    bounds = polygon_bounds(points)
+    if bounds is None or frozen is None or frozen.isNull():
+        return QtGui.QPixmap()
+    iw, ih = frozen.width(), frozen.height()
+    ww, wh = widget_size
+    if ww <= 0 or wh <= 0:
+        return QtGui.QPixmap()
+    sx = iw / float(ww)
+    sy = ih / float(wh)
+    img_pts = [(p[0] * sx, p[1] * sy) for p in points]
+    ib = polygon_bounds(img_pts)
+    x0 = max(0, min(iw - 1, int(math.floor(ib[0]))))
+    y0 = max(0, min(ih - 1, int(math.floor(ib[1]))))
+    x1 = max(0, min(iw - 1, int(math.ceil(ib[2]))))
+    y1 = max(0, min(ih - 1, int(math.ceil(ib[3]))))
+    w = max(1, x1 - x0 + 1)
+    h = max(1, y1 - y0 + 1)
+    base = frozen.copy(x0, y0, w, h)
+    out = QtGui.QPixmap(w, h)
+    out.fill(Qt.transparent)
+    poly = QtGui.QPolygonF([QtCore.QPointF(px - x0, py - y0) for px, py in img_pts])
+    path = QtGui.QPainterPath()
+    path.addPolygon(poly)
+    path.closeSubpath()
+    painter = QtGui.QPainter(out)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    painter.setClipPath(path)
+    painter.drawPixmap(0, 0, base)
+    painter.end()
+    return out
+
+
+def grab_screen_pixmap(screen):
+    try:
+        return screen.grabWindow(0)
+    except Exception:
+        return QtGui.QPixmap()
+
+
+def grab_virtual_desktop():
+    """Grab all screens as one pixmap (the full screen mode)."""
+    screens = QtWidgets.QApplication.screens()
+    if not screens:
+        return QtGui.QPixmap()
+    if len(screens) == 1:
+        return grab_screen_pixmap(screens[0])
+    union = QtCore.QRect()
+    for s in screens:
+        union = union.united(s.geometry())
+    out = QtGui.QPixmap(union.size())
+    out.fill(Qt.black)
+    painter = QtGui.QPainter(out)
+    for s in screens:
+        shot = grab_screen_pixmap(s)
+        if shot.isNull():
+            continue
+        g = s.geometry()
+        target = QtCore.QRect(g.topLeft() - union.topLeft(), g.size())
+        painter.drawPixmap(target, shot)
+    painter.end()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Full-screen capture overlay (region / free draw / window pick)
+# ---------------------------------------------------------------------------
+
+class CaptureOverlay(QtWidgets.QWidget):
+    """Full-screen frozen overlay for one monitor."""
+
+    selected = pyqtSignal(object)
+
+    def __init__(self, screen, frozen, mode, windows=None, colors=None):
+        super(CaptureOverlay, self).__init__(
+            None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.screen = screen
+        self.frozen = frozen if frozen is not None else QtGui.QPixmap()
+        self.mode = mode
+        self.windows = windows or []
+        self.colors = colors or theme_colors()
+        self.accent = QtGui.QColor(self.colors.get("accent", "#2be879"))
+        self.text_bright = QtGui.QColor(self.colors.get("text_bright", "#f2fff8"))
+        self.points = []
+        self.sel = QtCore.QRect()
+        self.hover = None
+        self._done = False
+        self._dragging = False
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CrossCursor)
+        self.setGeometry(screen.geometry())
+        self.setWindowTitle("sabyOS Screenshot")
+
+    def showEvent(self, event):
+        super(CaptureOverlay, self).showEvent(event)
+        self.raise_()
+        self.activateWindow()
+        self.grabKeyboard()
+
+    def closeEvent(self, event):
+        try:
+            self.releaseKeyboard()
+        except Exception:
+            pass
+        super(CaptureOverlay, self).closeEvent(event)
+
+    # ---- helpers ----
+    def _to_image_rect(self, rect):
+        if self.frozen.isNull() or rect.isNull():
+            return QtCore.QRect()
+        x, y, w, h = map_rect((rect.x(), rect.y(), rect.width(), rect.height()),
+                              (max(1, self.width()), max(1, self.height())),
+                              (self.frozen.width(), self.frozen.height()))
+        return QtCore.QRect(x, y, w, h)
+
+    def _finish(self, pixmap):
+        if self._done:
+            return
+        self._done = True
+        self.selected.emit(pixmap)
+        self.close()
+
+    def _cancel(self):
+        self._finish(None)
+
+    def _hint_text(self):
+        if self.mode == "region":
+            return "Drag to select an area  \u00b7  Esc cancels"
+        if self.mode == "free":
+            return "Draw around the area you want  \u00b7  Esc cancels"
+        if self.mode == "window":
+            if not self.windows:
+                return "No windows found to pick  \u00b7  Esc cancels"
+            return "Click a window  \u00b7  Esc cancels"
+        return "Esc cancels"
+
+    def _draw_hint(self, painter, text):
+        font = QtGui.QFont("Ubuntu", 11)
+        font.setWeight(QtGui.QFont.DemiBold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        r = QtCore.QRectF(self.width() / 2.0 - tw / 2.0 - 18, 22, tw + 36, th + 16)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QtGui.QColor(7, 17, 12, 215))
+        painter.drawRoundedRect(r, 8, 8)
+        painter.setPen(self.text_bright)
+        painter.drawText(r, Qt.AlignCenter, text)
+
+    def _draw_size_label(self, painter, rect):
+        text = "%d \u00d7 %d" % (rect.width(), rect.height())
+        font = QtGui.QFont("Ubuntu", 10)
+        font.setWeight(QtGui.QFont.DemiBold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        x = min(max(4, rect.right() - tw - 14), self.width() - tw - 18)
+        y = rect.bottom() + 8
+        if y + th + 10 > self.height():
+            y = max(4, rect.top() - th - 14)
+        r = QtCore.QRectF(x, y, tw + 16, th + 10)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QtGui.QColor(7, 17, 12, 215))
+        painter.drawRoundedRect(r, 5, 5)
+        painter.setPen(self.text_bright)
+        painter.drawText(r, Qt.AlignCenter, text)
+
+    def _window_local_rect(self, win):
+        origin = self.mapToGlobal(QtCore.QPoint(0, 0))
+        r = QtCore.QRect(win["x"] - origin.x(), win["y"] - origin.y(),
+                         win["w"], win["h"])
+        return r.intersected(self.rect())
+
+    # ---- painting ----
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
+        rect = self.rect()
+        if not self.frozen.isNull():
+            painter.drawPixmap(rect, self.frozen)
+        else:
+            painter.fillRect(rect, QtGui.QColor("#07110c"))
+
+        dim = QtGui.QColor(0, 0, 0, 120)
+        accent_pen = QtGui.QPen(self.accent, 2)
+
+        if self.mode == "region":
+            painter.fillRect(rect, dim)
+            if self._dragging and not self.sel.isNull():
+                img_rect = self._to_image_rect(self.sel)
+                if not img_rect.isNull():
+                    painter.drawPixmap(self.sel, self.frozen, img_rect)
+                painter.setPen(accent_pen)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawRect(self.sel.adjusted(0, 0, -1, -1))
+                cross = QtGui.QPen(self.accent, 1, Qt.DashLine)
+                painter.setPen(cross)
+                for corner in (self.sel.topLeft(), self.sel.topRight(),
+                               self.sel.bottomLeft(), self.sel.bottomRight()):
+                    painter.drawLine(corner.x() - 10, corner.y(), corner.x() + 10, corner.y())
+                    painter.drawLine(corner.x(), corner.y() - 10, corner.x(), corner.y() + 10)
+                self._draw_size_label(painter, self.sel)
+        elif self.mode == "free":
+            painter.fillRect(rect, dim)
+            if self.points:
+                poly = QtGui.QPolygonF([QtCore.QPointF(p[0], p[1]) for p in self.points])
+                outer = QtGui.QPainterPath()
+                outer.addRect(QtCore.QRectF(rect))
+                inner = QtGui.QPainterPath()
+                inner.addPolygon(poly)
+                if len(self.points) >= 3:
+                    inner.closeSubpath()
+                outer.addPath(inner)
+                outer.setFillRule(Qt.OddEvenFill)
+                painter.fillPath(outer, dim)
+                if len(self.points) >= 3:
+                    painter.save()
+                    painter.setClipPath(inner)
+                    painter.drawPixmap(rect, self.frozen)
+                    painter.restore()
+                pen = QtGui.QPen(self.accent, 2)
+                pen.setJoinStyle(Qt.RoundJoin)
+                pen.setCapStyle(Qt.RoundCap)
+                painter.setPen(pen)
+                painter.setBrush(Qt.NoBrush)
+                if len(self.points) >= 3:
+                    painter.drawPolygon(poly)
+                else:
+                    painter.drawPolyline(poly)
+        elif self.mode == "window":
+            painter.fillRect(rect, dim)
+            win = self.hover
+            if win is not None:
+                local = self._window_local_rect(win)
+                if local.width() >= 2 and local.height() >= 2:
+                    img_rect = self._to_image_rect(local)
+                    if not img_rect.isNull():
+                        painter.drawPixmap(local, self.frozen, img_rect)
+                    painter.setPen(QtGui.QPen(self.accent, 3))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawRect(local.adjusted(1, 1, -2, -2))
+                    title = win.get("title") or "Window"
+                    font = QtGui.QFont("Ubuntu", 10)
+                    font.setWeight(QtGui.QFont.DemiBold)
+                    painter.setFont(font)
+                    fm = painter.fontMetrics()
+                    title = fm.elidedText(title, Qt.ElideRight, max(120, local.width() - 20))
+                    tw = fm.horizontalAdvance(title)
+                    th = fm.height()
+                    ly = local.top() - th - 14
+                    if ly < 4:
+                        ly = local.top() + 6
+                    lr = QtCore.QRectF(local.left(), ly, tw + 20, th + 10)
+                    painter.setPen(Qt.NoPen)
+                    painter.setBrush(QtGui.QColor(7, 17, 12, 225))
+                    painter.drawRoundedRect(lr, 5, 5)
+                    painter.setPen(self.accent)
+                    painter.drawText(lr, Qt.AlignCenter, title)
+
+        self._draw_hint(painter, self._hint_text())
+        painter.end()
+
+    # ---- input ----
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._cancel()
+            return
+        super(CaptureOverlay, self).keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton:
+            self._cancel()
+            return
+        if event.button() != Qt.LeftButton:
+            return
+        pos = event.pos()
+        if self.mode == "region":
+            self._dragging = True
+            self.anchor = pos
+            self.sel = QtCore.QRect(pos, pos)
+            self.update()
+        elif self.mode == "free":
+            self._dragging = True
+            self.points = [(pos.x(), pos.y())]
+            self.update()
+        elif self.mode == "window":
+            g = event.globalPos()
+            win = pick_window_at(self.windows, g.x(), g.y())
+            if win is None:
+                return
+            local = self._window_local_rect(win)
+            img_rect = self._to_image_rect(local)
+            if img_rect.isNull() or img_rect.width() < 2 or img_rect.height() < 2:
+                return
+            self._finish(self.frozen.copy(img_rect))
+
+    def mouseMoveEvent(self, event):
+        pos = event.pos()
+        if self.mode == "region" and self._dragging:
+            self.sel = QtCore.QRect(self.anchor, pos).normalized()
+            self.update()
+        elif self.mode == "free" and self._dragging:
+            if not self.points:
+                self.points = [(pos.x(), pos.y())]
+            else:
+                lx, ly = self.points[-1]
+                if abs(pos.x() - lx) + abs(pos.y() - ly) >= 3:
+                    self.points.append((pos.x(), pos.y()))
+            self.update()
+        elif self.mode == "window":
+            g = event.globalPos()
+            win = pick_window_at(self.windows, g.x(), g.y())
+            if win is not self.hover:
+                self.hover = win
+                self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        pos = event.pos()
+        if self.mode == "region" and self._dragging:
+            self._dragging = False
+            self.sel = QtCore.QRect(self.anchor, pos).normalized()
+            if self.sel.width() >= 4 and self.sel.height() >= 4:
+                img_rect = self._to_image_rect(self.sel)
+                if img_rect.width() >= 1 and img_rect.height() >= 1 and not self.frozen.isNull():
+                    self._finish(self.frozen.copy(img_rect))
+                    return
+            self.sel = QtCore.QRect()
+            self.update()
+        elif self.mode == "free" and self._dragging:
+            self._dragging = False
+            bounds = polygon_bounds(self.points)
+            if (bounds is not None and len(self.points) >= 3 and
+                    bounds[2] - bounds[0] >= 4 and bounds[3] - bounds[1] >= 4):
+                pixmap = crop_polygon(self.frozen, self.points,
+                                      (max(1, self.width()), max(1, self.height())))
+                if not pixmap.isNull():
+                    self._finish(pixmap)
+                    return
+            self.points = []
+            self.update()
+
+
+# ---------------------------------------------------------------------------
+# Mode icons (drawn with QPainter, no image files needed)
+# ---------------------------------------------------------------------------
+
+def make_mode_icon(kind, colors=None, size=56):
+    colors = colors or theme_colors()
+    accent = QtGui.QColor(colors.get("accent", "#2be879"))
+    soft = QtGui.QColor(colors.get("text_sub", "#b9e6ce"))
+    pix = QtGui.QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    p = QtGui.QPainter(pix)
+    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    s = float(size)
+    pen = QtGui.QPen(soft, max(2.0, s * 0.05))
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    accent_pen = QtGui.QPen(accent, max(2.0, s * 0.055))
+    accent_pen.setCapStyle(Qt.RoundCap)
+    accent_pen.setJoinStyle(Qt.RoundJoin)
+    if kind == "full":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        r = QtCore.QRectF(s * 0.10, s * 0.14, s * 0.80, s * 0.56)
+        p.drawRoundedRect(r, s * 0.06, s * 0.06)
+        p.setBrush(QtGui.QColor(accent.red(), accent.green(), accent.blue(), 70))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(r.adjusted(s * 0.08, s * 0.08, -s * 0.08, -s * 0.08), s * 0.03, s * 0.03)
+        p.setPen(pen)
+        p.drawLine(QtCore.QPointF(s * 0.5, s * 0.70), QtCore.QPointF(s * 0.5, s * 0.84))
+        p.drawLine(QtCore.QPointF(s * 0.30, s * 0.86), QtCore.QPointF(s * 0.70, s * 0.86))
+    elif kind == "region":
+        p.setPen(accent_pen)
+        p.setBrush(Qt.NoBrush)
+        r = QtCore.QRectF(s * 0.16, s * 0.18, s * 0.68, s * 0.64)
+        p.drawLine(r.topLeft(), r.topLeft() + QtCore.QPointF(s * 0.26, 0))
+        p.drawLine(r.topLeft(), r.topLeft() + QtCore.QPointF(0, s * 0.26))
+        p.drawLine(r.topRight(), r.topRight() - QtCore.QPointF(s * 0.26, 0))
+        p.drawLine(r.topRight(), r.topRight() + QtCore.QPointF(0, s * 0.26))
+        p.drawLine(r.bottomLeft(), r.bottomLeft() + QtCore.QPointF(s * 0.26, 0))
+        p.drawLine(r.bottomLeft(), r.bottomLeft() - QtCore.QPointF(0, s * 0.26))
+        p.drawLine(r.bottomRight(), r.bottomRight() - QtCore.QPointF(s * 0.26, 0))
+        p.drawLine(r.bottomRight(), r.bottomRight() - QtCore.QPointF(0, s * 0.26))
+        dash = QtGui.QPen(soft, max(1.5, s * 0.035), Qt.DashLine)
+        p.setPen(dash)
+        p.drawLine(r.topLeft() + QtCore.QPointF(s * 0.12, s * 0.06),
+                   r.bottomRight() - QtCore.QPointF(s * 0.12, s * 0.06))
+        p.setPen(accent_pen)
+        p.drawLine(r.topLeft() + QtCore.QPointF(s * 0.44, s * 0.12),
+                   r.bottomRight() - QtCore.QPointF(s * 0.44, s * 0.12))
+    elif kind == "window":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QtCore.QRectF(s * 0.12, s * 0.14, s * 0.58, s * 0.50), s * 0.05, s * 0.05)
+        p.setBrush(QtGui.QColor(colors.get("bg", "#0b1711")))
+        p.setPen(accent_pen)
+        p.drawRoundedRect(QtCore.QRectF(s * 0.30, s * 0.36, s * 0.58, s * 0.50), s * 0.05, s * 0.05)
+        p.setPen(soft)
+        p.drawLine(QtCore.QPointF(s * 0.38, s * 0.49), QtCore.QPointF(s * 0.80, s * 0.49))
+    elif kind == "free":
+        path = QtGui.QPainterPath()
+        path.moveTo(s * 0.16, s * 0.62)
+        path.cubicTo(s * 0.26, s * 0.14, s * 0.38, s * 0.86, s * 0.50, s * 0.40)
+        path.cubicTo(s * 0.58, s * 0.10, s * 0.66, s * 0.78, s * 0.84, s * 0.30)
+        p.setPen(accent_pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QtGui.QColor(accent.red(), accent.green(), accent.blue(), 90))
+        poly = QtGui.QPolygonF([QtCore.QPointF(s * 0.16, s * 0.62),
+                                QtCore.QPointF(s * 0.84, s * 0.30),
+                                QtCore.QPointF(s * 0.74, s * 0.78),
+                                QtCore.QPointF(s * 0.30, s * 0.84)])
+        p.drawPolygon(poly)
+    p.end()
+    return QtGui.QIcon(pix)
+
+
+# ---------------------------------------------------------------------------
+# Preview image widget
+# ---------------------------------------------------------------------------
+
+class PreviewLabel(QtWidgets.QLabel):
+    def __init__(self):
+        super(PreviewLabel, self).__init__()
+        self.setObjectName("preview")
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(420, 260)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+        self._pixmap = QtGui.QPixmap()
+        self.setText("No screenshot yet")
+
+    def set_image(self, pixmap):
+        self._pixmap = pixmap
+        self._rescale()
+
+    def clear_image(self):
+        self._pixmap = QtGui.QPixmap()
+        self.setText("No screenshot yet")
+
+    def resizeEvent(self, event):
+        super(PreviewLabel, self).resizeEvent(event)
+        self._rescale()
+
+    def _rescale(self):
+        if self._pixmap.isNull():
+            return
+        size = self.contentsRect().size() - QtCore.QSize(16, 16)
+        if size.width() < 16 or size.height() < 16:
+            return
+        scaled = self._pixmap.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.setPixmap(scaled)
+
+
+# ---------------------------------------------------------------------------
+# Main window
+# ---------------------------------------------------------------------------
+
+class ScreenshotWindow(QtWidgets.QMainWindow):
+    MODES = (
+        ("full", "Full screen", "The whole desktop"),
+        ("region", "Region", "Drag a rectangle with the mouse"),
+        ("window", "Window", "Click a window to capture it"),
+        ("free", "Free draw", "Draw around the area with the mouse"),
+    )
+
+    def __init__(self):
+        super(ScreenshotWindow, self).__init__()
+        self.colors = theme_colors()
+        self.setWindowTitle(APP_NAME)
+        try:
+            icon = _sabyos_theme.app_icon("sabyos-screenshot", 64)
+            if icon is not None and not icon.isNull():
+                self.setWindowIcon(icon)
+        except Exception:
+            pass
+        self.shot = QtGui.QPixmap()
+        self.last_dir = screenshot_dir()
+        self.overlays = []
+        self.pending_mode = None
+        self._build_ui()
+        self.resize(660, 440)
+        self.setMinimumSize(560, 380)
+        try:
+            self.setStyleSheet(_sabyos_theme.qss(STYLE))
+        except Exception:
+            pass
+
+    def _build_ui(self):
+        stack = QtWidgets.QStackedWidget()
+        self.setCentralWidget(stack)
+
+        # ---- page 0: mode chooser ----
+        chooser = QtWidgets.QWidget()
+        chooser.setObjectName("root")
+        cl = QtWidgets.QVBoxLayout(chooser)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        header = QtWidgets.QFrame()
+        header.setObjectName("header")
+        hl = QtWidgets.QVBoxLayout(header)
+        hl.setContentsMargins(22, 16, 22, 16)
+        hl.setSpacing(2)
+        title = QtWidgets.QLabel(APP_NAME)
+        title.setObjectName("title")
+        subtitle = QtWidgets.QLabel("Take a screenshot: choose what you want to capture.")
+        subtitle.setObjectName("subtitle")
+        hl.addWidget(title)
+        hl.addWidget(subtitle)
+        cl.addWidget(header)
+
+        body = QtWidgets.QWidget()
+        bl = QtWidgets.QVBoxLayout(body)
+        bl.setContentsMargins(20, 18, 20, 14)
+        bl.setSpacing(12)
+        step = QtWidgets.QLabel("What do you want to capture?")
+        step.setObjectName("step")
+        bl.addWidget(step)
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(12)
+        self.mode_buttons = {}
+        for idx, (mode, label, tip) in enumerate(self.MODES):
+            btn = QtWidgets.QPushButton(label)
+            btn.setObjectName("modeButton")
+            btn.setIcon(make_mode_icon(mode, self.colors, 56))
+            btn.setIconSize(QtCore.QSize(56, 56))
+            btn.setToolTip(tip)
+            btn.setMinimumHeight(118)
+            btn.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, m=mode: self.start_capture(m))
+            grid.addWidget(btn, idx // 2, idx % 2)
+            self.mode_buttons[mode] = btn
+        bl.addLayout(grid, 1)
+        self.chooser_status = QtWidgets.QLabel("Press F10 in any app to open this window.")
+        self.chooser_status.setObjectName("status")
+        bl.addWidget(self.chooser_status)
+        cl.addWidget(body, 1)
+        self.stack = stack
+        stack.addWidget(chooser)
+
+        # ---- page 1: preview ----
+        preview_page = QtWidgets.QWidget()
+        preview_page.setObjectName("root")
+        pl = QtWidgets.QVBoxLayout(preview_page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+        pheader = QtWidgets.QFrame()
+        pheader.setObjectName("header")
+        phl = QtWidgets.QVBoxLayout(pheader)
+        phl.setContentsMargins(22, 16, 22, 16)
+        phl.setSpacing(2)
+        self.preview_title = QtWidgets.QLabel("Screenshot ready")
+        self.preview_title.setObjectName("title")
+        self.info_label = QtWidgets.QLabel("")
+        self.info_label.setObjectName("subtitle")
+        phl.addWidget(self.preview_title)
+        phl.addWidget(self.info_label)
+        pl.addWidget(pheader)
+        pbody = QtWidgets.QVBoxLayout()
+        pbody.setContentsMargins(18, 16, 18, 14)
+        pbody.setSpacing(12)
+        self.preview = PreviewLabel()
+        pbody.addWidget(self.preview, 1)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(10)
+        self.status_label = QtWidgets.QLabel("")
+        self.status_label.setObjectName("status")
+        self.status_label.setWordWrap(True)
+        row.addWidget(self.status_label, 1)
+        self.new_btn = QtWidgets.QPushButton("New")
+        self.new_btn.setToolTip("Take another screenshot")
+        self.saveas_btn = QtWidgets.QPushButton("Save as...")
+        self.save_btn = QtWidgets.QPushButton("Save")
+        self.save_btn.setToolTip("Save to ~/Pictures/Screenshots")
+        self.copy_btn = QtWidgets.QPushButton("Copy")
+        self.copy_btn.setObjectName("primary")
+        self.copy_btn.setToolTip("Copy the screenshot to the clipboard")
+        for b in (self.new_btn, self.saveas_btn, self.save_btn, self.copy_btn):
+            b.setCursor(Qt.PointingHandCursor)
+            row.addWidget(b)
+        self.new_btn.clicked.connect(self.new_capture)
+        self.saveas_btn.clicked.connect(self.save_as)
+        self.save_btn.clicked.connect(self.save_default)
+        self.copy_btn.clicked.connect(self.copy_to_clipboard)
+        pbody.addLayout(row)
+        pl.addLayout(pbody, 1)
+        stack.addWidget(preview_page)
+
+        esc = QtWidgets.QShortcut(QtGui.QKeySequence(Qt.Key_Escape), self)
+        esc.activated.connect(self._escape)
+
+    # ---- navigation ----
+    def _escape(self):
+        if self.stack.currentIndex() == 0:
+            self.close()
+        else:
+            self.new_capture()
+
+    def new_capture(self):
+        self.stack.setCurrentIndex(0)
+        self.shot = QtGui.QPixmap()
+        self.preview.clear_image()
+        self.status_label.setText("")
+        self.resize(660, 440)
+        self.chooser_status.setText("Press F10 in any app to open this window.")
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _back_to_chooser(self, message):
+        self.new_capture()
+        if message:
+            self.chooser_status.setText(message)
+
+    # ---- capture ----
+    def start_capture(self, mode):
+        self.pending_mode = mode
+        self.chooser_status.setText("Preparing the screenshot...")
+        self.hide()
+        QtCore.QTimer.singleShot(220, self._do_capture)
+
+    def _do_capture(self):
+        mode = self.pending_mode
+        self.pending_mode = None
+        if mode == "full":
+            pixmap = grab_virtual_desktop()
+            if pixmap.isNull():
+                self._back_to_chooser("Could not capture the screen. Try again.")
+                return
+            self.show_preview(pixmap)
+            return
+        self._close_overlays()
+        windows = x11_windows() if mode == "window" else None
+        screens = QtWidgets.QApplication.screens()
+        made = 0
+        for screen in screens:
+            frozen = grab_screen_pixmap(screen)
+            if frozen.isNull():
+                continue
+            overlay = CaptureOverlay(screen, frozen, mode, windows=windows, colors=self.colors)
+            overlay.selected.connect(self._overlay_result)
+            overlay.setAttribute(Qt.WA_DeleteOnClose, True)
+            self.overlays.append(overlay)
+            made += 1
+        if not made:
+            self._back_to_chooser("Could not capture the screen. Try again.")
+            return
+        for overlay in self.overlays:
+            overlay.showFullScreen()
+        for overlay in self.overlays:
+            overlay.raise_()
+
+    def _close_overlays(self):
+        overlays = self.overlays
+        self.overlays = []
+        for overlay in overlays:
+            try:
+                overlay.selected.disconnect()
+            except Exception:
+                pass
+            try:
+                overlay.close()
+            except Exception:
+                pass
+
+    def _overlay_result(self, pixmap):
+        self._close_overlays()
+        if pixmap is None or (hasattr(pixmap, "isNull") and pixmap.isNull()):
+            self._back_to_chooser("")
+            return
+        self.show_preview(pixmap)
+
+    # ---- preview ----
+    def show_preview(self, pixmap):
+        self.shot = pixmap
+        self.preview.set_image(pixmap)
+        self.info_label.setText("%d \u00d7 %d pixels" % (pixmap.width(), pixmap.height()))
+        self.status_label.setText("")
+        self.stack.setCurrentIndex(1)
+        if self.width() < 900 or self.height() < 620:
+            self.resize(920, 640)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        # Like the Windows 11 Snipping Tool, every new screenshot goes to the
+        # clipboard at once. The Copy button copies it again when needed.
+        self.copy_to_clipboard()
+
+    def copy_to_clipboard(self):
+        if self.shot.isNull():
+            return
+        try:
+            QtWidgets.QApplication.clipboard().setPixmap(self.shot)
+            self.status_label.setText("Copied to clipboard.")
+        except Exception:
+            self.status_label.setText("Could not copy to the clipboard.")
+
+    def default_save_path(self):
+        try:
+            os.makedirs(screenshot_dir(), exist_ok=True)
+        except OSError:
+            pass
+        return unique_path(os.path.join(screenshot_dir(), default_filename()))
+
+    def save_to(self, path, label="Saved to"):
+        if self.shot.isNull() or not path:
+            return False
+        if not path.lower().endswith(".png") and "." not in os.path.basename(path):
+            path += ".png"
+        folder = os.path.dirname(os.path.abspath(path))
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            pass
+        if not self.shot.save(path, "PNG"):
+            self.status_label.setText("Could not save the screenshot to " + path)
+            return False
+        self.last_dir = folder
+        self.status_label.setText("%s %s" % (label, path))
+        return True
+
+    def save_default(self):
+        ok = self.save_to(self.default_save_path())
+        if ok:
+            self.save_btn.setText("Saved")
+
+    def save_as(self):
+        if self.shot.isNull():
+            return
+        start_dir = self.last_dir if os.path.isdir(self.last_dir) else screenshot_dir()
+        start = os.path.join(start_dir, default_filename())
+        path, _filter = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save screenshot", start, "PNG image (*.png);;All files (*)")
+        if path:
+            ok = self.save_to(path)
+            if ok:
+                self.save_btn.setText("Saved")
+
+    def closeEvent(self, event):
+        self._close_overlays()
+        super(ScreenshotWindow, self).closeEvent(event)
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+def arg_value(args, name, default=None):
+    if name in args:
+        idx = args.index(name)
+        if idx + 1 < len(args):
+            return args[idx + 1]
+    return default
+
+
+def main():
+    args = sys.argv[1:]
+    grab_out = arg_value(args, "--grab")
+    shot_out = arg_value(args, "--screenshot")
+    preview_file = arg_value(args, "--test-preview")
+
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setFont(QtGui.QFont("Ubuntu", 10))
+    window = ScreenshotWindow()
+
+    if grab_out:
+        window.hide()
+        def do_grab():
+            pixmap = grab_virtual_desktop()
+            ok = (not pixmap.isNull()) and pixmap.save(grab_out, "PNG")
+            print(("Saved " if ok else "Failed to save ") + grab_out)
+            app.exit(0 if ok else 1)
+        QtCore.QTimer.singleShot(300, do_grab)
+        return app.exec_()
+
+    if preview_file:
+        pixmap = QtGui.QPixmap(preview_file)
+        if pixmap.isNull():
+            pixmap = QtGui.QPixmap(800, 500)
+            pixmap.fill(QtGui.QColor(window.colors.get("bg_card", "#0f2119")))
+        window.show_preview(pixmap)
+        window.status_label.setText("Copied to clipboard.")
+    else:
+        window.show()
+
+    if shot_out:
+        def do_shot():
+            window.grab().save(shot_out, "PNG")
+            print("Saved window picture " + shot_out)
+            app.quit()
+        QtCore.QTimer.singleShot(800, do_shot)
+
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

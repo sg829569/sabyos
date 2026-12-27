@@ -851,14 +851,31 @@ def openbox_click_focus_fix(text):
     return _OB_CLIENT_RE.sub(fix_client, text, count=1)
 
 
+def openbox_screenshot_fix(text):
+    """Add the F10 screenshot key and replace the old gnome-screenshot key."""
+    if 'key="F10"' not in text and "<keyboard>" in text:
+        binding = """  <keybind key="F10">
+    <action name="Execute">
+      <command>/usr/local/bin/sabyos-screenshot</command>
+    </action>
+  </keybind>
+"""
+        text = text.replace("<keyboard>", "<keyboard>" + chr(10) + binding, 1)
+    if "gnome-screenshot" in text:
+        text = text.replace("<command>gnome-screenshot -i</command>",
+                            "<command>/usr/local/bin/sabyos-screenshot</command>")
+    return text
+
+
 def update_openbox(text=None, theme=None, content=None):
     src = content if content is not None else (text or "")
     out = re.sub(r"(<theme>.*?<name>)[^<]*(</name>)",
                  lambda m: m.group(1) + theme["openbox_theme"] + m.group(2),
                  src, count=1, flags=re.S)
     # Older configs (for example /etc/skel from an older ISO, copied to a new
-    # user home) still focus on every click; fix them when the theme is
-    # written (Hotfix 36).
+    # user home) still focus on every click and use gnome-screenshot; fix
+    # them when the theme is written (Hotfix 36, Hotfix 39).
+    out = openbox_screenshot_fix(out)
     return openbox_click_focus_fix(out)
 
 

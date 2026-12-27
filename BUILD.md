@@ -563,6 +563,29 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 39 (1.6.0.38) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-screenshot` and `usr/local/bin/sabyos-magnify` (mode
+0755; Python 3 and PyQt5, which is already in the ISO),
+`usr/share/applications/sabyos-screenshot.desktop`,
+`usr/share/applications/sabyos-magnify.desktop` and the hicolor icons
+`usr/share/icons/hicolor/{16x16,22x22,24x24,32x32,48x48,64x64,128x128,256x256,512x512}/apps/sabyos-screenshot.png`
+and `sabyos-magnify.png` (18 PNG files). Changed files:
+`etc/xdg/openbox/LXDE/rc.xml` (F10 and Print run
+`/usr/local/bin/sabyos-screenshot`), `etc/xdg/kglobalshortcutsrc` and
+`etc/skel/.config/kglobalshortcutsrc` (KDE global shortcut
+`[services][sabyos-screenshot.desktop]` `_launch=F10,none,Take Screenshot`),
+`usr/local/bin/sabyos-installed-fix` (`openbox_screenshot_fix` adds the F10
+key and replaces `gnome-screenshot` in old user Openbox configs; new
+`fix_kglobalshortcuts` adds the F10 shortcut to existing user KDE shortcut
+files; both run from `fix_user_home`), `usr/local/bin/sabyos-theme`
+(`openbox_screenshot_fix` runs in `update_openbox`),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-screenshot` and
+`sabyos-magnify`), `etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update feed
+gains 22 files (659: images and desktop entries are included as before). The
+ISO carries the two apps, the desktop entries and the icons.
+
 **Hotfix 37 (1.6.0.36) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/local/bin/sabyos-lockdown-ue4ss` (guarded copies of the stock
