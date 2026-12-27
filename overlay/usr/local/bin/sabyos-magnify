@@ -268,7 +268,7 @@ class MagnifierWindow(QtWidgets.QWidget):
     def _tick(self):
         if self.dragging or not self.isVisible():
             return
-        cursor = QtWidgets.QCursor.pos()
+        cursor = QtGui.QCursor.pos()
         pane = QtCore.QRect(self.mapToGlobal(QtCore.QPoint(0, 0)), self.size())
         inside = pane.contains(cursor)
         if inside:
@@ -389,10 +389,24 @@ class MagnifierWindow(QtWidgets.QWidget):
         painter.end()
 
     # ---- input ----
+    def quit_app(self):
+        self._timer.stop()
+        self.close()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        super(MagnifierWindow, self).closeEvent(event)
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def keyPressEvent(self, event):
         key = event.key()
         if key in (Qt.Key_Escape, Qt.Key_Q):
-            self.close()
+            self.quit_app()
         elif key in (Qt.Key_Plus, Qt.Key_Equal):
             self.change_zoom(ZOOM_STEP)
         elif key in (Qt.Key_Minus, Qt.Key_Underscore):
@@ -424,7 +438,7 @@ class MagnifierWindow(QtWidgets.QWidget):
                     self.change_zoom(ZOOM_STEP)
                     return
                 if name == "close":
-                    self.close()
+                    self.quit_app()
                     return
                 self.dragging = True
                 self.drag_offset = event.globalPos() - self.frameGeometry().topLeft()

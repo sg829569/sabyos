@@ -1076,7 +1076,7 @@
     {
       "path": "usr/local/bin/sabyos-magnify",
       "url": "files/usr/local/bin/sabyos-magnify",
-      "sha256": "00fc3aa25f59603bb6ba4f88c0d37114f7bba5b763a8ffbbdfc2ce1efc24d0ff",
+      "sha256": "83c0d1ad01ef186f7582a6d364f718090088913752f321a7bffe1f69f12cf5cb",
       "mode": "0755"
     },
     {
