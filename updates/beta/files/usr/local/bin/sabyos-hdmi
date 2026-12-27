@@ -1,0 +1,755 @@
+#!/usr/bin/python3
+"""sabyOS HDMI and display driver helper (Hotfix 38).
+
+Checks the graphics driver, firmware and X11 tools that an HDMI or
+DisplayPort monitor needs on a laptop. It installs missing Debian driver
+packages online, removes 'nomodeset' from the installed GRUB settings and
+loads the graphics and HDMI audio kernel modules.
+
+The desktop session turns on a connected monitor: sabyos-display-hotplug
+runs at LXDE login and uses xrandr to enable new HDMI/DisplayPort outputs.
+
+Usage:
+  sabyos-hdmi status     JSON report: GPUs, driver, HDMI connectors, packages
+  sabyos-hdmi detect     short text report
+  sabyos-hdmi drivers    detected laptop hardware and the Linux drivers
+  sudo sabyos-hdmi fix   install missing drivers and fix GRUB now
+  sabyos-hdmi --auto     boot service mode: quiet, wait for Internet if needed
+  sabyos-hdmi help
+SABYOS_ROOT is used by host tests only.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+LOG = "/var/log/sabyos-hdmi.log"
+OK_MARKER = "/var/lib/sabyos/hdmi-ok"
+APT_TIMEOUT = 900
+NET_WAIT = 90
+GENERIC_PACKAGES = ["xserver-xorg-core", "x11-xserver-utils", "lxrandr"]
+BAD_DRIVERS = {"", "simpledrm", "efifb", "vesa", "fbdev", "vga16fb"}
+
+# vendor, PCI class prefix, device ("" = any), name, kernel modules, packages
+HARDWARE_RULES = [
+    ("1002", "03", "", "AMD Radeon graphics",
+     ["amdgpu", "snd_hda_intel"],
+     ["firmware-amd-graphics", "xserver-xorg-video-amdgpu",
+      "mesa-vulkan-drivers", "mesa-va-drivers"]),
+    ("8086", "03", "", "Intel graphics", ["i915"],
+     ["xserver-xorg-video-intel"]),
+    ("10de", "03", "", "NVIDIA graphics", ["nouveau"],
+     ["firmware-misc-nonfree"]),
+    ("15ad", "03", "", "VMware graphics", ["vmwgfx"],
+     ["xserver-xorg-video-vmware"]),
+    ("1234", "03", "", "QEMU graphics", ["bochs_drm", "virtio_gpu", "qxl"], []),
+    ("1b36", "03", "", "QEMU graphics", ["qxl", "virtio_gpu"], []),
+    ("1af4", "03", "", "VirtIO graphics", ["virtio_gpu"], []),
+    ("80ee", "03", "", "VirtualBox graphics", ["vboxvideo"], []),
+    ("1002", "04", "15de", "AMD HDMI audio",
+     ["snd_hda_intel", "snd_hda_codec_hdmi"], ["firmware-amd-graphics"]),
+    ("1022", "04", "15e2", "AMD audio coprocessor",
+     ["snd_pci_acp3x", "snd_rn_pci_acp3x"], []),
+    ("1022", "04", "", "AMD audio",
+     ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"], []),
+    ("1002", "04", "", "AMD HDMI audio",
+     ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"],
+     ["firmware-amd-graphics"]),
+    ("8086", "04", "", "Intel audio",
+     ["snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"],
+     ["firmware-intel-sound", "firmware-sof-signed"]),
+    # Wi-Fi and Ethernet cards used in laptops.
+    ("10ec", "02", "c821", "Realtek RTL8821CE Wi-Fi",
+     ["rtw88_8821ce", "rtw88_pci", "rtw88_core"],
+     ["firmware-realtek", "wpasupplicant"]),
+    ("10ec", "02", "c822", "Realtek RTL8822CE Wi-Fi",
+     ["rtw88_8822ce", "rtw88_pci", "rtw88_core"],
+     ["firmware-realtek", "wpasupplicant"]),
+    ("10ec", "02", "b822", "Realtek RTL8822BE Wi-Fi",
+     ["rtw88_8822be", "rtw88_pci", "rtw88_core"],
+     ["firmware-realtek", "wpasupplicant"]),
+    ("10ec", "02", "b852", "Realtek RTL8852BE Wi-Fi",
+     ["rtw89_8852be", "rtw89_pci", "rtw89_core"],
+     ["firmware-realtek", "wpasupplicant"]),
+    ("10ec", "02", "8168", "Realtek Ethernet", ["r8169"],
+     ["firmware-realtek"]),
+    ("10ec", "02", "8125", "Realtek 2.5G Ethernet", ["r8169"], []),
+    ("10ec", "02", "", "Realtek network",
+     ["r8169", "rtw88_8822ce", "rtw88_8822be", "rtw89_8852ae",
+      "rtw89_8852be", "rtw89_8852ce"],
+     ["firmware-realtek", "wpasupplicant"]),
+    ("8086", "02", "", "Intel network",
+     ["e1000e", "igb", "igc", "iwlwifi", "iwlmvm"],
+     ["firmware-iwlwifi", "wpasupplicant"]),
+    ("168c", "02", "", "Atheros network",
+     ["ath9k", "ath10k_pci", "ath11k_pci"],
+     ["firmware-atheros", "wpasupplicant"]),
+    ("14e4", "02", "", "Broadcom network",
+     ["brcmfmac", "bnx2", "tg3"],
+     ["firmware-brcm80211", "wpasupplicant"]),
+    ("14c3", "02", "", "MediaTek network",
+     ["mt7921e", "mt7615e", "mt76x2e"],
+     ["firmware-misc-nonfree", "wpasupplicant"]),
+    ("1af4", "02", "", "VirtIO network", ["virtio_net"], []),
+    ("15ad", "02", "", "VMware network", ["vmxnet3"], []),
+    # AMD system, USB, serial and crypto controllers (Picasso / Raven).
+    ("1022", "08", "", "AMD system controller",
+     ["pinctrl-amd", "ccp", "k10temp"], []),
+    ("1022", "0c", "", "AMD serial controller",
+     ["i2c-piix4", "i2c-designware-platform"], []),
+    ("1022", "10", "", "AMD crypto controller", ["ccp"], []),
+    ("1022", "13", "", "AMD processor controller", ["k10temp"], []),
+]
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def read_small(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def log(text):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+    try:
+        path = root_path(LOG)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def emit(obj):
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def which_tool(name, fallbacks=()):
+    found = shutil.which(name)
+    if found:
+        return found
+    for p in fallbacks:
+        for c in (root_path(p), p):
+            if os.path.isfile(c) and os.access(c, os.X_OK):
+                return c
+    return None
+
+
+def run(cmd, timeout=60, env=None):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=timeout, env=env)
+        return p.returncode, (p.stdout or "")
+    except subprocess.TimeoutExpired:
+        return -1, "timed out"
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def norm_hex(text, width):
+    text = text.strip().lower()
+    if text.startswith("0x"):
+        text = text[2:]
+    if re.fullmatch(r"[0-9a-f]{1,%d}" % width, text):
+        return text.zfill(width)
+    return ""
+
+
+def norm_id(text):
+    return norm_hex(text, 4)
+
+
+def gpu_driver_ok(gpu):
+    driver = gpu.get("driver", "")
+    vendor = gpu.get("vendor", "")
+    if driver in BAD_DRIVERS:
+        return False
+    if vendor == "1002":
+        return driver == "amdgpu"
+    if vendor == "8086":
+        return driver in ("i915", "xe")
+    if vendor == "10de":
+        return driver in ("nouveau", "nvidia", "nvidia_drm")
+    return True
+
+
+def gpus():
+    base = os.environ.get("SABYOS_DRM") or root_path("/sys/class/drm")
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        if not re.fullmatch(r"card\d+", name):
+            continue
+        folder = os.path.join(base, name, "device")
+        if not os.path.isdir(folder):
+            continue
+        vendor = norm_id(read_small(os.path.join(folder, "vendor")))
+        device = norm_id(read_small(os.path.join(folder, "device")))
+        driver = ""
+        try:
+            target = os.readlink(os.path.join(folder, "driver"))
+            driver = os.path.basename(target.rstrip("/"))
+        except OSError:
+            driver = ""
+        out.append({"card": name, "vendor": vendor, "device": device,
+                    "driver": driver})
+    return out
+
+
+def connectors():
+    base = os.environ.get("SABYOS_DRM") or root_path("/sys/class/drm")
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        m = re.fullmatch(r"(card\d+)-(.+)", name)
+        if not m or m.group(2).lower().startswith("writeback"):
+            continue
+        folder = os.path.join(base, name)
+        status_path = os.path.join(folder, "status")
+        if not os.path.isfile(status_path):
+            continue
+        out.append({
+            "name": m.group(2),
+            "card": m.group(1),
+            "sysfs": name,
+            "status": read_small(status_path) or "unknown",
+            "enabled": read_small(os.path.join(folder, "enabled")) or "unknown",
+        })
+    return out
+
+
+def is_external(name):
+    if re.match(r"^(eDP|LVDS|DSI)", name, re.I):
+        return False
+    if name.lower().startswith("writeback"):
+        return False
+    return True
+
+
+def scan_pci():
+    base = os.environ.get("SABYOS_PCI_DIR") or root_path("/sys/bus/pci/devices")
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for slot in names:
+        folder = os.path.join(base, slot)
+        if not os.path.isdir(folder):
+            continue
+        vendor = norm_id(read_small(os.path.join(folder, "vendor")))
+        device = norm_id(read_small(os.path.join(folder, "device")))
+        klass = norm_hex(read_small(os.path.join(folder, "class")), 6)
+        if not (vendor or device or klass):
+            continue
+        out.append({"slot": slot, "vendor": vendor, "device": device,
+                    "class": klass})
+    return out
+
+
+def match_rule(dev):
+    for vendor, cls_prefix, device, name, modules, packages in HARDWARE_RULES:
+        if dev["vendor"] != vendor:
+            continue
+        if not dev["class"].startswith(cls_prefix):
+            continue
+        if device and dev["device"] != device:
+            continue
+        return {"name": name, "modules": list(modules),
+                "packages": list(packages)}
+    return None
+
+
+def hardware_report():
+    out = []
+    for dev in scan_pci():
+        rule = match_rule(dev)
+        if not rule:
+            continue
+        item = dict(dev)
+        item.update(rule)
+        out.append(item)
+    return out
+
+
+def package_installed(pkg):
+    tool = which_tool("dpkg-query", ["/usr/bin/dpkg-query"])
+    if not tool:
+        return False
+    code, out = run([tool, "-W", "-f=${Status}", pkg], 15)
+    return code == 0 and "install ok installed" in out
+
+
+def firmware_complete(pkg):
+    path = root_path("/var/lib/dpkg/info/%s.list" % pkg)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return True
+    for line in lines:
+        s = line.strip()
+        if not (s.startswith("/lib/firmware/") or s.startswith("/usr/lib/firmware/")):
+            continue
+        if s.endswith("/"):
+            continue
+        if not os.path.exists(root_path(s)):
+            return False
+    return True
+
+
+def status():
+    gpu_list = gpus()
+    for g in gpu_list:
+        g["driver_ok"] = gpu_driver_ok(g)
+    hw = hardware_report()
+    packages = []
+    for item in hw:
+        for p in item["packages"]:
+            if p not in packages:
+                packages.append(p)
+    for p in GENERIC_PACKAGES:
+        if p not in packages:
+            packages.append(p)
+    package_states = {}
+    missing = []
+    reinstall = []
+    for p in packages:
+        if not package_installed(p):
+            package_states[p] = "missing"
+            missing.append(p)
+        elif p.startswith("firmware-") and not firmware_complete(p):
+            package_states[p] = "repair needed"
+            reinstall.append(p)
+        else:
+            package_states[p] = "installed"
+    modules = []
+    for item in hw:
+        for m in item["modules"]:
+            if m not in modules:
+                modules.append(m)
+    conns = connectors()
+    external = [c["name"] for c in conns
+                if c["status"] == "connected" and is_external(c["name"])]
+    ext_disabled = [c["name"] for c in conns
+                    if c["status"] == "connected" and is_external(c["name"])
+                    and c["enabled"] != "enabled"]
+    cmdline = read_small(root_path("/proc/cmdline")).split()
+    nomodeset = "nomodeset" in cmdline
+    live = "boot=live" in cmdline
+    drivers_ok = bool(gpu_list) and all(g["driver_ok"] for g in gpu_list)
+    ok = drivers_ok and not nomodeset and not missing and not reinstall
+    return {
+        "ok": ok,
+        "gpus": gpu_list,
+        "driver_ok": drivers_ok,
+        "gpu_driver": ", ".join(sorted({g["driver"] for g in gpu_list if g["driver"]})),
+        "nomodeset": nomodeset,
+        "live": live,
+        "connectors": conns,
+        "external_connected": external,
+        "external_disabled": ext_disabled,
+        "packages": package_states,
+        "missing": missing,
+        "reinstall": reinstall,
+        "modules": {m: os.path.exists(root_path("/sys/module/" + m))
+                    for m in modules},
+        "marker": os.path.exists(root_path(OK_MARKER)),
+        "needs_fix": bool(missing or reinstall or nomodeset
+                          or (gpu_list and not drivers_ok)),
+    }
+
+
+def remove_nomodeset():
+    if not os.path.isfile(root_path("/boot/grub/grub.cfg")):
+        return False
+    files = [root_path("/etc/default/grub")]
+    folder = root_path("/etc/default/grub.d")
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".cfg"):
+                files.append(os.path.join(folder, name))
+    except OSError:
+        pass
+    changed = []
+    for path in files:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        out = []
+        file_changed = False
+        for line in lines:
+            s = line.strip()
+            if s.startswith(("GRUB_CMDLINE_LINUX_DEFAULT=", "GRUB_CMDLINE_LINUX=")):
+                key, val = line.split("=", 1)
+                inner = val.strip()
+                quote = ""
+                if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "\"'":
+                    quote = inner[0]
+                    inner = inner[1:-1]
+                words = inner.split()
+                if "nomodeset" in words:
+                    words = [w for w in words if w != "nomodeset"]
+                    line = "%s=%s%s%s" % (key, quote, " ".join(words), quote)
+                    file_changed = True
+            out.append(line)
+        if file_changed:
+            try:
+                tmp = path + ".sabyos-tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(out) + "\n")
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, path)
+                changed.append(path)
+            except OSError:
+                pass
+    if not changed:
+        return False
+    updater = which_tool("update-grub", ["/usr/sbin/update-grub", "/usr/bin/update-grub"])
+    if updater:
+        code, out = run([updater], 120)
+        tail = (out or "").strip().splitlines()
+        log("update-grub rc=%s: %s" % (code, tail[-1] if tail else ""))
+    return True
+
+
+def network_available(wait_seconds):
+    flag = os.environ.get("SABYOS_HDMI_NET", "")
+    if flag == "0":
+        return False
+    if flag == "1" or PREFIX:
+        return True
+    if wait_seconds <= 0:
+        return True
+    deadline = time.time() + wait_seconds
+    while True:
+        try:
+            with socket.create_connection(("deb.debian.org", 80), timeout=5):
+                return True
+        except OSError:
+            if time.time() >= deadline:
+                return False
+            time.sleep(5)
+
+
+def install_packages(missing, reinstall):
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        return "apt-get was not found.", list(missing) + list(reinstall)
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    base = [apt,
+            "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::Check-Date=false",
+            "-o", "Acquire::http::Timeout=20",
+            "-o", "Acquire::https::Timeout=20",
+            "-o", "Acquire::Retries=1",
+            "-o", "DPkg::Lock::Timeout=300"]
+    log("apt-get update")
+    code, out = run(base + ["update"], 240, env)
+    if code != 0:
+        tail = "\n".join((out or "").strip().splitlines()[-4:])
+        log("apt-get update failed (rc=%s): %s" % (code, tail))
+        return "The package list could not be downloaded. Check the Internet connection.", list(missing) + list(reinstall)
+    failed = []
+    if missing:
+        log("apt-get install: " + " ".join(missing))
+        code, out = run(base + ["-y", "--no-install-recommends", "install"] + list(missing),
+                        APT_TIMEOUT, env)
+        if code != 0:
+            tail = "\n".join((out or "").strip().splitlines()[-5:])
+            log("apt-get install failed (rc=%s): %s" % (code, tail))
+        for p in missing:
+            if not package_installed(p):
+                failed.append(p)
+    if reinstall:
+        log("apt-get --reinstall: " + " ".join(reinstall))
+        code, out = run(base + ["-y", "--no-install-recommends", "--reinstall",
+                                "install"] + list(reinstall), APT_TIMEOUT, env)
+        if code != 0:
+            tail = "\n".join((out or "").strip().splitlines()[-5:])
+            log("apt-get --reinstall failed (rc=%s): %s" % (code, tail))
+        for p in reinstall:
+            if not package_installed(p) or not firmware_complete(p):
+                failed.append(p)
+    if failed:
+        return "Some driver packages could not be installed: " + ", ".join(failed), failed
+    return "", []
+
+
+def load_modules(hw):
+    modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
+    if not modprobe:
+        return []
+    mods = []
+    for item in hw:
+        for m in item["modules"]:
+            if m not in mods:
+                mods.append(m)
+    loaded = []
+    for m in mods:
+        if os.path.exists(root_path("/sys/module/" + m)):
+            continue
+        code, _ = run([modprobe, "-q", m], 20)
+        if code == 0:
+            loaded.append(m)
+    return loaded
+
+
+def write_marker(info):
+    try:
+        path = root_path(OK_MARKER)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("The graphics and HDMI drivers are ready\n")
+            fh.write("driver=%s\n" % (info.get("gpu_driver") or "unknown"))
+            fh.write("date=%s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    except OSError:
+        pass
+
+
+def apply_fixes():
+    info = status()
+    actions = []
+    reboot = False
+    if not info["gpus"]:
+        actions.append("No graphics card was found in /sys/class/drm.")
+        log("No graphics card found; nothing to do.")
+        return actions, info, reboot
+    if info["nomodeset"]:
+        if remove_nomodeset():
+            actions.append("Removed nomodeset from the GRUB boot settings.")
+            log("nomodeset was removed from GRUB. Restart the computer to load the graphics driver.")
+            reboot = True
+        else:
+            actions.append("The computer booted with nomodeset; GRUB could not be changed.")
+            log("Kernel command line has nomodeset but GRUB was not changed.")
+    hw = hardware_report()
+    missing = list(info["missing"])
+    reinstall = list(info["reinstall"])
+    if (missing or reinstall) and not os.environ.get("SABYOS_HDMI_NOAPT"):
+        try:
+            wait = int(os.environ.get("SABYOS_HDMI_WAIT", str(NET_WAIT)))
+        except ValueError:
+            wait = NET_WAIT
+        if not network_available(wait):
+            msg = "No Internet connection; missing driver packages were not installed."
+            actions.append(msg)
+            log(msg)
+        else:
+            msg, failed = install_packages(missing, reinstall)
+            if not failed:
+                actions.append("Installed driver packages: " + ", ".join(missing + reinstall))
+                log("Installed driver packages: " + ", ".join(missing + reinstall))
+            else:
+                actions.append("Could not install: " + ", ".join(failed))
+                log("Could not install: " + ", ".join(failed) + ((" (%s)" % msg) if msg else ""))
+    elif (missing or reinstall) and os.environ.get("SABYOS_HDMI_NOAPT"):
+        actions.append("Driver packages missing: " + ", ".join(missing + reinstall))
+    loaded = load_modules(hw)
+    if loaded:
+        actions.append("Loaded kernel modules: " + ", ".join(loaded))
+        log("Loaded kernel modules: " + ", ".join(loaded))
+    info = status()
+    if not info["nomodeset"] and info["gpus"] and not info["driver_ok"]:
+        modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
+        if modprobe:
+            for g in info["gpus"]:
+                if g["driver_ok"]:
+                    continue
+                drv = ""
+                if g["vendor"] == "1002":
+                    drv = "amdgpu"
+                elif g["vendor"] == "8086":
+                    drv = "i915"
+                elif g["vendor"] == "10de":
+                    drv = "nouveau"
+                if drv:
+                    run([modprobe, "-q", drv], 20)
+            info = status()
+    if info["ok"] and not info["nomodeset"]:
+        write_marker(info)
+        if not actions:
+            actions.append("The graphics and HDMI drivers are already ready.")
+            log("Drivers are ready.")
+    elif not info["ok"]:
+        try:
+            os.unlink(root_path(OK_MARKER))
+        except OSError:
+            pass
+    if info["gpus"] and not info["nomodeset"] and not info["ok"]:
+        if info["missing"] or info["reinstall"]:
+            actions.append("Missing driver packages: " + ", ".join(info["missing"] + info["reinstall"]))
+        elif not info["driver_ok"]:
+            actions.append("The graphics driver is not active. Restart the computer. If it still fails, run: dmesg | grep -i amdgpu")
+    return actions, info, reboot
+
+
+def cmd_detect():
+    info = status()
+    print("sabyOS HDMI and display driver status")
+    if info["gpus"]:
+        for g in info["gpus"]:
+            state = "active" if g["driver_ok"] else "not active"
+            print("GPU %s: %s:%s driver %s (%s)"
+                  % (g["card"], g["vendor"] or "?", g["device"] or "?",
+                     g["driver"] or "none", state))
+    else:
+        print("GPU: none found in /sys/class/drm")
+    print("Graphics driver: %s" % ("ready" if info["driver_ok"] else "NOT ready"))
+    print("nomodeset in boot options: %s" % ("yes" if info["nomodeset"] else "no"))
+    conns = info["connectors"]
+    if conns:
+        for c in conns:
+            kind = "external" if is_external(c["name"]) else "built-in"
+            print("Display %s (%s): %s, %s" % (c["name"], kind, c["status"], c["enabled"]))
+    else:
+        print("Displays: none found (is the graphics driver loaded?)")
+    if info["external_connected"]:
+        if info["external_disabled"]:
+            print("HDMI/DisplayPort monitor connected but off: %s"
+                  % ", ".join(info["external_disabled"]))
+        else:
+            print("HDMI/DisplayPort monitor on: %s" % ", ".join(info["external_connected"]))
+    else:
+        print("HDMI/DisplayPort monitor: not connected")
+    if info["missing"] or info["reinstall"]:
+        print("Driver packages to install or repair: %s"
+              % ", ".join(info["missing"] + info["reinstall"]))
+    else:
+        print("Driver packages: ready")
+    print("HDMI audio module: %s"
+          % ("loaded" if info["modules"].get("snd_hda_codec_hdmi") else "not loaded"))
+    if info["ok"]:
+        print("Result: HDMI output is ready.")
+    elif info["nomodeset"]:
+        print("Result: the computer booted with nomodeset. Run 'sudo sabyos-hdmi fix' and restart.")
+    elif info["missing"] or info["reinstall"]:
+        print("Result: run 'sudo sabyos-hdmi fix' to install the missing driver packages.")
+    elif not info["gpus"]:
+        print("Result: no graphics card was found.")
+    else:
+        print("Result: run 'sudo sabyos-hdmi fix'.")
+    return 0
+
+
+def cmd_drivers():
+    hw = hardware_report()
+    print("sabyOS laptop drivers")
+    print("Detected hardware and the Linux drivers for it:")
+    if not hw:
+        print("- No PCI hardware was found in /sys/bus/pci/devices.")
+    for item in hw:
+        print("- %s %s [%s:%s class %s]"
+              % (item["slot"], item["name"], item["vendor"], item["device"], item["class"]))
+        print("    kernel modules: %s" % (", ".join(item["modules"]) or "built in"))
+        if item["packages"]:
+            states = []
+            for p in item["packages"]:
+                states.append(p + (" (installed)" if package_installed(p) else " (missing)"))
+            print("    driver packages: %s" % ", ".join(states))
+        else:
+            print("    driver packages: none needed")
+    print("Note: Windows .inf and .sys drivers from your laptop CD or download cannot load in Linux.")
+    print("Linux uses the kernel modules and Debian firmware above. Run 'sudo sabyos-hdmi fix' to install missing packages.")
+    return 0
+
+
+def cmd_fix():
+    if os.geteuid() != 0 and not PREFIX:
+        admin = which_tool("sabyos-admin-run", ["/usr/local/bin/sabyos-admin-run"])
+        if admin:
+            os.execv(admin, [admin, "/usr/local/bin/sabyos-hdmi", "fix"])
+        print("Administrator rights are needed. Run: sudo sabyos-hdmi fix")
+        return 1
+    actions, info, reboot = apply_fixes()
+    for action in actions:
+        print(action)
+    if reboot:
+        print("Restart the computer. Then log in and connect the HDMI monitor.")
+        return 0
+    if info["ok"]:
+        if info["external_disabled"]:
+            print("HDMI monitor is connected but off: " + ", ".join(info["external_disabled"]))
+            print("Log out and log in again, or run: sabyos-display-hotplug --once")
+        elif info["external_connected"]:
+            print("HDMI output is ready: " + ", ".join(info["external_connected"]))
+        else:
+            print("The graphics and HDMI drivers are ready. Connect the HDMI monitor; the desktop turns it on.")
+        return 0
+    if not info["gpus"]:
+        return 1
+    if info["nomodeset"]:
+        print("This boot has no HDMI output because of nomodeset. Restart after the GRUB change.")
+    elif not info["driver_ok"]:
+        print("The graphics driver is not active. Restart the computer. Then run: sabyos-hdmi detect")
+    elif info["missing"] or info["reinstall"]:
+        print("Some driver packages are still missing. Check the Internet connection and run it again: sudo sabyos-hdmi fix")
+    return 1
+
+
+def cmd_auto():
+    if os.geteuid() != 0 and not PREFIX:
+        log("--auto needs root.")
+        return 0
+    try:
+        actions, _info, _reboot = apply_fixes()
+        if actions:
+            log("auto: " + " | ".join(actions))
+    except Exception as exc:
+        log("auto error: %s" % exc)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print(__doc__.strip())
+        return 2
+    cmd = args[0]
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if cmd == "status":
+        emit(status())
+        return 0
+    if cmd == "detect":
+        return cmd_detect()
+    if cmd == "drivers":
+        return cmd_drivers()
+    if cmd in ("fix", "--fix"):
+        try:
+            return cmd_fix()
+        except Exception as exc:
+            print("The HDMI and driver fix failed: %s" % exc)
+            return 1
+    if cmd in ("--auto", "auto"):
+        return cmd_auto()
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS HDMI display setup
+Comment=Turn on a connected HDMI or DisplayPort monitor automatically
+Exec=/usr/local/bin/sabyos-display-hotplug
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=LXDE;

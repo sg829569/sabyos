@@ -1,0 +1,15 @@
+[Unit]
+Description=sabyOS HDMI and graphics driver check
+After=local-fs.target
+ConditionPathExists=/usr/local/bin/sabyos-hdmi
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-hdmi --auto
+TimeoutStartSec=1500
+Nice=15
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

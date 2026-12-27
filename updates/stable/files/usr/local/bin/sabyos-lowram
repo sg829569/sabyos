@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.32"
+LOWRAM_STAMP="lowram-1.6.0.37"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -140,6 +140,22 @@ for svc in avahi-daemon.service avahi-daemon.socket cups-browsed.service; do
     systemctl stop "$svc" >/dev/null 2>&1 || true
     systemctl mask --runtime "$svc" >/dev/null 2>&1 || true
 done
+
+# Hotfix 38: the CUPS printing service holds about 8-12 MB at idle. Stop it
+# while no printer is set up (no <Printer> in printers.conf). Do not mask it:
+# the CUPS socket stays active, so printing apps start it again when needed.
+if [ -e /lib/systemd/system/cups.service ] || [ -e /usr/lib/systemd/system/cups.service ]; then
+    if ! grep -qs '<Printer \|<DefaultPrinter ' /etc/cups/printers.conf 2>/dev/null; then
+        systemctl stop cups.service >/dev/null 2>&1 || true
+    fi
+fi
+
+# Hotfix 38: the systemd journal can use up to 10% of RAM for its runtime
+# log (in /run, which is RAM) and on the live overlay. The new drop-in
+# /etc/systemd/journald.conf.d/50-sabyos-lowram.conf limits it to 16 MB in
+# RAM and 64 MB on disk. Restart the journal now so the limit applies in
+# this boot too; journald reads the same drop-in at the next boot.
+systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 # Background package refresh, automatic upgrades and motd-news checks are not
 # needed on 8 GB and smaller machines: sabyOS Update and sabyOS Store refresh
@@ -479,12 +495,14 @@ else
     sysctl -q -w vm.swappiness=10 2>/dev/null || true
 fi
 sysctl -q -w vm.vfs_cache_pressure=150 2>/dev/null || true
-sysctl -q -w vm.dirty_ratio=10 2>/dev/null || true
-sysctl -q -w vm.dirty_background_ratio=5 2>/dev/null || true
+# Hotfix 38: limit dirty page cache to 64 MB (background 16 MB) on low-RAM
+# PCs. The old 10% / 5% ratios allowed about 800 MB of dirty cache on 8 GB.
+sysctl -q -w vm.dirty_bytes=67108864 2>/dev/null || true
+sysctl -q -w vm.dirty_background_bytes=16777216 2>/dev/null || true
 sysctl -q -w vm.page-cluster=0 2>/dev/null || true
 sysctl -q -w vm.watermark_boost_factor=0 2>/dev/null || true
 if [ "${mem_kb:-0}" -ge 2500000 ]; then
-    sysctl -q -w vm.min_free_kbytes=32768 2>/dev/null || true
+    sysctl -q -w vm.min_free_kbytes=16384 2>/dev/null || true
 fi
 
 touch /run/sabyos-lowram

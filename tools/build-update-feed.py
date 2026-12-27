@@ -747,6 +747,51 @@ HOTFIX37 = (
     'beta update feeds and /etc/sabyos-release are version 1.6.0.36.'
 )
 
+HOTFIX38 = (
+    ' Hotfix 38 (update 1.6.0.37): HDMI output, laptop drivers, Xfinity Wi-Fi '
+    'and low RAM fixes. New helper sabyos-display-hotplug runs at LXDE login '
+    'and watches the outputs with xrandr; it turns a newly connected HDMI, '
+    'DisplayPort, DVI or VGA monitor on with its best mode, to the right of '
+    'the built-in screen (or as the only screen when the lid is closed), and '
+    'adds 1920x1080, 1280x720 or 1024x768 fallback modes when the monitor '
+    'sends no mode list. sabyos-display-hotplug --once does the check one '
+    'time. New helper sabyos-hdmi checks the graphics driver, HDMI audio '
+    'module, monitor connections and Debian driver packages for the laptop '
+    'hardware (AMD/Intel/NVIDIA graphics, AMD/Intel HDMI audio, Realtek '
+    'RTL8822CE and other Wi-Fi/Ethernet cards): status (JSON), detect (short '
+    'report), drivers (hardware, Linux modules and packages), and fix '
+    '(installs missing packages such as firmware-amd-graphics, '
+    'xserver-xorg-video-amdgpu, mesa-va-drivers, firmware-realtek, '
+    'wpasupplicant, x11-xserver-utils and lxrandr, loads kernel modules, and '
+    'removes nomodeset from the GRUB boot settings when an installed system '
+    'booted with it, then runs update-grub). Windows .inf and .sys drivers '
+    'cannot load in Linux. New service sabyos-hdmi-fix.service runs '
+    'sabyos-hdmi --auto on installed systems; sabyos-installed-fix adds its '
+    'wants symlink, the LXDE autostart line and the autostart entry and '
+    'starts the service once. sabyos-check-deps checks the two new helpers. '
+    'Xfinity and other routers showed the laptop two or more times: the old '
+    'random MAC option (wifi.cloned-mac-address=random) gave Wi-Fi a new MAC '
+    'address on every connection, so the router listed the laptop as a new '
+    'device each time. The option (now "Use a private MAC address for Wi-Fi" '
+    'in Settings > Network & Wi-Fi) writes wifi.cloned-mac-address=stable: '
+    'one private MAC address that stays the same each time the computer '
+    'joins the same Wi-Fi network. sabyos-installed-fix runs '
+    'sabyos-network-setup random-mac migrate at boot; it changes the old '
+    'config file and saved connection profiles with cloned-mac-address=random '
+    'to stable and reloads NetworkManager. Reconnect Wi-Fi once, then remove '
+    'the old extra laptop entry in the Xfinity app; use only one of Ethernet '
+    'and Wi-Fi. random-mac status adds mode, and the Settings texts are '
+    'updated. Low RAM fixes for 8 GB and smaller PCs: the systemd journal is '
+    'limited to 16 MB in RAM and 64 MB on disk '
+    '(etc/systemd/journald.conf.d/50-sabyos-lowram.conf; sabyos-lowram '
+    'restarts systemd-journald), dirty page cache is limited to 64 MB '
+    '(background 16 MB), vm.min_free_kbytes is 16 MB (was 32 MB), CUPS is '
+    'stopped while no printer is set up (the socket starts it again), and '
+    'Wine/Proton processes use MALLOC_ARENA_MAX=2. The Low RAM stamp is '
+    'lowram-1.6.0.37. Stable and beta update feeds and /etc/sabyos-release '
+    'are version 1.6.0.37.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -777,7 +822,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -821,9 +866,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.36"
+    version = "1.6.0.37"
     codename = "Green Bloom"
-    released = "2026-12-25"
+    released = "2026-12-27"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

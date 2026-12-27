@@ -449,6 +449,8 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         export GAMEID="${GAMEID:-umu-default}"
         export STORE="${STORE:-none}"
         export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+        # Hotfix 38: fewer glibc memory pools for Wine and its helper processes.
+        export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
         if [ "$OVERLAY" = "1" ]; then
             if [ "${SABYOS_OVERLAY_MODE:-alpha}" = "shape" ]; then
                 # XShape fallback: harder edges, but it also works without a
@@ -606,6 +608,9 @@ fi
 echo "=== sabyOS Windows layer: runner=$RUNNER engine=$ENGINE prefix=$WINEPREFIX ===" >>"$LOG" 2>&1 || true
 # Keep useful error lines in the log; fixme messages are only noise.
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+# Hotfix 38: fewer glibc memory pools for Wine, Proton and their helper
+# processes (also set in /etc/environment for desktops).
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 if [ "$OVERLAY" = "1" ]; then
     # Transparent windows need a running X compositor. On LXDE this starts
     # xcompmgr; on Plasma it makes sure KWin compositing is on. Hotfix 33:

@@ -315,6 +315,72 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 38 (sabyOS 1.6.0.37):** **HDMI output, laptop drivers, Xfinity Wi-Fi
+and low RAM fixes.**
+
+- **HDMI monitor stays black.** On some laptops LXDE did not turn on a
+  connected HDMI or DisplayPort monitor: xrandr showed the monitor as
+  `connected`, but it had no active mode. New helper
+  `/usr/local/bin/sabyos-display-hotplug` starts at LXDE login (from
+  `etc/xdg/lxsession/LXDE/autostart` and
+  `etc/xdg/autostart/sabyos-display-hotplug.desktop`). It reads
+  `xrandr --query` every 2 seconds and turns a newly connected HDMI,
+  DisplayPort, DVI or VGA output on with `xrandr --output NAME --auto
+  --right-of <built-in screen>` (or `--primary` when no built-in screen
+  is active). If the monitor gives no mode list, it adds a 1920x1080,
+  1280x720 or 1024x768 modeline first. `sabyos-display-hotplug --once`
+  does the same check one time; the log is
+  `~/.cache/sabyos/display-hotplug.log`.
+- **Driver check and repair.** New helper
+  `/usr/local/bin/sabyos-hdmi` checks the graphics driver, the HDMI
+  audio module, monitor connectors in `/sys/class/drm` and the Debian
+  driver packages for the detected PCI hardware. It knows AMD, Intel,
+  NVIDIA, VMware and QEMU graphics, AMD and Intel HDMI audio, and laptop
+  network cards (including Realtek RTL8822CE Wi-Fi `10ec:c822` with
+  `rtw88_8822ce` and RTL8168 Ethernet with `r8169`). Commands:
+  `sabyos-hdmi status` (JSON), `sabyos-hdmi detect` (short report),
+  `sabyos-hdmi drivers` (detected hardware, Linux kernel modules and
+  packages) and `sudo sabyos-hdmi fix` (installs missing packages such
+  as `firmware-amd-graphics`, `xserver-xorg-video-amdgpu`,
+  `mesa-va-drivers`, `firmware-realtek`, `wpasupplicant`,
+  `x11-xserver-utils` and `lxrandr`, and loads the kernel modules).
+  Windows `.inf`/`.sys` drivers cannot load in Linux.
+- **nomodeset and boot service.** If `nomodeset` is in the boot options
+  of an installed system, `sabyos-hdmi fix` removes it from
+  `/etc/default/grub` and `/etc/default/grub.d/*.cfg` and runs
+  `update-grub`; the next boot loads the graphics driver.
+  `etc/systemd/system/sabyos-hdmi-fix.service` runs `sabyos-hdmi --auto`
+  on installed systems (not in the live ISO). `sabyos-installed-fix`
+  adds the wants symlink, the LXDE autostart line and the autostart
+  entry and starts the service once after an update. `sabyos-check-deps`
+  checks both new helpers.
+- **Xfinity Wi-Fi duplicate.** Xfinity and other routers showed the
+  laptop two or more times. The old random MAC option
+  (`wifi.cloned-mac-address=random`) gave the Wi-Fi card a new hardware
+  (MAC) address on every connection, so the router listed the laptop as a
+  new device each time. The option (now "Use a private MAC address for
+  Wi-Fi" in Settings > Network & Wi-Fi; `sudo sabyos-network-setup
+  random-mac on|off`) writes `wifi.cloned-mac-address=stable`: one private
+  MAC address that stays the same each time the computer joins the same
+  Wi-Fi network. On updated systems `sabyos-installed-fix` runs
+  `sabyos-network-setup random-mac migrate` at boot; it changes the old
+  config file and saved connection profiles with `cloned-mac-address=random`
+  to `stable` and reloads NetworkManager. Reconnect Wi-Fi once, then remove
+  the old extra laptop entry in the Xfinity app. If Ethernet and Wi-Fi are
+  both connected to the gateway, the gateway can also list the computer
+  twice; use one connection. `random-mac status` now also shows `mode`,
+  and the Settings card and texts are updated.
+- **Low RAM fixes.** On 8 GB and smaller PCs the systemd journal is limited
+  to 16 MB in RAM and 64 MB on disk
+  (`etc/systemd/journald.conf.d/50-sabyos-lowram.conf`; `sabyos-lowram`
+  restarts `systemd-journald` so the limit applies at once), dirty page
+  cache is limited to 64 MB (background 16 MB) instead of about 800 MB on
+  8 GB, `vm.min_free_kbytes` is 16 MB (was 32 MB), the CUPS printing
+  service is stopped while no printer is set up (the CUPS socket starts it
+  again when needed), and Wine/Proton processes use `MALLOC_ARENA_MAX=2`
+  for fewer glibc memory pools. The Low RAM stamp is `lowram-1.6.0.37`.
+  The update feed gains 5 files (637).
+
 **Hotfix 37 (sabyOS 1.6.0.36):** **UE4SS server-join fix for LOCKDOWN
 Protocol.**
 
@@ -1929,6 +1995,23 @@ Not tested end-to-end yet:
   live ISO was booted in QEMU (LXDE, 8 GB RAM) to check the desktop, Plug and
   Play start order and RAM use, but no real Windows .NET app or DLL installer
   was run and the systemd ordering was not measured on real hardware
+- The Hotfix 38 HDMI display hotplug and laptop driver helper, the Xfinity
+  Wi-Fi MAC change and the low RAM changes on the real laptop and with a
+  real HDMI monitor or Xfinity gateway: `sabyos-display-hotplug` and
+  `sabyos-hdmi` were tested on the host with fake sysfs, dpkg-query,
+  apt-get, modprobe, update-grub and xrandr commands and sandbox roots
+  (HDMI connected/disabled, fallback modelines, nomodeset removal, missing
+  and broken firmware packages), the stable MAC setting and the migration
+  from the old random setting were tested on the host with sandbox roots
+  and NetworkManager config and connection files (not with a real
+  NetworkManager or Xfinity gateway), and the low RAM changes (CUPS stop,
+  journald limit, sysctl values, Wine memory pools) were checked on the
+  host and in QEMU; the published ISO was checked in QEMU (live LXDE
+  guest: helpers, service, autostart, a fake xrandr hotplug run, MAC
+  migration and Low RAM files); no real AMD Picasso laptop, HDMI port,
+  HDMI monitor, installed Debian 12 system with nomodeset, Xfinity gateway
+  or real RAM measurement on the laptop was available, so HDMI output, the
+  Xfinity device list and the RAM use on the real laptop were not verified
 - The Hotfix 37 UE4SS server-join fix for LOCKDOWN Protocol on the real
   laptop and in the game: the pinned `UE4SS.dll` was checked for the faulting
   instruction of the

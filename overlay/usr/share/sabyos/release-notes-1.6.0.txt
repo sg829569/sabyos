@@ -1135,3 +1135,61 @@ Hotfix 31 (update 1.6.0.30)
     lua_fix_version.
   * The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.36.
+- Hotfix 38 (update 1.6.0.37): HDMI output, laptop drivers, Xfinity Wi-Fi
+  and low RAM fixes.
+  * An HDMI or DisplayPort monitor stayed black on some laptops in LXDE:
+    the graphics driver found the monitor, but nothing turned the output
+    on. New helper sabyos-display-hotplug runs at LXDE login (and from
+    /etc/xdg/autostart/sabyos-display-hotplug.desktop). It watches the
+    outputs with xrandr and turns a newly connected HDMI, DisplayPort,
+    DVI or VGA monitor on with its best mode, to the right of the
+    built-in screen (or as the only screen when the lid is closed). It
+    adds 1920x1080, 1280x720 or 1024x768 fallback modes when the monitor
+    sends no mode list. Run "sabyos-display-hotplug --once" to turn on a
+    connected monitor now.
+  * New helper sabyos-hdmi checks the graphics driver, HDMI audio module,
+    monitor connections and Debian driver packages for the laptop
+    hardware (AMD/Intel/NVIDIA graphics, AMD/Intel HDMI audio, Realtek
+    RTL8822CE and other Wi-Fi/Ethernet cards). "sabyos-hdmi detect" shows
+    the state, "sabyos-hdmi drivers" lists the detected hardware and its
+    Linux kernel modules and driver packages, "sabyos-hdmi status" prints
+    JSON, and "sudo sabyos-hdmi fix" installs missing packages (for
+    example firmware-amd-graphics, xserver-xorg-video-amdgpu,
+    mesa-va-drivers, firmware-realtek, wpasupplicant, x11-xserver-utils
+    and lxrandr) and loads the kernel modules. Windows .inf and .sys
+    drivers cannot load in Linux; the Linux drivers are in the kernel and
+    Debian packages.
+  * If an installed system boots with nomodeset, sabyos-hdmi fix removes
+    nomodeset from the GRUB boot settings and runs update-grub; after a
+    restart the graphics driver loads. The new boot service
+    sabyos-hdmi-fix.service runs sabyos-hdmi --auto on installed systems.
+  * sabyos-installed-fix adds the service symlink, the LXDE autostart
+    line and the autostart entry on updated systems and starts the service
+    once. sabyos-check-deps checks the two new helpers.
+  * The laptop showed up two or more times in Xfinity and other routers.
+    The old random MAC option (wifi.cloned-mac-address=random) gave Wi-Fi
+    a new hardware (MAC) address on every connection, so the router listed
+    the laptop as a new device each time. The option ("Use a private MAC
+    address for Wi-Fi" in Settings > Network & Wi-Fi, or "sudo
+    sabyos-network-setup random-mac on") now writes
+    wifi.cloned-mac-address=stable: one private MAC address that stays the
+    same each time the computer joins the same Wi-Fi network. On updated
+    systems sabyos-installed-fix runs "sabyos-network-setup random-mac
+    migrate" at boot. It changes the old config file and saved connection
+    profiles that contain cloned-mac-address=random to stable and reloads
+    NetworkManager. Reconnect Wi-Fi once, then remove the old extra laptop
+    entry in the Xfinity app. If Ethernet and Wi-Fi are both connected to
+    the gateway, the gateway can also list the computer twice; use one.
+    "sabyos-network-setup random-mac status" now also shows "mode". The
+    Settings card and texts are updated.
+  * Low RAM fixes for 8 GB and smaller PCs: the systemd journal is limited
+    to 16 MB in RAM and 64 MB on disk (new
+    /etc/systemd/journald.conf.d/50-sabyos-lowram.conf; sabyos-lowram
+    restarts systemd-journald so the limit applies at once), dirty page
+    cache is limited to 64 MB (background 16 MB) instead of about 800 MB
+    on 8 GB, vm.min_free_kbytes is 16 MB (was 32 MB), the CUPS printing
+    service is stopped while no printer is set up (the CUPS socket starts
+    it again when needed) and Wine/Proton processes use MALLOC_ARENA_MAX=2
+    (fewer glibc memory pools). The Low RAM stamp is lowram-1.6.0.37.
+  * The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.37.

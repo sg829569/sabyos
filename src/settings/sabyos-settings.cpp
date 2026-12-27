@@ -1164,16 +1164,20 @@ private:
         body->addWidget(wifiCard);
 
         QVBoxLayout *ml = nullptr;
-        QFrame *macCard = makeCard("Random MAC address", ml);
-        mMacRandom = new QCheckBox("Use a random MAC address for Wi-Fi");
-        mMacRandom->setToolTip("Wi-Fi connections use a random hardware (MAC) address instead of the "
-                               "real address of this computer. This makes it harder to track the "
-                               "computer in public Wi-Fi networks.");
+        QFrame *macCard = makeCard("Private MAC address", ml);
+        mMacRandom = new QCheckBox("Use a private MAC address for Wi-Fi");
+        mMacRandom->setToolTip("Wi-Fi connections use a private hardware (MAC) address for each Wi-Fi "
+                               "network instead of the real address of this computer. The same "
+                               "network always gets the same private address, so your router does "
+                               "not see the computer as a new device. This makes it harder to "
+                               "track the computer in public Wi-Fi networks.");
         ml->addWidget(mMacRandom);
         ml->addWidget(hintLabel(
-            "When this is on, Wi-Fi uses a new random MAC address for each connection. Some Wi-Fi "
-            "networks with access rules (for example hotel or office networks) may not let the "
-            "computer join with a random address. Turn it off to use the real MAC address. "
+            "When this is on, Wi-Fi uses one private MAC address that stays the same each time "
+            "the computer joins the same Wi-Fi network. Routers such as the Xfinity gateway then "
+            "show this computer as one device, not as a new device after every connection. Some "
+            "Wi-Fi networks with access rules (for example hotel or office networks) may not let "
+            "the computer join with a private address. Turn it off to use the real MAC address. "
             "Disconnect and reconnect Wi-Fi after a change."));
         mMacStatus = hintLabel("Checking the MAC address setting...");
         ml->addWidget(mMacStatus);
@@ -1298,7 +1302,7 @@ private:
             QSignalBlocker b(mMacRandom);
             mMacRandom->setChecked(on);
         }
-        mMacStatus->setText(on ? "Current setting: Wi-Fi uses a random MAC address"
+        mMacStatus->setText(on ? "Current setting: Wi-Fi uses a private MAC address (stable for each network)"
                                : "Current setting: Wi-Fi uses the real MAC address of this computer");
         mMacApply->setEnabled(false);
     }
@@ -1337,7 +1341,7 @@ private:
                 if (err.isEmpty()) err = cleanSudoOutput(out);
                 if (err.isEmpty()) err = "Unknown error.";
                 appendLog("Could not change the MAC address setting: " + err);
-                QMessageBox::warning(this, "Random MAC address",
+                QMessageBox::warning(this, "Private MAC address",
                                      "Could not change the MAC address setting.\n\n" + err);
             }
             refreshRandomMac();

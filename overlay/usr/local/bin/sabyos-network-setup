@@ -17,7 +17,8 @@ Usage:
   sabyos-network-setup qr-frame [DEV]    scan one camera frame for a QR code (JSON)
   sabyos-network-setup qr-support        JSON: QR reader, ffmpeg and cameras
   sabyos-network-setup install-qr-support   install libzbar0 (root)
-  sabyos-network-setup random-mac status|on|off   random MAC address for Wi-Fi
+  sabyos-network-setup random-mac status|on|off   private stable MAC address for Wi-Fi
+  sabyos-network-setup random-mac migrate         change the old random MAC to stable (root)
 
 The helper uses NetworkManager (nmcli). It does not need Python modules
 outside the standard library. QR codes need libzbar0 and ffmpeg.
@@ -29,6 +30,7 @@ import os
 import pwd
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -51,13 +53,17 @@ except Exception as _exc:  # pragma: no cover - only when the module is missing
     _QR_IMPORT_ERROR = str(_exc)
 
 MAC_CONF_TEXT = (
-    "# sabyOS: use a random MAC address for Wi-Fi.\n"
+    "# sabyOS: use a private MAC address for each Wi-Fi network.\n"
+    "# The same private address is used each time this computer joins a\n"
+    "# Wi-Fi network, so a router (for example the Xfinity gateway) shows\n"
+    "# the computer as one device, not as a new device after every\n"
+    "# connection (Hotfix 38).\n"
     "# Change this in sabyOS Settings > Network & Wi-Fi or with:\n"
     "#   sudo sabyos-network-setup random-mac on|off\n"
     "[device]\n"
     "wifi.scan-rand-mac-address=yes\n\n"
     "[connection]\n"
-    "wifi.cloned-mac-address=random\n"
+    "wifi.cloned-mac-address=stable\n"
 )
 
 
@@ -67,6 +73,8 @@ def root_path(path):
 
 MAC_CONF_DIR = os.environ.get("SABYOS_NM_CONFD", "") or root_path("/etc/NetworkManager/conf.d")
 MAC_CONF = os.path.join(MAC_CONF_DIR, "90-sabyos-random-mac.conf")
+MAC_CONN_DIR = (os.environ.get("SABYOS_NM_CONNECTIONS", "")
+                or root_path("/etc/NetworkManager/system-connections"))
 
 # Router gateway addresses used by many home Internet providers and Wi-Fi
 # brands. The static IP fallback tests one address in each /24 subnet, then
@@ -1337,9 +1345,9 @@ def cmd_connect(ssid, hidden=False):
     message = friendly_connect_error(last_out[0], ssid, bool(pw))
     extra = []
     if random_on:
-        extra.append("Random MAC address is on. If your router allows only known devices, "
-                     "turn off \"Use a random MAC address for Wi-Fi\" in sabyOS Settings > "
-                     "Network & Wi-Fi and try again.")
+        extra.append("The private MAC address option is on. If your router allows only known "
+                     "devices, turn off \"Use a private MAC address for Wi-Fi\" in sabyOS "
+                     "Settings > Network & Wi-Fi and try again.")
     if not found:
         extra.append("The network was not in the Wi-Fi scan list. Move closer to the "
                      "router and try again.")
@@ -1709,18 +1717,108 @@ def cmd_install_qr_support():
     return 0
 
 
-def mac_random_enabled():
+def mac_random_mode():
+    """Return the Wi-Fi MAC setting: "off", "stable" or "random" (old)."""
     try:
         with open(MAC_CONF, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 s = line.strip()
                 if not s or s.startswith("#") or s.startswith(";"):
                     continue
+                if s == "wifi.cloned-mac-address=stable":
+                    return "stable"
                 if s == "wifi.cloned-mac-address=random":
-                    return True
+                    return "random"
     except OSError:
-        return False
-    return False
+        return "off"
+    return "off"
+
+
+def mac_random_enabled():
+    return mac_random_mode() != "off"
+
+
+def migrate_stable_mac():
+    """Change the old random-per-connection MAC setting to a stable MAC.
+
+    Hotfix 38: wifi.cloned-mac-address=random gives the Wi-Fi card a new
+    MAC address on every connection. Routers such as the Xfinity gateway
+    then list the laptop as a new device each time (the laptop shows up
+    two or more times). "stable" keeps one private MAC address for each
+    Wi-Fi network, so the router sees one computer. Rewrites the old
+    NetworkManager config and saved connection profiles. Returns the
+    number of changed files.
+    """
+    changed = 0
+    try:
+        if os.path.isfile(MAC_CONF):
+            with open(MAC_CONF, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            out = []
+            file_changed = False
+            for line in text.splitlines(True):
+                s = line.strip()
+                if s in ("wifi.cloned-mac-address=random",
+                         "wifi.cloned-mac-address = random"):
+                    eol = "\n" if line.endswith("\n") else ""
+                    line = "wifi.cloned-mac-address=stable" + eol
+                    file_changed = True
+                out.append(line)
+            if file_changed:
+                st = os.stat(MAC_CONF)
+                tmp = MAC_CONF + ".sabyos-tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("".join(out))
+                os.chown(tmp, st.st_uid, st.st_gid)
+                os.chmod(tmp, stat.S_IMODE(st.st_mode))
+                os.replace(tmp, MAC_CONF)
+                changed += 1
+    except OSError:
+        pass
+    try:
+        names = sorted(os.listdir(MAC_CONN_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith(".nmconnection"):
+            continue
+        path = os.path.join(MAC_CONN_DIR, name)
+        try:
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if "cloned-mac-address=random" not in text:
+                continue
+            out = []
+            file_changed = False
+            for line in text.splitlines(True):
+                s = line.strip()
+                if s in ("cloned-mac-address=random", "wifi.cloned-mac-address=random"):
+                    key = s.split("=", 1)[0]
+                    eol = "\n" if line.endswith("\n") else ""
+                    line = key + "=stable" + eol
+                    file_changed = True
+                out.append(line)
+            if not file_changed:
+                continue
+            st = os.stat(path)
+            tmp = path + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write("".join(out))
+            os.chown(tmp, st.st_uid, st.st_gid)
+            os.chmod(tmp, stat.S_IMODE(st.st_mode))
+            os.replace(tmp, path)
+            changed += 1
+        except OSError:
+            continue
+    if changed:
+        _reload_nm_conf()
+        if not PREFIX:
+            nm = nmcli_path()
+            if nm:
+                run([nm, "connection", "reload"], 10)
+    return changed
 
 
 def _reload_nm_conf():
@@ -1739,14 +1837,26 @@ def _reload_nm_conf():
 def cmd_random_mac(mode):
     mode = (mode or "status").strip().lower()
     if mode == "status":
-        emit({"ok": True, "enabled": mac_random_enabled()})
+        emit({"ok": True, "enabled": mac_random_enabled(),
+              "mode": mac_random_mode()})
         return 0
-    if mode not in ("on", "off"):
-        emit({"ok": False, "error": "Use: sabyos-network-setup random-mac status|on|off"})
+    if mode not in ("on", "off", "migrate"):
+        emit({"ok": False,
+              "error": "Use: sabyos-network-setup random-mac status|on|off"})
         return 1
     if os.geteuid() != 0 and not PREFIX:
         emit({"ok": False, "error": "Root rights are needed to change the MAC address setting."})
         return 1
+    if mode == "migrate":
+        try:
+            changed = migrate_stable_mac()
+        except OSError as exc:
+            emit({"ok": False,
+                  "error": "Could not change the NetworkManager setting: %s" % exc})
+            return 1
+        emit({"ok": True, "enabled": mac_random_enabled(),
+              "mode": mac_random_mode(), "changed": changed})
+        return 0
     try:
         os.makedirs(MAC_CONF_DIR, exist_ok=True)
         if mode == "on":
@@ -1762,10 +1872,12 @@ def cmd_random_mac(mode):
         emit({"ok": False, "error": "Could not change the NetworkManager setting: %s" % exc})
         return 1
     _reload_nm_conf()
-    note = ("Wi-Fi now uses a random MAC address. Disconnect and reconnect Wi-Fi to use it."
+    note = ("Wi-Fi now uses a private MAC address that stays the same each time this "
+            "computer joins a Wi-Fi network (stable). Disconnect and reconnect Wi-Fi "
+            "to use it."
             if mode == "on" else
             "Wi-Fi now uses the real MAC address again. Reconnect Wi-Fi to use it.")
-    emit({"ok": True, "enabled": mode == "on", "note": note})
+    emit({"ok": True, "enabled": mode == "on", "mode": mac_random_mode(), "note": note})
     return 0
 
 

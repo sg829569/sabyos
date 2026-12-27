@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""sabyOS display hotplug helper for LXDE (Hotfix 38).
+
+Some laptops detect an HDMI or DisplayPort monitor but do not turn the
+output on by themselves in LXDE. The monitor stays black although xrandr
+shows it as "connected". This helper runs at LXDE login, watches the
+outputs and runs xrandr to enable a newly connected monitor with its best
+mode, to the right of the built-in screen (or as the only screen when the
+lid is closed).
+
+Usage:
+  sabyos-display-hotplug          run in the background (autostart)
+  sabyos-display-hotplug --once   check and enable a connected monitor now
+  sabyos-display-hotplug help
+Environment: SABYOS_XRANDR (xrandr command), SABYOS_DISPLAY_HOTPLUG_LOG,
+SABYOS_DISPLAY_HOTPLUG_POLL (seconds), SABYOS_DISPLAY_HOTPLUG_FORCE=1.
+"""
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+POLL_SECONDS = 2.0
+RETRY_SECONDS = 10.0
+OUTPUT_RE = re.compile(
+    r"^(\S+)\s+(connected|disconnected|unknown connection)"
+    r"(?:\s+(primary))?"
+    r"(?:\s+(\d+)x(\d+)\+(-?\d+)\+(-?\d+))?"
+    r"(?:\s+\(.*)?$")
+FALLBACK_MODES = [
+    ("1920x1080_60.00",
+     "173.00 1920 2048 2248 2576 1080 1083 1088 1120 -hsync +vsync"),
+    ("1280x720_60.00",
+     "74.50 1280 1344 1472 1664 720 723 728 748 -hsync +vsync"),
+    ("1024x768_60.00",
+     "63.50 1024 1072 1176 1328 768 771 775 798 -hsync +vsync"),
+]
+_LOCK = None
+
+
+def is_external(name):
+    if re.match(r"^(eDP|LVDS|DSI)", name, re.I):
+        return False
+    if name.lower().startswith("writeback"):
+        return False
+    return True
+
+
+def parse_xrandr(text):
+    outputs = []
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        m = OUTPUT_RE.match(line)
+        if m and not line[:1].isspace():
+            name, state, primary, w, h, x, y = m.groups()
+            current = {
+                "name": name,
+                "connected": state == "connected",
+                "state": state,
+                "primary": bool(primary),
+                "active": bool(w),
+                "width": int(w) if w else 0,
+                "height": int(h) if h else 0,
+                "x": int(x) if x else 0,
+                "y": int(y) if y else 0,
+                "modes": [],
+                "preferred": "",
+                "current_mode": "",
+                "current_rate": "",
+            }
+            outputs.append(current)
+            continue
+        if current is not None and line.startswith((" ", "\t")):
+            parts = line.split()
+            if not parts:
+                continue
+            mode = parts[0]
+            if not re.match(r"^\d+x\d+", mode):
+                continue
+            if mode not in current["modes"]:
+                current["modes"].append(mode)
+            rest = line[len(mode):]
+            if "*" in rest:
+                current["current_mode"] = mode
+                for tok in rest.split():
+                    if "*" in tok:
+                        current["current_rate"] = tok.strip("*+")
+                        break
+            if "+" in rest and not current["preferred"]:
+                current["preferred"] = mode
+        elif not line.strip():
+            current = None
+    return outputs
+
+
+def xrandr_cmd():
+    return os.environ.get("SABYOS_XRANDR") or shutil.which("xrandr") or "/usr/bin/xrandr"
+
+
+def run_xrandr(args, timeout=8):
+    try:
+        p = subprocess.run([xrandr_cmd()] + list(args),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=timeout)
+        return p.returncode, (p.stdout or "")
+    except subprocess.TimeoutExpired:
+        return -1, "timed out"
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def query():
+    code, out = run_xrandr(["--query"])
+    if code != 0:
+        return None
+    return parse_xrandr(out)
+
+
+def log(text):
+    path = os.environ.get("SABYOS_DISPLAY_HOTPLUG_LOG")
+    if not path:
+        base = (os.environ.get("XDG_CACHE_HOME")
+                or os.path.join(os.path.expanduser("~"), ".cache"))
+        path = os.path.join(base, "sabyos", "display-hotplug.log")
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > 65536:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(line)
+            return
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def apply_outputs(outputs, only=None):
+    actions = []
+    if not outputs:
+        return actions
+    anchor = None
+    for out in outputs:
+        if out["connected"] and out["active"] and not is_external(out["name"]):
+            anchor = out
+            break
+    if anchor is None:
+        for out in outputs:
+            if out["connected"] and out["active"]:
+                anchor = out
+                break
+    for out in outputs:
+        name = out["name"]
+        if only is not None and name not in only:
+            continue
+        if not out["connected"] or not is_external(name) or out["active"]:
+            continue
+        base = ["--output", name]
+        pos = []
+        if anchor is not None and anchor["name"] != name:
+            pos = ["--right-of", anchor["name"]]
+        elif anchor is None:
+            pos = ["--primary"]
+        ok = False
+        detail = ""
+        code, txt = run_xrandr(base + ["--auto"] + pos)
+        if code == 0:
+            where = ""
+            if anchor is not None and anchor["name"] != name:
+                where = " right of " + anchor["name"]
+            actions.append("enabled %s with its best mode%s" % (name, where))
+            ok = True
+        else:
+            detail = (txt or "").strip().splitlines()
+            detail = detail[-1] if detail else "xrandr failed"
+            mode = out["preferred"] or (out["modes"][0] if out["modes"] else "")
+            if mode:
+                code, txt = run_xrandr(base + ["--mode", mode] + pos)
+                if code == 0:
+                    actions.append("enabled %s at %s" % (name, mode))
+                    ok = True
+                else:
+                    detail = (txt or "").strip().splitlines()
+                    detail = detail[-1] if detail else "xrandr failed"
+        if not ok:
+            for mode_name, modeline in FALLBACK_MODES:
+                if out["modes"] and mode_name not in out["modes"]:
+                    continue
+                run_xrandr(["--newmode", mode_name] + modeline.split())
+                run_xrandr(["--addmode", name, mode_name])
+                code, txt = run_xrandr(base + ["--mode", mode_name] + pos)
+                if code == 0:
+                    actions.append("enabled %s at fallback mode %s" % (name, mode_name))
+                    ok = True
+                    break
+                detail = (txt or "").strip().splitlines()
+                detail = detail[-1] if detail else "xrandr failed"
+        if not ok:
+            actions.append("could not enable %s: %s" % (name, detail or "xrandr failed"))
+    return actions
+
+
+def acquire_lock():
+    base_dir = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    path = os.path.join(base_dir, "sabyos-display-hotplug-%d.lock" % os.getuid())
+    try:
+        fh = open(path, "w")
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
+    except OSError:
+        return None
+
+
+def cmd_once():
+    outputs = None
+    for _ in range(6):
+        outputs = query()
+        if outputs is not None:
+            break
+        time.sleep(0.5)
+    if outputs is None:
+        print("xrandr could not read the displays.")
+        return 1
+    actions = apply_outputs(outputs)
+    if actions:
+        print("\n".join(actions))
+        for action in actions:
+            log(action)
+    else:
+        print("No external monitor needs to be turned on.")
+    return 0
+
+
+def cmd_daemon():
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        return 0
+    if not os.environ.get("DISPLAY"):
+        return 0
+    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
+    if (any(name in desktop for name in ("KDE", "GNOME", "XFCE"))
+            and os.environ.get("SABYOS_DISPLAY_HOTPLUG_FORCE") != "1"):
+        return 0
+    global _LOCK
+    _LOCK = acquire_lock()
+    if _LOCK is None:
+        return 0
+    outputs = None
+    for _ in range(40):
+        outputs = query()
+        if outputs is not None:
+            break
+        time.sleep(0.5)
+    if outputs is None:
+        log("xrandr is not ready; display hotplug stopped.")
+        return 0
+    try:
+        poll = float(os.environ.get("SABYOS_DISPLAY_HOTPLUG_POLL", str(POLL_SECONDS)))
+    except ValueError:
+        poll = POLL_SECONDS
+    if poll < 0.2:
+        poll = 0.2
+    last_sig = None
+    last_attempt = {}
+    while True:
+        outputs = query()
+        if outputs is None:
+            time.sleep(max(poll, 1.0))
+            continue
+        sig = tuple((o["name"], o["connected"], o["active"], o["width"], o["height"])
+                    for o in outputs)
+        now = time.time()
+        pending = [o for o in outputs
+                   if o["connected"] and is_external(o["name"]) and not o["active"]]
+        if sig != last_sig:
+            last_sig = sig
+            actions = apply_outputs(outputs)
+            for action in actions:
+                log(action)
+            for out in pending:
+                last_attempt[out["name"]] = now
+        elif pending:
+            retry = {o["name"] for o in pending
+                     if now - last_attempt.get(o["name"], 0) >= RETRY_SECONDS}
+            if retry:
+                actions = apply_outputs(outputs, only=retry)
+                for action in actions:
+                    log(action)
+                for name in retry:
+                    last_attempt[name] = now
+        time.sleep(poll)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "--once":
+        return cmd_once()
+    if args and args[0] in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if args:
+        print(__doc__.strip())
+        return 2
+    return cmd_daemon()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

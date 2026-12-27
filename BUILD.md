@@ -529,6 +529,40 @@ new helpers), `usr/local/bin/sabyos-settings` (8 GB swap text),
 the Wine Mono MSIs (85 MB per version); installed systems download them
 from dl.winehq.org into `/var/lib/sabyos/wine-mono/`.
 
+**Hotfix 38 (1.6.0.37) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-hdmi` (mode 0755; Python 3 standard library only;
+`status`, `detect`, `drivers`, `fix`, `--auto`), `usr/local/bin/sabyos-display-hotplug`
+(mode 0755; Python 3 standard library only; daemon and `--once`; xrandr
+hotplug for LXDE), `etc/xdg/autostart/sabyos-display-hotplug.desktop` (mode
+0644; `OnlyShowIn=LXDE;`), `etc/systemd/system/sabyos-hdmi-fix.service`
+(oneshot, `ExecStart=/usr/local/bin/sabyos-hdmi --auto`,
+`ConditionKernelCommandLine=!boot=live`, `TimeoutStartSec=1500`),
+`etc/systemd/journald.conf.d/50-sabyos-lowram.conf` (mode 0644;
+`RuntimeMaxUse=16M`, `SystemMaxUse=64M`) and the symlink
+`etc/systemd/system/multi-user.target.wants/sabyos-hdmi-fix.service
+-> /etc/systemd/system/sabyos-hdmi-fix.service`. Changed files:
+`etc/xdg/lxsession/LXDE/autostart` (new `@/usr/local/bin/sabyos-display-hotplug`
+line), `etc/systemd/system-preset/90-sabyos-vmware.preset` (enables
+`sabyos-hdmi-fix.service`), `usr/local/bin/sabyos-installed-fix` (new
+`ensure_hdmi_fix` chmods the helpers, adds the wants symlink, LXDE
+autostart line and autostart entry, then starts the service; new
+`ensure_wifi_stable_mac` runs `sabyos-network-setup random-mac migrate`),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-hdmi` and
+`sabyos-display-hotplug`), `usr/local/bin/sabyos-network-setup` (private
+stable MAC setting `wifi.cloned-mac-address=stable`, `mac_random_mode`,
+`migrate_stable_mac`, `random-mac migrate`, status adds `mode`),
+`usr/local/bin/sabyos-lowram` (`lowram-1.6.0.37`; stops `cups.service`
+when no printer is set up, restarts `systemd-journald`, `vm.dirty_bytes`
+67108864, `vm.dirty_background_bytes` 16777216, `vm.min_free_kbytes`
+16384), `usr/local/bin/sabyos-win-runner` (`MALLOC_ARENA_MAX=2`),
+`usr/local/bin/sabyos-settings` (rebuilt 375,656 B from
+`src/settings/sabyos-settings.cpp`: "Use a private MAC address for Wi-Fi",
+stable-per-network texts), `etc/sabyos-release` and the release notes. The
+update feed gains 5 files (637: the service symlink is not in the feed).
+The ISO carries the two new helpers, the autostart entry, the service and
+the journald drop-in.
+
 **Hotfix 37 (1.6.0.36) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/local/bin/sabyos-lockdown-ue4ss` (guarded copies of the stock
