@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
-          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "9318d284a57a65881ea3b0ae5e61ffc7650b66998d7b50656c4abccd986dc7c7"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "65c775e5263d22322f10b0acc72af9b8d7f79694f7f99c4a69c7da456cca930c"
           tar -xzf /tmp/sync.tgz -C .
           curl -fsSL -o /tmp/check47.py "${{ inputs.sh }}"
           python3 tools/verify-update-feed.py
@@ -37,6 +37,8 @@ jobs:
       - name: Commit and push
         run: |
           set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
