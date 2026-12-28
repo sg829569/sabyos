@@ -306,7 +306,7 @@ install_extension() {
     EXT="$1"
     PACKAGES=""
     case "$EXT" in
-        desktop-plasma) PACKAGES="plasma-desktop" ;;
+        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil" ;;
         desktop-lxde) PACKAGES="lxde-core lxterminal lxsession-logout lxrandr" ;;
         office) PACKAGES="libreoffice-writer libreoffice-calc libreoffice-impress" ;;
         dev) PACKAGES="build-essential git python3-pip python3-venv" ;;
@@ -345,6 +345,14 @@ install_extension() {
     if [ "$rc" = 0 ] && [ "$EXT" = "gaming" ]; then
         echo "Installing Steam from Valve's official repository..."
         /usr/local/bin/sabyos-steam-install || rc=$?
+    fi
+    if [ "$rc" = 0 ] && [ "$EXT" = "desktop-plasma" ]; then
+        mkdir -p /usr/share/xsessions
+        if [ ! -f /usr/share/xsessions/plasma.desktop ]; then
+            printf '%s\n' '[Desktop Entry]' 'Type=XSession' 'Exec=/usr/bin/startplasma-x11' 'TryExec=/usr/bin/startplasma-x11' 'DesktopNames=KDE' 'Name=KDE Plasma (X11)' 'Comment=KDE Plasma 5.27 (X11)' > /usr/share/xsessions/plasma.desktop
+        fi
+        chmod 755 /usr/share/xsessions 2>/dev/null || true
+        chmod 644 /usr/share/xsessions/plasma.desktop 2>/dev/null || true
     fi
     if [ "$rc" = 0 ]; then
         if command -v update-desktop-database >/dev/null 2>&1; then
@@ -425,6 +433,12 @@ do_uninstall() {
             rm -f /usr/share/applications/sabyos-ssf2-linux.desktop "$marker"
             rc=$?
             ;;
+        community-windows)
+            echo "Uninstalling $UARG..."
+            rm -rf "/opt/sabyos-community/${UARG}"
+            rm -f "/usr/share/applications/sabyos-community-${UARG}.desktop" "$marker"
+            rc=$?
+            ;;
         community-deb)
             pkg="$(sed -n 's/^package=//p' "$marker" 2>/dev/null | head -n 1)"
             case "$pkg" in
@@ -457,6 +471,75 @@ do_uninstall() {
     exit "$rc"
 }
 
+install_windows_community_app() {
+    URL="$1"
+    SHA="$2"
+    APPID="$3"
+    APPNAME="$4"
+    ICON="${5:-applications-games}"
+    # The app needs Wine. Install Wine 11 first when it is missing.
+    if [ ! -x /opt/wine-stable/bin/wine ] && [ ! -x /opt/wine-devel/bin/wine ] && \
+       [ ! -x /opt/wine-versions/11.0/bin/wine ]; then
+        echo "Wine is not installed. Installing Wine 11 first..."
+        /usr/local/bin/sabyos-wine-install-version 11.0 || {
+            echo "Could not install Wine 11. Install Wine 11 from Store > Extensions and try again." >&2
+            return 1
+        }
+    fi
+    # Keep the .exe name from the URL (for example Funkstrap.exe) when it is safe.
+    EXE="$(basename "${URL%%\?*}")"
+    case "$EXE" in
+        *[!A-Za-z0-9._-]*|.*|"") EXE="${APPID}.exe" ;;
+    esac
+    case "$EXE" in
+        *.exe|*.EXE) ;;
+        *) EXE="${APPID}.exe" ;;
+    esac
+    tmp="/var/tmp/sabyos-community-${APPID}.exe"
+    dest="/opt/sabyos-community/${APPID}"
+    echo "Downloading $APPNAME..."
+    if ! curl -fL --retry 3 --connect-timeout 20 --max-time 1800 -o "$tmp" "$URL"; then
+        rm -f "$tmp"
+        echo "Could not download $APPNAME." >&2
+        return 1
+    fi
+    echo "Checking the download..."
+    if ! printf '%s  %s\n' "$SHA" "$tmp" | sha256sum -c -; then
+        rm -f "$tmp"
+        echo "The $APPNAME download is damaged (SHA-256 does not match)." >&2
+        return 1
+    fi
+    rm -rf "$dest"
+    mkdir -p "$dest" || { rm -f "$tmp"; return 1; }
+    if ! install -m 755 "$tmp" "$dest/$EXE"; then
+        rm -f "$tmp"
+        rm -rf "$dest"
+        return 1
+    fi
+    rm -f "$tmp"
+    cat > "$dest/run" <<RUN
+#!/bin/sh
+exec /usr/local/bin/sabyos-windows-app --wine "$dest/$EXE" "\$@"
+RUN
+    chmod 755 "$dest/run"
+    cat > "/usr/share/applications/sabyos-community-${APPID}.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=${APPNAME}
+Comment=Community app from the sabyOS Community repo (sabyOS Windows layer)
+Exec=${dest}/run %U
+Icon=${ICON}
+Terminal=false
+Categories=Game;
+DESK
+    chmod 644 "/usr/share/applications/sabyos-community-${APPID}.desktop"
+    echo "$APPNAME is installed. Open it from the Start menu."
+    if [ "$APPID" = "funkstrap" ]; then
+        echo "Note: Roblox blocks Wine. Install Roblox (Sober) from the Community tab to play Roblox on sabyOS."
+    fi
+    return 0
+}
+
 install_community_file() {
     ENTRY="$1"
     case "$ENTRY" in
@@ -476,8 +559,8 @@ try:
 except Exception as exc:
     raise SystemExit("Bad community app file: %s" % exc)
 kind = str(e.get("kind", "")).strip().lower()
-if kind not in ("deb", "appimage", "ssf2", "ssf2-linux"):
-    raise SystemExit("Bad community app kind: must be deb, appimage, ssf2 or ssf2-linux")
+if kind not in ("deb", "appimage", "ssf2", "ssf2-linux", "windows"):
+    raise SystemExit("Bad community app kind: must be deb, appimage, ssf2, ssf2-linux or windows")
 appid = str(e.get("id", "")).strip().lower()
 if not re.match(r"^[a-z0-9][a-z0-9._+-]{1,80}$", appid):
     raise SystemExit("Bad community app id: %r" % appid)
@@ -511,6 +594,13 @@ PY
         fi
     elif [ "$C_KIND" = "ssf2-linux" ]; then
         install_ssf2_linux "$C_URL" "$C_SHA"
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            mkdir -p /var/lib/sabyos/community
+            date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
+        fi
+    elif [ "$C_KIND" = "windows" ]; then
+        install_windows_community_app "$C_URL" "$C_SHA" "$C_ID" "$C_NAME" "$C_ICON"
         rc=$?
         if [ "$rc" = 0 ]; then
             mkdir -p /var/lib/sabyos/community
@@ -666,7 +756,7 @@ case "$KIND" in
         ;;
     winlayer-install)
         case "$NAME" in
-            sabywine|ge-proton|proton|umu|libernt|ms-dxheaders|ms-dxc) ;;
+            sabywine|dotnet|ge-proton|proton|umu|libernt|ms-dxheaders|ms-dxc) ;;
             *) echo "Bad Windows layer component: $NAME" >&2; exit 2 ;;
         esac
         ;;
@@ -728,7 +818,7 @@ case "$KIND" in
             steam)
                 [ "$EXTRA" = "steam" ] || { echo "Bad Steam item: $EXTRA" >&2; exit 2; }
                 ;;
-            community-appimage|community-ssf2|community-ssf2-linux|community-deb)
+            community-appimage|community-ssf2|community-ssf2-linux|community-deb|community-windows)
                 case "$EXTRA" in
                     ""|*[!a-z0-9._+-]*) echo "Bad community app id: $EXTRA" >&2; exit 2 ;;
                 esac

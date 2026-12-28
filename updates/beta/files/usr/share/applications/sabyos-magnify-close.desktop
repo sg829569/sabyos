@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Magnifier Close
+Comment=Close the magnifier (Meta+Escape)
+Exec=/usr/local/bin/sabyos-magnify --close
+Icon=sabyos-magnify
+Terminal=false
+NoDisplay=true
+StartupNotify=false

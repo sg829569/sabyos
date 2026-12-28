@@ -9,3 +9,12 @@ _launch=none,none,sabyOS Update
 
 [services][sabyos-screenshot.desktop]
 _launch=F10,none,Take Screenshot
+
+[services][sabyos-magnify-in.desktop]
+_launch=Meta+=,none,Magnifier Zoom In
+
+[services][sabyos-magnify-out.desktop]
+_launch=Meta+-,none,Magnifier Zoom Out
+
+[services][sabyos-magnify-close.desktop]
+_launch=Meta+Esc,none,Magnifier Close

@@ -14,7 +14,7 @@
 //   sabyos-click-mode status|double|single
 //   sabyos-update-autocheck status|set login=.. boot=.. startup=..
 //   sabyos-network-setup status|scan|connect|wifi|install-support
-//   sabyos-touchpad status|set tap=on scroll=on natural=off dwt=on
+//   sabyos-touchpad status|set tap=on scroll=on reverse=on dwt=on
 //   sabyos-fingerprint status|enroll FINGER|delete FINGER|login on|off
 //
 // Build: see build.sh in this folder.
@@ -946,7 +946,7 @@ private:
     // ---- Mouse: desktop click mode and touchpad ----
     QWidget *buildMousePage() {
         QVBoxLayout *body = nullptr;
-        QWidget *page = makePage("Mouse & Touchpad", "Desktop clicks, touchpad tapping and scrolling", body);
+        QWidget *page = makePage("Mouse & Touchpad", "Desktop clicks, touchpad tapping, smooth and reverse scrolling", body);
         QVBoxLayout *cl = nullptr;
         QFrame *card = makeCard("Open apps and icons on the desktop", cl);
         mClickStatus = statusLabel("Current mode: Two clicks to open");
@@ -973,14 +973,15 @@ private:
         mTouchTap->setToolTip("Tap the touchpad once for a click and two fingers for a right click.");
         mTouchScroll = new QCheckBox("Two-finger scrolling");
         mTouchScroll->setToolTip("Move two fingers on the touchpad to scroll.");
-        mTouchNatural = new QCheckBox("Natural scrolling (move the page like on a phone)");
+        mTouchNatural = new QCheckBox("Reverse scrolling (natural: move the page with your fingers)");
+        mTouchNatural->setToolTip("Swipe down with two fingers to move the page down, like Windows and phones. Clear this box for mouse-wheel direction.");
         mTouchDwt = new QCheckBox("Disable the touchpad while typing");
         mTouchDwt->setToolTip("Stops palm touches from clicking or moving the pointer while you type.");
         tl->addWidget(mTouchTap);
         tl->addWidget(mTouchScroll);
         tl->addWidget(mTouchNatural);
         tl->addWidget(mTouchDwt);
-        mTouchHint = hintLabel("Tap to click, two-finger scrolling and typing protection are on by default on "
+        mTouchHint = hintLabel("Tap to click, smooth two-finger scrolling, reverse scrolling and typing protection are on by default on "
                                "KDE Plasma and LXDE. After a change, log out and sign in again to use it. "
                                "On KDE Plasma, System Settings > Input Devices > Touchpad can also change the touchpad.");
         tl->addWidget(mTouchHint);
@@ -1068,7 +1069,7 @@ private:
             mTouchStatus->setText("No touchpad was detected. If this laptop has a touchpad, restart the computer "
                                   "after the update and check again.");
         mTouchHint->setText((mods.isEmpty() ? QString() : "Loaded touchpad modules: " + mods.join(", ") + ". ") +
-                            "Tap to click, two-finger scrolling and typing protection are on by default. "
+                            "Tap to click, smooth two-finger scrolling, reverse scrolling and typing protection are on by default. "
                             "Log out and sign in again after a change. On KDE Plasma, System Settings > "
                             "Input Devices > Touchpad can also change these options.");
         mTouchApply->setEnabled(false);
@@ -2192,7 +2193,7 @@ private:
             "  sabyos-theme system-apply dex-pink    sabyos-theme system-apply saby-green\n"
             "  sabyos-update-autocheck status  sudo sabyos-update-autocheck set login=on boot=on startup=on\n"
             "  sabyos-click-mode double        sabyos-click-mode single\n"
-            "  sabyos-touchpad status          sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on\n"
+            "  sabyos-touchpad status          sudo sabyos-touchpad set tap=on scroll=on reverse=on dwt=on\n"
             "  sabyos-fingerprint status       sudo sabyos-fingerprint login on|off\n"
             "  sabyos-network-setup status     sudo sabyos-network-setup install-support"));
         return page;

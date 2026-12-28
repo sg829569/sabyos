@@ -4,14 +4,16 @@
 Usage:
   sabyos-touchpad status
       JSON: detected touchpads, loaded kernel modules and saved settings.
-  sabyos-touchpad set tap=on|off scroll=on|off natural=on|off dwt=on|off ...
+  sabyos-touchpad set tap=on|off scroll=on|off reverse=on|off dwt=on|off ...
       Save touchpad settings (root). Log out and sign in again to use them.
+      reverse=on is the same as natural=on: move the page with your fingers.
   sabyos-touchpad defaults
       Write the default touchpad settings (root).
 
 The Xorg libinput driver reads /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf
-when a desktop session starts. The file gives tap-to-click, two-finger
-scrolling, no natural scrolling and typing protection by default. KDE
+when a desktop session starts. The file gives tap-to-click, smooth two-finger
+scrolling (reverse scrolling on by default, like Windows and phones) and
+typing protection by default. KDE
 Plasma can also change the touchpad in System Settings > Input Devices >
 Touchpad. SABYOS_ROOT is used by host tests only.
 """
@@ -31,8 +33,9 @@ CONF = root_path("/etc/X11/xorg.conf.d/50-sabyos-touchpad.conf")
 PROC_INPUT = os.environ.get("SABYOS_INPUT_DEVICES") or root_path("/proc/bus/input/devices")
 PROC_MODULES = os.environ.get("SABYOS_PROC_MODULES") or root_path("/proc/modules")
 
-DEFAULTS = {"tap": True, "scroll": True, "natural": False, "dwt": True}
-KEYS = ("tap", "scroll", "natural", "dwt")
+DEFAULTS = {"tap": True, "scroll": True, "natural": True, "dwt": True}
+KEYS = ("tap", "scroll", "natural", "reverse", "dwt")
+SCROLL_PIXEL_DISTANCE = 30
 TOUCHPAD_WORDS = ("touchpad", "trackpad", "glidepoint")
 NOT_TOUCHPAD_WORDS = ("touchscreen", "tablet", "pen", "joystick", "gamepad", "mouse")
 WATCH_MODULES = ("i2c_hid_acpi", "i2c_hid", "hid_multitouch", "psmouse",
@@ -51,9 +54,10 @@ def on_off(value):
 def conf_text(values):
     scroll = "twofinger" if values["scroll"] else "none"
     return (
+        "# sabyos-touchpad-v2\n"
         "# sabyOS touchpad settings (Xorg libinput driver).\n"
         "# Change them in sabyOS Settings > Mouse > Touchpad, or with:\n"
-        "#   sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on\n"
+        "#   sudo sabyos-touchpad set tap=on scroll=on reverse=on dwt=on\n"
         "# The file is read when the desktop starts. Log out and sign in again to\n"
         "# use the new settings.\n"
         'Section "InputClass"\n'
@@ -64,11 +68,12 @@ def conf_text(values):
         '        Option "TappingButtonMap" "lrm"\n'
         '        Option "TappingDrag" "on"\n'
         '        Option "ScrollMethod" "%s"\n'
+        '        Option "ScrollPixelDistance" "%d"\n'
         '        Option "NaturalScrolling" "%s"\n'
         '        Option "DisableWhileTyping" "%s"\n'
         "EndSection\n"
-        % (on_off(values["tap"]), scroll, on_off(values["natural"]),
-           on_off(values["dwt"]))
+        % (on_off(values["tap"]), scroll, SCROLL_PIXEL_DISTANCE,
+           on_off(values["natural"]), on_off(values["dwt"]))
     )
 
 
@@ -195,6 +200,8 @@ def cmd_set(tokens):
         if key not in KEYS:
             emit({"ok": False, "error": "Unknown touchpad setting: " + key})
             return 1
+        if key == "reverse":
+            key = "natural"
         if val in ("on", "yes", "true", "1"):
             values[key] = True
         elif val in ("off", "no", "false", "0"):

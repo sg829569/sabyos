@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Magnifier Zoom Out
+Comment=Zoom out the magnifier (Meta+Minus)
+Exec=/usr/local/bin/sabyos-magnify --zoom-out
+Icon=sabyos-magnify
+Terminal=false
+NoDisplay=true
+StartupNotify=false

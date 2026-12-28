@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "sabyOS Community",
-  "updated": "2026-12-24",
+  "updated": "2026-12-28",
   "repository": "https://github.com/sg829569/sabyos-community",
   "apps": [
     {
@@ -49,6 +49,37 @@
       "version": "1.4.0.1",
       "size": "908 MB",
       "icon": "sabyos-ssf2"
+    },
+    {
+      "id": "funkstrap",
+      "name": "Funkstrap (Roblox bootstrapper, Windows)",
+      "description": "Alternative Windows Roblox bootstrapper with extra window features. Installs the official Funkstrap.exe and adds a Start menu launcher that runs it with the sabyOS Windows layer (Wine).",
+      "long_description": "Funkstrap is a Windows-only program that replaces the normal Roblox bootstrapper and adds extra features, such as moving the Roblox window and changing its title and color.\n\nThis entry downloads Funkstrap v1.2.0 from the official DawndreamerStudios GitHub release, checks its SHA-256 and installs it to /opt/sabyos-community/funkstrap. The Start menu launcher runs Funkstrap.exe with the sabyOS Windows layer (Wine).\n\nRoblox Player does not run under Wine: Roblox anti-cheat blocks it, so Funkstrap cannot start Roblox games on Linux. To play Roblox on sabyOS, install Roblox (Sober, Linux runtime) from this same Community tab.",
+      "kind": "windows",
+      "ref": "https://github.com/DawndreamerStudios/funkstrap/releases/download/v1.2.0/Funkstrap.exe",
+      "sha256": "b09f44bf274ddcfa5417b900615206d38a30ac0f187a5578d6a426a074411177",
+      "author": "Dawndreamer Studios",
+      "category": "Games",
+      "homepage": "https://github.com/DawndreamerStudios/funkstrap",
+      "license": "MIT",
+      "version": "1.2.0",
+      "size": "12 MB download + Wine layer",
+      "icon": "applications-games"
+    },
+    {
+      "id": "sober-roblox",
+      "name": "Roblox (Sober, Linux runtime)",
+      "description": "Play Roblox on sabyOS with Sober, the Linux Roblox runtime from Flathub. Needs Flatpak and Internet. Roblox account required.",
+      "long_description": "Sober is an unofficial Linux runtime for Roblox from VinegarHQ. It runs the Roblox Android app in a special runtime made for Linux, so Roblox games work without Windows or Wine.\n\nRoblox anti-cheat blocks the Windows Roblox Player in Wine, so Windows bootstrappers such as Funkstrap cannot start Roblox games on Linux. Install this app to play Roblox on sabyOS. Sober is installed from Flathub (org.vinegarhq.Sober); the first start downloads Roblox.",
+      "kind": "flatpak",
+      "ref": "org.vinegarhq.Sober",
+      "author": "VinegarHQ",
+      "category": "Games",
+      "homepage": "https://sober.vinegarhq.org/",
+      "license": "Proprietary (unofficial runtime)",
+      "version": "Flathub (latest)",
+      "size": "About 0.5-1 GB with runtime",
+      "icon": "applications-games"
     }
   ],
   "themes": [

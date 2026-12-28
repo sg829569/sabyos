@@ -48,6 +48,20 @@
       "browser.low_commit_space_threshold_mb": {
         "Value": 512,
         "Status": "default"
+      },
+      "network.protocol-handler.external.sabyos": {
+        "Value": true,
+        "Status": "default"
+      },
+      "network.protocol-handler.warn-external.sabyos": {
+        "Value": false,
+        "Status": "default"
+      }
+    },
+    "ExtensionSettings": {
+      "sabyos-video-downloader@sabyos.org": {
+        "installation_mode": "force_installed",
+        "install_url": "file:///usr/share/sabyos/firefox-extension/sabyos-video-downloader.xpi"
       }
     }
   }

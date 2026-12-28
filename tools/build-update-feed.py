@@ -818,6 +818,59 @@ HOTFIX39 = (
     'version 1.6.0.38.'
 )
 
+HOTFIX40 = (
+    'Hotfix 40 (sabyOS 1.6.0.39): Windows Compatibility Layer updated. '
+    'GE-Proton11-20 replaces GE-Proton11-19 (sabyos-win-runner prefers 11-20 '
+    'and still works with 11-19 when only that is installed) and Microsoft '
+    'DirectX-Headers is v1.621.0, checked with SHA-256. New .NET support '
+    '(Wine Mono) in Store > Extensions > Windows Compatibility Layer and '
+    '"sudo sabyos-win-layer install dotnet": sabyos-wine-dotnet now also finds '
+    'GE-Proton and UMU-Proton Wine installs, downloads the matching Wine Mono '
+    'MSI, checks SHA-256 and updates existing prefixes. LiberNT NT mode keeps '
+    'the newest full image nt10.0-043-2555; Microsoft DXC v1.10.2611 and '
+    'UMU-Proton 11.0-2e are unchanged. KDE Plasma login fixed: the Store KDE '
+    'Plasma extension installed plasma-desktop with --no-install-recommends, '
+    'which left out kwin-x11 (a Recommends package), so Plasma exited back to '
+    'the login screen. The extension now installs kwin-x11, plasma-workspace, '
+    'systemsettings, kscreen, plasma-nm, plasma-pa, polkit-kde-agent-1, breeze, '
+    'breeze-gtk-theme, kde-style-breeze, kwin-style-breeze and powerdevil. '
+    'sabyos-installed-fix installs missing Plasma core packages in the '
+    'background from the Debian archive, restores '
+    '/usr/share/xsessions/plasma.desktop, fixes SDDM session paths and theme '
+    'permissions, and gives root-owned KDE config files in home folders back '
+    'to the user. Also includes the Hotfix 39 follow-ups: touchpad reverse '
+    'scrolling on by default and smooth scrolling with ScrollPixelDistance 30, '
+    'reverse=on|off in sabyos-touchpad, Firefox video downloader extension '
+    'install fixed (policies merged in distribution/policies.json and '
+    '/etc/firefox, unsigned local extension allowed, XPI 1.0.1), C++ Windows 11 '
+    'style magnifier toolbar and zoom range, and the experimental FocalTech '
+    '2808:c652 fingerprint driver command. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.39.'
+)
+
+HOTFIX41 = (
+    'Hotfix 41 (sabyOS 1.6.0.40): KDE lock screen after sleep fixed and '
+    'Funkstrap added to the Community store. The KDE lock screen (kscreenlocker) '
+    'checks passwords with the PAM service "kde", but the image had no '
+    '/etc/pam.d/kde file, so after sleep the KDE lock screen said "invalid '
+    'password" for every password (SDDM with "Switch User" still worked). '
+    'sabyOS now ships /etc/pam.d/kde with the common-auth password stack, and '
+    'sabyos-installed-fix (ensure_kde_lock_pam) restores it at boot when it is '
+    'missing and keeps the setuid/setgid bit on unix_chkpwd. '
+    'sabyos-fingerprint no longer deletes /etc/pam.d/kde when fingerprint '
+    'sign-in is turned off; it restores the password-only PAM file instead. '
+    'Community store: new Funkstrap entry (kind windows) downloads the official '
+    'Funkstrap v1.2.0 Funkstrap.exe, checks SHA-256, installs it to '
+    '/opt/sabyos-community/funkstrap and adds a Start menu launcher that runs it '
+    'with the sabyOS Windows layer (Wine). New Roblox (Sober, Linux runtime) '
+    'entry installs org.vinegarhq.Sober from Flathub so Roblox can be played on '
+    'sabyOS (Roblox anti-cheat blocks the Windows Roblox Player in Wine, so '
+    'Funkstrap cannot start Roblox games on Linux). sabyOS Store merges '
+    'entries from the bundled community index with the online index, so the new '
+    'apps appear before the online sabyOS Community index is updated. Stable '
+    'and beta update feeds and /etc/sabyos-release are version 1.6.0.40.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -848,7 +901,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -892,9 +945,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.38"
+    version = "1.6.0.40"
     codename = "Green Bloom"
-    released = "2026-12-27"
+    released = "2026-12-28"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

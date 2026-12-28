@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Magnifier Zoom In
+Comment=Open the magnifier or zoom in (Meta+Plus)
+Exec=/usr/local/bin/sabyos-magnify --zoom-in
+Icon=sabyos-magnify
+Terminal=false
+NoDisplay=true
+StartupNotify=false

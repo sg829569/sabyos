@@ -315,6 +315,36 @@
       <action name="Execute"><command>/usr/local/bin/sabyos-screenshot</command></action>
   </keybind>
 
+  <!-- Hotfix 39: magnifier zoom in, zoom out and close -->
+  <keybind key="W-equal">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --zoom-in</command></action>
+  </keybind>
+  <keybind key="W-minus">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --zoom-out</command></action>
+  </keybind>
+  <keybind key="W-Escape">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --close</command></action>
+  </keybind>
+  <!-- Windows 11 Magnifier shortcuts: views, cycle, invert, 1x toggle -->
+  <keybind key="C-A-f">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --mode full</command></action>
+  </keybind>
+  <keybind key="C-A-l">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --mode lens</command></action>
+  </keybind>
+  <keybind key="C-A-d">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --mode docked</command></action>
+  </keybind>
+  <keybind key="C-A-m">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --mode</command></action>
+  </keybind>
+  <keybind key="C-A-i">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --invert</command></action>
+  </keybind>
+  <keybind key="C-A-minus">
+      <action name="Execute"><command>/usr/local/bin/sabyos-magnify --toggle-zoom</command></action>
+  </keybind>
+
   <!-- Launch LXRandR when Fn+Screen is pressed -->
   <keybind key="XF86Display">
       <action name="Execute"><command>lxrandr</command></action>

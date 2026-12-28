@@ -6,8 +6,9 @@
 #   sabyos-win-layer list                list layer components
 #   sabyos-win-layer engines             list engine ids
 #   sabyos-win-layer path ID             print the folder of a component
-#   sudo sabyos-win-layer install ID...  install components (sabywine, ge-proton,
-#                                        proton, umu, libernt, ms-dxheaders, ms-dxc)
+#   sudo sabyos-win-layer install ID...  install components (sabywine, dotnet,
+#                                        ge-proton, proton, umu, libernt,
+#                                        ms-dxheaders, ms-dxc)
 #   sabyos-win-layer use RUNNER          save runner: wine, sabywine, compat, proton
 #   sabyos-win-layer run [--engine E] FILE [ARGS...]
 #   sabyos-win-layer vm [FILE...]        start the LiberNT NT virtual machine
@@ -75,8 +76,21 @@ installed_component() {
             [ -f /usr/lib/sabyos/umu/umu-run ] || [ -x /usr/local/bin/umu-run ]
             return $?
             ;;
+        dotnet)
+            /usr/local/bin/sabyos-wine-dotnet status 2>/dev/null | python3 -c 'import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+runtimes = data.get("runtimes") or []
+ok = (bool(runtimes) and all(r.get("cached") for r in runtimes)
+      and not data.get("homes_missing_msi")
+      and all(p.get("mono") for p in data.get("prefixes") or []))
+raise SystemExit(0 if ok else 1)'
+            return $?
+            ;;
         ge-proton)
-            [ -x "$PROTON_DIR/GE-Proton11-19/proton" ]
+            [ -x "$PROTON_DIR/GE-Proton11-20/proton" ] || [ -x "$PROTON_DIR/GE-Proton11-19/proton" ]
             return $?
             ;;
         proton)
@@ -160,6 +174,7 @@ cmd_status() {
         printf '  %-10s %s\n' "$id" "$inst"
     done
     msg "umu-launcher: $(installed_component umu && echo included || echo missing)"
+    msg ".NET support (Wine Mono): $(installed_component dotnet && echo ready || echo not installed)"
     msg "Microsoft DirectX tools: $(installed_component ms-dxheaders && echo DirectX-Headers || echo no DirectX-Headers), $(installed_component ms-dxc && echo DXC || echo no DXC)"
 }
 
@@ -229,6 +244,14 @@ install_component() {
     local id="$1"
     is_root || { err "This needs administrator rights. Run it with sudo."; return 1; }
     eval "$(meta "$id")" || { err "Unknown layer component: $id"; return 2; }
+    if [ "${C_KIND:-}" = "dotnet" ]; then
+        if [ "${SABYOS_REINSTALL:-0}" != "1" ] && installed_component dotnet; then
+            msg "$C_NAME is already installed."
+            return 0
+        fi
+        /usr/local/bin/sabyos-wine-dotnet fix
+        return $?
+    fi
     if installed_component "$id" && [ "${SABYOS_REINSTALL:-0}" != "1" ]; then
         msg "$C_NAME is already installed in $C_DEST."
         return 0

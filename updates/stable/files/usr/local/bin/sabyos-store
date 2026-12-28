@@ -413,7 +413,7 @@ def normalize_community_app(entry, index, errors):
             errors.append("%s has a bad Flatpak app id" % appid)
             return None
         store_kind, store_id = "flatpak", ref
-    elif kind in ("deb", "appimage", "ssf2", "ssf2-linux"):
+    elif kind in ("deb", "appimage", "ssf2", "ssf2-linux", "windows"):
         if not ref.startswith("https://") or any(c.isspace() for c in ref):
             errors.append("%s needs an https:// download URL" % appid)
             return None
@@ -457,7 +457,7 @@ def normalize_community_app(entry, index, errors):
     if shots:
         app["screenshots"] = shots
     if store_kind in ("community-deb", "community-appimage", "community-ssf2",
-                      "community-ssf2-linux"):
+                      "community-ssf2-linux", "community-windows"):
         app["raw_entry"] = dict(entry)
         app["raw_entry"]["kind"] = kind
         app["raw_entry"]["id"] = appid
@@ -549,6 +549,41 @@ def _load_community_raw(raw, local, cache):
     return apps, themes, msg
 
 
+def _bundled_community_entries():
+    """Return (apps, themes) from the community index bundled with sabyOS."""
+    try:
+        with open(COMMUNITY_FALLBACK, encoding="utf-8") as fh:
+            apps, themes, _bad = parse_community_index(json.load(fh))
+        return apps, themes
+    except Exception:
+        return [], []
+
+
+def _merge_bundled_community(apps, themes):
+    """Add bundled entries that the downloaded community index does not have.
+
+    An OS update can add a new Community app before the online index on
+    GitHub is updated. Entries with the same id as an online entry stay as
+    they are.
+    """
+    extra_apps, extra_themes = _bundled_community_entries()
+    if not extra_apps and not extra_themes:
+        return apps, themes
+    app_ids = {app.get("id") for app in apps}
+    merged_apps = list(apps)
+    for app in extra_apps:
+        if app.get("id") not in app_ids:
+            app_ids.add(app.get("id"))
+            merged_apps.append(app)
+    theme_ids = {theme.get("id") for theme in themes}
+    merged_themes = list(themes)
+    for theme in extra_themes:
+        if theme.get("id") not in theme_ids:
+            theme_ids.add(theme.get("id"))
+            merged_themes.append(theme)
+    return merged_apps, merged_themes
+
+
 def load_community_repo():
     """Load the sabyOS Community index (download, cache or bundled copy).
 
@@ -568,13 +603,18 @@ def load_community_repo():
                 req = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Store/4.0"})
                 with urllib.request.urlopen(req, timeout=20) as response:
                     raw = response.read().decode("utf-8", "replace")
-            return _load_community_raw(raw, local, cache)
+            apps, themes, msg = _load_community_raw(raw, local, cache)
+            if not local:
+                apps, themes = _merge_bundled_community(apps, themes)
+            return apps, themes, msg
         except Exception as exc:
             errors.append(str(exc))
     if os.path.isfile(cache):
         try:
             with open(cache, encoding="utf-8") as fh:
                 apps, themes, _bad = _load_community_raw(fh.read(), True, cache)
+            if not local:
+                apps, themes = _merge_bundled_community(apps, themes)
             return apps, themes, "Using the saved community copy (" + errors[-1] + ")"
         except Exception:
             pass
@@ -978,6 +1018,9 @@ def launch_command_for(app):
     if kind == "community-appimage":
         path = "/opt/sabyos-community/%s.run" % appid
         return [path] if os.path.isfile(path) else None
+    if kind == "community-windows":
+        path = "/opt/sabyos-community/%s/run" % appid
+        return [path] if os.path.isfile(path) else None
     if kind in ("ssf2", "community-ssf2"):
         path = "/opt/ssf2-win/run-ssf2"
         return [path] if os.path.isfile(path) else None
@@ -1008,7 +1051,8 @@ def launch_command_for(app):
 def can_uninstall_kind(app):
     kind = app.get("kind", "")
     if kind in ("apt", "flatpak", "lxde", "steam", "winetricks", "kwallet",
-                "community-appimage", "community-ssf2", "community-ssf2-linux"):
+                "community-appimage", "community-ssf2", "community-ssf2-linux",
+                "community-windows"):
         if kind == "apt" and app.get("id") in ("sabyos-store",):
             return False
         return True
@@ -1295,7 +1339,7 @@ EXTENSIONS = [
     {"id": "winlayer", "kind": "winlayer", "name": "Windows Compatibility Layer",
      "cat": "Extensions", "icon": "wine", "size": "0.5-1.6 GB per engine",
      "featured": False, "source": "sabyOS Windows layer", "button_label": "Open",
-     "desc": "All Windows engines in one layer: sabyWine (our modified Wine), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode. sabyWine runs in the combined layer and as its own layer."},
+     "desc": "All Windows engines in one layer: sabyWine (our modified Wine), .NET support (Wine Mono), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode. sabyWine runs in the combined layer and as its own layer."},
 ]
 
 # Longer descriptions for the details page. Debian repository packages use
@@ -1357,7 +1401,7 @@ DETAILS = {
     "sudo-password-on": "This setting makes sudo, pkexec and admin apps ask for your password. It is the safe default and is recommended for normal use. Turn it off only on a computer that nobody else can use.",
     "sudo-password-off": "This setting lets members of the sudo group use sudo and admin apps without typing a password. It is faster, but any program running as your user can change the system. Keep the password on for shared or school computers.",
     "wine-versions": "The Wine version installer downloads Wine builds from Kron4ek/Wine-Builds, checks their SHA-256 and installs them to /opt/wine-versions. Choose sabyWine 1.6.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0 and switch the default Wine with one click. Each version needs Internet and about 650 MB of disk space.",
-    "winlayer": "The Windows Compatibility Layer holds all Windows engines in one place: sabyWine (our modified Wine), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode in a QEMU virtual machine. Each download is checked with SHA-256. Open it to install, update or check each engine.",
+    "winlayer": "The Windows Compatibility Layer holds all Windows engines in one place: sabyWine (our modified Wine), .NET support (Wine Mono), GE-Proton, Proton (UMU-Proton) with umu-launcher, and LiberNT NT mode in a QEMU virtual machine. Each download is checked with SHA-256. Open it to install, update or check each engine.",
 }
 
 NAV = [
@@ -2020,7 +2064,7 @@ class StoreWindow(QtWidgets.QMainWindow):
             if ident == "sudo-password-off":
                 return os.path.exists("/etc/sudoers.d/90-sabyos-nopasswd")
             return False
-        if kind in ("community-deb", "community-appimage"):
+        if kind in ("community-deb", "community-appimage", "community-windows"):
             return os.path.isfile("/var/lib/sabyos/community/%s.installed" % app["id"])
         if kind == "theme":
             return os.path.isfile(os.path.join(SYSTEM_THEMES_DIR, app["id"], "theme.json"))
@@ -2639,7 +2683,8 @@ class StoreWindow(QtWidgets.QMainWindow):
         helper_kind = app["kind"]
         helper_arg = app["id"]
         if app["kind"] in ("community-deb", "community-appimage",
-                           "community-ssf2", "community-ssf2-linux"):
+                           "community-ssf2", "community-ssf2-linux",
+                           "community-windows"):
             try:
                 fd, path = tempfile.mkstemp(prefix="sabyos-community-", suffix=".json", dir="/tmp")
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -3163,9 +3208,12 @@ class WinLayerDialog(QtWidgets.QDialog):
         {"id": "sabywine", "name": "sabyWine 1.6.0 (sabyOS Wine, based on Wine 11.0)",
          "size": "70 MB download / 700 MB disk", "source": "sabyOS Wine layer",
          "note": "Our modified Wine: Wine 11.0 with sabyOS tuning, Microsoft DirectX tools and optional LiberNT mode."},
-        {"id": "ge-proton", "name": "GE-Proton11-19",
+        {"id": "dotnet", "name": ".NET support for Windows apps (Wine Mono)",
+         "size": "About 85 MB download", "source": "WineHQ Wine Mono",
+         "note": "Downloads and checks Wine Mono for every Wine install and updates existing Wine profiles so .NET Framework apps run."},
+        {"id": "ge-proton", "name": "GE-Proton11-20",
          "size": "599 MB download / 1.6 GB disk", "source": "GloriousEggroll/proton-ge-custom",
-         "note": "GE-Proton 11-19 for games and launchers, started with umu-launcher."},
+         "note": "GE-Proton 11-20 for games and launchers, started with umu-launcher."},
         {"id": "proton", "name": "Proton 11 (UMU-Proton 11.0-2e)",
          "size": "508 MB download / 1.4 GB disk", "source": "Open-Wine-Components/umu-proton",
          "note": "Valve Proton 11 with umu-launcher support."},
@@ -3191,9 +3239,10 @@ class WinLayerDialog(QtWidgets.QDialog):
         layout.addWidget(title)
         info = QtWidgets.QLabel(
             "All Windows engines in one layer. sabyWine is our modified Wine: it "
-            "runs inside the combined layer and as its own layer. GE-Proton and "
-            "Proton (UMU-Proton) start with umu-launcher. LiberNT NT mode runs "
-            "LiberNT in a QEMU virtual machine. Each download is checked with SHA-256.")
+            "runs inside the combined layer and as its own layer. .NET support "
+            "installs Wine Mono for .NET apps. GE-Proton and Proton (UMU-Proton) "
+            "start with umu-launcher. LiberNT NT mode runs LiberNT in a QEMU "
+            "virtual machine. Each download is checked with SHA-256.")
         info.setObjectName("muted")
         info.setWordWrap(True)
         layout.addWidget(info)
@@ -3230,12 +3279,28 @@ class WinLayerDialog(QtWidgets.QDialog):
 
     def _installed(self, comp):
         cid = str(comp.get("id", ""))
+        if cid == "dotnet":
+            try:
+                out = subprocess.run(["/usr/local/bin/sabyos-wine-dotnet", "status"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     text=True, timeout=30).stdout
+                data = json.loads(out)
+                runtimes = data.get("runtimes") or []
+                return (bool(runtimes) and all(r.get("cached") for r in runtimes)
+                        and not data.get("homes_missing_msi")
+                        and all(p.get("mono") for p in data.get("prefixes") or []))
+            except Exception:
+                return False
+        if cid == "ge-proton":
+            return any(os.path.exists("/opt/sabyos-proton/GE-Proton11-%d/proton" % n)
+                       for n in (20, 19))
         paths = {
             "sabywine": "/opt/sabyos-wine/bin/wine",
-            "ge-proton": "/opt/sabyos-proton/GE-Proton11-19/proton",
             "proton": "/opt/sabyos-proton/UMU-Proton-11.0-2e/proton",
             "umu": "/usr/lib/sabyos/umu/umu-run",
             "libernt": "/opt/sabyos-libernt/image",
+            "ms-dxheaders": "/opt/sabyos-wine/share/sabyos/ms-oss/DirectX-Headers",
+            "ms-dxc": "/opt/sabyos-wine/share/sabyos/ms-oss/dxc",
         }
         path = paths.get(cid)
         return bool(path and os.path.exists(path))

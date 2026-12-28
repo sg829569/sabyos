@@ -29,6 +29,13 @@ Usage:
           then touch the reader.
   sudo sabyos-fingerprint install-support
       Install fprintd and libpam-fprintd from Debian (installed systems).
+  sudo sabyos-fingerprint install-wip-driver
+      Experimental: build the work-in-progress libfprint FocalTech FT9362
+      driver (libfprint merge request !588) for the USB reader 2808:c652.
+      Needs Internet and build packages. It can be removed again by deleting
+      /usr/local/lib/x86_64-linux-gnu/libfprint-2* and the file
+      /etc/ld.so.conf.d/sabyos-libfprint-wip.conf, then running ldconfig and
+      restarting fprintd.
 
 Fingers: right-index-finger, left-index-finger, right-middle-finger,
 left-middle-finger, right-ring-finger, left-ring-finger,
@@ -696,8 +703,20 @@ def apply_include_block(path, block, enable):
     return True, "ok"
 
 
+KDE_PAM_DEFAULT_MARK = "# sabyOS KDE lock screen PAM (password)"
+
+KDE_PAM_DEFAULT = """#%%PAM-1.0
+%s. kscreenlocker reads this service.
+auth required pam_env.so
+@include common-auth
+account include common-account
+password include common-password
+session include common-session
+""" % KDE_PAM_DEFAULT_MARK
+
 KDE_PAM_TEXT = """#%%PAM-1.0
-# KDE lock screen with fingerprint unlock, written by sabyos-fingerprint.
+# KDE lock screen with fingerprint unlock, written by sabyOS.
+# sabyOS KDE lock screen PAM (password)
 %s
 auth required pam_env.so
 auth [success=2 default=ignore] pam_unix.so try_first_pass likeauth nullok
@@ -710,10 +729,14 @@ session include common-session
 """ % (MARK_BEGIN, MARK_END)
 
 
+def kde_pam_is_sabyos(text):
+    return text is not None and (KDE_PAM_DEFAULT_MARK in text or MARK_BEGIN in text)
+
+
 def apply_kde_pam(enable):
     text = read_text(KDE_PAM)
     if enable:
-        if text is not None and MARK_BEGIN not in text:
+        if text is not None and not kde_pam_is_sabyos(text):
             return False, "/etc/pam.d/kde exists and was not written by sabyOS; it was not changed"
         try:
             write_text(KDE_PAM, KDE_PAM_TEXT)
@@ -721,10 +744,16 @@ def apply_kde_pam(enable):
             return False, str(exc)
         return True, "ok"
     if text is not None and MARK_BEGIN in text:
+        # Turn fingerprint sign-in off but keep password unlock working.
         try:
-            os.unlink(KDE_PAM)
+            write_text(KDE_PAM, KDE_PAM_DEFAULT)
         except OSError as exc:
             return False, str(exc)
+    elif text is None:
+        try:
+            write_text(KDE_PAM, KDE_PAM_DEFAULT)
+        except OSError:
+            pass
     return True, "ok"
 
 
@@ -749,7 +778,7 @@ def apply_login(enable):
         if MARK_BEGIN not in sddm_text and "@include common-auth" not in sddm_text:
             return False, ["Login screen: %s has no @include common-auth line" % SDDM_PAM]
         kde_text = read_text(KDE_PAM)
-        if kde_text is not None and MARK_BEGIN not in kde_text:
+        if kde_text is not None and not kde_pam_is_sabyos(kde_text):
             return False, ["Lock screen: /etc/pam.d/kde exists and was not written by sabyOS; it was not changed"]
     ok = True
     block = auth_block(10)
@@ -1129,6 +1158,81 @@ def cmd_install_support():
     return 0
 
 
+def cmd_install_wip_driver():
+    """Build and install the experimental libfprint FocalTech FT9362 driver."""
+    if not require_root("install the experimental FocalTech fingerprint driver"):
+        return 1
+    ids = [r.get("id") for r in usb_fingerprint_readers()]
+    if "2808:c652" not in ids:
+        emit({"ok": False, "error": "No FocalTech 2808:c652 fingerprint reader was found on USB. "
+              "This experimental driver only supports 2808:c652."})
+        return 1
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    git = which_tool("git", ["/usr/bin/git"])
+    if not apt or not git:
+        emit({"ok": False, "error": "apt-get and git are needed to build this driver."})
+        return 1
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    base = [apt, "-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::http::Timeout=30", "-o", "Acquire::https::Timeout=30",
+            "-o", "Acquire::Retries=1"]
+    packages = ["build-essential", "git", "meson", "ninja-build", "pkg-config",
+                "libglib2.0-dev", "libgusb-dev"]
+    code, out = run(base + ["install"] + packages, 600, env)
+    if code != 0:
+        run([apt, "update", "-o", "Acquire::http::Timeout=30",
+             "-o", "Acquire::https::Timeout=30", "-o", "Acquire::Retries=1"], 180, env)
+        code, out = run(base + ["install"] + packages, 600, env)
+    if code != 0:
+        emit({"ok": False, "error": "The build packages could not be installed. Connect the "
+              "computer to the Internet and try again.", "output": clean_output(out)})
+        return 1
+    src = "/tmp/sabyos-libfprint-wip"
+    build = os.path.join(src, "build")
+    shutil.rmtree(src, ignore_errors=True)
+    steps = [
+        (["git", "clone", "--filter=blob:none", "--no-checkout",
+          "https://gitlab.freedesktop.org/libfprint/libfprint.git", src], 300),
+        (["git", "-C", src, "fetch", "--depth", "1", "origin",
+          "refs/merge-requests/588/head"], 300),
+        (["git", "-C", src, "checkout", "-q", "FETCH_HEAD"], 120),
+        (["meson", "setup", build, "--prefix=/usr/local",
+          "--libdir=lib/x86_64-linux-gnu", "-Ddrivers=focaltech",
+          "-Dintrospection=disabled", "-Ddoc=false", "-Dinstalled-tests=false",
+          "-Dudev_rules=disabled", "-Dudev_hwdb=disabled"], 240),
+        (["ninja", "-C", build], 900),
+        (["meson", "install", "-C", build], 180),
+    ]
+    for command, timeout in steps:
+        code, out = run(command, timeout, env)
+        if code != 0:
+            emit({"ok": False, "error": "The experimental FocalTech driver build failed at: " +
+                  " ".join(command[:3]), "output": clean_output(out)})
+            return 1
+    try:
+        os.makedirs(root_path("/etc/ld.so.conf.d"), exist_ok=True)
+        with open(root_path("/etc/ld.so.conf.d/sabyos-libfprint-wip.conf"), "w", encoding="utf-8") as fh:
+            fh.write("/usr/local/lib/x86_64-linux-gnu\n")
+    except OSError as exc:
+        emit({"ok": False, "error": "Could not write the library path file: %s" % exc})
+        return 1
+    if not PREFIX:
+        run(["ldconfig"], 60, env)
+        run(["systemctl", "restart", "fprintd.service"], 30, env)
+    paths, names, _prints, _dbus = device_info(current_user()) if not support_missing() else ([], [], [], False)
+    if names:
+        note = ("The experimental FocalTech driver is installed and fprintd now lists: " +
+                ", ".join(names) + ". Try adding a fingerprint with "
+                "'sudo sabyos-fingerprint enroll right-index-finger'.")
+    else:
+        note = ("The experimental FocalTech driver was built and installed. Restart the computer "
+                "and run 'sabyos-fingerprint status' to check whether fprintd lists the reader. "
+                "This driver is work in progress and may not verify fingerprints.")
+    emit({"ok": True, "installed": True, "note": note, "output": clean_output(out)})
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__.strip())
@@ -1150,6 +1254,8 @@ def main():
         return cmd_login(sys.argv[2] if len(sys.argv) > 2 else "")
     if cmd == "install-support":
         return cmd_install_support()
+    if cmd in ("install-wip-driver", "focaltech-wip"):
+        return cmd_install_wip_driver()
     if cmd in ("help", "-h", "--help"):
         print(__doc__.strip())
         return 0

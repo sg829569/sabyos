@@ -1,0 +1,7 @@
+#%PAM-1.0
+# sabyOS KDE lock screen PAM (password). kscreenlocker reads this service.
+auth required pam_env.so
+@include common-auth
+account include common-account
+password include common-password
+session include common-session

@@ -867,6 +867,33 @@ def openbox_screenshot_fix(text):
     return text
 
 
+def openbox_magnify_fix(text):
+    """Add Meta+Plus, Meta+Minus and Meta+Escape for the magnifier (Hotfix 39)."""
+    if "<keyboard>" not in text:
+        return text
+    bindings = (
+        ("W-equal", "/usr/local/bin/sabyos-magnify --zoom-in"),
+        ("W-minus", "/usr/local/bin/sabyos-magnify --zoom-out"),
+        ("W-Escape", "/usr/local/bin/sabyos-magnify --close"),
+        ("C-A-f", "/usr/local/bin/sabyos-magnify --mode full"),
+        ("C-A-l", "/usr/local/bin/sabyos-magnify --mode lens"),
+        ("C-A-d", "/usr/local/bin/sabyos-magnify --mode docked"),
+        ("C-A-m", "/usr/local/bin/sabyos-magnify --mode"),
+        ("C-A-i", "/usr/local/bin/sabyos-magnify --invert"),
+        ("C-A-minus", "/usr/local/bin/sabyos-magnify --toggle-zoom"),
+    )
+    for key, command in bindings:
+        if 'key="%s"' % key in text:
+            continue
+        block = ("  <keybind key=\"%s\">\n"
+                 "    <action name=\"Execute\">\n"
+                 "      <command>%s</command>\n"
+                 "    </action>\n"
+                 "  </keybind>\n" % (key, command))
+        text = text.replace("<keyboard>", "<keyboard>" + chr(10) + block, 1)
+    return text
+
+
 def update_openbox(text=None, theme=None, content=None):
     src = content if content is not None else (text or "")
     out = re.sub(r"(<theme>.*?<name>)[^<]*(</name>)",
@@ -876,6 +903,7 @@ def update_openbox(text=None, theme=None, content=None):
     # user home) still focus on every click and use gnome-screenshot; fix
     # them when the theme is written (Hotfix 36, Hotfix 39).
     out = openbox_screenshot_fix(out)
+    out = openbox_magnify_fix(out)
     return openbox_click_focus_fix(out)
 
 

@@ -12,8 +12,10 @@ It is safe to run again: it only changes files when needed.
    have them yet.
 """
 import configparser
+import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -369,6 +371,33 @@ def openbox_screenshot_fix(text):
     return text
 
 
+def openbox_magnify_fix(text):
+    """Add Meta+Plus, Meta+Minus and Meta+Escape for the magnifier (Hotfix 39)."""
+    if "<keyboard>" not in text:
+        return text
+    bindings = (
+        ("W-equal", "/usr/local/bin/sabyos-magnify --zoom-in"),
+        ("W-minus", "/usr/local/bin/sabyos-magnify --zoom-out"),
+        ("W-Escape", "/usr/local/bin/sabyos-magnify --close"),
+        ("C-A-f", "/usr/local/bin/sabyos-magnify --mode full"),
+        ("C-A-l", "/usr/local/bin/sabyos-magnify --mode lens"),
+        ("C-A-d", "/usr/local/bin/sabyos-magnify --mode docked"),
+        ("C-A-m", "/usr/local/bin/sabyos-magnify --mode"),
+        ("C-A-i", "/usr/local/bin/sabyos-magnify --invert"),
+        ("C-A-minus", "/usr/local/bin/sabyos-magnify --toggle-zoom"),
+    )
+    for key, command in bindings:
+        if 'key="%s"' % key in text:
+            continue
+        block = ("  <keybind key=\"%s\">\n"
+                 "    <action name=\"Execute\">\n"
+                 "      <command>%s</command>\n"
+                 "    </action>\n"
+                 "  </keybind>\n" % (key, command))
+        text = text.replace("<keyboard>", "<keyboard>" + chr(10) + block, 1)
+    return text
+
+
 def fix_openbox(home):
     """Add Super+L lock and F10 screenshot keys, turn off iconify animation
     and fix click focus for Steam menus in the LXDE Openbox config."""
@@ -392,29 +421,68 @@ def fix_openbox(home):
 """
         new_text = new_text.replace("<keyboard>", "<keyboard>" + chr(10) + binding, 1)
     new_text = openbox_screenshot_fix(new_text)
+    new_text = openbox_magnify_fix(new_text)
     if new_text != text:
         owner, mode = _owner_mode(path)
         _write_preserve(path, new_text, owner, mode)
 
 
 def fix_kglobalshortcuts(cfg):
-    """Add the F10 screenshot shortcut to KDE's shortcut file (Hotfix 39)."""
+    """Add the F10 screenshot and magnifier shortcuts to KDE's shortcut file
+    (Hotfix 39).  Each section is added on its own so an older fix that only
+    added the screenshot shortcut is upgraded too."""
     path = os.path.join(cfg, "kglobalshortcutsrc")
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         text = ""
-    if "[services][sabyos-screenshot.desktop]" in text:
-        return
+    sections = (
+        ("[services][sabyos-screenshot.desktop]", "_launch=F10,none,Take Screenshot"),
+        ("[services][sabyos-magnify-in.desktop]", "_launch=Meta+=,none,Magnifier Zoom In"),
+        ("[services][sabyos-magnify-out.desktop]", "_launch=Meta+-,none,Magnifier Zoom Out"),
+        ("[services][sabyos-magnify-close.desktop]", "_launch=Meta+Esc,none,Magnifier Close"),
+    )
     new = text
-    if new and not new.endswith("\n"):
-        new += "\n"
-    if new.strip():
-        new += "\n"
-    new += "[services][sabyos-screenshot.desktop]\n_launch=F10,none,Take Screenshot\n"
+    changed = False
+    for header, value in sections:
+        if header in new:
+            continue
+        if new and not new.endswith("\n"):
+            new += "\n"
+        if new.strip():
+            new += "\n"
+        new += header + "\n" + value + "\n"
+        changed = True
+    if not changed:
+        return
     owner, mode = _owner_mode(path)
     _write_preserve(path, new, owner, mode)
+
+
+def fix_xfce_magnify(home):
+    """Register the magnifier shortcuts in Xfce when the user has Xfce."""
+    cfg = os.path.join(home, ".config", "xfce4")
+    if not os.path.isdir(cfg):
+        return
+    tool = shutil.which("xfconf-query")
+    if not tool:
+        return
+    env = dict(os.environ)
+    env["HOME"] = home
+    shortcuts = (
+        ("/commands/custom/<Super>equal", "/usr/local/bin/sabyos-magnify --zoom-in"),
+        ("/commands/custom/<Super>minus", "/usr/local/bin/sabyos-magnify --zoom-out"),
+        ("/commands/custom/<Super>Escape", "/usr/local/bin/sabyos-magnify --close"),
+    )
+    for prop, command in shortcuts:
+        try:
+            subprocess.run([tool, "-c", "xfce4-keyboard-shortcuts", "-p", prop,
+                            "-n", "-t", "string", "-s", command],
+                           env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5, check=False)
+        except Exception:
+            pass
 
 
 def fix_user_home(home, fix_fonts=True):
@@ -430,6 +498,7 @@ def fix_user_home(home, fix_fonts=True):
         fix_kdeglobals(os.path.join(cfg, "kdeglobals"))
     fix_kwin(os.path.join(cfg, "kwinrc"))
     fix_kglobalshortcuts(cfg)
+    fix_xfce_magnify(home)
     fix_lxde_autostart(home)
     if fix_fonts:
         fix_gtk(os.path.join(cfg, "gtk-3.0", "settings.ini"))
@@ -865,6 +934,229 @@ def ensure_vmware_display():
             pass
 
 
+KDE_LOCK_PAM_TEXT = """#%PAM-1.0
+# sabyOS KDE lock screen PAM (password). kscreenlocker reads this service.
+auth required pam_env.so
+@include common-auth
+account include common-account
+password include common-password
+session include common-session
+"""
+
+
+def ensure_kde_lock_pam(base=""):
+    """Restore /etc/pam.d/kde so the KDE lock screen checks passwords (Hotfix 41).
+
+    kscreenlocker reads the PAM service "kde". The image had no
+    /etc/pam.d/kde file, so after sleep the KDE lock screen rejected every
+    password. SDDM uses /etc/pam.d/sddm, so Switch User still worked. Write
+    the password file when it is missing or empty and leave a valid file
+    alone. Also keep the PAM shadow helper's setuid/setgid bit.
+    """
+    root = base.rstrip("/")
+    pam_dir = root + "/etc/pam.d"
+    path = pam_dir + "/kde"
+    try:
+        os.makedirs(pam_dir, exist_ok=True)
+        text = ""
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        if not text.strip():
+            _write_preserve(path, KDE_LOCK_PAM_TEXT, mode=0o644)
+        else:
+            os.chmod(path, 0o644)
+    except OSError:
+        pass
+    helper = root + "/usr/sbin/unix_chkpwd"
+    try:
+        if os.path.isfile(helper):
+            st = os.stat(helper)
+            if not (st.st_mode & 0o6000):
+                os.chmod(helper, 0o4755)
+    except OSError:
+        pass
+
+
+PLASMA_SESSION_DESKTOP = """[Desktop Entry]
+Type=XSession
+Exec=/usr/bin/startplasma-x11
+TryExec=/usr/bin/startplasma-x11
+DesktopNames=KDE
+Name=KDE Plasma (X11)
+Comment=KDE Plasma 5.27 (X11)
+"""
+
+PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11")
+
+PLASMA_PACKAGES = (
+    "plasma-desktop", "plasma-workspace", "kwin-x11", "systemsettings",
+    "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
+    "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
+    "powerdevil",
+)
+
+
+def _dpkg_installed(root, package):
+    try:
+        with open(root + "/var/lib/dpkg/status", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    pat = re.compile(r"(?m)^Package: %s$" % re.escape(package))
+    for stanza in text.split("\n\n"):
+        if pat.search(stanza) and re.search(r"(?m)^Status: install ok installed$", stanza):
+            return True
+    return False
+
+
+def plasma_missing_packages(root):
+    """Return the Plasma packages that are missing on a Plasma system."""
+    wants = (_dpkg_installed(root, "plasma-desktop")
+             or os.path.isfile(root + "/usr/bin/startplasma-x11"))
+    if not wants:
+        return []
+    missing = []
+    for pkg in PLASMA_CORE_PACKAGES:
+        if not _dpkg_installed(root, pkg):
+            missing.append(pkg)
+    if not os.path.isfile(root + "/usr/bin/kwin_x11") and "kwin-x11" not in missing:
+        missing.append("kwin-x11")
+    return missing
+
+
+def _fix_home_owner_tree(root, home, rel):
+    """Give root-owned KDE config files in a user home back to that user."""
+    path = os.path.join(home, rel)
+    if not os.path.lexists(path):
+        return False
+    try:
+        st_home = os.stat(home)
+    except OSError:
+        return False
+    if st_home.st_uid == 0:
+        return False
+    changed = False
+    paths = [path]
+    if os.path.isdir(path) and not os.path.islink(path):
+        for base, dirs, files in os.walk(path, followlinks=False):
+            for name in list(dirs) + files:
+                paths.append(os.path.join(base, name))
+    for item in paths:
+        try:
+            st = os.lstat(item)
+        except OSError:
+            continue
+        if st.st_uid == 0:
+            try:
+                os.lchown(item, st_home.st_uid, st_home.st_gid)
+                changed = True
+            except OSError:
+                pass
+    return changed
+
+
+def ensure_plasma_session(base=""):
+    """Repair KDE Plasma installs that return to the login screen (Hotfix 40).
+
+    The Store KDE Plasma extension used --no-install-recommends and installed
+    only plasma-desktop. Debian puts kwin-x11 in Recommends, so there was no
+    window manager and Plasma could not load. Install the missing Plasma
+    runtime packages in the background, restore the X11 session file and
+    fix root-owned Plasma config files in user homes.
+    """
+    root = base.rstrip("/")
+    xsessions = root + "/usr/share/xsessions"
+    session_file = xsessions + "/plasma.desktop"
+    plasma_present = (_dpkg_installed(root, "plasma-desktop")
+                      or os.path.isfile(root + "/usr/bin/startplasma-x11"))
+    if not plasma_present:
+        return
+    # Make sure the SDDM session entry exists and is readable.
+    try:
+        os.makedirs(xsessions, exist_ok=True)
+        os.chmod(xsessions, 0o755)
+        if not os.path.isfile(session_file) or os.path.getsize(session_file) == 0:
+            _write_preserve(session_file, PLASMA_SESSION_DESKTOP, mode=0o644)
+        else:
+            os.chmod(session_file, 0o644)
+    except OSError:
+        pass
+    # Old builds packed theme folders as 700; the sddm user cannot read them.
+    for rel in ("usr/share/sddm/themes/sabyos",
+                "usr/share/plasma/look-and-feel/org.sabyos.desktop"):
+        top = root + "/" + rel
+        if not os.path.isdir(top):
+            continue
+        try:
+            os.chmod(top, 0o755)
+            for base_dir, dirs, files in os.walk(top):
+                for name in dirs:
+                    try:
+                        os.chmod(os.path.join(base_dir, name), 0o755)
+                    except OSError:
+                        pass
+                for name in files:
+                    fp = os.path.join(base_dir, name)
+                    try:
+                        if not os.path.islink(fp):
+                            os.chmod(fp, os.stat(fp).st_mode | 0o444)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    # Files written as root in a user home stop Plasma from saving settings.
+    try:
+        homes = [os.path.join(root + "/home", n)
+                 for n in os.listdir(root + "/home")]
+    except OSError:
+        homes = []
+    for home in homes:
+        if not os.path.isdir(home):
+            continue
+        for rel in (".config", ".local/share/plasma", ".local/share/kwin",
+                    ".local/share/kscreen", ".cache"):
+            _fix_home_owner_tree(root, home, rel)
+    if os.environ.get("SABYOS_PLASMA_NO_APT") == "1":
+        return
+    missing = plasma_missing_packages(root)
+    if not missing:
+        return
+    marker = root + "/var/lib/sabyos/plasma-fix-tried"
+    try:
+        if (os.path.exists(marker)
+                and (time.time() - os.path.getmtime(marker)) < 600):
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    opts = ("-o APT::Sandbox::User=root -o Acquire::Check-Date=false "
+            "-o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 "
+            "-o Acquire::Retries=0")
+    pkgs = " ".join(PLASMA_PACKAGES)
+    command = (
+        "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
+        "%s %s update >/dev/null 2>&1; "
+        "%s %s -y --no-install-recommends install %s >/dev/null 2>&1; "
+        "mkdir -p /var/lib/sabyos; echo tried > %s"
+        % (apt, opts, apt, opts, pkgs, marker)
+    )
+    try:
+        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
 def ensure_login_sessions():
     """Keep only KDE Plasma and LXDE in the SDDM session list."""
     hidden = "/usr/share/xsessions/openbox.desktop"
@@ -894,6 +1186,10 @@ def ensure_login_sessions():
                     if value and not value.startswith("/") and os.path.isfile(
                             "/usr/share/xsessions/" + value):
                         value = "/usr/share/xsessions/" + value
+                    if value and not os.path.isfile(value):
+                        fallback = "/usr/share/xsessions/plasma.desktop"
+                        if os.path.isfile(fallback):
+                            value = fallback
                     new_line = "Session=%s\n" % value
                     if new_line != line:
                         changed = True
@@ -1333,9 +1629,12 @@ i2c_hid_acpi
 hid_multitouch
 """
 
-TOUCHPAD_XORG_CONF = """# sabyOS touchpad settings (Xorg libinput driver).
+TOUCHPAD_CONF_MARKER = "# sabyos-touchpad-v2"
+
+TOUCHPAD_XORG_CONF = """# sabyos-touchpad-v2
+# sabyOS touchpad settings (Xorg libinput driver).
 # Change them in sabyOS Settings > Mouse > Touchpad, or with:
-#   sudo sabyos-touchpad set tap=on scroll=on natural=off dwt=on
+#   sudo sabyos-touchpad set tap=on scroll=on reverse=on dwt=on
 # The file is read when the desktop starts. Log out and sign in again to
 # use the new settings.
 Section "InputClass"
@@ -1346,10 +1645,150 @@ Section "InputClass"
         Option "TappingButtonMap" "lrm"
         Option "TappingDrag" "on"
         Option "ScrollMethod" "twofinger"
-        Option "NaturalScrolling" "off"
+        Option "ScrollPixelDistance" "30"
+        Option "NaturalScrolling" "on"
         Option "DisableWhileTyping" "on"
 EndSection
 """
+
+
+def upgrade_touchpad_conf(path):
+    """Upgrade an old sabyOS touchpad config once (Hotfix 39).
+
+    Old configs used mouse-like scrolling (NaturalScrolling off) and the
+    default libinput scroll step. New configs use smooth scroll steps and
+    reverse scrolling like Windows and phones. Custom files and configs
+    that were already upgraded or saved by the new helper are not touched.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    if TOUCHPAD_CONF_MARKER in text or 'Identifier "sabyOS touchpad"' not in text:
+        return False
+    lines = text.splitlines()
+    out = []
+    seen_nat = False
+    seen_dist = False
+    end_at = None
+    for line in lines:
+        s = line.strip()
+        if s.startswith('Option "NaturalScrolling"'):
+            out.append('        Option "NaturalScrolling" "on"')
+            seen_nat = True
+        elif s.startswith('Option "ScrollPixelDistance"'):
+            out.append('        Option "ScrollPixelDistance" "30"')
+            seen_dist = True
+        else:
+            if s == 'EndSection' and end_at is None:
+                end_at = len(out)
+            out.append(line)
+    if not seen_nat or not seen_dist:
+        if end_at is None:
+            return False
+        extra = []
+        if not seen_dist:
+            extra.append('        Option "ScrollPixelDistance" "30"')
+        if not seen_nat:
+            extra.append('        Option "NaturalScrolling" "on"')
+        out[end_at:end_at] = extra
+    out.insert(0, TOUCHPAD_CONF_MARKER + " (updated by sabyOS)")
+    try:
+        owner, mode = _owner_mode(path)
+        _write_preserve(path, "\n".join(out) + "\n", owner, mode)
+    except OSError:
+        return False
+    return True
+
+
+FIREFOX_XPI_REL = "usr/share/sabyos/firefox-extension/sabyos-video-downloader.xpi"
+FIREFOX_EXT_ID = "sabyos-video-downloader@sabyos.org"
+FIREFOX_DIST_XPI_REL = ("opt/firefox-developer-edition/distribution/extensions/" +
+                        FIREFOX_EXT_ID + ".xpi")
+FIREFOX_POLICY_RELS = (
+    "opt/firefox-developer-edition/distribution/policies.json",
+    "etc/firefox/policies/policies.json",
+)
+
+
+def ensure_firefox_video_extension(base=""):
+    """Install the bundled Firefox video downloader on installed systems.
+
+    Firefox Developer Edition reads only distribution/policies.json in its
+    own install directory when that file exists; the /etc/firefox copy was
+    ignored, so the extension was never installed. Merge ExtensionSettings
+    into both policy files, copy the XPI to distribution/extensions and let
+    Firefox Developer Edition accept the local unsigned extension. Existing
+    policy prefs and other extensions stay unchanged.
+    """
+    prefix = base.rstrip("/")
+    want = {
+        "installation_mode": "force_installed",
+        "install_url": "file:///" + FIREFOX_XPI_REL,
+    }
+    for rel in FIREFOX_POLICY_RELS:
+        path = prefix + "/" + rel
+        data = {}
+        if os.path.exists(path):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                data = {}
+        if not isinstance(data, dict):
+            data = {}
+        policies = data.get("policies")
+        if not isinstance(policies, dict):
+            policies = data["policies"] = {}
+        es = policies.get("ExtensionSettings")
+        if not isinstance(es, dict):
+            es = policies["ExtensionSettings"] = {}
+        es[FIREFOX_EXT_ID] = dict(want)
+        pr = policies.get("Preferences")
+        if not isinstance(pr, dict):
+            pr = policies["Preferences"] = {}
+        pr["network.protocol-handler.external.sabyos"] = {"Value": True, "Status": "default"}
+        pr["network.protocol-handler.warn-external.sabyos"] = {"Value": False, "Status": "default"}
+        new = json.dumps(data, indent=2) + "\n"
+        try:
+            old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+            if old != new:
+                if os.path.exists(path):
+                    owner, mode = _owner_mode(path)
+                else:
+                    owner, mode = None, 0o644
+                _write_preserve(path, new, owner, mode)
+        except OSError:
+            pass
+    # Browser profile install fallback: add-ons in distribution/extensions
+    # are installed into every profile on startup.
+    src = prefix + "/" + FIREFOX_XPI_REL
+    dst = prefix + "/" + FIREFOX_DIST_XPI_REL
+    try:
+        if os.path.isfile(src):
+            data = open(src, "rb").read()
+            if not os.path.isfile(dst) or open(dst, "rb").read() != data:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as fh:
+                    fh.write(data)
+                os.chmod(dst, 0o644)
+    except OSError:
+        pass
+    # Developer Edition must allow the local unsigned extension.
+    cfg = prefix + "/opt/firefox-developer-edition/sabyos.cfg"
+    try:
+        if os.path.isfile(cfg):
+            text = open(cfg, encoding="utf-8").read()
+            needle = 'lockPref("xpinstall.signatures.required", false);'
+            if needle not in text:
+                lines = text.splitlines()
+                at = 1 if lines and lines[0].startswith("//") else 0
+                lines.insert(at, needle)
+                owner, mode = _owner_mode(cfg)
+                _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
+    except OSError:
+        pass
 
 
 def ensure_hardware_configs(base=""):
@@ -1359,9 +1798,10 @@ def ensure_hardware_configs(base=""):
       timeouts (RTL8822CE and other rtw88 cards).
     - /etc/modules-load.d/sabyos-touchpad.conf: I2C-HID and multitouch
       touchpad drivers at boot.
-    - /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf: tap-to-click and
-      two-finger scrolling defaults. It is written only when it is missing,
-      so touchpad settings saved in Settings stay.
+    - /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf: tap-to-click, smooth
+      two-finger scrolling and reverse scrolling defaults. An old unmarked
+      sabyOS file is upgraded once (Hotfix 39); files saved by the new helper
+      and custom files are not overwritten.
     The Wi-Fi options take effect at the next boot, when the module loads.
     """
     prefix = base.rstrip("/")
@@ -1373,6 +1813,8 @@ def ensure_hardware_configs(base=""):
         path = prefix + "/" + rel
         if not os.path.exists(path):
             _write_preserve(path, text, mode=0o644)
+        elif rel.endswith("50-sabyos-touchpad.conf"):
+            upgrade_touchpad_conf(path)
 
 
 def ensure_fingerprint_support():
@@ -1769,9 +2211,11 @@ def main():
     for func in (ensure_hostname_units, ensure_kwallet_disabled, ensure_desktop_theme, ensure_boot_flow, ensure_graphics_boot, ensure_recovery_menu, ensure_update_boot_enabled,
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
-                 ensure_login_sessions, ensure_browser_alternatives,
+                 ensure_kde_lock_pam, ensure_plasma_session, ensure_login_sessions,
+                 ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs,
+                 ensure_firefox_video_extension,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
                  ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
                  ensure_lockdown_ue4ss,

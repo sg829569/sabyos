@@ -7,7 +7,8 @@ expects one exact Wine Mono version and SHA-256; both are stored as strings
 in lib/wine/x86_64-windows/appwiz.cpl. This helper:
 
   1. finds every Wine install (/opt/wine-stable, /opt/sabyos-wine, other
-     /opt/wine* folders and the Wine selected by sabyos-wine-version),
+     /opt/wine* folders, GE-Proton/UMU-Proton files folders and the Wine
+     selected by sabyos-wine-version),
   2. reads the expected Wine Mono version and SHA-256 from appwiz.cpl,
   3. downloads the MSI from dl.winehq.org, checks the SHA-256 and keeps it in
      /var/lib/sabyos/wine-mono/ (the ISO has no room for the 85 MB MSIs),
@@ -123,6 +124,16 @@ def discover_runtimes(root):
                 add(os.path.join(opt, name))
     except OSError:
         pass
+    # Proton builds (GE-Proton, UMU-Proton) keep Wine in a files folder.
+    for base in (root + "/opt/sabyos-proton", root + "/opt/wine-versions"):
+        try:
+            for name in sorted(os.listdir(base)):
+                item = os.path.join(base, name)
+                if os.path.isdir(item):
+                    add(item)
+                    add(os.path.join(item, "files"))
+        except OSError:
+            pass
     if os.path.isfile(root + "/usr/lib/wine/x86_64-windows/appwiz.cpl"):
         add(root + "/usr")
     for path in list(roots):

@@ -563,31 +563,111 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 41 (1.6.0.40) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New file:
+`etc/pam.d/kde` (mode 0644, PAM password stack for the KDE lock screen).
+Changed files: `usr/local/bin/sabyos-installed-fix` (new
+`ensure_kde_lock_pam` writes `/etc/pam.d/kde` when it is missing or empty and
+restores the setuid/setgid bit on `/usr/sbin/unix_chkpwd`; runs before
+`ensure_plasma_session`), `usr/local/bin/sabyos-fingerprint`
+(`KDE_PAM_DEFAULT`; `apply_kde_pam(False)` restores the password-only file
+instead of deleting `/etc/pam.d/kde`; sabyOS-written PAM files are accepted
+again when fingerprint sign-in is turned on),
+`usr/share/sabyos/community-index.json` (new `funkstrap` entry with kind
+`windows`, official v1.2.0 URL and SHA-256; new `sober-roblox` entry with
+kind `flatpak`, ref `org.vinegarhq.Sober`; updated date 2026-12-28),
+`usr/local/bin/sabyos-store` (community kind `windows`, merge bundled
+community index entries with the online index, open/uninstall/installed
+handling for `community-windows`), `usr/local/bin/sabyos-store-helper`
+(`install_windows_community_app` downloads the .exe, checks SHA-256, installs
+Wine 11 if missing, creates `/opt/sabyos-community/ID/run` and a desktop
+entry; `community-windows` uninstall), `usr/local/bin/sabyos-magnify`
+(rebuilt from `src/magnify/main.cpp` with version 1.6.0.40),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`,
+`BUILD.md` and `tools/build-update-feed.py`. The update feed gains 1 file
+(665). The ISO carries the new PAM file.
+
+**Hotfix 40 (1.6.0.39) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/share/sabyos/win-layer.json` (GE-Proton11-20 with its new URL and
+SHA-256, DirectX-Headers v1.621.0 with its new URL and SHA-256, new `dotnet`
+component with `kind: dotnet`),
+`usr/local/bin/sabyos-win-layer` (`dotnet` status and install through
+`sabyos-wine-dotnet fix`; GE-Proton status accepts 11-20 or 11-19),
+`usr/local/bin/sabyos-win-runner` (prefers GE-Proton11-20, falls back to
+GE-Proton11-19), `usr/local/bin/umu-run` (example path 11-20),
+`usr/local/bin/sabyos-wine-dotnet` (also finds GE-Proton and UMU-Proton
+`files` Wine installs), `usr/local/bin/sabyos-store` (Windows Layer dialog
+shows .NET support, GE-Proton11-20 and 11-19 fallback),
+`usr/local/bin/sabyos-store-helper` (allows `dotnet` in the winlayer
+whitelist; `desktop-plasma` installs `plasma-desktop kwin-x11
+plasma-workspace systemsettings kscreen plasma-nm plasma-pa
+polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze
+kwin-style-breeze powerdevil` and restores the Plasma X11 session file),
+`usr/local/bin/sabyos-installed-fix` (`ensure_plasma_session` repairs
+missing Plasma core packages in the background, restores the X11 session
+file, fixes SDDM theme permissions and root-owned KDE config files in user
+homes; invalid SDDM sessions fall back to Plasma; runs before
+`ensure_login_sessions`), `usr/local/bin/sabyos-magnify` (rebuilt from
+`src/magnify/main.cpp` with version 1.6.0.39), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed keeps 664 files. The ISO
+carries the new helpers only.
+
 **Hotfix 39 (1.6.0.38) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New files:
-`usr/local/bin/sabyos-screenshot` and `usr/local/bin/sabyos-magnify` (mode
-0755; Python 3 and PyQt5, which is already in the ISO),
-`usr/share/applications/sabyos-screenshot.desktop`,
-`usr/share/applications/sabyos-magnify.desktop`,
-`etc/skel/.config/openbox/lxde-rc.xml` (copy of the F10/Print Openbox
-config for new users) and the hicolor icons
+`usr/local/bin/sabyos-screenshot` (mode 0755, Python 3 + PyQt5) and
+`usr/local/bin/sabyos-magnify` (mode 0755, C++17/Qt5 ELF built from
+`src/magnify/main.cpp` + `compat.c` + `build.sh`; it links only
+libQt5Widgets/Gui/Core/Network, libX11, libXext and libXcomposite, which
+are already in the ISO), five desktop entries
+(`sabyos-screenshot.desktop`, `sabyos-magnify.desktop` and the hidden
+shortcut launchers `sabyos-magnify-in.desktop`, `sabyos-magnify-out.desktop`,
+`sabyos-magnify-close.desktop`), `etc/skel/.config/openbox/lxde-rc.xml`
+(copy of the Openbox config for new users) and the hicolor icons
 `usr/share/icons/hicolor/{16x16,22x22,24x24,32x32,48x48,64x64,128x128,256x256,512x512}/apps/sabyos-screenshot.png`
 and `sabyos-magnify.png` (18 PNG files). Changed files:
 `etc/xdg/openbox/LXDE/rc.xml` (F10 and Print run
-`/usr/local/bin/sabyos-screenshot`), `etc/xdg/kglobalshortcutsrc` and
-`etc/skel/.config/kglobalshortcutsrc` (KDE global shortcut
-`[services][sabyos-screenshot.desktop]` `_launch=F10,none,Take Screenshot`),
+`/usr/local/bin/sabyos-screenshot`; `W-equal`, `W-minus` and `W-Escape`
+run `sabyos-magnify --zoom-in`, `--zoom-out` and `--close`; `C-A-f`,
+`C-A-l`, `C-A-d`, `C-A-m`, `C-A-i` and `C-A-minus` run the Windows 11
+view, invert and 100% toggle commands),
+`etc/xdg/kglobalshortcutsrc` and `etc/skel/.config/kglobalshortcutsrc`
+(KDE shortcuts `[services][sabyos-screenshot.desktop]` `_launch=F10`,
+`[services][sabyos-magnify-in.desktop]` `_launch=Meta+=`,
+`[services][sabyos-magnify-out.desktop]` `_launch=Meta+-` and
+`[services][sabyos-magnify-close.desktop]` `_launch=Meta+Esc`),
 `usr/local/bin/sabyos-installed-fix` (`openbox_screenshot_fix` adds the F10
-key and replaces `gnome-screenshot` in old user Openbox configs; new
-`fix_kglobalshortcuts` adds the F10 shortcut to existing user KDE shortcut
-files; both run from `fix_user_home`), `usr/local/bin/sabyos-theme`
-(`openbox_screenshot_fix` runs in `update_openbox`),
-`usr/local/bin/sabyos-check-deps` (requires `sabyos-screenshot` and
-`sabyos-magnify`), `etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
-`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update feed
-gains 23 files (660: images and desktop entries are included as before). The
-ISO carries the two apps, the desktop entries, the icons and the default
-Openbox config.
+key and replaces `gnome-screenshot` in old user Openbox configs;
+`openbox_magnify_fix` adds the three Meta keys; `fix_kglobalshortcuts` adds
+the four KDE sections independently to existing user shortcut files;
+`fix_xfce_magnify` adds the shortcuts with `xfconf-query` when Xfce is
+installed; all run from `fix_user_home`), `usr/local/bin/sabyos-theme`
+(`openbox_screenshot_fix` and `openbox_magnify_fix` run in
+`update_openbox`), `usr/local/bin/sabyos-check-deps` (requires
+`sabyos-screenshot` and `sabyos-magnify`), `usr/local/bin/sabyos-fingerprint`
+(new `install-wip-driver` command builds the work-in-progress libfprint MR !588
+driver for the FocalTech 2808:c652 USB reader; it is not part of the ISO
+packages and needs Internet and build tools), `etc/X11/xorg.conf.d/50-sabyos-touchpad.conf`
+and `usr/local/bin/sabyos-touchpad` (reverse scrolling on by default,
+`ScrollPixelDistance` 30 for smooth scroll, new `reverse=on|off` alias),
+`usr/local/bin/sabyos-installed-fix` (`upgrade_touchpad_conf` upgrades an old
+unmarked sabyOS touchpad config once; `ensure_firefox_video_extension`
+merges the Firefox policy, signature pref and XPI on installed systems),
+`usr/local/bin/sabyos-settings` (rebuilt from
+`src/settings/sabyos-settings.cpp`: Reverse scrolling label and hint),
+`opt/firefox-developer-edition/distribution/policies.json` and
+`etc/firefox/policies/policies.json` (now identical: ExtensionSettings for
+`sabyos-video-downloader@sabyos.org` plus low-memory prefs),
+`opt/firefox-developer-edition/sabyos.cfg` (`lockPref` for
+`xpinstall.signatures.required` false), `usr/share/sabyos/firefox-extension/`
+(manifest and XPI 1.0.1) and new
+`opt/firefox-developer-edition/distribution/extensions/sabyos-video-downloader@sabyos.org.xpi`,
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`,
+`BUILD.md` and `tools/build-update-feed.py`. The source `src/magnify/` is in
+the repo (not in the ISO). The update feed gains 27 files (664: images and
+desktop entries are included as before). The ISO carries the two apps, the five
+desktop entries, the 18 icons and the default Openbox config.
 
 **Hotfix 37 (1.6.0.36) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:

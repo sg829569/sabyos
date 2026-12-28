@@ -158,7 +158,7 @@ if [ -z "$ENGINE" ]; then
     case "$RUNNER" in
         sabywine) ENGINE="sabywine" ;;
         proton)
-            if [ -x /opt/sabyos-proton/GE-Proton11-19/proton ]; then
+            if [ -x /opt/sabyos-proton/GE-Proton11-20/proton ] || [ -x /opt/sabyos-proton/GE-Proton11-19/proton ]; then
                 ENGINE="ge-proton"
             else
                 ENGINE="proton"
@@ -175,9 +175,10 @@ if [ -z "$ENGINE" ]; then
     esac
 fi
 if [ "$OVERLAY" = "1" ] && [ "$ENGINE" != "ge-proton" ] && \
-   [ -x /opt/sabyos-proton/GE-Proton11-19/proton ] && [ -x /usr/local/bin/umu-run ]; then
+   { [ -x /opt/sabyos-proton/GE-Proton11-20/proton ] || [ -x /opt/sabyos-proton/GE-Proton11-19/proton ]; } && \
+   [ -x /usr/local/bin/umu-run ]; then
     # Overlay apps need the layered window fix from GE-Proton 11-12+.
-    # Hotfix 33: always use GE-Proton 11-19 for overlays, also when another
+    # Hotfix 33: always use GE-Proton for overlays, also when another
     # engine or runner (sabyWine, Proton, ...) was selected. This fixes Unity
     # transparency on systems where the saved runner is not plain Wine.
     ENGINE="ge-proton"
@@ -404,7 +405,11 @@ fi
 if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
     PROTON_PATH=""
     if [ "$ENGINE" = "ge-proton" ]; then
-        PROTON_PATH=/opt/sabyos-proton/GE-Proton11-19
+        if [ -x /opt/sabyos-proton/GE-Proton11-20/proton ]; then
+            PROTON_PATH=/opt/sabyos-proton/GE-Proton11-20
+        else
+            PROTON_PATH=/opt/sabyos-proton/GE-Proton11-19
+        fi
     else
         PROTON_PATH=/opt/sabyos-proton/UMU-Proton-11.0-2e
     fi
@@ -620,7 +625,7 @@ if [ "$OVERLAY" = "1" ]; then
     if [ "$ENGINE" != "ge-proton" ]; then
         echo "Note: transparent windows need GE-Proton 11-12 or newer (Store > Extensions > Windows Compatibility Layer). With the current engine the window background can stay black." >&2
         echo "=== overlay mode without GE-Proton: layered transparency is not available ===" >>"$LOG" 2>&1 || true
-        show_error "Transparent windows need GE-Proton" "This app uses a transparent window, but GE-Proton 11-19 is not installed. Install it in sabyOS Store > Extensions > Windows Compatibility Layer. Without it the window background stays black and the app can crash."
+        show_error "Transparent windows need GE-Proton" "This app uses a transparent window, but GE-Proton 11-20 is not installed. Install it in sabyOS Store > Extensions > Windows Compatibility Layer. Without it the window background stays black and the app can crash."
     fi
 fi
 if [ "$OVERLAY" != "1" ] && is_unity_dir "$UNITY_DIR" && \

@@ -315,6 +315,68 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 41 (sabyOS 1.6.0.40):** **KDE lock screen after sleep fixed and
+Funkstrap in the Community store.**
+
+- **KDE lock screen after sleep fixed.** The KDE lock screen
+  (`kscreenlocker`) checks the password with the PAM service `kde`, but the
+  image had no `/etc/pam.d/kde` file. After sleep/wake, the KDE lock screen
+  said "invalid password" for every password, and **Switch User** opened
+  SDDM (which uses its own PAM file) where the password worked. sabyOS now
+  ships `/etc/pam.d/kde` with the `common-auth` password stack, and
+  `sabyos-installed-fix` (`ensure_kde_lock_pam`) writes it at boot when it
+  is missing and keeps the setuid/setgid bit on `unix_chkpwd`.
+  `sabyos-fingerprint` no longer deletes `/etc/pam.d/kde` when fingerprint
+  sign-in is turned off; it writes the password-only PAM file instead.
+- **Funkstrap in the Community store.** New **Funkstrap (Roblox bootstrapper,
+  Windows)** entry in Store > Community. It downloads the official Funkstrap
+  v1.2.0 `Funkstrap.exe` from GitHub, checks SHA-256, installs it to
+  `/opt/sabyos-community/funkstrap` and adds a Start menu launcher that runs
+  it with the sabyOS Windows layer (Wine). Funkstrap is Windows-only and
+  Roblox anti-cheat blocks Roblox Player under Wine, so Funkstrap cannot
+  start Roblox games on Linux.
+- **Roblox can be played on sabyOS with Sober.** New **Roblox (Sober, Linux
+  runtime)** entry in Store > Community installs `org.vinegarhq.Sober` from
+  Flathub. Sober is the unofficial Linux runtime for Roblox and works without
+  Wine. sabyOS Store now merges the bundled community index with the online
+  index so new entries show up before the online sabyOS Community repo is
+  updated. The stable and beta update feeds and `/etc/sabyos-release` are
+  version 1.6.0.40.
+
+**Hotfix 40 (sabyOS 1.6.0.39):** **Windows layer update, .NET support and
+KDE Plasma login fix.**
+
+- **Windows layer updated.** `GE-Proton11-20` replaces `GE-Proton11-19`
+  (new SHA-256; `sabyos-win-runner` prefers 11-20 and still uses 11-19 when
+  only that is installed), Microsoft **DirectX-Headers** is v1.621.0
+  (new SHA-256). **LiberNT NT mode** keeps the newest full image
+  `nt10.0-043-2555`; Microsoft DXC v1.10.2611 and UMU-Proton 11.0-2e are
+  unchanged.
+- **.NET support in the Windows layer.** New `.NET support for Windows apps
+  (Wine Mono)` component in Store > Extensions > Windows Compatibility Layer
+  and new command `sudo sabyos-win-layer install dotnet`. It downloads Wine
+  Mono, checks SHA-256, copies it to every user and updates existing Wine
+  prefixes. `sabyos-wine-dotnet` now also finds GE-Proton and UMU-Proton Wine
+  installs. Installed systems also run it at boot.
+- **KDE Plasma login fixed.** The Store **KDE Plasma desktop** extension
+  installed only `plasma-desktop` with `--no-install-recommends`. Debian
+  puts `kwin-x11` in Recommends, so Plasma had no window manager and returned
+  to the login screen. The extension now installs `kwin-x11`,
+  `plasma-workspace`, `systemsettings`, `kscreen`, `plasma-nm`, `plasma-pa`,
+  `polkit-kde-agent-1`, `breeze`, `breeze-gtk-theme`, `kde-style-breeze`,
+  `kwin-style-breeze` and `powerdevil`. `sabyos-installed-fix`
+  (`ensure_plasma_session`) installs missing Plasma core packages in the
+  background, restores `/usr/share/xsessions/plasma.desktop`, fixes SDDM
+  session paths and theme permissions, and gives root-owned KDE config files
+  in home folders back to the user.
+- **Hotfix 39 follow-ups included.** Touchpad reverse scrolling on by default
+  with smooth scrolling (`ScrollPixelDistance` 30) and `reverse=on|off`;
+  Firefox video downloader extension install fixed (merged policies,
+  unsigned local extension allowed, XPI 1.0.1); C++ Windows 11 style
+  magnifier toolbar and 100%-1600% zoom; experimental FocalTech fingerprint
+  driver command. The stable and beta update feeds and `/etc/sabyos-release`
+  are version 1.6.0.39.
+
 **Hotfix 39 (sabyOS 1.6.0.38):** **Screenshot app (F10) and magnifier
 app.**
 
@@ -345,14 +407,83 @@ app.**
   `[services][sabyos-screenshot.desktop]` with `_launch=F10,none,Take
   Screenshot`, and `sabyos-installed-fix`
   (`fix_kglobalshortcuts`) adds it to existing user shortcut files.
-- **sabyOS Magnifier.** New app `/usr/local/bin/sabyos-magnify` (menu
-  entry **sabyOS Magnifier**). A small always-on-top pane shows the screen
-  around the mouse pointer, zoomed 2x by default (range 1.5x to 8x). The
-  mouse wheel, the **+** and **-** buttons, or the `+` and `-` keys change
-  the zoom; `0` resets to 2x. Drag the top bar to move the pane; **Esc** or
-  the X button closes it. The pane is never shown inside its own picture,
-  and the picture freezes while the mouse is on the pane, so the buttons
-  and the wheel work on a still image.
+- **sabyOS Magnifier (C++17 / Qt5).** New app
+  `/usr/local/bin/sabyos-magnify` (menu entry **sabyOS Magnifier**),
+  rewritten in C++17 with Qt5 (`src/magnify/`, built like Task Manager).
+  It is single-instance (QLocalServer): later starts send `--zoom-in`,
+  `--zoom-out`, `--reset`, `--invert`, `--mode [full|pane|lens|docked]`,
+  `--close` or `--toggle` to the running window. It has four modes:
+  - **Full** (default) - zooms the whole desktop in a full-screen layer.
+    The view follows the mouse and keeps the desktop point under the
+    cursor under the cursor, so clicks still hit the magnified target.
+    Only the top-center control bar takes the mouse; the rest of the screen
+    passes clicks and keys through to the apps below.
+  - **Pane** - floating 560x360 window; drag it by the top bar.
+  - **Lens** - small input-transparent window that follows the mouse.
+  - **Docked** - 200px strip at the top of the screen with
+    `_NET_WM_STRUT_PARTIAL`, so maximized windows leave room for it.
+  It works like Windows 11 Magnifier: a small **Magnifier** toolbar at the
+  top center with **-**, the zoom percent (200% at start), **+**, the view
+  button, **Invert** and **X**. Zoom is 100% to 1600% (25% steps, 200%
+  default): mouse wheel, **-** / **+** buttons, `-` / `+` keys or
+  `--zoom-in` / `--zoom-out`; `0` resets to 200%, `I` inverts the colors,
+  `M` cycles the mode, `F` / `P` / `L` / `D` select a mode, **Esc** or **Q**
+  closes it. `--toggle-zoom` switches between 100% and the set zoom. Capture uses XComposite redirected
+  window pixmaps, so the magnifier never shows its own window; XShmGetImage
+  (MIT-SHM) is the fast root fallback and `QScreen::grabWindow` is the last
+  fallback. Colors follow `/etc/sabyos/theme` (saby-green or dex-pink).
+- **Magnifier shortcuts.** LXDE Openbox binds **Meta+Plus** (`W-equal`)
+  to `sabyos-magnify --zoom-in`, **Meta+Minus** (`W-minus`) to
+  `--zoom-out` and **Meta+Escape** (`W-Escape`) to `--close` in
+  `etc/xdg/openbox/LXDE/rc.xml` and the skel config. The same config also
+  binds the Windows 11 view keys: **Ctrl+Alt+F** full screen, **Ctrl+Alt+L**
+  lens, **Ctrl+Alt+D** docked, **Ctrl+Alt+M** cycle views, **Ctrl+Alt+I**
+  invert colors and **Ctrl+Alt+Minus** toggle 100% / set zoom.
+  `sabyos-installed-fix` (`openbox_magnify_fix`) and `sabyos-theme`
+  (`update_openbox`) add all of them to old user configs. KDE Plasma gets the
+  global shortcuts `[services][sabyos-magnify-in.desktop]`
+  `_launch=Meta+=`, `[services][sabyos-magnify-out.desktop]`
+  `_launch=Meta+-` and `[services][sabyos-magnify-close.desktop]`
+  `_launch=Meta+Esc` in both `kglobalshortcutsrc` files, with hidden
+  launchers `sabyos-magnify-in.desktop`, `sabyos-magnify-out.desktop` and
+  `sabyos-magnify-close.desktop`. `sabyos-installed-fix`
+  (`fix_kglobalshortcuts`) adds all four sections independently to
+  existing user shortcut files, and `fix_xfce_magnify` registers
+  `<Super>equal`, `<Super>minus` and `<Super>Escape` with `xfconf-query`
+  when Xfce is installed.
+- **Experimental FocalTech fingerprint driver.** Debian 12's libfprint does
+  not support the USB reader `2808:c652` (FocalTech FT9362). New command
+  `sudo sabyos-fingerprint install-wip-driver` builds the work-in-progress
+  libfprint merge request !588 driver (only `focaltech`), installs it in
+  `/usr/local/lib/x86_64-linux-gnu` and adds
+  `/etc/ld.so.conf.d/sabyos-libfprint-wip.conf`, then restarts fprintd.
+  It needs Internet and the build packages; it is experimental and may not
+  verify fingerprints yet.
+- **Trackpad scrolling (reverse and smooth).** Touchpad scrolling now
+  uses reverse (natural) scrolling by default, like Windows and phones:
+  swipe down with two fingers to move the page down. The libinput config
+  `etc/X11/xorg.conf.d/50-sabyos-touchpad.conf` and the helper
+  `sabyos-touchpad` add `Option "ScrollPixelDistance" "30"` for smaller,
+  smoother scroll steps instead of large mouse-wheel steps. The new
+  `reverse=on|off` key is an alias for `natural=on|off`:
+  `sudo sabyos-touchpad set reverse=on`. Settings > Mouse & Touchpad has
+  a **Reverse scrolling (natural: move the page with your fingers)** box.
+  `sabyos-installed-fix` upgrades an old unmarked sabyOS touchpad config
+  once; configs saved by the new helper and custom configs stay unchanged.
+  Log out and sign in again after a change.
+- **Firefox video downloader extension install fixed.** Firefox Developer
+  Edition reads `opt/firefox-developer-edition/distribution/policies.json`,
+  but the video downloader policy was only in
+  `/etc/firefox/policies/policies.json`, so Firefox ignored it. Both policy
+  files now have the same `ExtensionSettings` entry for
+  `sabyos-video-downloader@sabyos.org` and the low-memory preferences.
+  `sabyos.cfg` now sets `lockPref("xpinstall.signatures.required", false)`
+  so Developer Edition accepts the local unsigned extension. The extension
+  is version 1.0.1 and is also in
+  `opt/firefox-developer-edition/distribution/extensions/`.
+  `sabyos-installed-fix` (`ensure_firefox_video_extension`) merges the
+  policy, signature pref and XPI into existing installed systems. Restart
+  Firefox after the update.
 - **Icons and checks.** Both apps have new icons in
   `usr/share/icons/hicolor/*/apps/` (sizes 16 to 512).
   `sabyos-check-deps` checks `sabyos-screenshot` and `sabyos-magnify`.
@@ -945,9 +1076,10 @@ normal Linux programs. Nothing runs in a web page.
   - **Wine version installer** selects, downloads, verifies and switches
     sabyWine 1.5.0, Wine 12.0-rc2, 11.23, 11.0 or 10.0.
   - **Windows Compatibility Layer:** sabyWine (our modified Wine based on
-    Wine 11.0 with sabyOS tuning, Microsoft DirectX-Headers and DXC),
-    GE-Proton11-19 and Proton (UMU-Proton 11.0-2e) started with the bundled
-    umu-launcher 1.4.4, and experimental LiberNT NT mode in QEMU. sabyWine
+    Wine 11.0 with sabyOS tuning, Microsoft DirectX-Headers v1.621.0 and DXC),
+    .NET support with Wine Mono, GE-Proton11-20 and Proton (UMU-Proton 11.0-2e)
+    started with the bundled umu-launcher 1.4.4, and experimental LiberNT NT
+    mode in QEMU. sabyWine
     runs inside the combined layer and as its own layer (~/.wine-sabywine).
     Commands: `sabyos-win-layer` and `sabyos-windows-app --sabywine|--proton|--engine`.
 - **Windows EXE support hotfixes.** PE header detection picks 32-bit or 64-bit
