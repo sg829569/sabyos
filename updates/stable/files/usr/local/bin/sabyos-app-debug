@@ -1,0 +1,227 @@
+#!/usr/bin/python3
+"""sabyOS app debug helper (Hotfix 47).
+
+  sabyos-app-debug list           JSON list of apps that can be started with
+                                  debug output on (from .desktop files)
+  sabyos-app-debug env            JSON extra environment variables for a
+                                  debug run
+
+sabyOS Settings uses this list for the "Debug log from any app" option. Windows
+apps (started by sabyos-win-runner) are marked "wine": true, so the debug log
+shows ~/.local/state/sabyos/wine.log too.
+"""
+import json
+import os
+import sys
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+
+# Field codes of the Desktop Entry Spec (Exec key).
+FIELD_CODES = set("fFuUdDnNickvm")
+
+DEBUG_ENV = {
+    "QT_LOGGING_RULES": "*=true",
+    "G_MESSAGES_DEBUG": "all",
+    "GST_DEBUG": "2",
+    "ELECTRON_ENABLE_LOGGING": "1",
+    "MESA_DEBUG": "1",
+    "LIBGL_DEBUG": "verbose",
+    "WINEDEBUG": "fixme-all,err+all,warn+all",
+}
+
+WINE_COMMANDS = {"sabyos-win-runner", "sabyos-windows-app", "sabyos-wine-exec",
+                 "wine", "wine64", "wine32", "umu-run", "winetricks"}
+
+
+def home_dir():
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def application_dirs():
+    dirs = [PREFIX + "/usr/share/applications"]
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(home_dir(), ".local", "share")
+    user = os.path.join(data_home, "applications")
+    if user not in dirs:
+        dirs.append(user)
+    return dirs
+
+
+def desktop_files():
+    """Yield (id, path) with user files overriding system files of the same id."""
+    found = {}
+    for index, folder in enumerate(application_dirs()):
+        if not os.path.isdir(folder):
+            continue
+        for root, dirs, files in os.walk(folder):
+            dirs.sort()
+            for name in sorted(files):
+                if not name.endswith(".desktop"):
+                    continue
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, folder)
+                desktop_id = rel.replace(os.sep, "-")
+                # Later (user) directories override earlier (system) entries.
+                found[desktop_id] = full
+    return sorted(found.items())
+
+
+def parse_exec(raw):
+    """Parse a desktop Exec value into argv; remove field codes."""
+    args = []
+    cur = []
+    in_arg = False
+    quote = ""
+    i = 0
+    n = len(raw)
+    while i < n:
+        c = raw[i]
+        if quote:
+            if c == quote:
+                quote = ""
+            elif c == "\\" and i + 1 < n and raw[i + 1] in '"`$\\':
+                i += 1
+                cur.append(raw[i])
+            else:
+                cur.append(c)
+            i += 1
+            continue
+        if c in "\"'":
+            quote = c
+            in_arg = True
+            i += 1
+            continue
+        if c in " \t\n":
+            if in_arg or cur:
+                args.append("".join(cur))
+                cur = []
+                in_arg = False
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            i += 1
+            cur.append(raw[i])
+            in_arg = True
+            i += 1
+            continue
+        cur.append(c)
+        in_arg = True
+        i += 1
+    if in_arg or cur:
+        args.append("".join(cur))
+    cleaned = []
+    for arg in args:
+        out = []
+        j = 0
+        while j < len(arg):
+            ch = arg[j]
+            if ch == "%" and j + 1 < len(arg):
+                nxt = arg[j + 1]
+                if nxt == "%":
+                    out.append("%")
+                    j += 2
+                    continue
+                if nxt in FIELD_CODES:
+                    j += 2
+                    continue
+            out.append(ch)
+            j += 1
+        token = "".join(out)
+        if token:
+            cleaned.append(token)
+    return cleaned
+
+
+def parse_desktop(path):
+    """Return dict of keys in the [Desktop Entry] group."""
+    values = {}
+    in_entry = False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.rstrip("\n")
+                if line.startswith("["):
+                    in_entry = line.strip() == "[Desktop Entry]"
+                    continue
+                if not in_entry or "=" not in line or line.lstrip().startswith("#"):
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                # Skip localized keys such as Name[de].
+                if "[" in key:
+                    continue
+                if key not in values:
+                    values[key] = val.strip()
+    except OSError:
+        return {}
+    return values
+
+
+def command_exists(argv):
+    if not argv:
+        return False
+    first = argv[0]
+    if os.path.isabs(first):
+        return os.path.isfile(PREFIX + first) or os.path.isfile(first)
+    for folder in os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin").split(":"):
+        if folder and os.path.isfile(os.path.join(folder, first)):
+            return True
+    return False
+
+
+def is_wine(argv):
+    for arg in argv[:3]:
+        base = os.path.basename(arg)
+        if base in WINE_COMMANDS:
+            return True
+    return any("sabyos-win-runner" in arg or "sabyos-windows-app" in arg
+               for arg in argv[:3])
+
+
+def list_apps():
+    apps = []
+    for desktop_id, path in desktop_files():
+        values = parse_desktop(path)
+        if values.get("Type", "Application") != "Application":
+            continue
+        if values.get("Hidden", "").lower() == "true":
+            continue
+        if values.get("NoDisplay", "").lower() == "true":
+            continue
+        name = values.get("Name", "").strip()
+        argv = parse_exec(values.get("Exec", ""))
+        if not name or not argv:
+            continue
+        if not command_exists(argv):
+            continue
+        apps.append({
+            "id": desktop_id,
+            "name": name,
+            "comment": values.get("Comment", ""),
+            "icon": values.get("Icon", ""),
+            "command": argv,
+            "wine": is_wine(argv),
+            "terminal": values.get("Terminal", "").lower() == "true",
+        })
+    apps.sort(key=lambda a: (a["name"].casefold(), a["id"]))
+    return apps
+
+
+def main(argv):
+    args = list(argv)
+    if not args or args[0] in ("-h", "--help", "help"):
+        print("Usage: sabyos-app-debug list|env")
+        return 0
+    cmd = args[0]
+    if cmd == "list":
+        print(json.dumps(list_apps(), ensure_ascii=False, indent=1))
+        return 0
+    if cmd == "env":
+        # One line, so sabyOS Settings can read it with lastJson().
+        print(json.dumps(DEBUG_ENV))
+        return 0
+    print("Unknown command: " + cmd, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

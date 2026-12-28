@@ -8,7 +8,8 @@ Usage:
 
 The report shows KDE Plasma repair status and Plasma login checks, the
 terminal check, touchpad devices and modules, GPU/Vulkan driver mode and
-log, Ollama processes and recent graphics/kernel log lines. Hotfix 43/44/46.
+log, Ollama processes, the Windows layer (Wine profiles and WPF font
+replacements) and recent graphics/kernel log lines. Hotfix 43/44/46/47.
 """
 import glob
 import json
@@ -142,9 +143,12 @@ def plasma_login_section():
                              if n.endswith(".conf"))
     except OSError:
         pass
+    theme_value = ""
+    theme_files = []
     for path in conf_files:
         section_name = ""
         found_here = False
+        found_theme = False
         for line in read_text(path).splitlines():
             s = line.strip()
             if s.startswith("[") and s.endswith("]"):
@@ -154,8 +158,13 @@ def plasma_login_section():
                 found_here = True
                 if s.startswith("User="):
                     autologin_user = s.split("=", 1)[1].strip()
+            elif section_name == "[Theme]" and s.startswith("Current="):
+                theme_value = s.split("=", 1)[1].strip()
+                found_theme = True
         if found_here:
             autologin_files.append(path)
+        if found_theme:
+            theme_files.append(path)
     auto_text = "; ".join(autologin) or "none"
     if autologin:
         if autologin_user:
@@ -165,9 +174,33 @@ def plasma_login_section():
         if autologin_files:
             auto_text += " [%s]" % ", ".join(autologin_files)
     lines.append("  SDDM autologin settings: %s" % auto_text)
+    theme_name = theme_value or "sabyos"
+    theme_qml = "/usr/share/sddm/themes/%s/Main.qml" % theme_name
+    if theme_value:
+        theme_line = "  SDDM theme: Current=%s [%s]" % (theme_value, ", ".join(theme_files))
+    else:
+        theme_line = "  SDDM theme: not set (default %s)" % theme_name
+    if os.path.isfile(theme_qml):
+        theme_line += " | %s present" % theme_qml
+        if "preferredSessionIndex" in read_text(theme_qml):
+            theme_line += " | KDE Plasma default: yes (Hotfix 47)"
+        else:
+            theme_line += " | KDE Plasma default: no"
+    else:
+        theme_line += " | %s missing" % theme_qml
+    lines.append(theme_line)
     state = read_text("/var/lib/sddm/state.conf")
     if state:
         lines.append("  SDDM last state: %s" % state.replace("\n", " | ")[:240])
+    markers = []
+    for name in ("plasma-default-session-v1", "plasma-default-session-v2"):
+        if os.path.isfile("/var/lib/sabyos/" + name):
+            markers.append(name.rsplit("-", 1)[-1])
+    lines.append("  Plasma default session markers: %s" % (", ".join(markers) or "none"))
+    plog = read_text("/var/lib/sabyos/plasma-session.log")
+    if plog:
+        lines.append("  /var/lib/sabyos/plasma-session.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(plog, 8).splitlines())
     home = os.path.expanduser("~")
     xerrors = read_text(os.path.join(home, ".xsession-errors"))
     if xerrors:
@@ -197,6 +230,109 @@ def plasma_login_section():
             lines.extend("    " + ln[:220] for ln in out.splitlines()[-10:])
         else:
             lines.append("  sddm journal: not readable by this user")
+    return "\n".join(lines)
+
+
+WINE_PREFIX_NAMES = (".wine", ".wine32", ".wine-sabyos", ".wine-sabyos32",
+                     ".wine-sabywine", ".wine-sabywine32", ".wine-proton")
+
+
+def wine_font_replacements(prefix):
+    """Font family names in user.reg Software\\Wine\\Fonts\\Replacements."""
+    names = []
+    try:
+        with open(os.path.join(prefix, "user.reg"), encoding="utf-8", errors="replace") as fh:
+            inside = False
+            for line in fh:
+                if line.startswith("["):
+                    inside = line.startswith("[Software\\\\Wine\\\\Fonts\\\\Replacements]")
+                    continue
+                if inside and line.startswith('"'):
+                    m = re.match(r'"((?:[^"\\]|\\.)*)"=', line)
+                    if m:
+                        names.append(m.group(1))
+    except OSError:
+        pass
+    return names
+
+
+def wine_powershell_state(prefix):
+    """Return (PowerShell installed, marker, arch) for a Wine prefix."""
+    drive = os.path.join(prefix, "drive_c")
+    prog = os.path.join(drive, "Program Files", "PowerShell", "7")
+    s32 = os.path.join(drive, "windows", "system32", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    s64 = os.path.join(drive, "windows", "syswow64", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    arch = ""
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+        m = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+        if m:
+            arch = m.group(1).decode("ascii")
+    except OSError:
+        pass
+    ok = (os.path.isfile(os.path.join(prog, "pwsh.exe")) and os.path.isfile(s32)
+          and (arch == "win32" or os.path.isfile(s64)))
+    marker = os.path.isfile(os.path.join(prefix, ".sabyos-powershell-v1"))
+    return ok, marker, arch
+
+
+def wine_section():
+    """Windows layer: Wine install, profiles, WPF fonts and PowerShell."""
+    lines = []
+    wine = ""
+    for path in ("/opt/sabyos-wine/bin/wine", "/opt/wine-stable/bin/wine",
+                 "/opt/wine-devel/bin/wine"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            wine = path
+            break
+    lines.append("  Wine: %s" % (wine or "not found"))
+    home = os.path.expanduser("~")
+    for name in WINE_PREFIX_NAMES:
+        prefix = os.path.join(home, name)
+        if not os.path.isfile(os.path.join(prefix, "system.reg")):
+            if name in (".wine", ".wine-sabyos", ".wine-sabywine"):
+                lines.append("  %s: missing" % name)
+            continue
+        names = wine_font_replacements(prefix)
+        marker = os.path.isfile(os.path.join(prefix, ".sabyos-wpf-fonts-v1"))
+        dn = os.path.join(prefix, "drive_c", "Program Files", "dotnet", "dotnet.exe")
+        desktop = os.path.join(prefix, "drive_c", "Program Files", "dotnet",
+                               "shared", "Microsoft.WindowsDesktop.App")
+        dotnet6 = False
+        if os.path.isfile(dn) and os.path.isdir(desktop):
+            try:
+                dotnet6 = any(e.startswith("6.") for e in os.listdir(desktop))
+            except OSError:
+                pass
+        ps_ok, ps_marker, ps_arch = wine_powershell_state(prefix)
+        info = "present"
+        if ps_arch:
+            info += " (%s)" % ps_arch
+        info += " | WPF font replacements: %d" % len(names)
+        if names:
+            info += " (%s)" % ", ".join(names[:12])
+        info += " | WPF font marker: %s" % ("yes" if marker else "no")
+        if ps_ok:
+            info += " | PowerShell: yes"
+        elif ps_marker:
+            info += " | PowerShell: broken (marker only)"
+        else:
+            info += " | PowerShell: no"
+        if dotnet6:
+            info += " | .NET 6 runtime: yes"
+        lines.append("  %s: %s" % (name, info))
+    wlog = read_text(os.path.join(home, ".local", "state", "sabyos", "wine.log"))
+    if wlog:
+        hits = [ln for ln in wlog.splitlines()
+                if "=== sabyOS Windows layer:" in ln or "FailFast" in ln
+                or "Unrecoverable" in ln or "app exit code" in ln
+                or "WPF font" in ln or "PowerShell" in ln]
+        if hits:
+            lines.append("  wine.log (last matching lines):")
+            lines.extend("    " + ln[:200] for ln in hits[-6:])
     return "\n".join(lines)
 
 
@@ -279,6 +415,8 @@ def build_report():
     section(out, "GPU and Vulkan driver", "\n".join(gpu))
 
     section(out, "Ollama and task manager", ollama_section())
+
+    section(out, "Windows layer (Wine)", wine_section())
 
     # Graphics/hardware summary.
     info = []

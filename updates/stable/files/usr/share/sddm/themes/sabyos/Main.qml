@@ -62,13 +62,34 @@ Rectangle {
     property string currentUser: (typeof userModel !== "undefined" && userModel.lastUser) ? userModel.lastUser : ""
     // Local selected session. Do not depend on sessionModel.lastIndex: it is
     // read-only in SDDM, so writing it broke the desktop menu before login.
-    property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
+    // Hotfix 47: KDE Plasma is the default when it is in the desktop list,
+    // also when SDDM saved LXDE in state.conf. A click on the desktop menu
+    // still selects LXDE for this login.
+    property int sessionIndex: 0
+    property bool sessionChosen: false
     property string errorText: ""
     property bool sessionMenuOpen: false
 
-    Component.onCompleted: {
+    function plasmaIndex() {
+        for (var i = 0; i < sessionLabels.count; i++) {
+            var it = sessionLabels.itemAt(i);
+            if (it && /(^|\/)plasma\.desktop$/.test(String(it.file || "")))
+                return i;
+        }
+        return -1;
+    }
+
+    function preferredSessionIndex() {
+        var pi = plasmaIndex();
+        if (pi >= 0)
+            return pi;
         if (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0)
-            sessionIndex = sessionModel.lastIndex;
+            return sessionModel.lastIndex;
+        return 0;
+    }
+
+    Component.onCompleted: {
+        sessionIndex = preferredSessionIndex();
         if (userField.text.length > 0)
             passwordField.forceActiveFocus();
         else
@@ -89,6 +110,7 @@ Rectangle {
         delegate: Item {
             visible: false
             property string label: model.name
+            property string file: model.file || ""
         }
     }
 
@@ -105,6 +127,7 @@ Rectangle {
         if (index < 0 || index >= root.sessionCount())
             return;
         root.sessionIndex = index;
+        root.sessionChosen = true;
         root.sessionMenuOpen = false;
     }
 
@@ -116,6 +139,8 @@ Rectangle {
             userField.forceActiveFocus();
             return;
         }
+        if (!root.sessionChosen)
+            root.sessionIndex = root.preferredSessionIndex();
         var idx = root.sessionIndex;
         if (idx < 0 || idx >= root.sessionCount())
             idx = 0;

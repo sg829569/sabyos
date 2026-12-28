@@ -563,6 +563,35 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 47 (1.6.0.46) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/share/sddm/themes/sabyos/Main.qml` (`plasmaIndex()` and
+`preferredSessionIndex()`: KDE Plasma is the default desktop in the session
+list, also when state.conf says LXDE; a menu click sets `sessionChosen` and
+still picks LXDE; the Repeater delegate keeps `model.file`),
+`usr/local/bin/sabyos-installed-fix` (`ensure_plasma_default_session` marker
+`/var/lib/sabyos/plasma-default-session-v2`, switch runs again after the
+Hotfix 46 marker, log `/var/lib/sabyos/plasma-session.log`),
+`usr/local/bin/sabyos-win-runner` (one-time WPF font setup per Wine profile:
+`HKCU\Software\Wine\Fonts\Replacements` `REG_MULTI_SZ` entries for Segoe UI,
+Segoe UI Variable, Segoe UI Symbol, Ebrima, Microsoft Sans Serif, Lucida
+Sans Unicode, Segoe Fluent Icons and Segoe MDL2 Assets -> Ubuntu, DejaVu
+Sans, Liberation Sans, Arial, Tahoma; marker `.sabyos-wpf-fonts-v1`),
+`usr/local/bin/sabyos-win-runner` also calls new
+`usr/local/bin/sabyos-wine-powershell` once per profile (PowerShell 7.4.11
+MSI from Microsoft + PowerShell Wrapper for Wine v4.2.0: `pwsh.exe`,
+`WindowsPowerShell/v1.0/powershell.exe` in system32 and syswow64,
+`profile.ps1`, native `powershell.exe` DLL override; pinned URLs and
+SHA-256; marker `.sabyos-powershell-v1`), new
+`usr/local/bin/sabyos-boot-debug` (GRUB `debug` switch and boot log) and
+`usr/local/bin/sabyos-app-debug` (app list and debug environment for the
+new **Debug** page of the rebuilt `usr/local/bin/sabyos-settings`,
+416,896 B), `usr/local/bin/sabyos-report` (SDDM theme, session markers and
+log; new "Windows layer (Wine)" section with WPF fonts and PowerShell),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update feed has
+the same 680 files (3 new helpers).
+
 **Hotfix 46 (1.6.0.45) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/local/bin/sabyos-installed-fix` (new `ensure_plasma_default_session`

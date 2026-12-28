@@ -998,6 +998,42 @@ HOTFIX46 = (
     '/etc/sabyos-release are version 1.6.0.45.'
 )
 
+HOTFIX47 = (
+    'Hotfix 47 (sabyOS 1.6.0.46): KDE Plasma is the default at the login '
+    'screen and Funkstrap (WPF) no longer crashes in Wine. The Hotfix 46 '
+    'state.conf switch did not change the login session on the laptop '
+    '(report 1.6.0.45 still logged into LXDE). The sabyOS SDDM theme now '
+    'preselects KDE Plasma whenever plasma.desktop is in the desktop list, '
+    'also when state.conf says LXDE; a click on the Desktop menu still picks '
+    'LXDE for that login. sabyos-installed-fix runs the state.conf Plasma '
+    'switch again once with a new marker '
+    '/var/lib/sabyos/plasma-default-session-v2 and writes '
+    '/var/lib/sabyos/plasma-session.log. Funkstrap (WPF, .NET 6) stopped '
+    'with error 35 (Unrecoverable system error in MapUnresolvedCharacters) '
+    'because the Windows UI font families (Segoe UI, Segoe Fluent Icons, '
+    'Ebrima, ...) do not exist in a Wine profile (Wine bug 60172). '
+    'sabyos-win-runner now adds HKCU\\Software\\Wine\\Fonts\\Replacements '
+    'entries once per profile that map those names to Ubuntu, DejaVu Sans, '
+    'Liberation Sans, Arial and Tahoma. sabyOS Report shows the SDDM theme, '
+    'the Plasma session markers and log, and has a new Windows layer (Wine) '
+    'section with the profiles, font replacements and .NET 6 runtime. '
+    'Windows PowerShell 7.4.11 and the PowerShell Wrapper for Wine v4.2.0 are '
+    'now installed once into every Wine profile: new helper '
+    'sabyos-wine-powershell (pinned URLs, SHA-256 checks, pwsh.exe, native '
+    'powershell.exe wrapper, DLL override) is called by sabyos-win-runner, so '
+    'apps that run powershell commands (for example LarpCode) work. sabyOS '
+    'Settings has a new Debug page: "Boot debug text" shows kernel and '
+    'service messages at startup (GRUB quiet/splash removed, debug added; '
+    'new helper sabyos-boot-debug on|off|status|boot-log) and "View boot '
+    'debug text" shows the boot log; "Debug log from any app" starts any app '
+    'from the menu with debug output on (Qt, GTK, Electron, Mesa; for Windows '
+    'apps the Wine log too), shows the log live, saves it in '
+    '~/.local/state/sabyos/app-debug/ and can stop the app (new helper '
+    'sabyos-app-debug). sabyOS Report shows PowerShell in the Windows layer '
+    'section. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.46.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1028,7 +1064,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1072,7 +1108,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.45"
+    version = "1.6.0.46"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

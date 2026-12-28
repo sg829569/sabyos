@@ -315,6 +315,64 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 47 (sabyOS 1.6.0.46):** **KDE Plasma is the default at the login
+screen; Funkstrap (WPF) no longer crashes in Wine; PowerShell in all Wine
+profiles; new Debug page in Settings.**
+
+- **Why the Hotfix 46 switch was not enough.** The report from 1.6.0.45
+  still showed `session: desktop=LXDE`. SDDM writes
+  `/var/lib/sddm/state.conf` again on every login, and the one-time marker
+  could already be used up. The sabyOS SDDM theme now selects **KDE Plasma**
+  at every login screen when `plasma.desktop` is in the desktop list, also
+  when `state.conf` says LXDE. Click the desktop name and choose LXDE to use
+  LXDE for that login. `sabyos-installed-fix` runs the `state.conf` switch
+  again once (new marker `/var/lib/sabyos/plasma-default-session-v2`) and
+  writes the result to `/var/lib/sabyos/plasma-session.log`.
+- **Funkstrap and other WPF apps in Wine.** Funkstrap (a .NET 6 WPF app)
+  closed with error code 35 and `Unrecoverable system error` in
+  `TypefaceMap.MapUnresolvedCharacters`. WPF asks for Windows font families
+  such as `Segoe UI`, `Segoe Fluent Icons` and `Ebrima`, which do not exist
+  in a Wine profile (Wine bug 60172). `sabyos-win-runner` now adds
+  `HKCU\Software\Wine\Fonts\Replacements` entries once per Wine profile
+  that map those names to installed fonts (Ubuntu, DejaVu Sans, Liberation
+  Sans, Arial, Tahoma). Funkstrap windows and dialogs can then open. Roblox
+  Player itself still needs **Roblox (Sober)** from Store > Community.
+- **PowerShell in all Wine profiles.** Some Windows apps and installers
+  (for example LarpCode) run `powershell` commands. Wine has only a stub
+  `powershell.exe` that does nothing. New helper `sabyos-wine-powershell`
+  installs **PowerShell 7.4.11** (Microsoft MSI) and the **PowerShell
+  Wrapper for Wine v4.2.0** once into each Wine profile: `pwsh.exe`, the
+  native `powershell.exe` wrapper in `system32` and `syswow64`,
+  `profile.ps1` and the `powershell.exe` native DLL override. URLs are
+  pinned and checked with SHA-256. `sabyos-win-runner` calls the helper on
+  the first start of a Windows app in that profile; a failed setup does not
+  block the app and retries next time. The first start takes longer while
+  PowerShell is installed (about 110 MB download).
+- **New Debug page in sabyOS Settings.**
+  - **Boot debug text:** switch and **Apply** (asks for the sudo password):
+    removes `quiet` and `splash` from GRUB, adds `debug`, runs `update-grub`,
+    so kernel and service messages show on screen at startup. Turn it off
+    again for `quiet splash`. The live USB cannot keep this setting.
+    **View boot debug text** opens the boot log of the current start
+    (`journalctl -b`, or `dmesg` / `/var/log/kern.log`). Helper:
+    `sabyos-boot-debug status|on|off|boot-log`.
+  - **Debug log from any app:** choose any app from the application menu.
+    sabyOS starts it with debug output on (Qt, GTK, Electron, Mesa; for
+    Windows apps `WINEDEBUG` and the Wine log), shows the output live in a
+    new window with **Stop app**, and saves it in
+    `~/.local/state/sabyos/app-debug/<app>.log`. Helper: `sabyos-app-debug`.
+- **sabyOS Report.** The Plasma login section shows the SDDM theme, the
+  Plasma default session markers and the new log. New **Windows layer
+  (Wine)** section: Wine binary, each profile, WPF font replacements, marker,
+  PowerShell, .NET 6 runtime and the last matching `wine.log` lines.
+- **Not verified on the laptop hardware.** The helper tests, the rebuilt
+  sabyOS Settings (**Debug** page), the updated Qt 5.15.8 SDDM theme test and
+  the feed checks ran on the build host. After the update, reboot (the login
+  screen shows **Desktop: KDE Plasma (X11)**), start Funkstrap again, and
+  start a Windows app to install PowerShell into its Wine profile.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.46.
+
 **Hotfix 46 (sabyOS 1.6.0.45):** **KDE Plasma is the login session when
 Plasma is complete.**
 

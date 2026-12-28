@@ -1286,17 +1286,30 @@ def ensure_login_sessions():
 
 
 def ensure_plasma_default_session(base=""):
-    """Hotfix 46: preselect KDE Plasma at the SDDM login screen once.
+    """Hotfix 46/47: preselect KDE Plasma at the SDDM login screen once.
 
     SDDM saves the last desktop in /var/lib/sddm/state.conf and preselects it
     at the login screen. When KDE Plasma was incomplete, users signed in with
     LXDE, so state.conf kept LXDE after Plasma was repaired and the login
     screen started LXDE again on Enter. When KDE Plasma is complete, set the
-    saved session to Plasma one time. The marker keeps a later manual choice
-    of LXDE.
+    saved session to Plasma one time. Hotfix 47 uses a new marker
+    (/var/lib/sabyos/plasma-default-session-v2), so systems that already ran
+    the Hotfix 46 switch run it again, and writes the result to
+    /var/lib/sabyos/plasma-session.log for sabyOS Report. The sabyOS SDDM
+    theme also preselects KDE Plasma (Hotfix 47).
     """
     root = base.rstrip("/")
-    marker = root + "/var/lib/sabyos/plasma-default-session-v1"
+    marker = root + "/var/lib/sabyos/plasma-default-session-v2"
+    log_path = root + "/var/lib/sabyos/plasma-session.log"
+
+    def log(message):
+        try:
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+        except OSError:
+            pass
+
     if os.path.exists(marker):
         return
     session_file = root + "/usr/share/xsessions/plasma.desktop"
@@ -1304,14 +1317,18 @@ def ensure_plasma_default_session(base=""):
         with open(session_file, encoding="utf-8", errors="replace") as fh:
             session_text = fh.read()
     except OSError:
+        log("KDE Plasma session switch skipped: cannot read %s" % session_file)
         return
     if "Exec=/usr/bin/startplasma-x11" not in session_text:
+        log("KDE Plasma session switch skipped: plasma.desktop does not run /usr/bin/startplasma-x11")
         return
     if re.search(r"(?mi)^(Hidden|NoDisplay)\s*=\s*true\s*$", session_text):
+        log("KDE Plasma session switch skipped: plasma.desktop is hidden")
         return
     for prog in ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell"):
         path = root + "/usr/bin/" + prog
         if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+            log("KDE Plasma session switch skipped: %s is missing" % path)
             return
     state = root + "/var/lib/sddm/state.conf"
     wanted = "/usr/share/xsessions/plasma.desktop"
@@ -1320,6 +1337,11 @@ def ensure_plasma_default_session(base=""):
         if os.path.isfile(state):
             with open(state, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
+        old_session = ""
+        for line in text.splitlines():
+            if line.strip().startswith("Session="):
+                old_session = line.strip()[len("Session="):].strip()
+                break
         out = []
         section = ""
         in_last = False
@@ -1368,8 +1390,10 @@ def ensure_plasma_default_session(base=""):
         os.replace(tmp, state)
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         with open(marker, "w", encoding="utf-8") as fh:
-            fh.write("KDE Plasma is the saved SDDM session since Hotfix 46\n")
-    except OSError:
+            fh.write("KDE Plasma is the saved SDDM session since Hotfix 47\n")
+        log("state.conf session: %s -> %s" % (old_session or "(none)", wanted))
+    except OSError as exc:
+        log("KDE Plasma session switch failed: %s" % exc)
         return
 
 

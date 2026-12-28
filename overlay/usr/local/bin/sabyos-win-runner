@@ -746,6 +746,55 @@ if [ -n "${_overlay_target:-}" ] && [ "$WINEARCH" != "win32" ] && \
     fi
 fi
 
+# Hotfix 47: WPF apps (.NET 6 apps such as Funkstrap) stop with "Unrecoverable
+# system error" (exit code 35) when the Windows UI font names (Segoe UI, Segoe
+# Fluent Icons, ...) do not exist in the Wine profile. WPF asks if the font
+# family exists, gets no answer and ends in MapUnresolvedCharacters (Wine bug
+# 60172). Wine's Fonts\Replacements shows an installed font family under the
+# Windows name; a real font with that name still wins. Runs once per profile.
+WPF_FONTS_MARKER="$WINEPREFIX/.sabyos-wpf-fonts-v1"
+if [ ! -f "$WPF_FONTS_MARKER" ]; then
+    echo "=== sabyOS WPF font fallback setup: $(date) ===" >>"$LOG" 2>&1 || true
+    wpf_fonts_failed=0
+    for _wpf_font in "Segoe UI" "Segoe UI Variable" "Segoe UI Variable Text" \
+                    "Segoe UI Variable Display" "Segoe UI Variable Small" \
+                    "Segoe UI Symbol" "Ebrima" "Microsoft Sans Serif" \
+                    "Lucida Sans Unicode" "Segoe Fluent Icons" "Segoe MDL2 Assets"; do
+        if ! "$WINE_CMD" reg add 'HKCU\Software\Wine\Fonts\Replacements' \
+            /v "$_wpf_font" /t REG_MULTI_SZ \
+            /d 'Ubuntu\0DejaVu Sans\0Liberation Sans\0Arial\0Tahoma' /f \
+            >>"$LOG" 2>&1; then
+            wpf_fonts_failed=1
+        fi
+    done
+    if [ "$wpf_fonts_failed" = "0" ]; then
+        touch "$WPF_FONTS_MARKER" 2>/dev/null || true
+        echo "=== WPF font fallback ready ===" >>"$LOG" 2>&1 || true
+    else
+        echo "=== WPF font fallback setup failed; it will retry next time ===" >>"$LOG" 2>&1 || true
+    fi
+fi
+
+# Hotfix 47: many Windows apps and installers (for example LarpCode) run
+# PowerShell commands. Wine only has a stub powershell.exe that does
+# nothing. Install PowerShell 7 and the powershell.exe wrapper into this
+# profile once, in the background of the first start. A failed setup is not
+# fatal for the app; it retries on the next start.
+POWERSHELL_MARKER="$WINEPREFIX/.sabyos-powershell-v1"
+if [ ! -f "$POWERSHELL_MARKER" ]; then
+    if [ -x /usr/local/bin/sabyos-wine-powershell ]; then
+        echo "=== sabyOS Windows PowerShell setup: $(date) ===" >>"$LOG" 2>&1 || true
+        if /usr/local/bin/sabyos-wine-powershell ensure --prefix "$WINEPREFIX" \
+            --wine "$WINE_CMD" --log "$LOG" --quiet >>"$LOG" 2>&1; then
+            echo "=== Windows PowerShell ready ===" >>"$LOG" 2>&1 || true
+        else
+            echo "=== Windows PowerShell setup failed; it will retry next time ===" >>"$LOG" 2>&1 || true
+        fi
+    else
+        echo "=== sabyos-wine-powershell is missing; PowerShell not installed ===" >>"$LOG" 2>&1 || true
+    fi
+fi
+
 if { [ "$RUNNER" = "compat" ] || [ "$RUNNER" = "sabywine" ]; } && \
    { [ ! -f "$WINEPREFIX/.sabyos-compat-ready" ] || \
      { [ ! -f "$WINEPREFIX/.sabyos-dxvk-ready" ] && [ ! -f "$WINEPREFIX/.sabyos-dxvk-skip" ]; }; }; then

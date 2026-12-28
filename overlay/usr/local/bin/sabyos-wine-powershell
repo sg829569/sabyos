@@ -1,0 +1,513 @@
+#!/usr/bin/python3
+"""sabyOS Wine PowerShell helper (Hotfix 47).
+
+Some Windows apps and installers (for example LarpCode) run PowerShell
+commands. Wine has only a stub powershell.exe that does nothing. This helper
+installs PowerShell 7.4.11 (x64, or x86 in a 32-bit profile) and the
+PowerShell Wrapper for Wine v4.2.0, which makes "powershell.exe" run pwsh
+and rewrites Windows PowerShell arguments. It works like the Winetricks
+"powershell" verb, with pinned URLs and SHA-256 checks.
+
+Usage: sabyos-wine-powershell ensure [--prefix PATH] [--wine PATH] [--log PATH] [--quiet]
+       sabyos-wine-powershell status [--prefix PATH]
+"""
+import glob
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+PS_VERSION = "7.4.11"
+MSI_X64_URL = ("https://github.com/PowerShell/PowerShell/releases/download/"
+               "v7.4.11/PowerShell-7.4.11-win-x64.msi")
+MSI_X64_SHA = "9579011c463a3ad6abf890736a97e2fbba9a7b4e09ce851576ccf263e15bdc97"
+MSI_X86_URL = ("https://github.com/PowerShell/PowerShell/releases/download/"
+               "v7.4.11/PowerShell-7.4.11-win-x86.msi")
+MSI_X86_SHA = "beaed5a0860421383afd18b7d4c2b2663f62b6a89b4e30ac0894575aa65226f8"
+WRAPPER_TAG = "v4.2.0"
+WRAPPER_BASE = ("https://codeberg.org/Synchro/powershell-wrapper-for-wine/"
+                "releases/download/" + WRAPPER_TAG + "/")
+WRAPPER64 = ("powershell64.exe",
+             "b1d594bd44abc01007b9dd2adea5248f09906fa8d4c6cea7f36a4279e2de91e0")
+WRAPPER32 = ("powershell32.exe",
+             "ca76d774273ffa37053545f8e4ad63c8914461828f1d1eef7a1915c9656fed4c")
+PROFILE_PS1 = ("profile.ps1",
+               "f2ae629da40bbd60f66554dc87f3145bb6ca9b2adc6eda3be515438c8bee2e24")
+MONO_CACHE_DIR = "/var/lib/sabyos/wine-mono"
+MARKER_NAME = ".sabyos-powershell-v1"
+
+
+def home_dir():
+    return os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+
+
+def default_log():
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(home_dir(), ".local", "state")
+    return os.path.join(state, "sabyos", "wine-powershell.log")
+
+
+def cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(home_dir(), ".cache")
+    return os.path.join(base, "sabyos", "wine-powershell")
+
+
+def log_line(message, log_path=""):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    path = log_path or default_log()
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def file_ok(path, sha256):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+    except OSError:
+        return False
+    return sha256_file(path) == sha256
+
+
+def prefix_arch(prefix):
+    """Return 'win32' or 'win64' from the prefix system.reg, or None."""
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    match = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+    if match:
+        return match.group(1).decode("ascii")
+    return None
+
+
+def pwsh_paths(prefix):
+    drive = os.path.join(prefix, "drive_c")
+    prog = os.path.join(drive, "Program Files", "PowerShell", "7")
+    return {
+        "pwsh": os.path.join(prog, "pwsh.exe"),
+        "profile": os.path.join(prog, "profile.ps1"),
+        "system32": os.path.join(drive, "windows", "system32", "WindowsPowerShell",
+                                 "v1.0", "powershell.exe"),
+        "syswow64": os.path.join(drive, "windows", "syswow64", "WindowsPowerShell",
+                                 "v1.0", "powershell.exe"),
+    }
+
+
+def files_installed(prefix):
+    paths = pwsh_paths(prefix)
+    if not os.path.isfile(paths["pwsh"]) or not os.path.isfile(paths["system32"]):
+        return False
+    if prefix_arch(prefix) != "win32" and not os.path.isfile(paths["syswow64"]):
+        return False
+    return True
+
+
+def marker_path(prefix):
+    return os.path.join(prefix, MARKER_NAME)
+
+
+def touch(path):
+    try:
+        open(path, "a").close()
+    except OSError:
+        pass
+
+
+def find_wine(wine_arg):
+    if wine_arg:
+        path = os.path.expanduser(wine_arg)
+        if os.access(path, os.X_OK):
+            return path
+    env_wine = os.environ.get("SABYOS_WINE_CMD", "")
+    if env_wine and os.access(env_wine, os.X_OK):
+        return env_wine
+    helper = "/usr/local/bin/sabyos-wine-version"
+    if os.access(helper, os.X_OK):
+        try:
+            res = subprocess.run([helper, "path"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=15, text=True)
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if lines and os.access(lines[0], os.X_OK):
+                return lines[0]
+        except Exception:
+            pass
+    for path in ("/opt/sabyos-wine/bin/wine", "/opt/wine-stable/bin/wine",
+                 "/opt/wine-devel/bin/wine", "/opt/wine-staging/bin/wine"):
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def base_env(prefix, wine, home=None):
+    env = dict(os.environ)
+    env.pop("WINEARCH", None)
+    env.update({
+        "HOME": home or home_dir(),
+        "WINEPREFIX": prefix,
+        "WINEDEBUG": "-all",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+    })
+    return env
+
+
+def wait_wineserver(wine, env):
+    ws = os.path.join(os.path.dirname(os.path.dirname(wine)), "bin", "wineserver")
+    if not os.access(ws, os.X_OK):
+        return
+    try:
+        subprocess.run([ws, "-w"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=30, env=env, check=False)
+    except Exception:
+        pass
+
+
+def copy_mono_cache(home):
+    dst = os.path.join(home, ".cache", "wine")
+    try:
+        os.makedirs(dst, exist_ok=True)
+    except OSError:
+        return False
+    cached = False
+    for src in sorted(glob.glob(os.path.join(MONO_CACHE_DIR, "wine-mono-*-x86.msi"))):
+        target = os.path.join(dst, os.path.basename(src))
+        if not os.path.isfile(target):
+            try:
+                shutil.copyfile(src, target)
+            except OSError:
+                continue
+        cached = True
+    try:
+        return cached or bool(glob.glob(os.path.join(dst, "wine-mono-*.msi")))
+    except OSError:
+        return cached
+
+
+def ensure_prefix(prefix, wine, log_path):
+    """Create the Wine profile when it does not exist yet."""
+    if os.path.isfile(os.path.join(prefix, "system.reg")) and \
+       os.path.isfile(os.path.join(prefix, "user.reg")):
+        return True
+    home = home_dir()
+    try:
+        os.makedirs(prefix, exist_ok=True)
+    except OSError as exc:
+        log_line("Could not create prefix folder %s: %s" % (prefix, exc), log_path)
+        return False
+    log_line("Creating Wine profile " + prefix, log_path)
+    mono_cached = copy_mono_cache(home)
+    env = base_env(prefix, wine, home)
+    env["WINEARCH"] = "win64"
+    env["WINEDLLOVERRIDES"] = "mshtml=" if mono_cached else "mscoree,mshtml="
+    try:
+        subprocess.run([wine, "wineboot", "-u"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=240, cwd=home, env=env, check=False)
+    except Exception as exc:
+        log_line("wineboot failed: %s" % exc, log_path)
+        return False
+    wait_wineserver(wine, env)
+    ok = os.path.isfile(os.path.join(prefix, "system.reg"))
+    if ok:
+        touch(os.path.join(prefix, ".sabyos-prefix-ready"))
+    return ok
+
+
+def download_file(url, out):
+    tools = []
+    curl = shutil.which("curl")
+    wget = shutil.which("wget")
+    if curl:
+        tools.append([curl, "-fsSL", "--retry", "2", "--connect-timeout", "15",
+                      "--max-time", "1500", "-o", out, url])
+    if wget:
+        tools.append([wget, "-q", "-T", "30", "-O", out, url])
+    for cmd in tools:
+        try:
+            if os.path.exists(out):
+                os.unlink(out)
+        except OSError:
+            pass
+        try:
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=1560)
+        except Exception:
+            continue
+        if res.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+            return True
+    try:
+        if os.path.exists(out):
+            os.unlink(out)
+    except OSError:
+        pass
+    return False
+
+
+def ensure_cached(name, url, sha256, log_path):
+    folder = cache_dir()
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        log_line("Could not create cache folder %s: %s" % (folder, exc), log_path)
+        return None
+    path = os.path.join(folder, name)
+    if file_ok(path, sha256):
+        return path
+    tmp = path + ".part"
+    log_line("Downloading " + name, log_path)
+    if not download_file(url, tmp):
+        log_line("Download failed for " + name, log_path)
+        return None
+    got = sha256_file(tmp)
+    if got != sha256:
+        log_line("SHA-256 mismatch for %s: got %s, expected %s" % (name, got, sha256),
+                 log_path)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return None
+    try:
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log_line("Could not save %s: %s" % (path, exc), log_path)
+        return None
+    return path
+
+
+def show_popup(text):
+    if not os.environ.get("DISPLAY"):
+        return
+    kdialog = shutil.which("kdialog")
+    if not kdialog:
+        return
+    try:
+        subprocess.Popen([kdialog, "--title", "Windows app setup",
+                          "--passivepopup", text, "20"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def write_override(wine, prefix, log_path):
+    env = base_env(prefix, wine)
+    env["WINEDLLOVERRIDES"] = "mshtml="
+    try:
+        res = subprocess.run([wine, "reg", "add", r"HKCU\Software\Wine\DllOverrides",
+                              "/v", "powershell.exe", "/d", "native", "/f"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=60, cwd=home_dir(),
+                             env=env, check=False)
+        return res.returncode == 0
+    except Exception as exc:
+        log_line("Could not set the powershell.exe override: %s" % exc, log_path)
+        return False
+
+
+def test_run(wine, prefix, log_path):
+    env = base_env(prefix, wine)
+    env["WINEDLLOVERRIDES"] = "mshtml="
+    try:
+        res = subprocess.run([wine, "powershell.exe", "-NoProfile", "-Command",
+                              "Write-Output sabyos-powershell-ok"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=180, cwd=home_dir(),
+                             env=env, check=False)
+        out = (res.stdout or b"").decode("utf-8", "replace")
+    except Exception as exc:
+        log_line("PowerShell test run failed: %s" % exc, log_path)
+        return False
+    ok = "sabyos-powershell-ok" in out
+    tail = " | ".join(ln.strip() for ln in out.splitlines() if ln.strip())[-300:]
+    log_line("PowerShell test run: %s%s" % ("OK" if ok else "FAILED",
+                                           (" (" + tail + ")") if tail and not ok else ""),
+             log_path)
+    return ok
+
+
+def install_files(prefix, wine, arch, log_path):
+    """Copy the wrapper powershell.exe files and profile.ps1, set override."""
+    is64 = arch != "win32"
+    w64 = ensure_cached(WRAPPER64[0], WRAPPER_BASE + WRAPPER64[0], WRAPPER64[1], log_path)
+    w32 = ensure_cached(WRAPPER32[0], WRAPPER_BASE + WRAPPER32[0], WRAPPER32[1], log_path)
+    prof = ensure_cached(PROFILE_PS1[0], WRAPPER_BASE + PROFILE_PS1[0], PROFILE_PS1[1],
+                         log_path)
+    if not w32 or not prof or (is64 and not w64):
+        return False
+    paths = pwsh_paths(prefix)
+    try:
+        os.makedirs(os.path.dirname(paths["system32"]), exist_ok=True)
+        shutil.copyfile(w64 if is64 else w32, paths["system32"])
+        if is64:
+            os.makedirs(os.path.dirname(paths["syswow64"]), exist_ok=True)
+            shutil.copyfile(w32, paths["syswow64"])
+        if os.path.isdir(os.path.dirname(paths["profile"])):
+            shutil.copyfile(prof, paths["profile"])
+    except OSError as exc:
+        log_line("Could not copy the PowerShell wrapper files: %s" % exc, log_path)
+        return False
+    if not write_override(wine, prefix, log_path):
+        return False
+    return True
+
+
+def cmd_ensure(prefix, wine_arg, log_path, quiet):
+    if os.geteuid() == 0:
+        print("Run sabyos-wine-powershell as your normal user, without sudo.",
+              file=sys.stderr)
+        return 2
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    if os.path.isfile(marker_path(prefix)) and files_installed(prefix):
+        if not quiet:
+            print("Windows PowerShell %s is already installed in %s." % (PS_VERSION, prefix))
+        return 0
+    wine = find_wine(wine_arg)
+    if not wine:
+        message = "Wine was not found. Install Wine in sabyOS Store first."
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    if not ensure_prefix(prefix, wine, log_path):
+        print("Could not create the Wine profile at %s." % prefix, file=sys.stderr)
+        return 1
+    arch = prefix_arch(prefix) or "win64"
+    if files_installed(prefix):
+        # Files exist from an earlier try; finish the registry override.
+        if write_override(wine, prefix, log_path):
+            touch(marker_path(prefix))
+            return 0
+        return 1
+    is64 = arch != "win32"
+    if is64:
+        msi_name, msi_url, msi_sha = ("PowerShell-7.4.11-win-x64.msi", MSI_X64_URL, MSI_X64_SHA)
+    else:
+        msi_name, msi_url, msi_sha = ("PowerShell-7.4.11-win-x86.msi", MSI_X86_URL, MSI_X86_SHA)
+    show_popup("Installing Windows PowerShell %s for Windows apps..." % PS_VERSION)
+    msi = ensure_cached(msi_name, msi_url, msi_sha, log_path)
+    if not msi:
+        message = ("Could not download PowerShell %s. Check the Internet connection "
+                   "and try again." % PS_VERSION)
+        print(message, file=sys.stderr)
+        return 1
+    log_line("Installing PowerShell %s (%s) into %s" % (PS_VERSION, arch, prefix), log_path)
+    if not quiet:
+        print("Installing PowerShell %s..." % PS_VERSION)
+    env = base_env(prefix, wine)
+    env["WINEDLLOVERRIDES"] = "mshtml="
+    try:
+        res = subprocess.run([wine, "msiexec", "/i", msi, "/quiet",
+                              "ENABLE_PSREMOTING=0", "REGISTER_MANIFEST=1",
+                              "DISABLE_TELEMETRY=1", "USE_MU=0", "ENABLE_MU=0",
+                              "LAUNCHAPPONEXIT=0"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=900, cwd=home_dir(),
+                             env=env, check=False)
+        rc = res.returncode
+    except subprocess.TimeoutExpired:
+        log_line("Timeout installing PowerShell %s" % PS_VERSION, log_path)
+        print("PowerShell setup timed out.", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        log_line("Error installing PowerShell: %s" % exc, log_path)
+        print("PowerShell setup failed: %s" % exc, file=sys.stderr)
+        return 1
+    if not os.path.isfile(pwsh_paths(prefix)["pwsh"]):
+        log_line("PowerShell setup failed: pwsh.exe is missing (exit code %s)." % rc,
+                 log_path)
+        print("PowerShell setup failed (exit code %s)." % rc, file=sys.stderr)
+        return 1
+    if not install_files(prefix, wine, arch, log_path):
+        print("PowerShell wrapper setup failed.", file=sys.stderr)
+        return 1
+    tested = test_run(wine, prefix, log_path)
+    touch(marker_path(prefix))
+    log_line("PowerShell %s installed in %s (test %s)"
+             % (PS_VERSION, prefix, "OK" if tested else "FAILED"), log_path)
+    if not quiet:
+        print("PowerShell %s is installed in %s." % (PS_VERSION, prefix))
+    return 0
+
+
+def cmd_status(prefix):
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    paths = pwsh_paths(prefix)
+    arch = prefix_arch(prefix) or "unknown"
+    data = {
+        "prefix": prefix,
+        "version": PS_VERSION,
+        "wrapper": WRAPPER_TAG,
+        "installed": files_installed(prefix),
+        "marker": os.path.isfile(marker_path(prefix)),
+        "arch": arch,
+        "pwsh": os.path.isfile(paths["pwsh"]),
+        "system32_wrapper": os.path.isfile(paths["system32"]),
+        "syswow64_wrapper": os.path.isfile(paths["syswow64"]),
+        "cache_dir": cache_dir(),
+    }
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def main(argv):
+    mode = "ensure"
+    prefix = os.environ.get("WINEPREFIX") or os.path.join(home_dir(), ".wine")
+    wine_arg = ""
+    log_path = ""
+    quiet = False
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg in ("ensure", "install", "fix"):
+            mode = "ensure"
+        elif arg in ("status", "--status"):
+            mode = "status"
+        elif arg == "--prefix":
+            prefix = args.pop(0) if args else ""
+        elif arg == "--wine":
+            wine_arg = args.pop(0) if args else ""
+        elif arg == "--log":
+            log_path = args.pop(0) if args else ""
+        elif arg in ("-q", "--quiet"):
+            quiet = True
+        elif arg in ("-h", "--help"):
+            print("Usage: sabyos-wine-powershell [ensure|status] [--prefix PATH] "
+                  "[--wine PATH] [--log PATH] [--quiet]")
+            return 0
+        else:
+            print("Unknown option: " + arg, file=sys.stderr)
+            return 2
+    if not prefix:
+        print("No Wine prefix given.", file=sys.stderr)
+        return 2
+    if mode == "status":
+        return cmd_status(prefix)
+    return cmd_ensure(prefix, wine_arg, log_path, quiet)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,304 @@
+#!/usr/bin/python3
+"""sabyOS boot debug text helper (Hotfix 47).
+
+Shows the kernel and service messages when sabyOS starts, or shows the boot
+log after start. This helps to find startup problems (login, Plasma, drivers).
+
+  sabyos-boot-debug status        JSON: live, enabled, GRUB command line
+  sabyos-boot-debug on            show boot debug text at start (root)
+  sabyos-boot-debug off           hide it again: quiet splash (root)
+  sabyos-boot-debug boot-log      print the current boot log
+                                  [--lines N | --all]
+
+"on" changes GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub and
+/etc/default/grub.d/*.cfg: removes "quiet" and "splash", adds "debug", then
+runs update-grub. "off" removes "debug" and adds "quiet splash" again. The live
+USB does not keep this setting; install sabyOS first.
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+GRUB_DEBUG = "/etc/default/grub"
+GRUB_DIR = "/etc/default/grub.d"
+LOG_FILE = "/var/lib/sabyos/boot-debug.log"
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def log(message):
+    path = root_path(LOG_FILE)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    except OSError:
+        pass
+
+
+def grub_files():
+    files = []
+    main = root_path(GRUB_DEBUG)
+    if os.path.isfile(main):
+        files.append(main)
+    folder = root_path(GRUB_DIR)
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".cfg"):
+                files.append(os.path.join(folder, name))
+    except OSError:
+        pass
+    return files
+
+
+def split_cmdline(line):
+    """Return (key, quote, words) for a GRUB_CMDLINE_* line, or None."""
+    s = line.strip()
+    if not s.startswith(("GRUB_CMDLINE_LINUX_DEFAULT=", "GRUB_CMDLINE_LINUX=")):
+        return None
+    key, val = line.split("=", 1)
+    inner = val.strip()
+    quote = ""
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "\"'":
+        quote = inner[0]
+        inner = inner[1:-1]
+    words = inner.split()
+    return key.strip(), quote, words
+
+
+def read_cmdlines():
+    """Return dict with 'default' and 'linux' token lists from all GRUB files."""
+    result = {"default": [], "linux": [], "found_default": False}
+    for path in grub_files():
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            parsed = split_cmdline(line)
+            if not parsed:
+                continue
+            key, _quote, words = parsed
+            if key == "GRUB_CMDLINE_LINUX_DEFAULT":
+                result["default"] = words
+                result["found_default"] = True
+            elif key == "GRUB_CMDLINE_LINUX":
+                result["linux"] = words
+    return result
+
+
+def is_live():
+    if any(os.path.isdir(root_path(p)) for p in ("/run/live/medium", "/lib/live/mount/medium")):
+        return True
+    if PREFIX:
+        return False
+    try:
+        with open("/proc/cmdline", encoding="utf-8", errors="replace") as fh:
+            if "boot=live" in fh.read():
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def find_update_grub():
+    for cand in (root_path("/usr/sbin/update-grub"), root_path("/usr/bin/update-grub"),
+                 "/usr/sbin/update-grub", "/usr/bin/update-grub"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return ""
+
+
+def status_data():
+    cmd = read_cmdlines()
+    default = cmd["default"]
+    enabled = "debug" in default and "quiet" not in default
+    return {
+        "live": is_live(),
+        "enabled": enabled,
+        "default_cmdline": " ".join(default),
+        "linux_cmdline": " ".join(cmd["linux"]),
+        "grub_default_found": cmd["found_default"],
+        "grub_files": grub_files(),
+        "update_grub": find_update_grub(),
+    }
+
+
+def set_debug(on):
+    if os.geteuid() != 0 and not PREFIX:
+        print("This needs administrator rights. Run it with sudo or from sabyOS Settings.",
+              file=sys.stderr)
+        return 1
+    if is_live():
+        print("The live USB does not keep boot settings. Install sabyOS first, then "
+              "turn on boot debug text.", file=sys.stderr)
+        return 1
+    files = grub_files()
+    if not files:
+        print("/etc/default/grub was not found. This system does not use GRUB.",
+              file=sys.stderr)
+        return 1
+    changed = []
+    found_default = False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        out = []
+        file_changed = False
+        for line in text.splitlines():
+            parsed = split_cmdline(line)
+            if not parsed or parsed[0] != "GRUB_CMDLINE_LINUX_DEFAULT":
+                out.append(line)
+                continue
+            found_default = True
+            _key, quote, words = parsed
+            if on:
+                words = [w for w in words
+                         if w not in ("quiet", "splash", "rhgb", "debug")
+                         and not w.startswith("splash=")]
+                words.append("debug")
+            else:
+                words = [w for w in words if w not in ("debug", "quiet", "splash")]
+                words.extend(["quiet", "splash"])
+            q = quote or '"'
+            new_line = 'GRUB_CMDLINE_LINUX_DEFAULT=%s%s%s' % (q, " ".join(words), q)
+            if new_line != line:
+                file_changed = True
+            out.append(new_line)
+        if file_changed:
+            try:
+                st = os.stat(path)
+                tmp = path + ".sabyos-tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(out) + "\n")
+                os.chmod(tmp, stat.S_IMODE(st.st_mode))
+                os.replace(tmp, path)
+                changed.append(path)
+            except OSError as exc:
+                print("Could not write %s: %s" % (path, exc), file=sys.stderr)
+                return 1
+    if not found_default:
+        print("GRUB_CMDLINE_LINUX_DEFAULT was not found in /etc/default/grub.",
+              file=sys.stderr)
+        return 1
+    if not changed:
+        print("Boot debug text is already %s." % ("on" if on else "off"))
+        return 0
+    updater = find_update_grub()
+    if not updater:
+        print("update-grub was not found. GRUB was not updated.", file=sys.stderr)
+        return 1
+    try:
+        res = subprocess.run([updater], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=120)
+        rc = res.returncode
+        out_text = (res.stdout or b"").decode("utf-8", "replace")
+    except Exception as exc:
+        print("update-grub failed: %s" % exc, file=sys.stderr)
+        return 1
+    tail = " | ".join(ln.strip() for ln in out_text.splitlines() if ln.strip())[-200:]
+    if rc != 0:
+        log("update-grub rc=%s: %s" % (rc, tail))
+        print("update-grub failed (exit code %s). %s" % (rc, tail), file=sys.stderr)
+        return 1
+    log("boot debug text set to %s" % ("on" if on else "off"))
+    print("Boot debug text is %s. Restart the computer to see it." %
+          ("on" if on else "off"))
+    return 0
+
+
+def collect_boot_log():
+    # PATH first, so a test or a user can select the journalctl program.
+    journal = shutil.which("journalctl")
+    if journal:
+        try:
+            res = subprocess.run([journal, "-b", "--no-pager", "-o", "short-monotonic"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=25)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.decode("utf-8", "replace"), "journalctl -b"
+        except Exception:
+            pass
+    for tool, args in (("dmesg", []), ("dmesg", ["--time-format", "iso"])):
+        path = shutil.which(tool)
+        if not path:
+            continue
+        try:
+            res = subprocess.run([path] + args, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 timeout=15)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.decode("utf-8", "replace"), "dmesg"
+        except Exception:
+            pass
+    for path in (root_path("/var/log/kern.log"), root_path("/var/log/boot.log")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if text.strip():
+                return text, path
+        except OSError:
+            pass
+    return "", ""
+
+
+def cmd_boot_log(args):
+    lines = 500
+    show_all = False
+    rest = list(args)
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--all":
+            show_all = True
+        elif arg == "--lines" and rest:
+            try:
+                lines = max(1, int(rest.pop(0)))
+            except ValueError:
+                pass
+    text, source = collect_boot_log()
+    if not text:
+        print("The boot log is not readable by this user.", file=sys.stderr)
+        return 1
+    rows = text.splitlines()
+    if not show_all and len(rows) > lines:
+        rows = rows[-lines:]
+    print("Boot log source: %s (%d lines%s)" %
+          (source, len(rows), "" if show_all or len(rows) == len(text.splitlines())
+           else ", last %d of %d" % (lines, len(text.splitlines()))))
+    print("\n".join(rows))
+    return 0
+
+
+def main(argv):
+    args = list(argv)
+    if not args or args[0] in ("-h", "--help", "help"):
+        print("Usage: sabyos-boot-debug status|on|off|boot-log [--lines N|--all]")
+        return 0
+    cmd = args.pop(0)
+    if cmd == "status":
+        print(json.dumps(status_data(), indent=2))
+        return 0
+    if cmd == "on":
+        return set_debug(True)
+    if cmd == "off":
+        return set_debug(False)
+    if cmd in ("boot-log", "log", "boot"):
+        return cmd_boot_log(args)
+    print("Unknown command: " + cmd, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

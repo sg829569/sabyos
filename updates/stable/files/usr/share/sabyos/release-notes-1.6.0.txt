@@ -1349,6 +1349,63 @@ Hotfix 31 (update 1.6.0.30)
     because Roblox anti-cheat blocks Wine. The stable and beta update feeds and
     /etc/sabyos-release are version 1.6.0.41.
 
+- Hotfix 47 (update 1.6.0.46): KDE Plasma is the login default; Funkstrap
+  (WPF) fix in Wine; PowerShell in all Wine profiles; Debug page
+  * The Hotfix 46 state.conf switch did not change the login session on the
+    laptop: the report from 1.6.0.45 still showed Desktop: LXDE. The sabyOS
+    SDDM theme now preselects KDE Plasma at every login screen when
+    plasma.desktop is in the desktop list, also when /var/lib/sddm/state.conf
+    says LXDE. Click the desktop name and choose LXDE to use LXDE for that
+    login. sabyos-installed-fix runs the state.conf Plasma switch again once
+    (new marker /var/lib/sabyos/plasma-default-session-v2) and writes
+    /var/lib/sabyos/plasma-session.log.
+  * Funkstrap (a .NET 6 WPF app) closed with error 35 ("Unrecoverable
+    system error" in TypefaceMap.MapUnresolvedCharacters). WPF asks for
+    Windows font families (Segoe UI, Segoe Fluent Icons, Segoe UI Symbol,
+    Ebrima, ...) that do not exist in a Wine profile (Wine bug 60172).
+    sabyos-win-runner now adds HKCU\Software\Wine\Fonts\Replacements
+    entries once per Wine profile that map these names to Ubuntu, DejaVu
+    Sans, Liberation Sans, Arial and Tahoma. Funkstrap windows and dialogs
+    can then open. Roblox Player itself still needs Roblox (Sober).
+  * PowerShell in all Wine profiles: some Windows apps and installers (for
+    example LarpCode) run powershell commands, but Wine only has a stub
+    powershell.exe that does nothing. New helper sabyos-wine-powershell
+    installs PowerShell 7.4.11 (Microsoft MSI) and the PowerShell Wrapper for
+    Wine v4.2.0 into each Wine profile once: pwsh.exe, the native
+    powershell.exe wrapper in system32 and syswow64, profile.ps1 and the
+    native powershell.exe DLL override. URLs are pinned and checked with
+    SHA-256. sabyos-win-runner calls the helper on the first start of a
+    Windows app in each profile; a failed setup does not stop the app and
+    retries next time. The helper test runs "powershell.exe -Command
+    Write-Output sabyos-powershell-ok" once and logs the result to
+    ~/.local/state/sabyos/wine-powershell.log.
+  * New Debug page in sabyOS Settings:
+      - Boot debug text: a switch plus Apply (with the sudo password) that
+        removes quiet and splash from GRUB_CMDLINE_LINUX_DEFAULT, adds
+        debug and runs update-grub, so the kernel and service messages show
+        on screen at startup. Turn it off again to get quiet splash back.
+        The live USB cannot keep this setting. "View boot debug text" opens
+        the kernel and service log of the current start (journalctl -b, or
+        dmesg / kern.log) in a window. Helper: sabyos-boot-debug
+        status|on|off|boot-log (log: /var/lib/sabyos/boot-debug.log).
+      - Debug log from any app: pick any app from the application menu.
+        sabyOS starts it with debug output on (QT_LOGGING_RULES, 
+        G_MESSAGES_DEBUG, GST_DEBUG, ELECTRON_ENABLE_LOGGING, MESA_DEBUG,
+        LIBGL_DEBUG; for Windows apps WINEDEBUG and the Wine log), shows the
+        output live in a new window with Stop app, and saves the log in
+        ~/.local/state/sabyos/app-debug/<app>.log. Helper: sabyos-app-debug.
+  * sabyOS Report: the Plasma login section shows the SDDM theme, the Plasma
+    default session markers and the new log. New "Windows layer (Wine)"
+    section: Wine binary, Wine profiles, WPF font replacements, marker,
+    PowerShell, .NET 6 runtime and the last matching wine.log lines.
+  * Not verified on the laptop hardware: the helper tests, the rebuilt
+    sabyOS Settings (Debug page), the updated Qt 5.15.8 SDDM theme test and
+    the feed checks ran on the build host. After the update, reboot (the
+    login screen shows "Desktop: KDE Plasma (X11)"), start Funkstrap again
+    and start a Windows app to install PowerShell in its Wine profile. The
+    stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.46.
+
 - Hotfix 46 (update 1.6.0.45): KDE Plasma is the saved login session when
   Plasma is complete
   * On the laptop KDE Plasma was installed and complete, but the SDDM login

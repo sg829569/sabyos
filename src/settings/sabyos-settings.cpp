@@ -2,7 +2,7 @@
 //
 // Windows 11 style layout: left sidebar with search and categories, right
 // stacked pages. Pages: Accounts, Network & Wi-Fi, Personalization, Apps,
-// System, Mouse & Touchpad, Fingerprint, Update & security, About, Log.
+// System, Mouse & Touchpad, Fingerprint, Update & security, About, Log, Debug.
 // Supports the Saby Green and Dex Pink themes and follows the active theme
 // in /etc/sabyos/theme.
 //
@@ -16,6 +16,8 @@
 //   sabyos-network-setup status|scan|connect|wifi|install-support
 //   sabyos-touchpad status|set tap=on scroll=on reverse=on dwt=on
 //   sabyos-fingerprint status|enroll FINGER|delete FINGER|login on|off
+//   sabyos-boot-debug status|on|off|boot-log
+//   sabyos-app-debug list|env
 //
 // Build: see build.sh in this folder.
 // Test:  --screenshot FILE [--page N] [--theme saby-green|dex-pink]
@@ -30,6 +32,7 @@
 
 #include <pwd.h>
 #include <unistd.h>
+#include <signal.h>
 
 // ---------------------------------------------------------------------------
 // Theme palette (same values as sabyos_theme.py)
@@ -222,6 +225,12 @@ static QString userName() {
     return qEnvironmentVariable("USER", "user");
 }
 
+static QString stateDir() {
+    QString base = qEnvironmentVariable("XDG_STATE_HOME");
+    if (base.isEmpty()) base = QDir::homePath() + "/.local/state";
+    return base + "/sabyos";
+}
+
 static QString runSync(const QStringList &args, int timeoutMs = 8000) {
     if (args.isEmpty()) return QString();
     QProcess p;
@@ -363,6 +372,7 @@ public:
             {"Update & security", "system-software-update", QStyle::SP_BrowserReload},
             {"About", "help-about", QStyle::SP_MessageBoxInformation},
             {"Log", "text-x-generic", QStyle::SP_FileDialogListView},
+            {"Debug", "utilities-system-monitor", QStyle::SP_FileDialogInfoView},
         };
         for (const NavDef &d : navDefs)
             mNav->addItem(new QListWidgetItem(navIcon(QString::fromLatin1(d.icon), d.fb),
@@ -383,6 +393,7 @@ public:
         mStack->addWidget(buildUpdatePage());
         mStack->addWidget(buildAboutPage());
         mStack->addWidget(buildLogPage());
+        mStack->addWidget(buildDebugPage());
 
         connect(mNav, &QListWidget::currentRowChanged, this, [this](int row) {
             if (row < 0) return;
@@ -391,6 +402,7 @@ public:
             if (row == 5) refreshTouchpad();
             if (row == 6) refreshFingerprint();
             if (row == 8) updateAbout();
+            if (row == 10) refreshDebug();
         });
         connect(mSearch, &QLineEdit::textChanged, this, [this](const QString &text) {
             const QString needle = text.trimmed().toLower();
@@ -533,6 +545,7 @@ private:
         refreshFingerprint();
         refreshUpdate();
         updateAbout();
+        refreshDebug();
     }
 
     // ---- Accounts: sudo password ----
@@ -2195,8 +2208,357 @@ private:
             "  sabyos-click-mode double        sabyos-click-mode single\n"
             "  sabyos-touchpad status          sudo sabyos-touchpad set tap=on scroll=on reverse=on dwt=on\n"
             "  sabyos-fingerprint status       sudo sabyos-fingerprint login on|off\n"
-            "  sabyos-network-setup status     sudo sabyos-network-setup install-support"));
+            "  sabyos-network-setup status     sudo sabyos-network-setup install-support\n"
+            "  sudo sabyos-boot-debug on|off   sabyos-boot-debug status   sabyos-boot-debug boot-log\n"
+            "  sabyos-app-debug list           sabyos-wine-powershell status"));
         return page;
+    }
+
+    // ---- Debug ----
+    QWidget *buildDebugPage() {
+        QVBoxLayout *body = nullptr;
+        QWidget *page = makePage("Debug", "See boot debug text and the debug log of any app", body);
+
+        QVBoxLayout *cl = nullptr;
+        QFrame *bootCard = makeCard("Boot debug text", cl);
+        mBootDebugStatus = statusLabel("Boot debug text: off");
+        cl->addWidget(mBootDebugStatus);
+        mBootDebugCheck = new QCheckBox("Show kernel and service messages at startup (debug text)");
+        mBootDebugCheck->setToolTip("Removes quiet and splash from GRUB and adds debug. It makes startup slower.");
+        cl->addWidget(mBootDebugCheck);
+        cl->addWidget(hintLabel(
+            "When this is on, sabyOS shows the kernel and service messages on a black screen while "
+            "it starts. This helps to find problems with the login screen, Plasma, drivers or disks. "
+            "Turn it off again after the problem is found: startup is slower with debug text. "
+            "An installed system needs a restart after the change. The live USB cannot keep this setting."));
+        auto *bootRow = new QHBoxLayout();
+        mBootDebugView = new QPushButton("View boot debug text");
+        mBootDebugView->setToolTip("Shows the kernel and service messages from this start.");
+        bootRow->addWidget(mBootDebugView);
+        bootRow->addStretch(1);
+        mBootDebugApply = new QPushButton("Apply");
+        mBootDebugApply->setObjectName("primary");
+        mBootDebugApply->setEnabled(false);
+        bootRow->addWidget(mBootDebugApply);
+        cl->addLayout(bootRow);
+        body->addWidget(bootCard);
+
+        QFrame *appCard = makeCard("Debug log from any app", cl);
+        cl->addWidget(hintLabel(
+            "Pick an app to start it with debug output on. sabyOS shows the output of the app, "
+            "Qt, GTK, Electron, Mesa and, for Windows apps, the Wine log, in a new window. "
+            "Close the app or click Stop to end it. The log is also saved in "
+            "~/.local/state/sabyos/app-debug/."));
+        auto *appRow = new QHBoxLayout();
+        mAppDebugPick = new QPushButton("Choose app and show debug log...");
+        mAppDebugPick->setObjectName("primary");
+        appRow->addWidget(mAppDebugPick);
+        appRow->addStretch(1);
+        cl->addLayout(appRow);
+        body->addWidget(appCard);
+        body->addStretch(1);
+
+        connect(mBootDebugCheck, &QCheckBox::toggled, this, [this](bool) { debugSelectionChanged(); });
+        connect(mBootDebugApply, &QPushButton::clicked, this, [this] { applyBootDebug(); });
+        connect(mBootDebugView, &QPushButton::clicked, this, [this] { showBootDebugLog(); });
+        connect(mAppDebugPick, &QPushButton::clicked, this, [this] { pickAppForDebug(); });
+        return page;
+    }
+
+    void refreshDebug() {
+        if (!mBootDebugStatus || !mBootDebugCheck) return;
+        QJsonObject st = lastJson(runSync({helperPath("sabyos-boot-debug"), "status"}, 4000));
+        mBootDebugLive = st.value("live").toBool();
+        mBootDebugCur = st.value("enabled").toBool();
+        mBootDebugCheck->setEnabled(!mBootDebugLive);
+        {
+            QSignalBlocker b(mBootDebugCheck);
+            mBootDebugCheck->setChecked(mBootDebugCur && !mBootDebugLive);
+        }
+        if (mBootDebugLive)
+            mBootDebugStatus->setText("Boot debug text: not available on the live USB. Install sabyOS first.");
+        else if (mBootDebugCur)
+            mBootDebugStatus->setText("Boot debug text: on (messages show at startup)");
+        else
+            mBootDebugStatus->setText("Boot debug text: off");
+        if (mBootDebugApply) mBootDebugApply->setEnabled(false);
+    }
+
+    void debugSelectionChanged() {
+        if (!mBootDebugApply || !mBootDebugCheck) return;
+        mBootDebugApply->setEnabled(!mBootDebugLive && mBootDebugCheck->isChecked() != mBootDebugCur);
+    }
+
+    void applyBootDebug() {
+        QString want = mBootDebugCheck->isChecked() ? "on" : "off";
+        QStringList cmd;
+        QByteArray stdinData;
+        QStringList args = {helperPath("sabyos-boot-debug"), want};
+        if (!buildPrivileged(args,
+                             "Boot debug text",
+                             "Enter the password for %1 to change the boot setting:",
+                             cmd, stdinData))
+            return;
+        mBootDebugApply->setEnabled(false);
+        mBootDebugStatus->setText(want == "on" ? "Turning boot debug text on..."
+                                                : "Turning boot debug text off...");
+        appendLog("$ sudo sabyos-boot-debug " + want);
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            refreshDebug();
+            if (code == 0)
+                mBootDebugStatus->setText(mBootDebugStatus->text() + "  Restart to apply.");
+        });
+    }
+
+    void showBootDebugLog() {
+        QDialog *dlg = new QDialog(this);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setWindowTitle("Boot debug text");
+        dlg->resize(920, 620);
+        auto *lay = new QVBoxLayout(dlg);
+        auto *title = new QLabel("Kernel and service messages from this start");
+        title->setObjectName("cardTitle");
+        lay->addWidget(title);
+        auto *view = new QPlainTextEdit();
+        view->setReadOnly(true);
+        view->setLineWrapMode(QPlainTextEdit::NoWrap);
+        view->setMaximumBlockCount(20000);
+        view->setPlaceholderText("Loading boot log...");
+        lay->addWidget(view, 1);
+        auto *status = new QLabel("Loading boot log...");
+        status->setObjectName("muted");
+        lay->addWidget(status);
+        auto *row = new QHBoxLayout();
+        auto *refresh = new QPushButton("Refresh");
+        auto *close = new QPushButton("Close");
+        row->addWidget(refresh);
+        row->addStretch(1);
+        row->addWidget(close);
+        lay->addLayout(row);
+        auto load = [this, view, status]() {
+            status->setText("Loading boot log...");
+            QProcess p;
+            p.setProcessChannelMode(QProcess::MergedChannels);
+            p.start(helperPath("sabyos-boot-debug"), {"boot-log"});
+            if (!p.waitForStarted(3000) || !p.waitForFinished(15000)) {
+                p.kill();
+                status->setText("Could not read the boot log.");
+                return;
+            }
+            QString out = QString::fromUtf8(p.readAll());
+            if (p.exitCode() == 0) {
+                view->setPlainText(out);
+                view->moveCursor(QTextCursor::End);
+                status->setText("Boot log loaded (last 500 lines).");
+            } else {
+                status->setText(out.trimmed().isEmpty() ? "Could not read the boot log." : out.trimmed());
+            }
+        };
+        connect(refresh, &QPushButton::clicked, dlg, load);
+        connect(close, &QPushButton::clicked, dlg, &QDialog::close);
+        dlg->show();
+        load();
+    }
+
+    void pickAppForDebug() {
+        QString raw = runSync({helperPath("sabyos-app-debug"), "list"}, 8000);
+        QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8());
+        QJsonArray apps = doc.array();
+        if (apps.isEmpty()) {
+            QMessageBox::information(this, "Debug log from any app",
+                                     "No apps were found in the application menu.");
+            return;
+        }
+        QDialog dlg(this);
+        dlg.setWindowTitle("Debug log from any app");
+        dlg.resize(580, 540);
+        auto *lay = new QVBoxLayout(&dlg);
+        auto *head = new QLabel("Choose an app to start with debug output on:");
+        head->setObjectName("cardTitle");
+        lay->addWidget(head);
+        auto *search = new QLineEdit();
+        search->setObjectName("netInput");
+        search->setPlaceholderText("Find an app");
+        search->setClearButtonEnabled(true);
+        lay->addWidget(search);
+        auto *list = new QListWidget();
+        list->setObjectName("netList");
+        for (int i = 0; i < apps.size(); ++i) {
+            QJsonObject app = apps.at(i).toObject();
+            QString label = app.value("name").toString();
+            if (app.value("wine").toBool()) label += "  (Windows app)";
+            auto *item = new QListWidgetItem(label, list);
+            item->setData(Qt::UserRole, i);
+            item->setToolTip(app.value("comment").toString());
+        }
+        lay->addWidget(list, 1);
+        auto *status = new QLabel(QString("%1 apps").arg(apps.size()));
+        status->setObjectName("muted");
+        lay->addWidget(status);
+        auto *row = new QHBoxLayout();
+        auto *start = new QPushButton("Start debug log");
+        start->setObjectName("primary");
+        start->setEnabled(false);
+        auto *cancel = new QPushButton("Cancel");
+        row->addStretch(1);
+        row->addWidget(start);
+        row->addWidget(cancel);
+        lay->addLayout(row);
+        connect(search, &QLineEdit::textChanged, &dlg, [list, status](const QString &text) {
+            QString needle = text.trimmed().toLower();
+            int shown = 0;
+            for (int i = 0; i < list->count(); ++i) {
+                QListWidgetItem *it = list->item(i);
+                bool hide = !needle.isEmpty() && !it->text().toLower().contains(needle);
+                it->setHidden(hide);
+                if (!hide) ++shown;
+            }
+            status->setText(QString("%1 of %2 apps").arg(shown).arg(list->count()));
+        });
+        connect(list, &QListWidget::currentRowChanged, &dlg, [list, start](int) {
+            QListWidgetItem *it = list->currentItem();
+            start->setEnabled(it && !it->isHidden());
+        });
+        connect(list, &QListWidget::itemDoubleClicked, &dlg, [&dlg](QListWidgetItem *it) {
+            if (it && !it->isHidden()) dlg.accept();
+        });
+        connect(start, &QPushButton::clicked, &dlg, &QDialog::accept);
+        connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+        if (dlg.exec() != QDialog::Accepted) return;
+        QListWidgetItem *it = list->currentItem();
+        if (!it || it->isHidden()) return;
+        int idx = it->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= apps.size()) return;
+        startAppDebug(apps.at(idx).toObject());
+    }
+
+    void startAppDebug(const QJsonObject &app) {
+        QStringList command;
+        for (const QJsonValue &v : app.value("command").toArray()) {
+            QString s = v.toString();
+            if (!s.isEmpty()) command.append(s);
+        }
+        if (command.isEmpty()) return;
+        const QString name = app.value("name").toString();
+        const QString id = app.value("id").toString().remove(".desktop");
+        const bool wine = app.value("wine").toBool();
+        const QString folder = stateDir() + "/app-debug";
+        QDir().mkpath(folder);
+        const QString outPath = folder + "/" + (id.isEmpty() ? QString("app") : id) + ".log";
+
+        QDialog *dlg = new QDialog(this);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setWindowTitle("Debug log - " + name);
+        dlg->resize(960, 640);
+        auto *lay = new QVBoxLayout(dlg);
+        auto *title = new QLabel(name + "  -  debug log");
+        title->setObjectName("cardTitle");
+        lay->addWidget(title);
+        auto *view = new QPlainTextEdit();
+        view->setReadOnly(true);
+        view->setLineWrapMode(QPlainTextEdit::NoWrap);
+        view->setMaximumBlockCount(20000);
+        lay->addWidget(view, 1);
+        auto *status = new QLabel("Starting...");
+        status->setObjectName("muted");
+        status->setWordWrap(true);
+        lay->addWidget(status);
+        auto *row = new QHBoxLayout();
+        auto *stop = new QPushButton("Stop app");
+        auto *close = new QPushButton("Close");
+        row->addWidget(stop);
+        row->addStretch(1);
+        row->addWidget(close);
+        lay->addLayout(row);
+
+        QFile *logFile = new QFile(outPath, dlg);
+        logFile->open(QIODevice::WriteOnly | QIODevice::Truncate);
+        auto appendText = [view, logFile](const QString &text) {
+            if (text.isEmpty()) return;
+            view->moveCursor(QTextCursor::End);
+            view->insertPlainText(text);
+            view->moveCursor(QTextCursor::End);
+            if (logFile && logFile->isOpen()) {
+                logFile->write(text.toUtf8());
+                logFile->flush();
+            }
+        };
+        appendText(QString("sabyOS app debug log\nApp: %1\nCommand: %2\nStarted: %3\n\n")
+                       .arg(name, command.join(" "),
+                            QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss")));
+
+        QProcess *proc = new QProcess(dlg);
+        proc->setProcessChannelMode(QProcess::MergedChannels);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        QJsonObject extra = lastJson(runSync({helperPath("sabyos-app-debug"), "env"}, 3000));
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+            env.insert(it.key(), it.value().toString());
+        proc->setProcessEnvironment(env);
+        proc->setWorkingDirectory(QDir::homePath());
+        if (QFileInfo::exists("/usr/bin/setsid"))
+            proc->start("/usr/bin/setsid", QStringList{command.first()} + command.mid(1));
+        else
+            proc->start(command.first(), command.mid(1));
+
+        auto stopProc = [proc]() {
+            if (proc->state() == QProcess::NotRunning) return;
+            qint64 pid = proc->processId();
+            if (!(pid > 0 && ::kill(-(pid_t)pid, SIGTERM) == 0))
+                proc->terminate();
+            QTimer::singleShot(2500, proc, [proc]() {
+                if (proc->state() == QProcess::NotRunning) return;
+                qint64 p = proc->processId();
+                if (!(p > 0 && ::kill(-(pid_t)p, SIGKILL) == 0))
+                    proc->kill();
+            });
+        };
+
+        QTimer *wineTimer = nullptr;
+        QFile *wineFile = nullptr;
+        if (wine) {
+            const QString wineLog = stateDir() + "/wine.log";
+            QFile clear(wineLog);
+            if (clear.open(QIODevice::WriteOnly | QIODevice::Truncate)) clear.close();
+            wineFile = new QFile(wineLog, dlg);
+            wineFile->setProperty("offset", 0);
+            wineTimer = new QTimer(dlg);
+            connect(wineTimer, &QTimer::timeout, dlg, [wineFile, appendText]() {
+                if (!wineFile->isOpen() && !wineFile->open(QIODevice::ReadOnly)) return;
+                qint64 offset = wineFile->property("offset").toLongLong();
+                if (wineFile->size() <= offset) return;
+                wineFile->seek(offset);
+                QByteArray data = wineFile->readAll();
+                wineFile->setProperty("offset", wineFile->pos());
+                appendText(QString::fromUtf8(data));
+            });
+            wineTimer->start(400);
+        }
+        connect(proc, &QProcess::started, dlg, [status, outPath]() {
+            status->setText("App is running. The debug log is also saved in " + outPath);
+        });
+        connect(proc, &QProcess::errorOccurred, dlg,
+                [proc, status, appendText](QProcess::ProcessError err) {
+                    if (err == QProcess::FailedToStart) {
+                        QString msg = "Could not start the app: " + proc->errorString();
+                        status->setText(msg);
+                        appendText("\n" + msg + "\n");
+                    }
+                });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), dlg,
+                [status, appendText, wineTimer](int code, QProcess::ExitStatus) {
+                    if (wineTimer) wineTimer->stop();
+                    appendText(QString("\n=== app exit code: %1 ===\n").arg(code));
+                    status->setText(QString("App closed (exit code %1). Log saved.").arg(code));
+                });
+        connect(stop, &QPushButton::clicked, dlg, [stopProc, status]() {
+            status->setText("Stopping the app...");
+            stopProc();
+        });
+        connect(close, &QPushButton::clicked, dlg, &QDialog::close);
+        connect(dlg, &QDialog::finished, dlg, [stopProc]() { stopProc(); });
+        dlg->show();
     }
 
     // ---- widgets and state ----
@@ -2298,6 +2660,14 @@ private:
     QPushButton *mUpdateApply = nullptr;
 
     QHash<QString, QLabel *> mAboutValues;
+
+    bool mBootDebugCur = false;
+    bool mBootDebugLive = false;
+    QLabel *mBootDebugStatus = nullptr;
+    QCheckBox *mBootDebugCheck = nullptr;
+    QPushButton *mBootDebugApply = nullptr;
+    QPushButton *mBootDebugView = nullptr;
+    QPushButton *mAppDebugPick = nullptr;
 };
 
 int main(int argc, char **argv) {
