@@ -6,9 +6,9 @@ Usage:
   sabyos-report --text     Print the report.
   sabyos-report --save     Save the report to ~/sabyos-report.txt and print the path.
 
-The report shows KDE Plasma repair status, the terminal check, touchpad
-devices and modules, GPU/Vulkan driver mode, Ollama processes and recent
-graphics/kernel log lines. Hotfix 43.
+The report shows KDE Plasma repair status and Plasma login checks, the
+terminal check, touchpad devices and modules, GPU/Vulkan driver mode and
+log, Ollama processes and recent graphics/kernel log lines. Hotfix 43/44.
 """
 import glob
 import json
@@ -22,14 +22,18 @@ import time
 TITLE = "sabyOS Report"
 
 
-def run(cmd, timeout=15):
+def run_full(cmd, timeout=15):
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, errors="replace",
                            timeout=timeout)
-        return (p.stdout or "").strip()
+        return p.returncode, (p.stdout or "").strip()
     except Exception as exc:
-        return "(could not run %s: %s)" % (" ".join(cmd), exc)
+        return 127, "(could not run %s: %s)" % (" ".join(cmd), exc)
+
+
+def run(cmd, timeout=15):
+    return run_full(cmd, timeout)[1]
 
 
 def read_text(path, limit=200000):
@@ -87,6 +91,84 @@ def terminal_section():
     return "\n".join(lines)
 
 
+def plasma_login_section():
+    """Checks for a Plasma session that returns to the login screen."""
+    lines = []
+    dm = "/etc/systemd/system/display-manager.service"
+    if os.path.islink(dm):
+        lines.append("  display-manager.service -> %s" % os.readlink(dm))
+    elif os.path.exists(dm):
+        lines.append("  display-manager.service: present")
+    else:
+        lines.append("  display-manager.service: missing")
+    sddm = which_cmd("sddm")
+    lines.append("  sddm: %s" % (sddm or "not installed"))
+    if sddm and which_cmd("systemctl"):
+        lines.append("  sddm.service: %s" % (run(["systemctl", "is-active", "sddm.service"], 8) or "unknown"))
+    for folder in ("/usr/share/xsessions", "/usr/share/wayland-sessions"):
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".desktop"))
+        except OSError:
+            names = []
+        lines.append("  %s: %s" % (folder, ", ".join(names) or "none"))
+    programs = ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell",
+                "kded5", "kglobalaccel5", "kactivitymanagerd", "ksplashqml")
+    found = [name for name in programs if which_cmd(name)]
+    missing = [name for name in programs if not which_cmd(name)]
+    lines.append("  Plasma session programs: %s" % (", ".join(found) or "none"))
+    if missing:
+        lines.append("  Plasma session programs missing: %s" % ", ".join(missing))
+    autologin = []
+    conf_files = ["/etc/sddm.conf"]
+    try:
+        conf_files += sorted("/etc/sddm.conf.d/" + n for n in os.listdir("/etc/sddm.conf.d")
+                             if n.endswith(".conf"))
+    except OSError:
+        pass
+    for path in conf_files:
+        section_name = ""
+        for line in read_text(path).splitlines():
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                section_name = s
+            elif section_name == "[Autologin]" and "=" in s:
+                autologin.append(s)
+    lines.append("  SDDM autologin settings: %s" % ("; ".join(autologin) or "none"))
+    state = read_text("/var/lib/sddm/state.conf")
+    if state:
+        lines.append("  SDDM last state: %s" % state.replace("\n", " | ")[:240])
+    home = os.path.expanduser("~")
+    xerrors = read_text(os.path.join(home, ".xsession-errors"))
+    if xerrors:
+        lines.append("  ~/.xsession-errors (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(xerrors, 10).splitlines())
+    for rel in (".local/share/sddm/xorg-session.log", ".local/share/sddm/wayland-session.log"):
+        text = read_text(os.path.join(home, rel))
+        if text:
+            lines.append("  ~/%s (last lines):" % rel)
+            lines.extend("    " + ln[:220] for ln in tail(text, 10).splitlines())
+    journal = which_cmd("journalctl")
+    if journal:
+        rc, out = run_full([journal, "--user", "-b", "--no-pager", "-n", "500"], 15)
+        pattern = re.compile(r"plasma|kwin|ksmserver|ksplash|kded|kactivitymanagerd|startkde|startplasma|kglobalaccel", re.I)
+        if rc == 0:
+            hits = [ln for ln in out.splitlines() if pattern.search(ln)]
+            lines.append("  user journal (Plasma/KWin, last lines):")
+            if hits:
+                lines.extend("    " + ln[:220] for ln in hits[-12:])
+            else:
+                lines.append("    (no Plasma or KWin messages since boot)")
+        else:
+            lines.append("  user journal: not available")
+        rc, out = run_full([journal, "-b", "--no-pager", "-u", "sddm.service", "-n", "10"], 10)
+        if rc == 0 and out:
+            lines.append("  sddm journal (last lines):")
+            lines.extend("    " + ln[:220] for ln in out.splitlines()[-10:])
+        else:
+            lines.append("  sddm journal: not readable by this user")
+    return "\n".join(lines)
+
+
 def ollama_section():
     lines = []
     found = []
@@ -139,6 +221,8 @@ def build_report():
         section(out, "KDE Plasma", run([helper, "report"], 20))
     else:
         section(out, "KDE Plasma", "sabyos-plasma-fix is not installed (update is old).\n" + run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n", "plasma-desktop", "plasma-workspace", "kwin-x11"], 10))
+
+    section(out, "Plasma login", plasma_login_section())
 
     section(out, "Terminal", terminal_section())
 
@@ -194,13 +278,28 @@ def build_report():
         info.append("  failed systemd units: %s" % (failed.replace("\n", " | ")[:300] or "none"))
     section(out, "System", "\n".join(info))
 
-    dmesg = run(["dmesg"], 10) if which_cmd("dmesg") else ""
-    if dmesg and not dmesg.startswith("(could not"):
-        hits = [ln for ln in dmesg.splitlines()
+    kernel_log = ""
+    kernel_source = ""
+    if which_cmd("dmesg"):
+        rc, text = run_full(["dmesg"], 10)
+        if rc == 0 and text:
+            kernel_log, kernel_source = text, "dmesg"
+    if not kernel_log and which_cmd("journalctl"):
+        rc, text = run_full(["journalctl", "-k", "-b", "--no-pager", "-n", "3000"], 15)
+        if rc == 0 and text:
+            kernel_log, kernel_source = text, "journalctl -k"
+    if not kernel_log:
+        text = read_text("/var/log/kern.log", 400000)
+        if text:
+            kernel_log, kernel_source = text, "/var/log/kern.log"
+    if kernel_log:
+        hits = [ln for ln in kernel_log.splitlines()
                 if re.search(r"amdgpu|gpu reset|ring |vulkan|snd_hda|hdaudio|i2c|hid|touchpad|elan|rtw88|oom|killed process", ln, re.I)]
-        section(out, "Kernel log (graphics, audio, touchpad, network)", "\n".join(hits[-30:]))
+        section(out, "Kernel log (graphics, audio, touchpad, network)",
+                "source: %s\n%s" % (kernel_source, "\n".join(hits[-30:]) or "(no matching lines)"))
     else:
-        section(out, "Kernel log (graphics, audio, touchpad, network)", dmesg or "dmesg is not readable by this user")
+        section(out, "Kernel log (graphics, audio, touchpad, network)",
+                "The kernel log is not readable by this user.")
 
     out.append("")
     out.append("End of report.")

@@ -315,6 +315,39 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 44 (sabyOS 1.6.0.43):** **Stable Vulkan driver switch fixed,
+Plasma login checks in sabyOS Report.**
+
+- **Stable Vulkan driver switch now works.** The Hotfix 43 switch ran
+  `apt-get --allow-downgrades -t bookworm install mesa-vulkan-drivers ...`,
+  but apt-get does not downgrade a package that is already installed from
+  backports: it answers "already the newest version" and exits with code 0.
+  Mesa stayed at 25.0.7 and libdrm at 2.4.123. `sabyos-gpu-fix` now reads
+  the Debian 12 package versions with `apt-cache madison` and installs
+  exact versions (`pkg=version`) for the Mesa packages
+  (`mesa-vulkan-drivers`, `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0`,
+  `libgbm1`, `libglapi-mesa`, `libosmesa6`, `mesa-va-drivers`,
+  `mesa-vdpau-drivers`) and the `libdrm*` packages, for 64-bit and i386.
+  After the install it checks the result. A switch that does not change
+  Mesa is logged as an error and shown on screen. The first automatic switch
+  also saves `stable` in `/etc/sabyos/gpu-driver.conf`.
+- **More graphics and Plasma information in sabyOS Report.** The report has
+  a new **Plasma login** section: display manager link, SDDM service and
+  autologin settings, session files in `/usr/share/xsessions`, Plasma
+  session programs, `~/.xsession-errors`, SDDM session logs, Plasma/KWin
+  lines from the user journal and the last SDDM journal lines. The kernel
+  log section now tries `dmesg`, then `journalctl -k`, then
+  `/var/log/kern.log`. `sabyos-gpu-fix report` shows whether the stable Mesa
+  driver is active.
+- **Not verified on the laptop hardware.** On the build host with a Debian
+  12 package-list simulation, apt-get selected Mesa 22.3.6 and libdrm
+  2.4.114 for the installed Mesa and libdrm packages when the versions were
+  pinned. The real install on the laptop, the Plasma login and the game were
+  not run here. After the update, wait a few minutes and open **sabyOS
+  Report** again; send the saved report if a problem remains.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.43.
+
 **Hotfix 43 (sabyOS 1.6.0.42):** **KDE Plasma repair, stable Vulkan
 driver, touchpad and terminal repair, task manager fixes.**
 

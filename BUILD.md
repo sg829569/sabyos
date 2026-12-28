@@ -563,6 +563,20 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 44 (1.6.0.43) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/local/bin/sabyos-gpu-fix` (`downgrade_vulkan` gets the Debian 12
+versions with `apt-cache madison` and pins `pkg=version` for the Mesa and
+libdrm stacks, 64-bit and i386, because `apt-get -t bookworm` alone does not
+downgrade installed backports packages; it checks the result and reports an
+error when apt changes nothing; `--auto` writes `stable` to
+`/etc/sabyos/gpu-driver.conf` when the file is missing; `report` shows
+`stable Mesa active`), `usr/local/bin/sabyos-report` (new `Plasma login`
+section; kernel log from `dmesg`, `journalctl -k` or `/var/log/kern.log`),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update feed
+has the same 677 files.
+
 **Hotfix 43 (1.6.0.42) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New files:
 `usr/local/bin/sabyos-plasma-fix` (mode 0755; sync Plasma package repair,

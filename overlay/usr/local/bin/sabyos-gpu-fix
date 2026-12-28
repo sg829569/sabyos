@@ -37,6 +37,15 @@ DRIVER_CONF = "/etc/sabyos/gpu-driver.conf"
 MIN_MESA = (25, 0)
 APT_TIMEOUT = 600
 NET_WAIT = 90
+# Packages that belong to the Mesa and libdrm stacks. Hotfix 44: the stable
+# switch must downgrade all of them, not only mesa-vulkan-drivers.
+MESA_PACKAGES = ("mesa-vulkan-drivers", "libgl1-mesa-dri", "libglx-mesa0",
+                 "libegl-mesa0", "libgbm1", "libglapi-mesa", "libosmesa6",
+                 "mesa-va-drivers", "mesa-vdpau-drivers")
+DRM_PACKAGES = ("libdrm2", "libdrm-amdgpu1", "libdrm-intel1",
+                "libdrm-nouveau2", "libdrm-radeon1", "libdrm-common",
+                "libdrm-etnaviv1", "libdrm-freedreno1", "libdrm-tegra0")
+STABLE_SUITES = ("bookworm", "bookworm-updates", "bookworm-security")
 
 
 def root_path(path):
@@ -378,13 +387,8 @@ def write_backports_source():
         return False
 
 
-def apt_env_and_base(apt):
-    env = dict(os.environ)
-    env["DEBIAN_FRONTEND"] = "noninteractive"
-    env["LC_ALL"] = "C"
-    env["APT_LISTCHANGES_FRONTEND"] = "none"
-    base = [apt,
-            "-o", "APT::Sandbox::User=root",
+def apt_opts():
+    return ["-o", "APT::Sandbox::User=root",
             "-o", "Acquire::Check-Date=false",
             "-o", "Acquire::http::Timeout=20",
             "-o", "Acquire::https::Timeout=20",
@@ -392,7 +396,14 @@ def apt_env_and_base(apt):
             "-o", "DPkg::Lock::Timeout=300",
             "-o", "Dpkg::Options::=--force-confdef",
             "-o", "Dpkg::Options::=--force-confold"]
-    return env, base
+
+
+def apt_env_and_base(apt):
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    return env, [apt] + apt_opts()
 
 
 def upgrade_vulkan(use_i386):
@@ -428,8 +439,91 @@ def upgrade_vulkan(use_i386):
     return True, "ok"
 
 
+def newer_version(current, target):
+    """True when Debian version current is newer than target."""
+    dpkg = which_tool("dpkg", ["/usr/bin/dpkg"])
+    if not dpkg:
+        return current != target
+    code, _out = run([dpkg, "--compare-versions", current, "gt", target], 15)
+    return code == 0
+
+
+def bookworm_targets(use_i386, env):
+    """Return ["pkg=version", ...] for installed Mesa/libdrm packages that are
+    newer than the Debian 12 (bookworm) version (Hotfix 44).
+
+    "apt-get -t bookworm --allow-downgrades install pkg" does not downgrade
+    a package that is already installed from bookworm-backports: apt-get says
+    "pkg is already the newest version" and exits with code 0, so nothing
+    changes. An exact version (pkg=version) makes apt-get install the stable
+    Debian 12 package. Versions come from "apt-cache madison" and only from
+    bookworm, bookworm-updates and bookworm-security (never backports).
+    """
+    madison = which_tool("apt-cache", ["/usr/bin/apt-cache"])
+    if not madison:
+        return []
+    names = []
+    for pkg in MESA_PACKAGES + DRM_PACKAGES:
+        names.append(pkg)
+        if use_i386:
+            names.append(pkg + ":i386")
+    targets = []
+    for name in names:
+        current = package_version(name)
+        if not current:
+            continue
+        code, out = run([madison] + apt_opts() + ["madison", name], 30, env)
+        if code != 0:
+            continue
+        target = ""
+        for line in (out or "").splitlines():
+            parts = [part.strip() for part in line.split("|")]
+            if len(parts) < 3:
+                continue
+            archive = parts[2].split()
+            if len(archive) < 2 or "/" not in archive[1]:
+                continue
+            suite = archive[1].split("/", 1)[0]
+            if suite in STABLE_SUITES:
+                target = parts[1]
+                break
+        if target and newer_version(current, target):
+            targets.append("%s=%s" % (name, target))
+    return targets
+
+
+def install_stable_bookworm(base, env, use_i386, targets):
+    unpinned = ["mesa-vulkan-drivers", "libdrm2", "libdrm-amdgpu1",
+                "libdrm-intel1", "libdrm-nouveau2", "libdrm-radeon1",
+                "libdrm-common"]
+    if use_i386:
+        unpinned.append("mesa-vulkan-drivers:i386")
+        for pkg in ("libdrm2:i386", "libdrm-amdgpu1:i386"):
+            if package_version(pkg):
+                unpinned.append(pkg)
+
+    def with_base(pins, base_pkgs):
+        pinned_names = {item.split("=", 1)[0] for item in pins}
+        return list(pins) + [p for p in base_pkgs if p not in pinned_names]
+
+    install = with_base(targets, unpinned)
+    log("install stable Mesa from bookworm: " + " ".join(install))
+    code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
+                            "-t", "bookworm", "install"] + install, APT_TIMEOUT, env)
+    if code != 0 and use_i386:
+        tail = "\n".join((out or "").strip().splitlines()[-5:])
+        log("stable install with i386 failed (rc=%s): %s" % (code, tail))
+        log("retry 64-bit stable packages only")
+        install64 = with_base([t for t in targets if ":i386" not in t],
+                              [p for p in unpinned if ":i386" not in p])
+        log("install stable Mesa from bookworm: " + " ".join(install64))
+        code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
+                                "-t", "bookworm", "install"] + install64, APT_TIMEOUT, env)
+    return code, out
+
+
 def downgrade_vulkan(use_i386):
-    """Return to the Debian 12 Vulkan driver and libdrm (Hotfix 43)."""
+    """Return to the Debian 12 Vulkan driver and libdrm (Hotfix 43/44)."""
     apt = which_tool("apt-get", ["/usr/bin/apt-get"])
     if not apt:
         log("apt-get was not found.")
@@ -441,34 +535,24 @@ def downgrade_vulkan(use_i386):
         tail = "\n".join((out or "").strip().splitlines()[-4:])
         log("apt-get update failed (rc=%s): %s" % (code, tail))
         return False, "The package list could not be downloaded. Check the Internet connection."
-    packages = ["mesa-vulkan-drivers", "libdrm2", "libdrm-amdgpu1",
-                "libdrm-intel1", "libdrm-nouveau2", "libdrm-radeon1",
-                "libdrm-common"]
-    if use_i386:
-        packages.append("mesa-vulkan-drivers:i386")
-        for pkg in ("libdrm2:i386", "libdrm-amdgpu1:i386"):
-            if package_version(pkg):
-                packages.append(pkg)
-    log("install stable Mesa from bookworm: " + " ".join(packages))
-    code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
-                            "-t", "bookworm", "install"] + packages, APT_TIMEOUT, env)
-    if code != 0 and use_i386:
-        tail = "\n".join((out or "").strip().splitlines()[-5:])
-        log("stable install with i386 failed (rc=%s): %s" % (code, tail))
-        log("retry 64-bit stable packages only")
-        code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
-                                "-t", "bookworm", "install", "mesa-vulkan-drivers",
-                                "libdrm2", "libdrm-amdgpu1", "libdrm-intel1",
-                                "libdrm-nouveau2", "libdrm-radeon1",
-                                "libdrm-common"], APT_TIMEOUT, env)
+    targets = bookworm_targets(use_i386, env)
+    code, out = install_stable_bookworm(base, env, use_i386, targets)
     if code != 0:
         tail = "\n".join((out or "").strip().splitlines()[-5:])
         log("apt-get install (stable) failed (rc=%s): %s" % (code, tail))
         return False, "The stable Vulkan driver could not be installed."
-    return True, "ok"
+    info = status()
+    if stable_active(info):
+        return True, "ok"
+    lines = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    log("stable Mesa install did not change the driver (rc=0): %s"
+        % (" | ".join(lines)[-300:] or "no apt output"))
+    return False, "The package manager did not change the Mesa packages."
 
 
 def stable_active(info):
+    if not info.get("mesa_vulkan"):
+        return False
     if info["mesa_new_enough"]:
         return False
     if info["i386_enabled"] and info["mesa_i386_new_enough"]:
@@ -513,6 +597,8 @@ def cmd_auto():
         log("Steam was not found; Vulkan driver fix is not needed.")
         return 0
     if info["mode"] == "stable":
+        if not os.path.isfile(root_path(DRIVER_CONF)):
+            write_driver_mode("stable")
         if stable_active(info):
             write_ok(info, note="stable Mesa (Debian 12)")
             log("Stable Vulkan driver is in use (mesa=%s)." % info["mesa_vulkan"])
@@ -672,6 +758,7 @@ def cmd_report():
     print("  nomodeset: %s" % ("yes" if info["nomodeset"] else "no"))
     print("  Mesa Vulkan (64-bit): %s" % (info["mesa_vulkan"] or "not installed"))
     print("  Mesa Vulkan (32-bit): %s" % (info["mesa_vulkan_i386"] or "not installed"))
+    print("  stable Mesa active: %s" % ("yes" if stable_active(info) else "no"))
     print("  i386: %s" % ("enabled" if info["i386_enabled"] else "off"))
     print("  backports source: %s" % ("yes" if info["backports_source"] else "no"))
     print("  Steam found: %s" % ("yes" if info["steam"] else "no"))
