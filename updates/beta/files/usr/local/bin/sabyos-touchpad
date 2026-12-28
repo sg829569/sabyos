@@ -9,6 +9,10 @@ Usage:
       reverse=on is the same as natural=on: move the page with your fingers.
   sabyos-touchpad defaults
       Write the default touchpad settings (root).
+  sabyos-touchpad fix
+      Load the touchpad kernel modules now and write the config files (root).
+  sabyos-touchpad report
+      Short text report for support (devices, modules, config, logs).
 
 The Xorg libinput driver reads /etc/X11/xorg.conf.d/50-sabyos-touchpad.conf
 when a desktop session starts. The file gives tap-to-click, smooth two-finger
@@ -20,6 +24,7 @@ Touchpad. SABYOS_ROOT is used by host tests only.
 import json
 import os
 import re
+import subprocess
 import sys
 
 PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
@@ -40,6 +45,18 @@ TOUCHPAD_WORDS = ("touchpad", "trackpad", "glidepoint")
 NOT_TOUCHPAD_WORDS = ("touchscreen", "tablet", "pen", "joystick", "gamepad", "mouse")
 WATCH_MODULES = ("i2c_hid_acpi", "i2c_hid", "hid_multitouch", "psmouse",
                  "elan_i2c", "synaptics_i2c", "hid_rmi", "hid_lenovo")
+FIX_MODULES = ("i2c_hid", "i2c_hid_acpi", "hid_multitouch", "elan_i2c", "psmouse")
+MODULES_LOAD_CONF = root_path("/etc/modules-load.d/sabyos-touchpad.conf")
+MODULES_LOAD_TEXT = """# sabyOS: load the common laptop touchpad drivers at boot.
+# i2c-hid is used by most modern I2C touchpads (ELAN, Synaptics, Goodix,
+# FocalTech and others); hid-multitouch handles their multi-touch reports.
+i2c_hid
+i2c_hid_acpi
+hid_multitouch
+elan_i2c
+psmouse
+"""
+ADMIN = "/usr/local/bin/sabyos-admin-run"
 
 
 def emit(obj):
@@ -235,6 +252,161 @@ def cmd_defaults():
     return 0
 
 
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _libinput_present():
+    for p in (root_path("/usr/lib/xorg/modules/input/libinput_drv.so"),
+              root_path("/usr/lib/xorg/modules/input/libinput_drv.so.0"),
+              root_path("/usr/lib/x86_64-linux-gnu/xorg/modules/input/libinput_drv.so")):
+        if os.path.isfile(p):
+            return True
+    return False
+
+
+def cmd_fix():
+    """Load touchpad kernel modules now and write the touchpad config files."""
+    if os.geteuid() != 0 and not PREFIX:
+        if os.path.isfile(ADMIN) and os.access(ADMIN, os.X_OK):
+            os.execv(ADMIN, [ADMIN, "/usr/local/bin/sabyos-touchpad", "fix"])
+        emit({"ok": False, "error": "Administrator rights are needed to load touchpad modules."})
+        return 1
+    before = detected_touchpads()
+    # Make sure the Xorg libinput settings exist and are valid.
+    try:
+        write_conf(read_conf())
+    except OSError as exc:
+        emit({"ok": False, "error": "Could not write %s: %s" % (CONF, exc)})
+        return 1
+    try:
+        os.makedirs(os.path.dirname(MODULES_LOAD_CONF), exist_ok=True)
+        current = _read_text(MODULES_LOAD_CONF)
+        if current != MODULES_LOAD_TEXT:
+            with open(MODULES_LOAD_CONF, "w", encoding="utf-8") as fh:
+                fh.write(MODULES_LOAD_TEXT)
+            os.chmod(MODULES_LOAD_CONF, 0o644)
+    except OSError:
+        pass
+    modprobe = None
+    for cand in ("/usr/sbin/modprobe", "/sbin/modprobe"):
+        if os.path.isfile(root_path(cand)) and os.access(root_path(cand), os.X_OK):
+            modprobe = root_path(cand) if PREFIX else cand
+            break
+    loaded = []
+    errors = []
+    if modprobe and os.environ.get("SABYOS_TOUCHPAD_NO_MODPROBE") != "1":
+        for mod in FIX_MODULES:
+            try:
+                p = subprocess.run([modprobe, mod], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, errors="replace", timeout=20)
+                if p.returncode == 0:
+                    loaded.append(mod)
+                else:
+                    out = (p.stdout or "").strip().splitlines()
+                    errors.append("%s: %s" % (mod, out[-1] if out else "rc=%d" % p.returncode))
+            except Exception as exc:
+                errors.append("%s: %s" % (mod, exc))
+    after = detected_touchpads()
+    if after:
+        note = ("Touchpad found: %s. If tapping or scrolling does not work, log out "
+                "and sign in again to load the Xorg libinput settings." % ", ".join(after))
+    elif before:
+        note = "Touchpad was detected before the reload."
+    else:
+        note = ("No touchpad is visible to the kernel. Run 'sabyos-touchpad report' and "
+                "check that the touchpad is enabled in the BIOS. Some laptops need "
+                "a reboot after the modules are loaded for the first time.")
+    emit({"ok": True, "touchpads_before": before, "touchpads_after": after,
+          "touchpad": bool(after), "loaded": loaded, "errors": errors,
+          "config": CONF, "modules_config": MODULES_LOAD_CONF,
+          "libinput": _libinput_present(), "note": note})
+    return 0
+
+
+def cmd_report():
+    lines = ["Touchpad report"]
+    pads = detected_touchpads()
+    lines.append("  touchpads detected: %s" % (", ".join(pads) or "NONE"))
+    lines.append("  libinput Xorg driver present: %s" % ("yes" if _libinput_present() else "no"))
+    loaded = loaded_modules()
+    lines.append("  loaded modules: %s"
+                 % (", ".join(m for m in WATCH_MODULES if m in loaded) or "none of the touchpad modules"))
+    lines.append("  config file: %s (%s)" % (CONF, "present" if os.path.isfile(CONF) else "MISSING"))
+    vals = read_conf()
+    lines.append("  settings: tap=%s scroll=%s natural=%s dwt=%s"
+                 % (on_off(vals["tap"]), on_off(vals["scroll"]),
+                    on_off(vals["natural"]), on_off(vals["dwt"])))
+    lines.append("  modules-load file: %s (%s)" % (MODULES_LOAD_CONF,
+                 "present" if os.path.isfile(MODULES_LOAD_CONF) else "missing"))
+    blocks = input_blocks()
+    interesting = [b for b in blocks if ("mouse" in b["handlers"].lower()
+                   or b["abs"] or any(w in b["name"].lower() for w in TOUCHPAD_WORDS))]
+    if interesting:
+        lines.append("  input devices with mouse/absolute axes:")
+        for b in interesting[:10]:
+            lines.append("    - %s [%s]%s" % (b["name"] or "?", b["handlers"] or "?",
+                                              " (abs)" if b["abs"] else ""))
+    else:
+        lines.append("  input devices: no mouse or touchpad style device found in %s" % PROC_INPUT)
+    if PREFIX and os.environ.get("SABYOS_DIAG_SYS") != "1":
+        print("\n".join(lines))
+        return 0
+    # I2C and ACPI device names help to see if the touchpad is on the bus at all.
+    i2c_dir = root_path("/sys/bus/i2c/devices")
+    i2c_names = []
+    try:
+        for entry in sorted(os.listdir(i2c_dir)):
+            if entry.startswith("i2c-") and ":" in entry:
+                nm = _read_text(os.path.join(i2c_dir, entry, "name")).strip()
+                i2c_names.append("%s (%s)" % (entry, nm) if nm else entry)
+    except OSError:
+        pass
+    lines.append("  I2C client devices: %s" % (", ".join(i2c_names[:10]) or "none"))
+    acpi_dir = root_path("/sys/bus/acpi/devices")
+    acpi_names = []
+    try:
+        for entry in sorted(os.listdir(acpi_dir)):
+            if any(entry.upper().startswith(p) for p in ("SYNA", "ELAN", "FTC", "FTE", "GDX", "GXTP", "PNP0C50", "MSFT", "CYAP", "NXP")):
+                acpi_names.append(entry)
+    except OSError:
+        pass
+    lines.append("  ACPI touchpad-style devices: %s" % (", ".join(acpi_names[:12]) or "none"))
+    # Recent kernel messages about touchpad hardware.
+    try:
+        p = subprocess.run(["dmesg"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, errors="replace", timeout=10)
+        pat = re.compile(r"i2c|hid|touchpad|trackpad|elan|synaptics|psmouse|input:", re.I)
+        hits = [ln.strip() for ln in p.stdout.splitlines() if pat.search(ln)][-10:]
+        lines.append("  dmesg (last touchpad lines):")
+        lines.extend("    " + h for h in (hits or ["(no matching lines)"]))
+    except Exception:
+        pass
+    xlogs = [root_path("/var/log/Xorg.0.log")]
+    home_root = root_path("/home")
+    try:
+        for user in os.listdir(home_root):
+            xlogs.append(os.path.join(home_root, user, ".local/share/xorg/Xorg.0.log"))
+    except OSError:
+        pass
+    for xlog in xlogs:
+        text = _read_text(xlog)
+        if not text:
+            continue
+        pat = re.compile(r"touchpad|trackpad|libinput|synaptics|elan|i2c|psmouse|mouse", re.I)
+        hits = [ln.strip() for ln in text.splitlines() if pat.search(ln)][-8:]
+        lines.append("  %s:" % xlog)
+        lines.extend("    " + h for h in (hits or ["(no matching lines)"]))
+        break
+    print("\n".join(lines))
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__.strip())
@@ -246,6 +418,10 @@ def main():
         return cmd_set(sys.argv[2:])
     if cmd == "defaults":
         return cmd_defaults()
+    if cmd == "fix":
+        return cmd_fix()
+    if cmd == "report":
+        return cmd_report()
     if cmd in ("help", "-h", "--help"):
         print(__doc__.strip())
         return 0

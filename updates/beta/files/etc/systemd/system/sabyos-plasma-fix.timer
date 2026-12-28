@@ -1,0 +1,12 @@
+[Unit]
+Description=sabyOS KDE Plasma repair retry timer
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=120s
+AccuracySec=15s
+Unit=sabyos-plasma-fix.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

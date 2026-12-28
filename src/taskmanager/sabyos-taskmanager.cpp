@@ -8,6 +8,10 @@
 #include <QtWidgets>
 #include <QtGui>
 #include <QtCore>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QProcess>
 
 #include <algorithm>
 #include <cmath>
@@ -656,6 +660,7 @@ public:
         mTable->setRootIsDecorated(false);
         mTable->setAlternatingRowColors(true);
         mTable->setSelectionMode(QAbstractItemView::SingleSelection);
+        mTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         mTable->setUniformRowHeights(true);
         auto *hdr = mTable->header();
         hdr->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -675,6 +680,12 @@ public:
     }
 
     void selectionChanged() {
+        // Hotfix 43: refresh() clears and rebuilds the table every 1.5 s.
+        // clear() emits itemSelectionChanged with no selected items, which
+        // used to set mSelectedPid = -1. The highlight then vanished after
+        // one refresh and the End task button was disabled. Ignore the
+        // signals that come from our own rebuild.
+        if (mRefreshing) return;
         auto items = mTable->selectedItems();
         bool ok = false;
         mSelectedPid = -1;
@@ -682,7 +693,7 @@ public:
             int pid = items.first()->text(1).toInt(&ok);
             if (ok) mSelectedPid = pid;
         }
-        mEndBtn->setEnabled(mSelectedPid > 0);
+        mEndBtn->setEnabled(mSelectedPid > 0 && !mEnding);
     }
 
     void refresh() {
@@ -707,8 +718,10 @@ public:
         });
         if (rows.size() > 200) rows.resize(200);
         int scroll = mTable->verticalScrollBar()->value();
+        mRefreshing = true;
         mTable->setUpdatesEnabled(false);
         mTable->clear();
+        bool restored = false;
         for (const Row &r : rows) {
             auto *item = new QTreeWidgetItem(mTable);
             item->setText(0, r.name);
@@ -722,10 +735,14 @@ public:
             if (mSelectedPid == r.pid) {
                 mTable->setCurrentItem(item);
                 item->setSelected(true);
+                restored = true;
             }
         }
+        if (!restored) mSelectedPid = -1;
+        mRefreshing = false;
         mTable->setUpdatesEnabled(true);
         mTable->verticalScrollBar()->setValue(scroll);
+        mEndBtn->setEnabled(mSelectedPid > 0 && !mEnding);
         MemInfo mem = SystemStats::memory();
         mSummary->setText(QString("%1 processes (showing %2)   \u2022   CPU %3%   \u2022   Memory %4% (%5 of %6)")
                               .arg(totalPids).arg(rows.size()).arg(int(mStats->lastCpu))
@@ -733,23 +750,71 @@ public:
     }
 
     void endTask() {
-        if (mSelectedPid <= 0) return;
-        int pid = mSelectedPid;
-        QString name = readFileText(QString("/proc/%1/comm").arg(pid)).trimmed();
-        if (name.isEmpty()) name = QString("PID %1").arg(pid);
-        if (kill(pid, SIGTERM) == 0) {
-            bool stopped = false;
-            for (int i = 0; i < 20; ++i) {
-                if (!QFile::exists(QString("/proc/%1").arg(pid))) { stopped = true; break; }
-                QThread::msleep(100);
-            }
-            if (!stopped) kill(pid, SIGKILL);
-            mSummary->setText(QString("Ended %1 (PID %2)").arg(name).arg(pid));
-        } else {
-            mSummary->setText(QString("Could not end PID %1: %2").arg(pid).arg(QString::fromLocal8Bit(strerror(errno))));
-        }
-        mSelectedPid = -1;
+        if (mSelectedPid <= 0 || mEnding) return;
+        mEndingPid = mSelectedPid;
+        mEndingName = readFileText(QString("/proc/%1/comm").arg(mEndingPid)).trimmed();
+        if (mEndingName.isEmpty()) mEndingName = QString("PID %1").arg(mEndingPid);
+        mEnding = true;
         mEndBtn->setEnabled(false);
+        mSummary->setText(QString("Ending %1 (PID %2)...").arg(mEndingName).arg(mEndingPid));
+        // Hotfix 43: run the helper asynchronously, so the window does not
+        // freeze for 2 s. The helper also stops systemd services (for example
+        // ollama.service), ends child processes and uses administrator rights
+        // through sabyos-admin-run when the process belongs to root.
+        QProcess *proc = new QProcess(this);
+        mKillProc = proc;
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this](int code, QProcess::ExitStatus status) { finishKill(code, status); });
+        connect(proc, &QProcess::errorOccurred, this,
+                [this](QProcess::ProcessError err) {
+                    if (err == QProcess::FailedToStart && mKillProc)
+                        finishKill(-1, QProcess::CrashExit);
+                });
+        proc->start("/usr/local/bin/sabyos-kill",
+                    QStringList() << QString::number(mEndingPid) << "--json");
+    }
+
+    void finishKill(int code, QProcess::ExitStatus status) {
+        if (!mKillProc) return;
+        QProcess *proc = mKillProc;
+        mKillProc = nullptr;
+        QByteArray out = proc->readAllStandardOutput();
+        QByteArray errOut = proc->readAllStandardError();
+        proc->deleteLater();
+        bool ok = false;
+        QString msg, err;
+        const QList<QByteArray> lines = out.split('\n');
+        for (int i = lines.size() - 1; i >= 0; --i) {
+            QByteArray line = lines.at(i).trimmed();
+            if (!line.startsWith('{')) continue;
+            QJsonParseError pe;
+            QJsonDocument doc = QJsonDocument::fromJson(line, &pe);
+            if (pe.error != QJsonParseError::NoError || !doc.isObject()) continue;
+            QJsonObject obj = doc.object();
+            ok = obj.value("ok").toBool(false);
+            msg = obj.value("message").toString();
+            err = obj.value("error").toString();
+            break;
+        }
+        if (msg.isEmpty() && err.isEmpty()) {
+            if (status == QProcess::CrashExit && out.isEmpty() && errOut.isEmpty())
+                err = "the helper /usr/local/bin/sabyos-kill could not be started";
+            else
+                err = QString::fromLocal8Bit(errOut).trimmed();
+            if (err.isEmpty()) err = QString("the helper failed (exit code %1)").arg(code);
+        }
+        int pid = mEndingPid;
+        QString name = mEndingName;
+        mEnding = false;
+        if (ok) {
+            if (msg.isEmpty()) msg = QString("Ended %1 (PID %2).").arg(name).arg(pid);
+            mSummary->setText(msg);
+            if (mSelectedPid == pid) mSelectedPid = -1;
+            mEndBtn->setEnabled(false);
+        } else {
+            mSummary->setText(QString("Could not end %1 (PID %2): %3").arg(name).arg(pid).arg(err));
+            mEndBtn->setEnabled(mSelectedPid > 0);
+        }
         refresh();
     }
 
@@ -761,6 +826,11 @@ private:
     QLabel *mSummary;
     QIcon mIcon;
     int mSelectedPid = -1;
+    bool mRefreshing = false;
+    bool mEnding = false;
+    int mEndingPid = -1;
+    QString mEndingName;
+    QProcess *mKillProc = nullptr;
 };
 
 // ---------------------------------------------------------------------------

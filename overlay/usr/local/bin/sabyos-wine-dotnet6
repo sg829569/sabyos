@@ -1,0 +1,454 @@
+#!/usr/bin/python3
+"""sabyOS Wine .NET 6 Desktop Runtime helper (Hotfix 42).
+
+Funkstrap and other modern .NET apps are framework-dependent .NET 6
+applications (PE32+ x86-64, net6.0-windows). Wine Mono is a .NET Framework
+replacement and does not run them. They need the Microsoft .NET 6 Desktop
+Runtime (x64) for Windows.
+
+This helper installs the official Microsoft .NET 6 Desktop Runtime 6.0.36
+(x64) into a 64-bit Wine profile. The installer URL and SHA-256 are the
+same values as in the Winetricks dotnetdesktop6 verb. It runs as the normal
+user because the Wine profile belongs to the user.
+
+Usage: sabyos-wine-dotnet6 ensure [--prefix PATH] [--wine PATH] [--log PATH]
+       sabyos-wine-dotnet6 status [--prefix PATH]
+"""
+import glob
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+VERSION = "6.0.36"
+URL = ("https://download.visualstudio.microsoft.com/download/pr/"
+       "f6b6c5dc-e02d-4738-9559-296e938dabcb/"
+       "b66d365729359df8e8ea131197715076/"
+       "windowsdesktop-runtime-6.0.36-win-x64.exe")
+SHA256 = "0d20debb26fc8b2bc84f25fbd9d4596a6364af8517ebf012e8b871127b798941"
+EXE = "windowsdesktop-runtime-6.0.36-win-x64.exe"
+MONO_CACHE_DIR = "/var/lib/sabyos/wine-mono"
+
+
+def home_dir():
+    return os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+
+
+def default_log():
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(home_dir(), ".local", "state")
+    return os.path.join(state, "sabyos", "wine-dotnet6.log")
+
+
+def cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(home_dir(), ".cache")
+    return os.path.join(base, "sabyos", "wine-dotnet6")
+
+
+def log_line(message, log_path=""):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    path = log_path or default_log()
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def file_ok(path, sha256):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+    except OSError:
+        return False
+    return sha256_file(path) == sha256
+
+
+def prefix_arch(prefix):
+    """Return 'win32' or 'win64' from the prefix system.reg, or None."""
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    match = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+    if match:
+        return match.group(1).decode("ascii")
+    return None
+
+
+def runtime_installed(prefix):
+    """True when Microsoft.NETCore.App 6.x and WindowsDesktop.App 6.x exist."""
+    base = os.path.join(prefix, "drive_c", "Program Files", "dotnet")
+    if not os.path.isfile(os.path.join(base, "dotnet.exe")):
+        return False
+    for name in ("Microsoft.WindowsDesktop.App", "Microsoft.NETCore.App"):
+        folder = os.path.join(base, "shared", name)
+        found = False
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            return False
+        for entry in entries:
+            if not entry.startswith("6."):
+                continue
+            full = os.path.join(folder, entry)
+            try:
+                if os.path.isdir(full) and os.listdir(full):
+                    found = True
+                    break
+            except OSError:
+                pass
+        if not found:
+            return False
+    return True
+
+
+def find_wine(wine_arg):
+    if wine_arg:
+        path = os.path.expanduser(wine_arg)
+        if os.access(path, os.X_OK):
+            return path
+    env_wine = os.environ.get("SABYOS_WINE_CMD", "")
+    if env_wine and os.access(env_wine, os.X_OK):
+        return env_wine
+    helper = "/usr/local/bin/sabyos-wine-version"
+    if os.access(helper, os.X_OK):
+        try:
+            res = subprocess.run([helper, "path"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=15, text=True)
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if lines and os.access(lines[0], os.X_OK):
+                return lines[0]
+        except Exception:
+            pass
+    for path in ("/opt/sabyos-wine/bin/wine", "/opt/wine-stable/bin/wine",
+                 "/opt/wine-devel/bin/wine", "/opt/wine-staging/bin/wine"):
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def base_env(prefix, wine, home=None):
+    env = dict(os.environ)
+    env.pop("WINEARCH", None)
+    env.update({
+        "HOME": home or home_dir(),
+        "WINEPREFIX": prefix,
+        "WINEDEBUG": "-all",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+    })
+    return env
+
+
+def wait_wineserver(wine, env):
+    ws = os.path.join(os.path.dirname(os.path.dirname(wine)), "bin", "wineserver")
+    if not os.access(ws, os.X_OK):
+        return
+    try:
+        subprocess.run([ws, "-w"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=20, env=env, check=False)
+    except Exception:
+        pass
+
+
+def copy_mono_cache(home):
+    """Copy cached Wine Mono MSIs like sabyos-win-runner for a new profile."""
+    dst = os.path.join(home, ".cache", "wine")
+    try:
+        os.makedirs(dst, exist_ok=True)
+    except OSError:
+        return False
+    cached = False
+    for src in sorted(glob.glob(os.path.join(MONO_CACHE_DIR, "wine-mono-*-x86.msi"))):
+        target = os.path.join(dst, os.path.basename(src))
+        if not os.path.isfile(target):
+            try:
+                shutil.copyfile(src, target)
+            except OSError:
+                continue
+        cached = True
+    try:
+        return cached or bool(glob.glob(os.path.join(dst, "wine-mono-*.msi")))
+    except OSError:
+        return cached
+
+
+def touch(path):
+    try:
+        open(path, "a").close()
+    except OSError:
+        pass
+
+
+def ensure_prefix(prefix, wine, log_path):
+    """Create a 64-bit Wine profile when it does not exist yet."""
+    system_reg = os.path.join(prefix, "system.reg")
+    user_reg = os.path.join(prefix, "user.reg")
+    fresh = not (os.path.isfile(system_reg) and os.path.isfile(user_reg))
+    home = home_dir()
+    if fresh:
+        try:
+            os.makedirs(prefix, exist_ok=True)
+        except OSError as exc:
+            log_line("Could not create prefix folder %s: %s" % (prefix, exc), log_path)
+            return False
+        log_line("Creating Wine profile " + prefix, log_path)
+        mono_cached = copy_mono_cache(home)
+        env = base_env(prefix, wine, home)
+        env["WINEARCH"] = "win64"
+        env["WINEDLLOVERRIDES"] = "mshtml=" if mono_cached else "mscoree,mshtml="
+        try:
+            subprocess.run([wine, "wineboot", "-u"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=240, cwd=home, env=env, check=False)
+        except Exception as exc:
+            log_line("wineboot failed: %s" % exc, log_path)
+            return False
+        wait_wineserver(wine, env)
+        if not (os.path.isfile(system_reg) and os.path.isfile(user_reg)):
+            log_line("Wine prefix setup failed: " + prefix, log_path)
+            return False
+        touch(os.path.join(prefix, ".sabyos-prefix-ready"))
+        if os.path.isdir(os.path.join(prefix, "drive_c", "windows", "mono")):
+            touch(os.path.join(prefix, ".sabyos-mono-ready"))
+    if not os.path.isfile(os.path.join(prefix, ".sabyos-win10")):
+        env = base_env(prefix, wine, home)
+        env["WINEDLLOVERRIDES"] = "mshtml="
+        try:
+            res = subprocess.run([wine, "reg", "add", r"HKCU\Software\Wine",
+                                  "/v", "Version", "/d", "win10", "/f"],
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 timeout=60, cwd=home, env=env, check=False)
+        except Exception:
+            res = None
+        if res is not None and res.returncode == 0:
+            touch(os.path.join(prefix, ".sabyos-win10"))
+    return True
+
+
+def download_file(url, out):
+    tools = []
+    curl = shutil.which("curl")
+    wget = shutil.which("wget")
+    if curl:
+        tools.append([curl, "-fsSL", "--retry", "2", "--connect-timeout", "15",
+                      "--max-time", "900", "-o", out, url])
+    if wget:
+        tools.append([wget, "-q", "-T", "30", "-O", out, url])
+    for cmd in tools:
+        try:
+            if os.path.exists(out):
+                os.unlink(out)
+        except OSError:
+            pass
+        try:
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=960)
+        except Exception:
+            continue
+        if res.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+            return True
+    try:
+        if os.path.exists(out):
+            os.unlink(out)
+    except OSError:
+        pass
+    return False
+
+
+def ensure_installer(log_path):
+    folder = cache_dir()
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        log_line("Could not create cache folder %s: %s" % (folder, exc), log_path)
+        return None
+    path = os.path.join(folder, EXE)
+    if file_ok(path, SHA256):
+        return path
+    tmp = path + ".part"
+    log_line("Downloading Microsoft .NET 6 Desktop Runtime %s" % VERSION, log_path)
+    if not download_file(URL, tmp):
+        log_line("Download failed for " + EXE, log_path)
+        return None
+    got = sha256_file(tmp)
+    if got != SHA256:
+        log_line("SHA-256 mismatch for %s: got %s, expected %s" % (EXE, got, SHA256),
+                 log_path)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return None
+    try:
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log_line("Could not save %s: %s" % (path, exc), log_path)
+        return None
+    return path
+
+
+def show_popup(text):
+    if not os.environ.get("DISPLAY"):
+        return
+    kdialog = shutil.which("kdialog")
+    if not kdialog:
+        return
+    try:
+        subprocess.Popen([kdialog, "--title", "Windows app setup",
+                          "--passivepopup", text, "20"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def cmd_ensure(prefix, wine_arg, log_path, quiet):
+    if os.geteuid() == 0:
+        print("Run sabyos-wine-dotnet6 as your normal user, without sudo.",
+              file=sys.stderr)
+        return 2
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    if runtime_installed(prefix):
+        if not quiet:
+            print("Microsoft .NET 6 Desktop Runtime %s is already installed in %s."
+                  % (VERSION, prefix))
+        return 0
+    if prefix_arch(prefix) == "win32":
+        message = ("The .NET 6 Desktop Runtime needs a 64-bit Wine profile, but %s "
+                   "is a legacy 32-bit profile." % prefix)
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    wine = find_wine(wine_arg)
+    if not wine:
+        message = "Wine was not found. Install Wine 11 in sabyOS Store first."
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    if not ensure_prefix(prefix, wine, log_path):
+        message = "Could not create the Wine profile at %s." % prefix
+        print(message, file=sys.stderr)
+        return 1
+    show_popup("Installing the Microsoft .NET 6 Desktop Runtime for this app...")
+    installer = ensure_installer(log_path)
+    if not installer:
+        message = ("Could not download the Microsoft .NET 6 Desktop Runtime. "
+                   "Check the Internet connection and try again.")
+        print(message, file=sys.stderr)
+        return 1
+    log_line("Installing Microsoft .NET 6 Desktop Runtime %s into %s"
+             % (VERSION, prefix), log_path)
+    if not quiet:
+        print("Installing Microsoft .NET 6 Desktop Runtime %s..." % VERSION)
+    env = base_env(prefix, wine)
+    env["WINEDLLOVERRIDES"] = "mshtml="
+    try:
+        res = subprocess.run([wine, installer, "/quiet", "/norestart"],
+                             stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             timeout=600, cwd=home_dir(), env=env, check=False)
+        rc = res.returncode
+    except subprocess.TimeoutExpired:
+        log_line("Timeout installing Microsoft .NET 6 Desktop Runtime %s" % VERSION,
+                 log_path)
+        print("Microsoft .NET 6 Desktop Runtime setup timed out.", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        log_line("Error installing Microsoft .NET 6 Desktop Runtime: %s" % exc, log_path)
+        print("Microsoft .NET 6 Desktop Runtime setup failed: %s" % exc,
+              file=sys.stderr)
+        return 1
+    if not runtime_installed(prefix):
+        log_line("Microsoft .NET 6 Desktop Runtime setup failed (exit code %s)." % rc,
+                 log_path)
+        print("Microsoft .NET 6 Desktop Runtime setup failed (exit code %s)." % rc,
+              file=sys.stderr)
+        return 1
+    log_line("Microsoft .NET 6 Desktop Runtime %s installed in %s" % (VERSION, prefix),
+             log_path)
+    if not quiet:
+        print("Microsoft .NET 6 Desktop Runtime %s is installed in %s."
+              % (VERSION, prefix))
+    return 0
+
+
+def cmd_status(prefix):
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    data = {
+        "prefix": prefix,
+        "version": VERSION,
+        "installed": runtime_installed(prefix),
+        "arch": prefix_arch(prefix) or "unknown",
+        "url": URL,
+        "sha256": SHA256,
+        "cache_file": os.path.join(cache_dir(), EXE),
+        "cached": file_ok(os.path.join(cache_dir(), EXE), SHA256),
+    }
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def main(argv):
+    mode = "ensure"
+    prefix = os.environ.get("WINEPREFIX") or os.path.join(home_dir(), ".wine")
+    wine_arg = ""
+    log_path = ""
+    quiet = False
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg in ("ensure", "install", "fix"):
+            mode = "ensure"
+        elif arg in ("status", "--status"):
+            mode = "status"
+        elif arg == "--prefix":
+            prefix = args.pop(0) if args else ""
+        elif arg == "--wine":
+            wine_arg = args.pop(0) if args else ""
+        elif arg == "--log":
+            log_path = args.pop(0) if args else ""
+        elif arg in ("-q", "--quiet"):
+            quiet = True
+        elif arg in ("-h", "--help"):
+            print("Usage: sabyos-wine-dotnet6 [ensure|status] [--prefix PATH] "
+                  "[--wine PATH] [--log PATH] [--quiet]")
+            return 0
+        else:
+            print("Unknown option: " + arg, file=sys.stderr)
+            return 2
+    if not prefix:
+        print("No Wine prefix given.", file=sys.stderr)
+        return 2
+    if mode == "status":
+        return cmd_status(prefix)
+    return cmd_ensure(prefix, wine_arg, log_path, quiet)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

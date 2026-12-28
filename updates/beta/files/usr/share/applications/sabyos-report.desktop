@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Report
+GenericName=Support report
+Comment=Save a support report for KDE Plasma, touchpad, GPU driver and terminal problems
+Exec=/usr/local/bin/sabyos-report
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Utility;
+Keywords=report;support;diagnose;log;plasma;touchpad;gpu;ollama;sabyos;
+StartupNotify=true

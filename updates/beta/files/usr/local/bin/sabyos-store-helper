@@ -477,6 +477,7 @@ install_windows_community_app() {
     APPID="$3"
     APPNAME="$4"
     ICON="${5:-applications-games}"
+    RUNTIME="${6:-}"
     # The app needs Wine. Install Wine 11 first when it is missing.
     if [ ! -x /opt/wine-stable/bin/wine ] && [ ! -x /opt/wine-devel/bin/wine ] && \
        [ ! -x /opt/wine-versions/11.0/bin/wine ]; then
@@ -517,6 +518,12 @@ install_windows_community_app() {
         return 1
     fi
     rm -f "$tmp"
+    if [ "$RUNTIME" = "dotnet6-desktop" ]; then
+        # Hotfix 42: sabyos-win-runner reads this marker and installs the
+        # Microsoft .NET 6 Desktop Runtime into the Wine profile once.
+        printf '%s\n' "Microsoft .NET 6 Desktop Runtime (x64)" > "$dest/.sabyos-needs-dotnet6-desktop"
+        chmod 644 "$dest/.sabyos-needs-dotnet6-desktop"
+    fi
     cat > "$dest/run" <<RUN
 #!/bin/sh
 exec /usr/local/bin/sabyos-windows-app --wine "$dest/$EXE" "\$@"
@@ -534,6 +541,9 @@ Categories=Game;
 DESK
     chmod 644 "/usr/share/applications/sabyos-community-${APPID}.desktop"
     echo "$APPNAME is installed. Open it from the Start menu."
+    if [ "$RUNTIME" = "dotnet6-desktop" ]; then
+        echo "This app needs the Microsoft .NET 6 Desktop Runtime (x64); sabyOS installs it on the first start."
+    fi
     if [ "$APPID" = "funkstrap" ]; then
         echo "Note: Roblox blocks Wine. Install Roblox (Sober) from the Community tab to play Roblox on sabyOS."
     fi
@@ -574,8 +584,12 @@ if not re.match(r"^[0-9a-f]{64}$", sha):
 icon = str(e.get("icon") or "application-x-executable").strip()[:60]
 if not re.match(r"^[A-Za-z0-9._+-]+$", icon):
     icon = "application-x-executable"
+runtime = str(e.get("windows_runtime") or "").strip().lower()
+if runtime not in ("", "dotnet6-desktop"):
+    raise SystemExit("Bad community app windows_runtime: must be dotnet6-desktop")
 for key, val in (("C_KIND", kind), ("C_ID", appid), ("C_NAME", name),
-                 ("C_URL", url), ("C_SHA", sha), ("C_ICON", icon)):
+                 ("C_URL", url), ("C_SHA", sha), ("C_ICON", icon),
+                 ("C_RUNTIME", runtime)):
     print("%s=%s" % (key, shlex.quote(val)))
 PY
 )" || exit 2
@@ -600,7 +614,7 @@ PY
             date -u +%Y-%m-%dT%H:%M:%SZ > "/var/lib/sabyos/community/${C_ID}.installed"
         fi
     elif [ "$C_KIND" = "windows" ]; then
-        install_windows_community_app "$C_URL" "$C_SHA" "$C_ID" "$C_NAME" "$C_ICON"
+        install_windows_community_app "$C_URL" "$C_SHA" "$C_ID" "$C_NAME" "$C_ICON" "$C_RUNTIME"
         rc=$?
         if [ "$rc" = 0 ]; then
             mkdir -p /var/lib/sabyos/community

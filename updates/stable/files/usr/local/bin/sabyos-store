@@ -2047,7 +2047,13 @@ class StoreWindow(QtWidgets.QMainWindow):
         if kind == "extension":
             ident = app["id"]
             if ident == "desktop-plasma":
-                return os.path.isfile("/usr/bin/startplasma-x11") or "plasma-desktop" in self.packages
+                # Hotfix 43: a partial Store install has plasma-desktop and
+                # startplasma-x11 but no window manager (kwin-x11). Show the
+                # Install button again until the core Plasma parts exist.
+                return (os.path.isfile("/usr/bin/startplasma-x11")
+                        and os.path.isfile("/usr/bin/kwin_x11")
+                        and "plasma-desktop" in self.packages
+                        and "kwin-x11" in self.packages)
             if ident == "office":
                 return os.path.isfile("/usr/bin/libreoffice") or "libreoffice-writer" in self.packages
             if ident == "gaming":
@@ -3210,7 +3216,7 @@ class WinLayerDialog(QtWidgets.QDialog):
          "note": "Our modified Wine: Wine 11.0 with sabyOS tuning, Microsoft DirectX tools and optional LiberNT mode."},
         {"id": "dotnet", "name": ".NET support for Windows apps (Wine Mono)",
          "size": "About 85 MB download", "source": "WineHQ Wine Mono",
-         "note": "Downloads and checks Wine Mono for every Wine install and updates existing Wine profiles so .NET Framework apps run."},
+         "note": "Downloads and checks Wine Mono for every Wine install and updates existing Wine profiles so .NET Framework apps run. Windows .NET 6 apps, such as Funkstrap, get the Microsoft .NET 6 Desktop Runtime automatically on first start."},
         {"id": "ge-proton", "name": "GE-Proton11-20",
          "size": "599 MB download / 1.6 GB disk", "source": "GloriousEggroll/proton-ge-custom",
          "note": "GE-Proton 11-20 for games and launchers, started with umu-launcher."},
@@ -3288,7 +3294,8 @@ class WinLayerDialog(QtWidgets.QDialog):
                 runtimes = data.get("runtimes") or []
                 return (bool(runtimes) and all(r.get("cached") for r in runtimes)
                         and not data.get("homes_missing_msi")
-                        and all(p.get("mono") for p in data.get("prefixes") or []))
+                        and all(p.get("mono") or p.get("skipped")
+                                for p in data.get("prefixes") or []))
             except Exception:
                 return False
         if cid == "ge-proton":

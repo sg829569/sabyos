@@ -18,7 +18,7 @@
       "dest": "/var/lib/sabyos/wine-mono",
       "size": "About 85 MB download",
       "source": "WineHQ Wine Mono",
-      "note": "Downloads and checks Wine Mono for every Wine install, copies it to every user and updates existing Wine profiles so .NET Framework apps run in sabyWine, Wine, GE-Proton and Proton. Installed systems also install it at boot."
+      "note": "Downloads and checks Wine Mono for every Wine install, copies it to every user and updates existing Wine profiles so .NET Framework apps run in sabyWine, Wine, GE-Proton and Proton. Installed systems also install it at boot. Wine Mono is for .NET Framework apps; Windows .NET 6 apps, such as Funkstrap, get the Microsoft .NET 6 Desktop Runtime automatically on first start."
     },
     {
       "id": "ge-proton",

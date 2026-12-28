@@ -53,9 +53,10 @@
     {
       "id": "funkstrap",
       "name": "Funkstrap (Roblox bootstrapper, Windows)",
-      "description": "Alternative Windows Roblox bootstrapper with extra window features. Installs the official Funkstrap.exe and adds a Start menu launcher that runs it with the sabyOS Windows layer (Wine).",
-      "long_description": "Funkstrap is a Windows-only program that replaces the normal Roblox bootstrapper and adds extra features, such as moving the Roblox window and changing its title and color.\n\nThis entry downloads Funkstrap v1.2.0 from the official DawndreamerStudios GitHub release, checks its SHA-256 and installs it to /opt/sabyos-community/funkstrap. The Start menu launcher runs Funkstrap.exe with the sabyOS Windows layer (Wine).\n\nRoblox Player does not run under Wine: Roblox anti-cheat blocks it, so Funkstrap cannot start Roblox games on Linux. To play Roblox on sabyOS, install Roblox (Sober, Linux runtime) from this same Community tab.",
+      "description": "Alternative Windows Roblox bootstrapper with extra window features. Installs the official Funkstrap.exe and adds a Start menu launcher that runs it with the sabyOS Windows layer (Wine) and the Microsoft .NET 6 Desktop Runtime.",
+      "long_description": "Funkstrap is a Windows-only program that replaces the normal Roblox bootstrapper and adds extra features, such as moving the Roblox window and changing its title and color.\n\nThis entry downloads Funkstrap v1.2.0 from the official DawndreamerStudios GitHub release, checks its SHA-256 and installs it to /opt/sabyos-community/funkstrap. The Start menu launcher runs Funkstrap.exe with the sabyOS Windows layer (Wine).\n\nFunkstrap is a .NET 6 Desktop app, so it needs the Microsoft .NET 6 Desktop Runtime (x64), not Wine Mono. sabyOS downloads the official runtime from Microsoft, checks SHA-256 and installs it into the Wine profile on the first start.\n\nRoblox Player does not run under Wine: Roblox anti-cheat blocks it, so Funkstrap cannot start Roblox games on Linux. To play Roblox on sabyOS, install Roblox (Sober, Linux runtime) from this same Community tab.",
       "kind": "windows",
+      "windows_runtime": "dotnet6-desktop",
       "ref": "https://github.com/DawndreamerStudios/funkstrap/releases/download/v1.2.0/Funkstrap.exe",
       "sha256": "b09f44bf274ddcfa5417b900615206d38a30ac0f187a5578d6a426a074411177",
       "author": "Dawndreamer Studios",
@@ -63,7 +64,7 @@
       "homepage": "https://github.com/DawndreamerStudios/funkstrap",
       "license": "MIT",
       "version": "1.2.0",
-      "size": "12 MB download + Wine layer",
+      "size": "12 MB download + Wine layer + .NET 6 runtime (57 MB, first start)",
       "icon": "applications-games"
     },
     {

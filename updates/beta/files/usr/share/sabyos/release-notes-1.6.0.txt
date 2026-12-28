@@ -1328,3 +1328,68 @@ Hotfix 31 (update 1.6.0.30)
     online index, so new entries show up before the sabyOS Community repo on
     GitHub is updated. The stable and beta update feeds and /etc/sabyos-release
     are version 1.6.0.40.
+
+- Hotfix 42 (update 1.6.0.41): .NET fix and Funkstrap fix
+  * sabyos-wine-dotnet no longer fails on old 32-bit Wine profiles. Wine 11
+    and Wine 12 on sabyOS are combined WoW64 builds: they run 32-bit and
+    64-bit apps in the shared 64-bit profile (~/.wine) and cannot open an old
+    #arch=win32 profile such as ~/.wine32. The helper now skips a legacy
+    32-bit profile when no installed Wine build can run it, logs one line, and
+    'sudo sabyos-wine-dotnet fix' finishes normally. Wine Mono stays enabled
+    for .NET Framework apps. sabyos-win-layer and sabyOS Store no longer show
+    .NET support as not installed because of an old 32-bit profile.
+  * Funkstrap is a .NET 6 Desktop (WPF) x64 app, not a .NET Framework app, so
+    Wine Mono was not enough; extra Winetricks DLLs are not needed. New helper
+    sabyos-wine-dotnet6 installs the official Microsoft .NET 6 Desktop Runtime
+    6.0.36 (x64) into the Wine profile with a SHA-256 check. sabyos-win-runner
+    installs it automatically on the first start of a Windows app that needs
+    it (marker file .sabyos-needs-dotnet6-desktop next to the program).
+    Existing Funkstrap installs get the marker from sabyos-installed-fix at
+    boot; new Store installs write it. Roblox games still need Roblox (Sober)
+    because Roblox anti-cheat blocks Wine. The stable and beta update feeds and
+    /etc/sabyos-release are version 1.6.0.41.
+
+- Hotfix 43 (update 1.6.0.42): KDE Plasma repair, stable Vulkan driver,
+  touchpad and terminal repair, task manager fixes
+  * KDE Plasma: the old boot repair started apt-get in the background with
+    10 s timeouts, 0 retries and wrote a "tried" marker even when it failed.
+    At boot Wi-Fi is not connected yet, so Plasma stayed broken. New helper
+    sabyos-plasma-fix logs to /var/lib/sabyos/plasma-fix.log and writes
+    /var/lib/sabyos/plasma-fix-status.json; it runs "dpkg --configure -a"
+    first, waits for the apt lock and retries with longer timeouts. New
+    sabyos-plasma-fix.service and sabyos-plasma-fix.timer retry every 2
+    minutes until plasma-desktop, plasma-workspace and kwin-x11 are complete,
+    then turn the timer off. sabyOS Store counts the KDE Plasma extension as
+    installed only when kwin_x11, kwin-x11 and plasma-desktop are all
+    present, so a partial install shows Install again.
+  * Graphics and sound stutter: Mesa 25.0.7 from backports (Hotfix 31)
+    caused stutter after about 5 minutes in LOCKDOWN Protocol with native
+    Vulkan on AMD Picasso; stock Debian 12 Mesa 22.3 worked before.
+    sabyos-gpu-fix now has a stable mode (default: Mesa 22.3.6 and libdrm
+    2.4.114 from Debian 12) and a new mode (Mesa 25.0 from backports).
+    Existing systems switch to stable once and sabyos-gpu-fix.service
+    downgrades the packages with apt-get --allow-downgrades -t bookworm.
+    New app "sabyOS GPU Driver" (sabyos-gpu-driver) switches modes in one
+    click; "sudo sabyos-gpu-fix new" (or fix) upgrades again for DXVK 3.x
+    games. The mode is saved in /etc/sabyos/gpu-driver.conf.
+  * Touchpad: "sabyos-touchpad fix" loads i2c_hid, i2c_hid_acpi,
+    hid_multitouch, elan_i2c and psmouse now, rewrites the modules-load and
+    Xorg libinput config files; "sabyos-touchpad report" prints devices,
+    modules, I2C/ACPI names, dmesg and Xorg log lines.
+  * Terminal: new launcher sabyos-terminal tries lxterminal, Konsole,
+    QTerminal, Xfce Terminal and xterm and keeps the first that stays open.
+    The lxterminal.desktop override makes the panel and menu use it;
+    sabyos-installed-fix repairs a broken x-terminal-emulator link.
+  * Task manager: a selected process no longer loses its highlight and the
+    End task button after one 1.5 s refresh (the rebuild ignores its own
+    selection signals and restores the row by PID; the whole row is
+    highlighted). End task runs asynchronously and the new helper
+    sabyos-kill stops a systemd service such as ollama.service with
+    systemctl stop first, ends the child process tree with SIGTERM then
+    SIGKILL, and uses sabyos-admin-run for root or other-user processes.
+  * New app "sabyOS Report" (sabyos-report) saves a support report (Plasma,
+    terminal, touchpad, GPU, Ollama, dmesg) without a terminal.
+  * Not verified on the laptop hardware: the helper tests ran on the build
+    host. Open sabyOS Report and send the saved report if a problem remains.
+    The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.42.

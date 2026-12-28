@@ -1,0 +1,206 @@
+#!/usr/bin/python3
+"""sabyOS GPU Driver: choose the Vulkan driver mode without a terminal.
+
+Hotfix 43. Stable = Debian 12 Mesa 22.3 (default, best for native Vulkan
+games such as LOCKDOWN Protocol). New = Mesa 25.0 from bookworm-backports
+(needed by DXVK 3.x and some newer Steam/Proton games).
+"""
+import json
+import os
+import stat
+import subprocess
+import sys
+
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+HELPER = "/usr/local/bin/sabyos-gpu-fix"
+ADMIN = "/usr/local/bin/sabyos-admin-run"
+
+STYLE = """
+QWidget { background: #17191f; color: #f2f4f8; font-size: 14px; }
+QLabel#title { font-size: 22px; font-weight: 600; }
+QLabel#sub { color: #aeb6c4; }
+QFrame#card { background: #222630; border: 1px solid #343a48; border-radius: 10px; }
+QLabel#cardTitle { font-size: 16px; font-weight: 600; }
+QLabel#cardText { color: #b8c0ce; }
+QLabel#ok { color: #8ee08e; font-weight: 600; }
+QPushButton { background: #2f6fde; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+QPushButton:hover { background: #3e7ff0; }
+QPushButton:disabled { background: #3a4150; color: #8a93a3; }
+QTextEdit { background: #101217; border: 1px solid #2d3340; border-radius: 8px; }
+"""
+
+
+class DriverWindow(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.info = {}
+        self.proc = None
+        self.setWindowTitle("sabyOS GPU Driver")
+        self.setMinimumSize(680, 560)
+        self.setStyleSheet(STYLE)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
+
+        title = QtWidgets.QLabel("GPU Driver")
+        title.setObjectName("title")
+        layout.addWidget(title)
+        sub = QtWidgets.QLabel("Choose the Vulkan driver for AMD graphics. "
+                               "Close Steam before you switch.")
+        sub.setObjectName("sub")
+        sub.setWordWrap(True)
+        layout.addWidget(sub)
+
+        self.status_label = QtWidgets.QLabel("Checking the driver...")
+        self.status_label.setObjectName("ok")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        stable_card = QtWidgets.QFrame()
+        stable_card.setObjectName("card")
+        sl = QtWidgets.QVBoxLayout(stable_card)
+        sl.setContentsMargins(18, 16, 18, 16)
+        st = QtWidgets.QLabel("Stable driver (recommended)")
+        st.setObjectName("cardTitle")
+        sl.addWidget(st)
+        sd = QtWidgets.QLabel(
+            "Mesa 22.3 from Debian 12. This is the driver that sabyOS shipped "
+            "with. It does not stutter in LOCKDOWN Protocol with native Vulkan.")
+        sd.setObjectName("cardText")
+        sd.setWordWrap(True)
+        sl.addWidget(sd)
+        self.stable_btn = QtWidgets.QPushButton("Use the stable driver")
+        self.stable_btn.clicked.connect(lambda: self.switch("stable"))
+        sl.addWidget(self.stable_btn)
+        layout.addWidget(stable_card)
+
+        new_card = QtWidgets.QFrame()
+        new_card.setObjectName("card")
+        nl = QtWidgets.QVBoxLayout(new_card)
+        nl.setContentsMargins(18, 16, 18, 16)
+        nt = QtWidgets.QLabel("New Vulkan driver (Mesa 25.0)")
+        nt.setObjectName("cardTitle")
+        nl.addWidget(nt)
+        nd = QtWidgets.QLabel(
+            "Mesa 25.0 from Debian backports. Newer Steam and Proton games "
+            "that use DXVK 3.x may need it. On this laptop it caused graphics "
+            "and sound stutter after about 5 minutes in LOCKDOWN Protocol.")
+        nd.setObjectName("cardText")
+        nd.setWordWrap(True)
+        nl.addWidget(nd)
+        self.new_btn = QtWidgets.QPushButton("Use the new Vulkan driver")
+        self.new_btn.clicked.connect(lambda: self.switch("new"))
+        nl.addWidget(self.new_btn)
+        layout.addWidget(new_card)
+
+        self.log = QtWidgets.QTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMinimumHeight(120)
+        self.log.setPlainText("Ready.")
+        layout.addWidget(self.log, 1)
+
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch(1)
+        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn.clicked.connect(self.refresh)
+        buttons.addWidget(refresh_btn)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.close)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+
+        self.refresh()
+
+    def run_status(self):
+        try:
+            p = subprocess.run([HELPER, "status"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=15, text=True)
+            return json.loads(p.stdout or "{}")
+        except Exception:
+            return {}
+
+    def refresh(self):
+        self.info = self.run_status()
+        info = self.info
+        if not info.get("ok"):
+            self.status_label.setText("Could not read the GPU driver status.")
+            return
+        mode = info.get("mode", "stable")
+        if info.get("amd_gpu"):
+            mode_text = "Stable (Mesa 22.3)" if mode == "stable" else "New (Mesa 25.0)"
+            if not info.get("driver_ok"):
+                state = "amdgpu is not active"
+            elif info.get("mesa_vulkan"):
+                state = "Mesa %s" % info.get("mesa_vulkan")
+                if info.get("mesa_vulkan_i386"):
+                    state += " / 32-bit Mesa %s" % info.get("mesa_vulkan_i386")
+            else:
+                state = "Mesa not found"
+            self.status_label.setText("Selected mode: %s  |  %s  |  GPU: %s"
+                                      % (mode_text, state, info.get("driver") or "none"))
+        else:
+            self.status_label.setText("No AMD graphics card was found. "
+                                      "These options are only for AMD graphics.")
+        self.stable_btn.setEnabled(bool(info.get("amd_gpu")) and self.proc is None)
+        self.new_btn.setEnabled(bool(info.get("amd_gpu")) and self.proc is None)
+
+    def switch(self, mode):
+        if self.proc is not None:
+            return
+        self.stable_btn.setEnabled(False)
+        self.new_btn.setEnabled(False)
+        if mode == "stable":
+            text = ("Switching to the stable Vulkan driver (Mesa 22.3 from Debian 12).\n"
+                    "It can download about 30 MB. Please wait...\n")
+        else:
+            text = ("Switching to the new Vulkan driver (Mesa 25.0 from backports).\n"
+                    "It can download about 30 MB. Please wait...\n")
+        self.log.setPlainText(text)
+        self.proc = QtCore.QProcess(self)
+        self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.read_output)
+        self.proc.finished.connect(self.finished)
+        self.proc.errorOccurred.connect(self.process_error)
+        self.proc.start(ADMIN, [HELPER, mode])
+
+    def read_output(self):
+        if self.proc is None:
+            return
+        data = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+        if data:
+            self.log.moveCursor(QtGui.QTextCursor.End)
+            self.log.insertPlainText(data)
+            self.log.moveCursor(QtGui.QTextCursor.End)
+
+    def process_error(self, error):
+        if error == QtCore.QProcess.FailedToStart:
+            self.log.append("\nCould not start the admin helper (%s)." % ADMIN)
+            self.proc = None
+            self.refresh()
+
+    def finished(self, code, status):
+        QtCore.QTimer.singleShot(300, lambda: self.after_finish(code))
+
+    def after_finish(self, code):
+        self.log.append("\nDone (exit code %s)." % code)
+        self.log.append("Close Steam completely, then start Steam and the game again.")
+        self.proc = None
+        self.refresh()
+
+
+def main():
+    if "--text" in sys.argv:
+        info = DriverWindow.run_status(None)
+        print(json.dumps(info, indent=2, sort_keys=True))
+        return 0
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("sabyOS GPU Driver")
+    win = DriverWindow()
+    win.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

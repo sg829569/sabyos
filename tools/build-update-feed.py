@@ -871,6 +871,76 @@ HOTFIX41 = (
     'and beta update feeds and /etc/sabyos-release are version 1.6.0.40.'
 )
 
+HOTFIX42 = (
+    'Hotfix 42 (sabyOS 1.6.0.41): .NET fix and Funkstrap fix. '
+    'sabyos-wine-dotnet no longer fails on old 32-bit Wine profiles. '
+    'Wine 11 and Wine 12 on sabyOS are combined WoW64 builds: they run '
+    '32-bit and 64-bit apps in the shared 64-bit profile (~/.wine) and '
+    'cannot open an old #arch=win32 profile such as ~/.wine32, so every '
+    'boot logged "Wine Mono setup is not complete". The helper now skips '
+    'a legacy 32-bit profile when no installed Wine build can run it, logs '
+    'one line, and "sudo sabyos-wine-dotnet fix" finishes normally. Wine '
+    'Mono stays enabled for .NET Framework apps. sabyos-win-layer and '
+    'sabyOS Store no longer show .NET support as not installed because of '
+    'an old 32-bit profile. Funkstrap is a .NET 6 Desktop (WPF) x64 app, '
+    'not a .NET Framework app, so Wine Mono was not enough; extra Winetricks '
+    'DLLs are not needed. New helper sabyos-wine-dotnet6 installs the '
+    'official Microsoft .NET 6 Desktop Runtime 6.0.36 (x64) into the Wine '
+    'profile with a SHA-256 check, and sabyos-win-runner installs it '
+    'automatically on the first start of a Windows app that needs it. '
+    'Funkstrap gets the runtime on its next start after the update '
+    '(sabyos-installed-fix marks existing Funkstrap installs at boot; new '
+    'Store installs write the marker themselves). Roblox games still need '
+    'Roblox (Sober) because Roblox anti-cheat blocks Wine. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.41.'
+)
+
+HOTFIX43 = (
+    'Hotfix 43 (sabyOS 1.6.0.42): KDE Plasma repair, stable Vulkan driver, '
+    'touchpad and terminal repair, and task manager fixes. '
+    'KDE Plasma: the old boot repair started apt-get in the background with '
+    '10 s timeouts, 0 retries and wrote a "tried" marker even when it failed, '
+    'so at boot (Wi-Fi not connected yet) Plasma packages were never fixed. '
+    'New helper sabyos-plasma-fix logs to /var/lib/sabyos/plasma-fix.log and '
+    'writes /var/lib/sabyos/plasma-fix-status.json, runs "dpkg --configure -a" '
+    'first, waits for the apt lock, retries with longer timeouts, writes the '
+    'Plasma X11 session file, and sabyos-plasma-fix.timer retries every 2 '
+    'minutes until plasma-desktop, plasma-workspace and kwin-x11 are complete '
+    '(then it turns itself off). sabyos-installed-fix enables and starts the '
+    'timer and the service instead of the silent apt-get; sabyOS Store counts '
+    'the KDE Plasma extension as installed only when kwin_x11, kwin-x11 and '
+    'plasma-desktop are all present, so a partial install shows Install again. '
+    'GPU stutter: Mesa 25.0.7 from backports (Hotfix 31) caused graphics and '
+    'sound stutter after about 5 minutes in LOCKDOWN Protocol with its native '
+    'Vulkan renderer on AMD Picasso; the stock Debian 12 Mesa 22.3 driver '
+    'worked before. sabyos-gpu-fix now has two modes: stable (default, Mesa '
+    '22.3 and libdrm 2.4.114 from bookworm) and new (Mesa 25.0 from '
+    'backports). Existing systems switch to stable once at boot and '
+    'sabyos-gpu-fix.service downgrades the packages with apt-get '
+    '--allow-downgrades -t bookworm. New app "sabyOS GPU Driver" '
+    '(sabyos-gpu-driver) switches between stable and new with one click; '
+    '"sudo sabyos-gpu-fix new" or "fix" upgrades again for DXVK 3.x games; '
+    'the mode is saved in /etc/sabyos/gpu-driver.conf. Touchpad: '
+    'sabyos-touchpad fix loads i2c_hid, i2c_hid_acpi, hid_multitouch, '
+    'elan_i2c and psmouse now, rewrites /etc/modules-load.d/sabyos-touchpad.conf '
+    'and the Xorg libinput config; sabyos-touchpad report prints devices, '
+    'modules, I2C/ACPI names, dmesg and Xorg log lines. Terminal: '
+    'sabyos-installed-fix repairs a broken x-terminal-emulator link and logs '
+    'the terminal state; new launcher sabyos-terminal tries lxterminal, '
+    'Konsole, QTerminal, Xfce Terminal and xterm and the lxterminal.desktop '
+    'override makes the panel and menu use it. Task manager: a selected '
+    'process no longer loses its highlight and End task button after one 1.5 s '
+    'refresh (rebuild ignores its own selection signals and restores the row by '
+    'PID; whole row is highlighted); End task runs asynchronously, so the '
+    'window no longer freezes for 2 s, and the new helper sabyos-kill stops a '
+    'systemd service such as ollama.service with systemctl stop first, ends '
+    'the child process tree with SIGTERM then SIGKILL, and uses '
+    'sabyos-admin-run when the process belongs to root or another user. New '
+    'app "sabyOS Report" (sabyos-report) saves a support report (Plasma, '
+    'terminal, touchpad, GPU, Ollama, dmesg) without a terminal. Stable and '
+    'beta update feeds and /etc/sabyos-release are version 1.6.0.42.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -901,7 +971,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -945,7 +1015,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.40"
+    version = "1.6.0.42"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

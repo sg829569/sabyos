@@ -563,6 +563,77 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 43 (1.6.0.42) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-plasma-fix` (mode 0755; sync Plasma package repair,
+`fix`, `status`, `report`, log and status JSON, `dpkg --configure -a`,
+apt lock wait and network timeouts, disables its timer when complete),
+`etc/systemd/system/sabyos-plasma-fix.service` and
+`etc/systemd/system/sabyos-plasma-fix.timer` (oneshot + 2 minute retry
+timer; the timer symlink in `timers.target.wants` is created by
+`sabyos-installed-fix`, not shipped in the feed),
+`usr/local/bin/sabyos-gpu-driver` (mode 0755; PyQt5 app to switch driver
+modes) and `usr/share/applications/sabyos-gpu-driver.desktop`,
+`usr/local/bin/sabyos-kill` (mode 0755; ends a process tree, stops the
+systemd system service first and elevates via `sabyos-admin-run`),
+`usr/local/bin/sabyos-terminal` (mode 0755; tries five terminals and keeps
+the first that stays open), `usr/local/share/applications/lxterminal.desktop`
+(panel/menu launcher override using `sabyos-terminal`) and
+`usr/share/applications/sabyos-terminal.desktop`,
+`usr/local/bin/sabyos-report` (mode 0755; PyQt5 report window, `--text`,
+`--save`) and `usr/share/applications/sabyos-report.desktop`. Changed files:
+`usr/local/bin/sabyos-installed-fix` (`ensure_plasma_session` now enables
+and starts the Plasma fix timer/service instead of a silent background
+apt-get; new `ensure_terminals` repairs a broken x-terminal-emulator link
+and writes `/var/lib/sabyos/terminal-fix.log`; new
+`ensure_gpu_driver_mode` removes `/var/lib/sabyos/gpu-vulkan-ok` once so
+`sabyos-gpu-fix.service` switches to stable Mesa; `TOUCHPAD_MODULES_CONF`
+lists five modules and old sabyOS module files are updated),
+`usr/local/bin/sabyos-gpu-fix` (driver mode in `/etc/sabyos/gpu-driver.conf`,
+`stable` default with `downgrade_vulkan` using `apt-get --allow-downgrades
+-t bookworm` for Mesa and libdrm, `new`/`fix` upgrade, `--auto` follows the
+mode, `report` command, status adds `mode`), `usr/local/bin/sabyos-touchpad`
+(`fix` and `report` commands), `usr/local/bin/sabyos-store`
+(`desktop-plasma` installed check also needs `kwin_x11` and `kwin-x11`),
+`usr/local/bin/sabyos-check-deps` (requires the five new helpers),
+`etc/modules-load.d/sabyos-touchpad.conf` (five modules),
+`src/taskmanager/sabyos-taskmanager.cpp` and rebuilt
+`usr/local/bin/sabyos-taskmanager` (469,880 bytes; selection guard and
+restore by PID, whole-row selection, async kill through `sabyos-kill`,
+JSON result parsing), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed gains 11 files (677). The ISO
+carries the new helpers, desktop entries and systemd units; rebuild the ISO
+with the overlay as before (the task manager build needs the Qt5 dev headers
+and `CPLUS_INCLUDE_PATH` with `GL/gl.h`).
+
+**Hotfix 42 (1.6.0.41) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New file:
+`usr/local/bin/sabyos-wine-dotnet6` (mode 0755, Microsoft .NET 6 Desktop
+Runtime 6.0.36 x64 installer helper with the official Microsoft URL and
+SHA-256; `ensure` and `status`). Changed files:
+`usr/local/bin/sabyos-wine-dotnet` (reads `#arch=win32`/`win64` from
+`system.reg`, skips a legacy 32-bit prefix when no installed Wine has
+`lib/wine/i386-unix`, only gives a `win32` prefix to win32-capable Wines,
+`status` adds `arch` and `skipped`, `fix` exits 0 when only skipped
+prefixes remain), `usr/local/bin/sabyos-win-layer` and
+`usr/local/bin/sabyos-store` (.NET support counts `skipped` prefixes as
+fine; Store dialog note), `usr/local/bin/sabyos-win-runner` (reads the
+`.sabyos-needs-dotnet6-desktop` marker next to the program and runs
+`sabyos-wine-dotnet6 ensure` once before the first start; error hints say
+.NET Framework for `sabyos-wine-dotnet`), `usr/local/bin/sabyos-store-helper`
+(validator reads `windows_runtime: dotnet6-desktop`; writes the marker into
+`/opt/sabyos-community/ID`), `usr/local/bin/sabyos-installed-fix`
+(`ensure_community_windows_runtimes` writes the marker into an existing
+`/opt/sabyos-community/funkstrap`), `usr/local/bin/sabyos-check-deps`
+(requires `sabyos-wine-dotnet6`), `usr/share/sabyos/community-index.json`
+(Funkstrap entry `windows_runtime: dotnet6-desktop`; text mentions the
+.NET 6 Desktop Runtime and its 57 MB download), `usr/share/sabyos/win-layer.json`
+(dotnet note), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed gains 1 file (666). The ISO
+carries the new helper. `sabyos-magnify` is unchanged (still 1.6.0.40).
+
 **Hotfix 41 (1.6.0.40) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New file:
 `etc/pam.d/kde` (mode 0644, PAM password stack for the KDE lock screen).

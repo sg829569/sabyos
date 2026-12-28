@@ -1,0 +1,341 @@
+#!/usr/bin/python3
+"""sabyOS End task helper (Hotfix 43).
+
+Usage: sabyos-kill <pid> [--json] [--elevated]
+
+Ends a process and its child processes.  If the process belongs to a systemd
+system service (for example ollama.service), the service is stopped with
+"systemctl stop" first, so systemd does not start it again.  If the process
+belongs to another user or to a system service, the helper asks for
+administrator rights through sabyos-admin-run.
+
+The task manager starts this helper with QProcess, so the window stays
+responsive and shows the result when the helper exits.
+"""
+import json
+import os
+import pwd
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HELPER = "/usr/local/bin/sabyos-kill"
+ADMIN = "/usr/local/bin/sabyos-admin-run"
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def proc_stat(pid):
+    data = read_text("/proc/%d/stat" % pid)
+    if not data:
+        return None
+    close = data.rfind(")")
+    if close < 0:
+        return None
+    rest = data[close + 2:].split()
+    if len(rest) < 2:
+        return None
+    try:
+        ppid = int(rest[1])
+    except ValueError:
+        ppid = 0
+    return {"state": rest[0], "ppid": ppid}
+
+
+def alive(pid):
+    st = proc_stat(pid)
+    return st is not None and st.get("state") != "Z"
+
+
+def proc_name(pid):
+    name = read_text("/proc/%d/comm" % pid).strip()
+    if name:
+        return name
+    cmd = read_text("/proc/%d/cmdline" % pid).split("\0")
+    return os.path.basename(cmd[0]) if cmd and cmd[0] else "PID %d" % pid
+
+
+def proc_uid(pid):
+    for line in read_text("/proc/%d/status" % pid).splitlines():
+        if line.startswith("Uid:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    return int(parts[1])
+                except ValueError:
+                    return None
+    return None
+
+
+def user_name(uid):
+    if uid is None:
+        return ""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def all_procs():
+    procs = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return procs
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        st = proc_stat(pid)
+        if st is not None:
+            procs[pid] = st
+    return procs
+
+
+def process_tree(pid, procs):
+    """Return (pids with children first, all pids)."""
+    children = {}
+    for p, st in procs.items():
+        children.setdefault(st["ppid"], []).append(p)
+    order = []
+    seen = set()
+
+    def walk(p):
+        if p in seen:
+            return
+        seen.add(p)
+        for c in sorted(children.get(p, [])):
+            if c != os.getpid():
+                walk(c)
+        if p != os.getpid():
+            order.append(p)
+
+    walk(pid)
+    return order
+
+
+def unit_for_pid(pid):
+    """Return (unit, is_system_unit, cgroup_path)."""
+    text = read_text("/proc/%d/cgroup" % pid)
+    for line in text.splitlines():
+        if "::" not in line:
+            continue
+        path = line.split("::", 1)[1].strip()
+        comps = [c for c in path.split("/") if c]
+        if path.startswith("/system.slice/"):
+            for c in comps:
+                if c.endswith(".service"):
+                    return c, True, path
+                if c.endswith(".scope"):
+                    return None, False, path
+        elif path.startswith("/user.slice/") and any(c.startswith("user@") for c in comps):
+            seen_user = False
+            for c in comps:
+                if c.startswith("user@") and c.endswith(".service"):
+                    seen_user = True
+                    continue
+                if seen_user and c.endswith(".service"):
+                    return c, False, path
+    return None, False, ""
+
+
+def run_cmd(cmd, timeout):
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           timeout=timeout)
+        return p.returncode, (p.stdout or "").strip()
+    except subprocess.TimeoutExpired:
+        return -1, "timed out"
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def is_service_main(pid, unit):
+    """True when pid is the main process of a systemd service unit."""
+    if not unit:
+        return False
+    if shutil.which("systemctl"):
+        rc, out = run_cmd(["systemctl", "show", "-p", "MainPID", "--value", unit], 5)
+        out = out.strip()
+        if rc == 0 and out.isdigit():
+            return int(out) == pid
+    st = proc_stat(pid)
+    return bool(st and st.get("ppid") == 1)
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def finish(obj, code):
+    emit(obj)
+    return code
+
+
+def kill_signal(pids, sig):
+    errors = []
+    for p in pids:
+        if p == os.getpid() or p <= 1:
+            continue
+        try:
+            os.kill(p, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            errors.append(p)
+        except OSError:
+            pass
+    return errors
+
+
+def wait_gone(pids, seconds):
+    end = time.monotonic() + seconds
+    pending = list(pids)
+    while True:
+        pending = [p for p in pending if alive(p)]
+        if not pending or time.monotonic() >= end:
+            return pending
+        time.sleep(0.1)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    as_json = "--json" in flags
+    if len(args) != 1 or not args[0].isdigit():
+        msg = "Usage: sabyos-kill <pid> [--json]"
+        if as_json:
+            return finish({"ok": False, "error": msg}, 2)
+        print(msg, file=sys.stderr)
+        return 2
+    pid = int(args[0])
+    name = proc_name(pid) if os.path.exists("/proc/%d" % pid) else ""
+    base = {"pid": pid, "name": name}
+    if pid <= 1:
+        err = "PID 1 cannot be ended."
+        if as_json:
+            return finish(dict(base, ok=False, error=err), 1)
+        print(err, file=sys.stderr)
+        return 1
+    if pid == os.getpid():
+        err = "sabyos-kill cannot end itself."
+        if as_json:
+            return finish(dict(base, ok=False, error=err), 1)
+        print(err, file=sys.stderr)
+        return 1
+    if not alive(pid):
+        msg = "The process has already stopped."
+        if as_json:
+            return finish(dict(base, ok=True, killed=False, note=msg,
+                               unit=None, method="none", remaining=[]), 0)
+        print("%s (PID %d): %s" % (name or "Process", pid, msg))
+        return 0
+
+    uid = proc_uid(pid)
+    unit, is_system, cgroup = unit_for_pid(pid)
+    service_main = bool(is_system and unit and is_service_main(pid, unit))
+    base.update({"unit": unit, "user": user_name(uid), "system_unit": is_system})
+
+    elevated = "--elevated" in flags
+    need_admin = False
+    if os.geteuid() != 0 and uid is not None and uid != os.geteuid():
+        need_admin = True
+    if os.geteuid() != 0 and service_main:
+        # Only the main process of a system service needs root, so systemctl
+        # stop can run. A user process that happens to share a system unit
+        # cgroup (for example a process started by a CI agent) is killed
+        # directly; stopping that whole unit would be wrong and dangerous.
+        need_admin = True
+    if need_admin and not elevated:
+        if os.environ.get("SABYOS_KILL_NO_ADMIN") == "1" or not (
+                os.path.isfile(ADMIN) and os.access(ADMIN, os.X_OK)):
+            err = "Administrator rights are needed to end this process (user %s)." % base["user"]
+            if as_json:
+                return finish(dict(base, ok=False, error=err, method="none", remaining=[]), 1)
+            print(err, file=sys.stderr)
+            return 1
+        code, out = run_cmd([ADMIN, HELPER, str(pid), "--json", "--elevated"], 90)
+        parsed = None
+        for line in reversed(out.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    parsed = json.loads(line)
+                    break
+                except ValueError:
+                    pass
+        if parsed is not None:
+            emit(parsed)
+            return 0 if parsed.get("ok") else 1
+        tail = " | ".join(out.splitlines()[-2:]) if out else "no output"
+        err = "Administrator rights were not given (%s)." % tail
+        if as_json:
+            return finish(dict(base, ok=False, error=err, method="none", remaining=[]), 1)
+        print(err, file=sys.stderr)
+        return 1
+
+    procs = all_procs()
+    pids = process_tree(pid, procs)
+    if pid not in pids:
+        pids.append(pid)
+    methods = []
+    stop_rc = None
+    if unit and is_system and os.geteuid() == 0 and shutil.which("systemctl"):
+        stop_rc, out = run_cmd(["systemctl", "stop", unit], 30)
+        methods.append("systemctl stop %s (rc=%s)" % (unit, stop_rc))
+        if stop_rc == 0:
+            wait_gone([pid], 1.5)
+    elif unit and not is_system and os.geteuid() == uid and shutil.which("systemctl"):
+        if os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            rc, out = run_cmd(["systemctl", "--user", "stop", unit], 20)
+            methods.append("systemctl --user stop %s (rc=%s)" % (unit, rc))
+            if rc == 0:
+                wait_gone([pid], 1.0)
+
+    remaining = [p for p in pids if alive(p)]
+    if remaining:
+        kill_signal(remaining, signal.SIGTERM)
+        methods.append("SIGTERM")
+        remaining = wait_gone(remaining, 2.5)
+    if remaining:
+        kill_signal(remaining, signal.SIGKILL)
+        methods.append("SIGKILL")
+        remaining = wait_gone(remaining, 0.7)
+    target_alive = alive(pid)
+    remaining = [p for p in remaining if alive(p)]
+    ok = (not target_alive) and (not remaining)
+    if ok:
+        if stop_rc == 0 and unit:
+            msg = "Stopped %s and ended %s (PID %d)." % (unit, name or "process", pid)
+        else:
+            msg = "Ended %s (PID %d)." % (name or "process", pid)
+        if as_json:
+            return finish(dict(base, ok=True, killed=True, method=", ".join(methods) or "none",
+                               remaining=[], message=msg), 0)
+        print(msg)
+        return 0
+    err = ""
+    if target_alive:
+        err = "The process is still running (permission denied or it restarts at once)."
+    elif remaining:
+        err = "The main process stopped, but some child processes are still running."
+    if as_json:
+        return finish(dict(base, ok=False, killed=not target_alive, error=err,
+                           method=", ".join(methods) or "none",
+                           remaining=remaining), 1)
+    print("%s (PID %d): %s" % (name or "Process", pid, err), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -85,7 +85,7 @@ except Exception:
 runtimes = data.get("runtimes") or []
 ok = (bool(runtimes) and all(r.get("cached") for r in runtimes)
       and not data.get("homes_missing_msi")
-      and all(p.get("mono") for p in data.get("prefixes") or []))
+      and all(p.get("mono") or p.get("skipped") for p in data.get("prefixes") or []))
 raise SystemExit(0 if ok else 1)'
             return $?
             ;;

@@ -1,0 +1,454 @@
+#!/usr/bin/python3
+"""sabyOS KDE Plasma repair helper (Hotfix 43).
+
+Usage:
+  sabyos-plasma-fix fix       Install missing KDE Plasma packages now (root).
+  sabyos-plasma-fix status    JSON: Plasma packages, session file, timer, log.
+  sabyos-plasma-fix report    Short text report for support.
+  sabyos-plasma-fix help
+
+The old boot repair started apt-get in the background with short timeouts.
+At boot the Wi-Fi is often not connected yet, so the install failed, and a
+fresh "tried" marker stopped all retries for 10 minutes.  This helper logs
+what it does, keeps trying through sabyos-plasma-fix.timer until the
+packages are installed, and turns the timer off when Plasma is complete.
+It also runs "dpkg --configure -a" first when an earlier install was
+interrupted.  SABYOS_ROOT is used by host tests only.
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+LOG = "/var/lib/sabyos/plasma-fix.log"
+STATE = "/var/lib/sabyos/plasma-fix-status.json"
+MARKER = "/var/lib/sabyos/plasma-fix-tried"
+LOCK = "/run/sabyos-plasma-fix.lock"
+TIMER_LINK = "/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
+TIMER_UNIT = "/etc/systemd/system/sabyos-plasma-fix.timer"
+SERVICE_UNIT = "/etc/systemd/system/sabyos-plasma-fix.service"
+HELPER = "/usr/local/bin/sabyos-plasma-fix"
+MAX_LOG = 65536
+
+PLASMA_SESSION_DESKTOP = """[Desktop Entry]
+Type=XSession
+Exec=/usr/bin/startplasma-x11
+TryExec=/usr/bin/startplasma-x11
+DesktopNames=KDE
+Name=KDE Plasma (X11)
+Comment=KDE Plasma 5.27 (X11)
+"""
+
+PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11")
+PLASMA_PACKAGES = (
+    "plasma-desktop", "plasma-workspace", "kwin-x11", "systemsettings",
+    "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
+    "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
+    "powerdevil",
+)
+PLASMA_OPTIONAL_PACKAGES = tuple(p for p in PLASMA_PACKAGES
+                                 if p not in PLASMA_CORE_PACKAGES)
+
+
+def rpath(path):
+    return PREFIX + path
+
+
+def now_text():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def log(text):
+    line = "%s %s\n" % (now_text(), text)
+    path = rpath(LOG)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def write_text(path, text, mode=0o644):
+    try:
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        tmp = path + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def dpkg_installed(package):
+    text = read_text(rpath("/var/lib/dpkg/status"))
+    if not text:
+        return False
+    pat = re.compile(r"(?m)^Package: %s$" % re.escape(package))
+    for stanza in text.split("\n\n"):
+        if pat.search(stanza) and re.search(r"(?m)^Status: install ok installed$", stanza):
+            return True
+    return False
+
+
+def plasma_present():
+    return (dpkg_installed("plasma-desktop")
+            or os.path.isfile(rpath("/usr/bin/startplasma-x11")))
+
+
+def missing_packages():
+    """Return the core Plasma packages/files that are missing."""
+    if not plasma_present():
+        return []
+    missing = []
+    for pkg in PLASMA_CORE_PACKAGES:
+        if not dpkg_installed(pkg):
+            missing.append(pkg)
+    if not os.path.isfile(rpath("/usr/bin/startplasma-x11")) and "plasma-workspace" not in missing:
+        missing.append("plasma-workspace")
+    if not os.path.isfile(rpath("/usr/bin/kwin_x11")) and "kwin-x11" not in missing:
+        missing.append("kwin-x11")
+    return missing
+
+
+def missing_optional():
+    if not plasma_present():
+        return []
+    return [pkg for pkg in PLASMA_OPTIONAL_PACKAGES if not dpkg_installed(pkg)]
+
+
+def session_file_ok():
+    text = read_text(rpath("/usr/share/xsessions/plasma.desktop"))
+    return ("Exec=/usr/bin/startplasma-x11" in text and
+            "TryExec=/usr/bin/startplasma-x11" in text)
+
+
+def fix_session_file():
+    xsessions = rpath("/usr/share/xsessions")
+    session_file = xsessions + "/plasma.desktop"
+    try:
+        os.makedirs(xsessions, exist_ok=True)
+        os.chmod(xsessions, 0o755)
+        text = read_text(session_file)
+        if not session_file_ok():
+            write_text(session_file, PLASMA_SESSION_DESKTOP, 0o644)
+        else:
+            os.chmod(session_file, 0o644)
+    except OSError:
+        pass
+
+
+def timer_enabled():
+    return os.path.lexists(rpath(TIMER_LINK))
+
+
+def systemd_live():
+    return not PREFIX and os.path.isdir("/run/systemd/system")
+
+
+def run_systemctl(args, timeout=20):
+    if not systemd_live():
+        return
+    try:
+        subprocess.run(["systemctl"] + args, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=timeout)
+    except Exception:
+        pass
+
+
+def start_systemctl(args):
+    if not systemd_live():
+        return
+    try:
+        subprocess.Popen(["systemctl"] + args, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception:
+        pass
+
+
+def enable_timer(start_now=True):
+    try:
+        os.makedirs(os.path.dirname(rpath(TIMER_LINK)), exist_ok=True)
+        if not os.path.lexists(rpath(TIMER_LINK)):
+            os.symlink(TIMER_UNIT, rpath(TIMER_LINK))
+    except OSError:
+        pass
+    if start_now and systemd_live():
+        run_systemctl(["daemon-reload"], 25)
+        start_systemctl(["start", "--no-block", "sabyos-plasma-fix.timer"])
+
+
+def disable_timer():
+    if not timer_enabled():
+        return
+    try:
+        os.unlink(rpath(TIMER_LINK))
+    except OSError:
+        pass
+    if systemd_live():
+        run_systemctl(["daemon-reload"], 25)
+        run_systemctl(["stop", "sabyos-plasma-fix.timer"], 15)
+
+
+def read_state():
+    try:
+        data = json.loads(read_text(rpath(STATE)) or "{}")
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return data
+
+
+def write_state(**values):
+    state = read_state()
+    state.update(values)
+    state["updated"] = now_text()
+    write_text(rpath(STATE), json.dumps(state, indent=2, sort_keys=True) + "\n", 0o644)
+
+
+def log_tail(lines=25):
+    text = read_text(rpath(LOG))
+    if not text:
+        return []
+    return text.rstrip("\n").splitlines()[-lines:]
+
+
+def status_obj():
+    present = plasma_present()
+    missing = missing_packages()
+    complete = bool(present and not missing and session_file_ok())
+    state = read_state()
+    return {
+        "ok": True,
+        "installed": bool(present),
+        "complete": complete,
+        "missing": missing,
+        "missing_optional": missing_optional(),
+        "kwin_x11": os.path.isfile(rpath("/usr/bin/kwin_x11")),
+        "startplasma_x11": os.path.isfile(rpath("/usr/bin/startplasma-x11")),
+        "session_file": rpath("/usr/share/xsessions/plasma.desktop"),
+        "session_ok": session_file_ok(),
+        "timer_enabled": timer_enabled(),
+        "helper": os.path.isfile(rpath(HELPER)),
+        "attempts": int(state.get("attempts") or 0),
+        "last_try": state.get("last_try") or "",
+        "last_error": state.get("last_error") or "",
+        "last_ok": state.get("ok"),
+        "log_tail": log_tail(),
+    }
+
+
+def apt_base(apt):
+    return [apt,
+            "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::Check-Date=false",
+            "-o", "Acquire::http::Timeout=20",
+            "-o", "Acquire::https::Timeout=20",
+            "-o", "Acquire::Retries=1",
+            "-o", "DPkg::Lock::Timeout=180",
+            "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold"]
+
+
+def apt_tail(out):
+    lines = [line for line in (out or "").strip().splitlines() if line.strip()]
+    return " | ".join(lines[-3:]) if lines else ""
+
+
+def run_cmd(cmd, timeout=300, env=None):
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=timeout, env=env)
+        return p.returncode, p.stdout or ""
+    except subprocess.TimeoutExpired:
+        return -1, "timed out"
+    except OSError as exc:
+        return -1, str(exc)
+
+
+def find_tool(name, fallbacks):
+    for cand in fallbacks:
+        if os.path.isfile(rpath(cand)) and os.access(rpath(cand), os.X_OK):
+            if PREFIX:
+                return rpath(cand)
+            return cand
+    return None
+
+
+def repair():
+    """Repair missing Plasma packages. Returns 0 when complete, 1 on retry."""
+    fix_session_file()
+    if not plasma_present():
+        state = read_state()
+        if state.get("installed") is not False or timer_enabled():
+            log("KDE Plasma is not installed; nothing to repair.")
+        write_state(ok=True, installed=False, missing=[], last_error="")
+        disable_timer()
+        return 0
+    missing = missing_packages()
+    if not missing:
+        if session_file_ok():
+            log("KDE Plasma is complete.")
+        write_state(ok=True, installed=True, missing=[], last_error="")
+        try:
+            os.unlink(rpath(MARKER))
+        except OSError:
+            pass
+        disable_timer()
+        return 0
+    if os.environ.get("SABYOS_PLASMA_NO_APT") == "1":
+        log("Plasma packages are missing (%s); apt is disabled for this run." % " ".join(missing))
+        return 0
+    lock_path = rpath(LOCK if not PREFIX else "/tmp/sabyos-plasma-fix.lock")
+    try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        lock_fh = open(lock_path, "w")
+        fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("Another Plasma repair is already running.")
+        return 0
+    apt = find_tool("apt-get", ("/usr/bin/apt-get", "/bin/apt-get"))
+    dpkg = find_tool("dpkg", ("/usr/bin/dpkg", "/bin/dpkg"))
+    if not apt:
+        log("apt-get was not found.")
+        return 1
+    state = read_state()
+    attempts = int(state.get("attempts") or 0) + 1
+    write_state(ok=False, installed=True, missing=missing, attempts=attempts,
+                last_try=now_text(), last_error="")
+    log("Plasma repair attempt %d: installing %s (missing: %s)"
+        % (attempts, " ".join(PLASMA_PACKAGES), " ".join(missing)))
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    env.pop("SABYOS_ROOT", None)
+    if not PREFIX:
+        clock = find_tool("sabyos-clock", ("/usr/local/bin/sabyos-clock",))
+        if clock:
+            run_cmd([clock, "fix"], 60, env)
+    # A stopped update can leave dpkg half configured; apt then fails on
+    # every try until dpkg --configure -a has run.
+    if dpkg:
+        rc, out = run_cmd([dpkg, "--configure", "-a"], 300, env)
+        if rc != 0:
+            log("dpkg --configure -a rc=%s: %s" % (rc, apt_tail(out)))
+    base = apt_base(apt)
+    rc, out = run_cmd(base + ["update"], 300, env)
+    if rc != 0:
+        err = "Could not download the package list (network not ready yet?)"
+        log("apt-get update rc=%s: %s" % (rc, apt_tail(out)))
+        write_state(ok=False, last_error=err,
+                    missing=missing_packages() or missing)
+        return 1
+    log("Installing KDE Plasma packages with apt-get...")
+    rc, out = run_cmd(base + ["-y", "--no-install-recommends", "install"]
+                      + list(PLASMA_PACKAGES), 1200, env)
+    if rc != 0:
+        err = "The KDE Plasma packages could not be installed."
+        log("apt-get install rc=%s: %s" % (rc, apt_tail(out)))
+        write_state(ok=False, last_error=err,
+                    missing=missing_packages() or missing)
+        return 1
+    fix_session_file()
+    missing = missing_packages()
+    if missing:
+        err = "Packages are still missing: " + " ".join(missing)
+        log(err)
+        write_state(ok=False, last_error=err, missing=missing)
+        return 1
+    log("KDE Plasma repair complete.")
+    write_state(ok=True, installed=True, missing=[], last_error="")
+    try:
+        os.unlink(rpath(MARKER))
+    except OSError:
+        pass
+    disable_timer()
+    return 0
+
+
+def cmd_report():
+    info = status_obj()
+    lines = []
+    lines.append("KDE Plasma repair status")
+    lines.append("  installed: %s" % ("yes" if info["installed"] else "no"))
+    if info["installed"]:
+        lines.append("  complete: %s" % ("yes" if info["complete"] else "no"))
+        lines.append("  missing core packages: %s"
+                     % (", ".join(info["missing"]) or "none"))
+        if info["missing_optional"]:
+            lines.append("  missing optional packages: %s"
+                         % ", ".join(info["missing_optional"]))
+        lines.append("  /usr/bin/startplasma-x11: %s"
+                     % ("yes" if info["startplasma_x11"] else "no"))
+        lines.append("  /usr/bin/kwin_x11: %s"
+                     % ("yes" if info["kwin_x11"] else "no"))
+        lines.append("  session file ok: %s" % ("yes" if info["session_ok"] else "no"))
+        lines.append("  retry timer enabled: %s" % ("yes" if info["timer_enabled"] else "no"))
+        lines.append("  repair attempts: %s" % info["attempts"])
+        if info["last_try"]:
+            lines.append("  last try: %s" % info["last_try"])
+        if info["last_error"]:
+            lines.append("  last error: %s" % info["last_error"])
+    lines.append("  log: %s" % (", ".join(log_tail(12)) or "(empty)"))
+    print("\n".join(lines))
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "fix"
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if cmd == "status":
+        emit(status_obj())
+        return 0
+    if cmd in ("report", "log"):
+        return cmd_report()
+    if cmd in ("fix", "--systemd", "repair"):
+        if os.geteuid() != 0 and not PREFIX:
+            admin = find_tool("sabyos-admin-run", ("/usr/local/bin/sabyos-admin-run",))
+            if admin and cmd != "--systemd":
+                os.execv(admin, [admin, HELPER, "fix"])
+            print("Administrator rights are needed. Run: sudo sabyos-plasma-fix", file=sys.stderr)
+            return 1
+        try:
+            return repair()
+        except Exception as exc:
+            log("error: %s" % exc)
+            write_state(ok=False, last_error=str(exc))
+            return 1
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

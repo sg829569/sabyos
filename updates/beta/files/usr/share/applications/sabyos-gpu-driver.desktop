@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS GPU Driver
+Comment=Switch between the stable and the new Vulkan driver for AMD graphics
+Exec=/usr/local/bin/sabyos-gpu-driver
+Icon=video-display
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true

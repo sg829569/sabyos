@@ -1,0 +1,324 @@
+#!/usr/bin/python3
+"""sabyOS Report: save a support report without using a terminal.
+
+Usage:
+  sabyos-report            Open the report window (Start menu > sabyOS Report).
+  sabyos-report --text     Print the report.
+  sabyos-report --save     Save the report to ~/sabyos-report.txt and print the path.
+
+The report shows KDE Plasma repair status, the terminal check, touchpad
+devices and modules, GPU/Vulkan driver mode, Ollama processes and recent
+graphics/kernel log lines. Hotfix 43.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+TITLE = "sabyOS Report"
+
+
+def run(cmd, timeout=15):
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           timeout=timeout)
+        return (p.stdout or "").strip()
+    except Exception as exc:
+        return "(could not run %s: %s)" % (" ".join(cmd), exc)
+
+
+def read_text(path, limit=200000):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit).strip()
+    except OSError:
+        return ""
+
+
+def tail(text, lines=15):
+    if not text:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def which_cmd(name):
+    for folder in ("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        p = os.path.join(folder, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which(name) or ""
+
+
+def section(out, title, body):
+    out.append("")
+    out.append("== %s ==" % title)
+    out.append(body.strip() if body and body.strip() else "(no data)")
+
+
+def terminal_section():
+    lines = []
+    for name in ("lxterminal", "konsole", "xterm", "qterminal", "xfce4-terminal"):
+        p = which_cmd(name)
+        lines.append("  %-16s %s" % (name + ":", p or "not installed"))
+    link = "/usr/bin/x-terminal-emulator"
+    if os.path.lexists(link):
+        target = os.path.realpath(link)
+        ok = os.path.isfile(target) and os.access(target, os.X_OK)
+        lines.append("  x-terminal-emulator -> %s (%s)" % (target, "working" if ok else "BROKEN"))
+    else:
+        lines.append("  x-terminal-emulator: missing")
+    wrapper = "/usr/local/bin/sabyos-terminal"
+    lines.append("  sabyos-terminal wrapper: %s" % ("yes" if os.access(wrapper, os.X_OK) else "no"))
+    log = "/var/lib/sabyos/terminal-fix.log"
+    text = read_text(log)
+    if text:
+        lines.append("  /var/lib/sabyos/terminal-fix.log:")
+        lines.extend("    " + ln for ln in text.splitlines()[-8:])
+    ulog = "/tmp/sabyos-terminal-%d.log" % os.getuid()
+    utext = read_text(ulog)
+    if utext:
+        lines.append("  %s:" % ulog)
+        lines.extend("    " + ln for ln in utext.splitlines()[-8:])
+    return "\n".join(lines)
+
+
+def ollama_section():
+    lines = []
+    found = []
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            comm = read_text("/proc/%s/comm" % name).strip()
+            if "ollama" in comm.lower():
+                cmd = read_text("/proc/%s/cmdline" % name).replace("\0", " ").strip()
+                uid = ""
+                for ln in read_text("/proc/%s/status" % name).splitlines():
+                    if ln.startswith("Uid:"):
+                        uid = ln.split()[1]
+                        break
+                cg = read_text("/proc/%s/cgroup" % name)
+                unit = ""
+                m = re.search(r"/([^/]+\.service)\s*$", cg.strip().splitlines()[-1] if cg.strip() else "")
+                if m:
+                    unit = m.group(1)
+                found.append("  PID %s uid=%s comm=%s unit=%s cmd=%s"
+                             % (name, uid, comm, unit or "-", cmd[:120]))
+    except OSError:
+        pass
+    if found:
+        lines.append("Ollama processes found (%d):" % len(found))
+        lines.extend(found[:12])
+    else:
+        lines.append("Ollama processes: none found")
+    if which_cmd("systemctl"):
+        lines.append("  ollama.service: %s" % (run(["systemctl", "is-active", "ollama.service"], 8) or "unknown"))
+        lines.append("  user ollama.service: %s" % (run(["systemctl", "--user", "is-active", "ollama.service"], 8) or "unknown"))
+    return "\n".join(lines)
+
+
+def build_report():
+    out = []
+    out.append("sabyOS support report")
+    out.append("date: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    release = read_text("/etc/sabyos-release") or "unknown"
+    out.append("sabyOS release: %s" % release.splitlines()[0])
+    out.append("host: %s   user: %s   kernel: %s" % (
+        os.uname().nodename, os.environ.get("USER") or os.getuid(), os.uname().release))
+    out.append("session: desktop=%s session=%s" % (
+        os.environ.get("XDG_CURRENT_DESKTOP", "?"), os.environ.get("XDG_SESSION_DESKTOP", "?")))
+
+    # Plasma repair helper (read only).
+    helper = which_cmd("sabyos-plasma-fix")
+    if helper:
+        section(out, "KDE Plasma", run([helper, "report"], 20))
+    else:
+        section(out, "KDE Plasma", "sabyos-plasma-fix is not installed (update is old).\n" + run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n", "plasma-desktop", "plasma-workspace", "kwin-x11"], 10))
+
+    section(out, "Terminal", terminal_section())
+
+    helper = which_cmd("sabyos-touchpad")
+    if helper:
+        section(out, "Touchpad", run([helper, "report"], 30))
+    else:
+        section(out, "Touchpad", "sabyos-touchpad is not installed (update is old).")
+
+    gpu = []
+    helper = which_cmd("sabyos-gpu-fix")
+    if helper:
+        gpu.append(run([helper, "report"], 20))
+    else:
+        gpu.append("sabyos-gpu-fix is not installed (update is old).")
+    gpu.append("  /etc/sabyos/gpu-driver.conf: %s"
+               % (read_text("/etc/sabyos/gpu-driver.conf").replace("\n", " | ") or "missing (stable default)"))
+    gpu.append("  gpu-vulkan-ok: %s" % (read_text("/var/lib/sabyos/gpu-vulkan-ok").replace("\n", " | ") or "missing"))
+    glog = read_text("/var/log/sabyos-gpu-fix.log")
+    if glog:
+        gpu.append("  /var/log/sabyos-gpu-fix.log (last lines):")
+        gpu.extend("    " + ln for ln in tail(glog, 12).splitlines())
+    section(out, "GPU and Vulkan driver", "\n".join(gpu))
+
+    section(out, "Ollama and task manager", ollama_section())
+
+    # Graphics/hardware summary.
+    info = []
+    lspci = which_cmd("lspci")
+    if lspci:
+        text = run([lspci, "-nnk"], 15)
+        blocks = text.split("\n\n")
+        for block in blocks:
+            if re.search(r"VGA compatible|Display controller|3D controller|Audio device", block):
+                info.append("\n".join("  " + ln for ln in block.splitlines()[:5]))
+    mem = read_text("/proc/meminfo")
+    for key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+        m = re.search(r"^%s:\s*(.+)$" % key, mem, re.M)
+        if m:
+            info.append("  %s: %s" % (key, m.group(1).strip()))
+    info.append("  df /: " + " | ".join(run(["df", "-h", "/"], 8).splitlines()[-1:]))
+    pkgs = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n",
+                "mesa-vulkan-drivers", "libgl1-mesa-dri", "libdrm2",
+                "plasma-desktop", "plasma-workspace", "kwin-x11",
+                "lxterminal", "konsole", "xserver-xorg-input-libinput"], 10)
+    if pkgs and not pkgs.startswith("(could not"):
+        info.append("  packages:")
+        info.extend("    " + ln for ln in pkgs.splitlines())
+    audit = run(["dpkg", "--audit"], 15) if which_cmd("dpkg") else ""
+    info.append("  dpkg --audit: %s" % (audit if audit else "clean"))
+    if which_cmd("systemctl"):
+        failed = run(["systemctl", "--failed", "--no-legend", "--plain"], 10)
+        info.append("  failed systemd units: %s" % (failed.replace("\n", " | ")[:300] or "none"))
+    section(out, "System", "\n".join(info))
+
+    dmesg = run(["dmesg"], 10) if which_cmd("dmesg") else ""
+    if dmesg and not dmesg.startswith("(could not"):
+        hits = [ln for ln in dmesg.splitlines()
+                if re.search(r"amdgpu|gpu reset|ring |vulkan|snd_hda|hdaudio|i2c|hid|touchpad|elan|rtw88|oom|killed process", ln, re.I)]
+        section(out, "Kernel log (graphics, audio, touchpad, network)", "\n".join(hits[-30:]))
+    else:
+        section(out, "Kernel log (graphics, audio, touchpad, network)", dmesg or "dmesg is not readable by this user")
+
+    out.append("")
+    out.append("End of report.")
+    return "\n".join(out)
+
+
+def save_report(text, path=None):
+    if path is None:
+        path = os.path.join(os.path.expanduser("~"), "sabyos-report.txt")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        os.chmod(path, 0o644)
+        return path
+    except OSError as exc:
+        sys.stderr.write("Could not save %s: %s\n" % (path, exc))
+        return ""
+
+
+def run_gui():
+    from PyQt5 import QtCore, QtGui, QtWidgets
+
+    style = """
+    QWidget { background: #17191f; color: #f2f4f8; font-size: 14px; }
+    QLabel#title { font-size: 22px; font-weight: 600; }
+    QLabel#sub { color: #aeb6c4; }
+    QTextEdit { background: #101217; border: 1px solid #2d3340; border-radius: 8px;
+                font-family: "DejaVu Sans Mono", monospace; font-size: 11px; }
+    QPushButton { background: #2f6fde; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+    QPushButton:hover { background: #3e7ff0; }
+    """
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName(TITLE)
+    win = QtWidgets.QWidget()
+    win.setWindowTitle(TITLE)
+    win.setMinimumSize(860, 620)
+    win.setStyleSheet(style)
+    layout = QtWidgets.QVBoxLayout(win)
+    layout.setContentsMargins(22, 18, 22, 18)
+    layout.setSpacing(12)
+
+    title = QtWidgets.QLabel("sabyOS Report")
+    title.setObjectName("title")
+    layout.addWidget(title)
+    sub = QtWidgets.QLabel("This report helps find problems with KDE Plasma, the terminal, "
+                           "the touchpad, the GPU driver and Ollama. It has no passwords. "
+                           "Click Save and send the file.")
+    sub.setObjectName("sub")
+    sub.setWordWrap(True)
+    layout.addWidget(sub)
+
+    editor = QtWidgets.QTextEdit()
+    editor.setReadOnly(True)
+    layout.addWidget(editor, 1)
+
+    status = QtWidgets.QLabel("")
+    status.setObjectName("sub")
+    layout.addWidget(status)
+
+    buttons = QtWidgets.QHBoxLayout()
+    save_btn = QtWidgets.QPushButton("Save report...")
+    buttons.addWidget(save_btn)
+    copy_btn = QtWidgets.QPushButton("Copy report")
+    buttons.addWidget(copy_btn)
+    refresh_btn = QtWidgets.QPushButton("Refresh")
+    buttons.addWidget(refresh_btn)
+    buttons.addStretch(1)
+    close_btn = QtWidgets.QPushButton("Close")
+    buttons.addWidget(close_btn)
+    layout.addLayout(buttons)
+
+    def refresh():
+        status.setText("Collecting data...")
+        QtWidgets.QApplication.processEvents()
+        editor.setPlainText(build_report())
+        status.setText("Report ready.")
+
+    def save():
+        default = os.path.join(os.path.expanduser("~"), "sabyos-report.txt")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(win, "Save sabyOS report", default,
+                                                        "Text files (*.txt);;All files (*)")
+        if not path:
+            return
+        written = save_report(editor.toPlainText(), path)
+        if written:
+            status.setText("Saved to %s" % written)
+
+    def copy():
+        QtWidgets.QApplication.clipboard().setText(editor.toPlainText())
+        status.setText("Report copied to the clipboard.")
+
+    save_btn.clicked.connect(save)
+    copy_btn.clicked.connect(copy)
+    refresh_btn.clicked.connect(refresh)
+    close_btn.clicked.connect(win.close)
+    win.show()
+    refresh()
+    return app.exec_()
+
+
+def main():
+    args = sys.argv[1:]
+    if "--text" in args:
+        print(build_report())
+        return 0
+    if "--save" in args:
+        text = build_report()
+        path = save_report(text)
+        if not path:
+            return 1
+        print(path)
+        return 0
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__.strip())
+        return 0
+    return run_gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

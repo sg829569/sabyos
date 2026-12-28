@@ -315,6 +315,122 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 43 (sabyOS 1.6.0.42):** **KDE Plasma repair, stable Vulkan
+driver, touchpad and terminal repair, task manager fixes.**
+
+- **KDE Plasma login fixed after an update.** The boot repair in
+  `ensure_plasma_session` started `apt-get` in the background with 10 s
+  timeouts, 0 retries and wrote `/var/lib/sabyos/plasma-fix-tried` even when
+  it failed. At boot Wi-Fi is not connected yet, so the install always
+  failed and every retry was blocked for 10 minutes. New helper
+  `sabyos-plasma-fix` logs to `/var/lib/sabyos/plasma-fix.log` and writes
+  `/var/lib/sabyos/plasma-fix-status.json`; it runs `dpkg --configure -a`
+  first, waits for the apt lock, uses 20 s network timeouts with 1 retry,
+  installs the KDE Plasma package list (`plasma-desktop`, `plasma-workspace`,
+  `kwin-x11` and the rest) and fixes `/usr/share/xsessions/plasma.desktop`.
+  New `sabyos-plasma-fix.service` and `sabyos-plasma-fix.timer` retry every
+  2 minutes until Plasma is complete, then turn the timer off.
+  `sabyos-installed-fix` enables the timer and starts the service instead of
+  the silent apt-get command. sabyOS Store now counts the KDE Plasma
+  extension as installed only when `plasma-desktop`, `kwin-x11` and
+  `/usr/bin/kwin_x11` exist, so a partial install shows the Install button
+  again. `sabyos-plasma-fix status` and `report` show what is missing and
+  the last error.
+- **Graphics and sound stutter after the Vulkan driver update fixed.**
+  Hotfix 31 moved Mesa Vulkan from the Debian 12 version 22.3.6 to the
+  bookworm-backports version 25.0.7 (and libdrm to 2.4.123). LOCKDOWN
+  Protocol uses its native Vulkan renderer, and on the AMD Picasso laptop
+  the game stuttered with graphics and sound after about 5 minutes, then
+  only a restart helped; before the update it ran smoothly. `sabyos-gpu-fix`
+  now has two driver modes saved in `/etc/sabyos/gpu-driver.conf`: `stable`
+  (default: Debian 12 Mesa 22.3.6 and libdrm 2.4.114) and `new` (Mesa 25.0
+  from bookworm-backports, needed by DXVK 3.x and some newer Steam/Proton
+  games). `sabyos-installed-fix` switches existing systems once
+  (`ensure_gpu_driver_mode`) and lets `sabyos-gpu-fix.service` downgrade the
+  packages with `apt-get --allow-downgrades -t bookworm`; when the stock
+  driver is already active it only records the state. New app **sabyOS GPU
+  Driver** (`sabyos-gpu-driver`, Start menu) shows the current driver and
+  switches between stable and new in one click. `sudo sabyos-gpu-fix new`
+  or `fix` selects and installs the newer driver; `sudo sabyos-gpu-fix
+  stable` selects and installs the stable driver. `--auto` follows the saved
+  mode. `sabyos-gpu-fix report` shows the mode, Mesa versions and log.
+- **Touchpad diagnostics and module reload.** `sabyos-touchpad fix` loads
+  `i2c_hid`, `i2c_hid_acpi`, `hid_multitouch`, `elan_i2c` and `psmouse` now,
+  rewrites `/etc/modules-load.d/sabyos-touchpad.conf` and the Xorg libinput
+  config, and reports which touchpad is visible. `sabyos-touchpad report`
+  prints input devices, loaded modules, I2C and ACPI device names, dmesg
+  lines and Xorg log lines. The overlay `modules-load.d` file now lists all
+  five modules, and `sabyos-installed-fix` updates an old sabyOS module file.
+- **Terminal that does not open.** New launcher `sabyos-terminal` tries
+  lxterminal, Konsole, QTerminal, Xfce Terminal and xterm and keeps the
+  first one that stays open (a terminal that crashes is skipped). The new
+  `/usr/local/share/applications/lxterminal.desktop` makes the LXDE panel
+  and menu button use this launcher, and a new "Terminal" menu entry runs it
+  too. `sabyos-installed-fix` (`ensure_terminals`) repairs a broken
+  `/etc/alternatives/x-terminal-emulator` link and writes
+  `/var/lib/sabyos/terminal-fix.log`.
+- **Task manager: selection stays highlighted and Ollama can be ended.**
+  `ProcessesPage::refresh()` cleared the table every 1.5 s, and `clear()`
+  fired `itemSelectionChanged`, which reset the selected PID and disabled
+  **End task**. The rebuild now ignores those signals, restores the selected
+  row by PID after every refresh and highlights the whole row. **End task**
+  runs in the background, so the window no longer freezes for 2 seconds. The
+  new helper `sabyos-kill` stops a systemd system service such as
+  `ollama.service` with `systemctl stop` first (so systemd does not restart
+  it), ends child processes with SIGTERM then SIGKILL, and asks for
+  administrator rights through `sabyos-admin-run` when the process belongs
+  to root or another user. The result is shown in the status line. The
+  task manager binary is rebuilt (469,880 bytes).
+- **sabyOS Report (no terminal needed).** New app `sabyos-report` (Start
+  menu > **sabyOS Report**) collects Plasma repair state, terminal check,
+  touchpad report, GPU driver mode and log, Ollama processes and dmesg
+  lines. **Save report...** writes `~/sabyos-report.txt`; **Copy report**
+  copies it. `sabyos-report --text` and `--save` work in a terminal.
+- **Not verified on the laptop hardware.** The new helpers and checks ran on
+  the build host; the Plasma package install, the Mesa downgrade on the real
+  laptop, touchpad hardware, the terminal failure and ending the real Ollama
+  service were not run there. If a problem remains, open **sabyOS Report**
+  and send the saved report.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.42.
+
+**Hotfix 42 (sabyOS 1.6.0.41):** **.NET fix and Funkstrap fix.**
+
+- **`sudo sabyos-wine-dotnet fix` fixed.** Wine 11 and Wine 12 on sabyOS are
+  combined WoW64 builds: they run 32-bit and 64-bit apps in the shared 64-bit
+  profile (`~/.wine`) and cannot open an old pure 32-bit Wine profile
+  (`#arch=win32`, for example `~/.wine32`). The boot service and
+  `sabyos-wine-dotnet fix` failed every time with "Wine Mono setup is not
+  complete". `sabyos-wine-dotnet` now skips a legacy 32-bit profile when no
+  installed Wine build can run it and logs one line; `fix` finishes
+  normally. `status` shows `"skipped": true` for such a profile, and
+  `sabyos-win-layer` and sabyOS Store count it as fine instead of showing
+  .NET support as not installed. Wine Mono stays enabled for .NET Framework
+  apps.
+- **Funkstrap fixed: .NET 6 Desktop Runtime installed automatically.**
+  Funkstrap is a framework-dependent .NET 6 Desktop (WPF) x64 app, not a
+  .NET Framework app, so Wine Mono was not enough. It needs no extra
+  Winetricks DLLs. New helper `sabyos-wine-dotnet6` downloads the official
+  Microsoft .NET 6 Desktop Runtime 6.0.36 (x64) installer, checks SHA-256
+  and installs it into the Wine profile with `/quiet`. `sabyos-win-runner`
+  runs the helper once on the first start of an app whose folder has the
+  `.sabyos-needs-dotnet6-desktop` marker (about 57 MB download, cached in
+  `~/.cache/sabyos/wine-dotnet6`). The Community Funkstrap entry has
+  `"windows_runtime": "dotnet6-desktop"`; the Store helper writes the
+  marker, and `sabyos-installed-fix` (`ensure_community_windows_runtimes`)
+  adds it at boot to an existing `/opt/sabyos-community/funkstrap`.
+- **Roblox still needs Sober.** Funkstrap now opens its installer window
+  under Wine, but Roblox anti-cheat blocks Roblox Player in Wine. Install
+  Roblox (Sober) from Store > Community to play Roblox.
+- **Not verified on the laptop hardware.** On the build host (Wine 11,
+  Xvfb), `sabyos-wine-dotnet fix` skipped the legacy `win32` profile and
+  installed Wine Mono in the 64-bit profile; `sabyos-wine-dotnet6` installed
+  the runtime in a fresh profile and Funkstrap showed its "Choose preferred
+  language" installer window. The Store install, the real `.wine32` on the
+  laptop and the full Funkstrap install were not run.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.41.
+
 **Hotfix 41 (sabyOS 1.6.0.40):** **KDE lock screen after sleep fixed and
 Funkstrap in the Community store.**
 

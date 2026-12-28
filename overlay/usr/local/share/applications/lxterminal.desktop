@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LXTerminal
+GenericName=Terminal
+Comment=Use the terminal (sabyOS starts the first terminal that works)
+Exec=/usr/local/bin/sabyos-terminal
+Icon=lxterminal
+Terminal=false
+Categories=System;TerminalEmulator;Utility;
+StartupNotify=true

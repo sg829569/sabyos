@@ -17,6 +17,12 @@ in lib/wine/x86_64-windows/appwiz.cpl. This helper:
      existing Wine prefix that has no Mono yet: .wine, .wine32, .wine-proton,
      .wine-sabyos, .wine-sabyos32, .wine-sabywine, .wine-sabywine32.
 
+Hotfix 42: Wine 11/12 on sabyOS are WoW64 builds that run 32-bit and
+64-bit apps in the shared 64-bit profile and refuse old #arch=win32
+prefixes such as ~/.wine32. A legacy 32-bit prefix is skipped (with one
+log line) when no installed Wine build can run it, so it no longer makes
+"sudo sabyos-wine-dotnet fix" fail.
+
 Usage: sabyos-wine-dotnet status   JSON report
        sabyos-wine-dotnet fix      install Wine Mono now (exit 1 on failure)
        sabyos-wine-dotnet --auto   boot service: quiet exit when nothing is
@@ -232,6 +238,52 @@ def mono_installed(prefix):
         return False
 
 
+def prefix_arch(prefix):
+    """Return 'win32' or 'win64' from the prefix system.reg, or None."""
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    match = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+    if match:
+        return match.group(1).decode("ascii")
+    return None
+
+
+def wine_supports_win32(wine):
+    """True when a Wine build can run a pure 32-bit (#arch=win32) prefix."""
+    if not wine:
+        return False
+    root = os.path.dirname(os.path.dirname(wine))
+    folder = os.path.join(root, "lib", "wine", "i386-unix")
+    try:
+        return os.path.isdir(folder) and bool(os.listdir(folder))
+    except OSError:
+        return False
+
+
+def win32_wine_available(runtimes, default_wine):
+    """True when an installed Wine build can run a legacy 32-bit prefix."""
+    wines = [default_wine] + [rt.get("wine") for rt in runtimes]
+    for wine in wines:
+        if wine and os.access(wine, os.X_OK) and wine_supports_win32(wine):
+            return True
+    return False
+
+
+def prefix_skipped(prefix, runtimes, default_wine):
+    """A legacy pure 32-bit prefix is obsolete when no Wine can run it.
+
+    Wine 11/12 WoW64 builds (amd64-wow64) run 32-bit and 64-bit apps in the
+    shared 64-bit profile and refuse #arch=win32 prefixes at once. The
+    sabyOS Windows runner uses the shared profile for 32-bit apps too, so
+    such old prefixes are skipped instead of reported as a Mono failure.
+    """
+    return (prefix_arch(prefix) == "win32"
+            and not win32_wine_available(runtimes, default_wine))
+
+
 def network_ready():
     for host in ("dl.winehq.org", "winehq.org"):
         try:
@@ -349,9 +401,11 @@ def install_home_msi(home, rt):
 
 def wine_candidates(prefix, runtimes, default_wine, root):
     cands = []
+    need_win32 = prefix_arch(prefix) == "win32"
 
     def add(path):
-        if path and os.access(path, os.X_OK) and path not in cands:
+        if (path and os.access(path, os.X_OK) and path not in cands
+                and (not need_win32 or wine_supports_win32(path))):
             cands.append(path)
 
     if "sabywine" in os.path.basename(prefix):
@@ -364,9 +418,18 @@ def wine_candidates(prefix, runtimes, default_wine, root):
 
 
 def update_prefix(home, prefix, runtimes, default_wine):
-    """Run wineboot -u so Wine installs Wine Mono into the prefix."""
+    """Run wineboot -u so Wine installs Wine Mono into the prefix.
+
+    Returns True when Mono is installed (or the prefix is gone or belongs
+    to another user), False when the update failed, and None when this is
+    a legacy pure 32-bit prefix that the installed Wine builds cannot run.
+    """
     if mono_installed(prefix):
         return True
+    if prefix_skipped(prefix, runtimes, default_wine):
+        log("Wine Mono: skipping legacy 32-bit prefix %s "
+            "(current Wine runs 32-bit apps in the shared 64-bit profile)." % prefix)
+        return None
     try:
         st = os.stat(prefix)
     except OSError:
@@ -448,9 +511,16 @@ def cmd_status(root):
             "cache_file": rt["cache_file"],
             "cached": file_ok(rt["cache_file"], rt["sha256"]),
         })
+    default_wine = selected_wine(root, runtimes)
     for home, prefix in prefixes:
-        data["prefixes"].append({"home": home, "path": prefix,
-                                 "mono": mono_installed(prefix)})
+        arch = prefix_arch(prefix)
+        data["prefixes"].append({
+            "home": home,
+            "path": prefix,
+            "arch": arch or "unknown",
+            "mono": mono_installed(prefix),
+            "skipped": prefix_skipped(prefix, runtimes, default_wine),
+        })
     for home in homes:
         for rt in runtimes:
             path = os.path.join(home, ".cache", "wine", rt["msi"])
@@ -467,15 +537,29 @@ def cmd_run(root, auto=False):
             print("No Wine install found. Nothing to do.")
         log("No Wine install found; nothing to do.")
         return 0
+    default_wine = selected_wine(root, runtimes)
     cache_missing = [rt for rt in runtimes
                      if not file_ok(rt["cache_file"], rt["sha256"])]
     home_missing = any(
         not file_ok(os.path.join(home, ".cache", "wine", rt["msi"]), rt["sha256"])
         for rt in runtimes for home in homes)
-    pending = [(home, prefix) for home, prefix in prefixes
-               if not mono_installed(prefix)]
+    pending = []
+    skipped = []
+    for home, prefix in prefixes:
+        if mono_installed(prefix):
+            continue
+        if prefix_skipped(prefix, runtimes, default_wine):
+            skipped.append((home, prefix))
+        else:
+            pending.append((home, prefix))
+    for home, prefix in skipped:
+        log("Wine Mono: skipping legacy 32-bit prefix %s "
+            "(current Wine runs 32-bit apps in the shared 64-bit profile)." % prefix)
     if not cache_missing and not home_missing and not pending:
         if not auto:
+            for home, prefix in skipped:
+                print("Legacy 32-bit Wine prefix skipped: %s "
+                      "(32-bit apps use the shared 64-bit profile)." % prefix)
             print("Wine Mono is ready for all Wine installs and prefixes.")
         return 0
     failed = False
@@ -498,9 +582,8 @@ def cmd_run(root, auto=False):
         log("No cached Wine Mono MSI; prefixes wait for the next try.")
         failed = True
     elif pending:
-        default_wine = selected_wine(root, runtimes)
         for home, prefix in pending:
-            if not update_prefix(home, prefix, runtimes, default_wine):
+            if update_prefix(home, prefix, runtimes, default_wine) is False:
                 failed = True
     if failed:
         if auto:
@@ -510,6 +593,9 @@ def cmd_run(root, auto=False):
         return 1
     message = "Wine Mono is ready for all Wine installs and prefixes."
     if not auto:
+        for home, prefix in skipped:
+            print("Legacy 32-bit Wine prefix skipped: %s "
+                  "(32-bit apps use the shared 64-bit profile)." % prefix)
         print(message)
     log(message)
     return 0

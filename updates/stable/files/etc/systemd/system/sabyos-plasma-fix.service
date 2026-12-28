@@ -1,0 +1,14 @@
+[Unit]
+Description=sabyOS KDE Plasma package repair
+Documentation=file:///usr/share/sabyos/release-notes-1.6.0.txt
+After=network.target local-fs.target
+Wants=network.target
+ConditionPathExists=/usr/local/bin/sabyos-plasma-fix
+ConditionPathExists=/etc/sabyos/installed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sabyos-plasma-fix --systemd
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=1500

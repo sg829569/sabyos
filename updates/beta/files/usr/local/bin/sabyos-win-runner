@@ -728,6 +728,24 @@ if [ ! -f "$WINEPREFIX/.sabyos-win10" ]; then
     touch "$WINEPREFIX/.sabyos-win10" 2>/dev/null || true
 fi
 
+# Hotfix 42: framework-dependent .NET 6 apps (for example Funkstrap) need
+# the Microsoft .NET 6 Desktop Runtime (x64). Wine Mono only runs .NET
+# Framework apps. A marker file next to the program asks for the runtime;
+# sabyos-wine-dotnet6 installs it into this profile once on the first start.
+if [ -n "${_overlay_target:-}" ] && [ "$WINEARCH" != "win32" ] && \
+   [ -f "$(dirname "$_overlay_target")/.sabyos-needs-dotnet6-desktop" ]; then
+    if [ ! -x /usr/local/bin/sabyos-wine-dotnet6 ]; then
+        echo "sabyos-wine-dotnet6 is missing; cannot install the .NET 6 Desktop Runtime." >>"$LOG" 2>&1 || true
+        show_error "Windows app needs .NET 6" "This app needs the Microsoft .NET 6 Desktop Runtime, but /usr/local/bin/sabyos-wine-dotnet6 is missing. Update sabyOS and try again."
+        exit 1
+    fi
+    if ! /usr/local/bin/sabyos-wine-dotnet6 ensure --prefix "$WINEPREFIX" --wine "$WINE_CMD" --log "$LOG" --quiet >/dev/null 2>&1; then
+        echo "=== .NET 6 Desktop Runtime setup failed ===" >>"$LOG" 2>&1 || true
+        show_error "Windows app needs .NET 6" "This app needs the Microsoft .NET 6 Desktop Runtime. sabyOS could not install it into:\n$WINEPREFIX\n\nCheck the Internet connection and try again. Wine Mono (for .NET Framework apps) is not enough for this app.\n\nLog file:\n$LOG"
+        exit 1
+    fi
+fi
+
 if { [ "$RUNNER" = "compat" ] || [ "$RUNNER" = "sabywine" ]; } && \
    { [ ! -f "$WINEPREFIX/.sabyos-compat-ready" ] || \
      { [ ! -f "$WINEPREFIX/.sabyos-dxvk-ready" ] && [ ! -f "$WINEPREFIX/.sabyos-dxvk-skip" ]; }; }; then
@@ -875,13 +893,13 @@ if [ "$rc" -ne 0 ]; then
         if [ -f "$WINE_ROOT/lib/wine/i386-windows/cmd.exe" ] || \
            [ -f /opt/wine-stable/lib/wine/i386-windows/cmd.exe ] || \
            [ -d /opt/wine-devel/lib/wine/i386-windows ]; then
-            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. For .NET apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         else
-            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support. For .NET apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         fi
         show_error "Windows app failed" "$text"
     else
-        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nSome apps need extra DLLs, .NET or 3D drivers. For .NET run 'sudo sabyos-wine-dotnet fix'. For extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nSome apps need extra DLLs, .NET or 3D drivers. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'. For extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
     fi
 fi
 exit "$rc"

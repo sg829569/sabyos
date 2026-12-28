@@ -1117,43 +1117,125 @@ def ensure_plasma_session(base=""):
         for rel in (".config", ".local/share/plasma", ".local/share/kwin",
                     ".local/share/kscreen", ".cache"):
             _fix_home_owner_tree(root, home, rel)
+    # Hotfix 43: do not start a silent one-shot apt-get here. It ran at boot
+    # before Wi-Fi was connected, failed, and wrote a marker that stopped
+    # every retry for 10 minutes. Use the logging helper and its retry timer
+    # instead. The helper runs dpkg --configure -a first, waits for the apt
+    # lock, and keeps trying until kwin-x11 and plasma-workspace are present.
     if os.environ.get("SABYOS_PLASMA_NO_APT") == "1":
         return
+    helper = root + "/usr/local/bin/sabyos-plasma-fix"
+    unit = root + "/etc/systemd/system/sabyos-plasma-fix.service"
+    timer = root + "/etc/systemd/system/sabyos-plasma-fix.timer"
+    link = root + "/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
     missing = plasma_missing_packages(root)
     if not missing:
+        if os.path.lexists(link) and os.path.isfile(helper):
+            try:
+                subprocess.run([helper, "fix"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=60)
+            except Exception:
+                pass
         return
-    marker = root + "/var/lib/sabyos/plasma-fix-tried"
+    if not (os.path.isfile(helper) and os.path.isfile(unit) and os.path.isfile(timer)):
+        return
     try:
-        if (os.path.exists(marker)
-                and (time.time() - os.path.getmtime(marker)) < 600):
-            return
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        if not os.path.lexists(link):
+            os.symlink("/etc/systemd/system/sabyos-plasma-fix.timer", link)
     except OSError:
         pass
-    apt = None
-    for cand in ("/usr/bin/apt-get", "/bin/apt-get"):
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            apt = cand
-            break
-    if not apt:
-        return
-    env = dict(os.environ)
-    env["DEBIAN_FRONTEND"] = "noninteractive"
-    opts = ("-o APT::Sandbox::User=root -o Acquire::Check-Date=false "
-            "-o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 "
-            "-o Acquire::Retries=0")
-    pkgs = " ".join(PLASMA_PACKAGES)
-    command = (
-        "/usr/local/bin/sabyos-clock fix >/dev/null 2>&1; "
-        "%s %s update >/dev/null 2>&1; "
-        "%s %s -y --no-install-recommends install %s >/dev/null 2>&1; "
-        "mkdir -p /var/lib/sabyos; echo tried > %s"
-        % (apt, opts, apt, opts, pkgs, marker)
-    )
+    if not root and os.path.isdir("/run/systemd/system"):
+        try:
+            subprocess.run(["systemctl", "daemon-reload"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=25)
+        except Exception:
+            pass
+        for unit_name in ("sabyos-plasma-fix.timer", "sabyos-plasma-fix.service"):
+            try:
+                subprocess.Popen(["systemctl", "start", "--no-block", unit_name],
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except Exception:
+                pass
+
+
+def ensure_terminals():
+    """Hotfix 43: keep a working terminal available.
+
+    The default x-terminal-emulator link can point to a terminal that is not
+    installed (for example Konsole after a broken Plasma install). Then every
+    app that asks for a terminal does nothing. Fix the alternative when it is
+    broken and record the terminal state for sabyOS Report. The panel and
+    menu also use /usr/local/bin/sabyos-terminal, which tries lxterminal,
+    Konsole, QTerminal, Xfce Terminal and xterm.
+    """
+    log_path = "/var/lib/sabyos/terminal-fix.log"
+    candidates = ("/usr/bin/lxterminal", "/usr/bin/konsole", "/usr/bin/xterm",
+                  "/usr/bin/qterminal", "/usr/bin/xfce4-terminal")
+    terms = [p for p in candidates
+             if os.path.isfile(p) and os.access(p, os.X_OK)]
+    alt = "/etc/alternatives/x-terminal-emulator"
+    alt_target = os.path.realpath(alt) if os.path.lexists(alt) else ""
+    alt_ok = bool(alt_target and os.path.isfile(alt_target)
+                  and os.access(alt_target, os.X_OK))
+    changed = False
+    if not alt_ok and terms and os.path.isdir("/run/systemd/system"):
+        ua = None
+        for p in ("/usr/bin/update-alternatives", "/usr/sbin/update-alternatives"):
+            if os.path.isfile(p):
+                ua = p
+                break
+        pref = [p for p in ("/usr/bin/konsole", "/usr/bin/lxterminal",
+                            "/usr/bin/xterm", "/usr/bin/qterminal",
+                            "/usr/bin/xfce4-terminal") if p in terms]
+        if ua:
+            for cand in pref:
+                try:
+                    r = subprocess.run([ua, "--set", "x-terminal-emulator", cand],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, timeout=30)
+                except Exception:
+                    r = None
+                if r is not None and r.returncode == 0:
+                    changed = True
+                    alt_target = cand
+                    break
+    if not alt_ok and terms:
+        try:
+            link = "/usr/bin/x-terminal-emulator"
+            if not os.path.exists(link):
+                if not os.path.lexists("/etc/alternatives/x-terminal-emulator"):
+                    os.makedirs("/etc/alternatives", exist_ok=True)
+                    os.symlink(terms[0], "/etc/alternatives/x-terminal-emulator")
+                if not os.path.lexists(link):
+                    os.makedirs("/usr/bin", exist_ok=True)
+                    os.symlink("/etc/alternatives/x-terminal-emulator", link)
+                changed = True
+                alt_target = terms[0]
+        except OSError:
+            pass
     try:
-        subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, env=env)
-    except Exception:
+        os.makedirs("/var/lib/sabyos", exist_ok=True)
+        wrapper = "/usr/local/bin/sabyos-terminal"
+        lxdesk = os.path.isfile("/usr/local/share/applications/lxterminal.desktop") and os.path.isfile("/usr/share/applications/lxterminal.desktop")
+        with open(log_path, "w", encoding="utf-8") as fh:
+            fh.write("sabyOS terminal check %s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+            fh.write("terminals: %s\n" % (", ".join(terms) or "NONE"))
+            fh.write("x-terminal-emulator: %s\n" % (alt_target or "missing"))
+            fh.write("x-terminal-emulator ok: %s\n" % ("yes" if (alt_target and os.path.isfile(alt_target) and os.access(alt_target, os.X_OK)) else "no"))
+            fh.write("launcher wrapper: %s\n" % ("yes" if os.path.isfile(wrapper) and os.access(wrapper, os.X_OK) else "no"))
+            fh.write("lxterminal.desktop override: %s\n" % ("yes" if os.path.isfile("/usr/local/share/applications/lxterminal.desktop") else "no"))
+            fh.write("lxterminal.desktop present: %s\n" % ("yes" if os.path.isfile("/usr/share/applications/lxterminal.desktop") else "no"))
+            if changed:
+                fh.write("changed: yes\n")
+            else:
+                fh.write("changed: no\n")
+    except OSError:
         pass
 
 
@@ -1625,8 +1707,11 @@ options rtw88_core disable_lps_deep=1
 TOUCHPAD_MODULES_CONF = """# sabyOS: load the common laptop touchpad drivers at boot.
 # i2c-hid is used by most modern I2C touchpads (ELAN, Synaptics, Goodix,
 # FocalTech and others); hid-multitouch handles their multi-touch reports.
+i2c_hid
 i2c_hid_acpi
 hid_multitouch
+elan_i2c
+psmouse
 """
 
 TOUCHPAD_CONF_MARKER = "# sabyos-touchpad-v2"
@@ -1815,6 +1900,15 @@ def ensure_hardware_configs(base=""):
             _write_preserve(path, text, mode=0o644)
         elif rel.endswith("50-sabyos-touchpad.conf"):
             upgrade_touchpad_conf(path)
+        elif rel.endswith("modules-load.d/sabyos-touchpad.conf"):
+            # Hotfix 43: add i2c_hid, elan_i2c and psmouse to older systems.
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    current = fh.read()
+                if current != text and "sabyOS: load the common laptop touchpad drivers" in current:
+                    _write_preserve(path, text, mode=0o644)
+            except OSError:
+                pass
 
 
 def ensure_fingerprint_support():
@@ -1981,6 +2075,32 @@ def ensure_dpkg_status():
     except OSError:
         pass
     os.replace(tmp, status)
+
+
+def ensure_gpu_driver_mode():
+    """Hotfix 43: switch from Mesa 25 backports to the stable Debian 12
+    Vulkan driver once. Mesa 25.0.7 made LOCKDOWN Protocol stutter after a
+    few minutes with its native Vulkan renderer on AMD Picasso; the stock
+    Mesa 22.3 driver worked before. The mode is kept in
+    /etc/sabyos/gpu-driver.conf and can be changed in sabyOS GPU Driver.
+    """
+    if not os.path.isfile("/usr/local/bin/sabyos-gpu-fix"):
+        return
+    marker = "/var/lib/sabyos/gpu-driver-stable-v1"
+    if os.path.exists(marker):
+        return
+    try:
+        os.makedirs("/var/lib/sabyos", exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("stable Vulkan driver is the default since Hotfix 43\n")
+        # Let sabyos-gpu-fix.service run one time. With mode=stable it
+        # downgrades Mesa 25 to the Debian 12 packages, or it only writes the
+        # ok marker when the stock driver is already in use.
+        ok = "/var/lib/sabyos/gpu-vulkan-ok"
+        if os.path.exists(ok):
+            os.unlink(ok)
+    except OSError:
+        pass
 
 
 def ensure_gpu_vulkan_fix():
@@ -2194,6 +2314,27 @@ def ensure_wine_dotnet():
         pass
 
 
+def ensure_community_windows_runtimes(root="/"):
+    """Mark installed Funkstrap for the .NET 6 Desktop Runtime (Hotfix 42).
+
+    Hotfix 41 installed Funkstrap without a note that it is a .NET 6 Desktop
+    app, so it failed to start. sabyos-win-runner installs the Microsoft
+    .NET 6 Desktop Runtime on the next start when this marker file is next
+    to Funkstrap.exe. New Store installs write the marker themselves.
+    """
+    dest = os.path.join(root.rstrip("/"), "opt/sabyos-community/funkstrap")
+    exe = os.path.join(dest, "Funkstrap.exe")
+    marker = os.path.join(dest, ".sabyos-needs-dotnet6-desktop")
+    if not os.path.isfile(exe) or os.path.exists(marker):
+        return
+    try:
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("Microsoft .NET 6 Desktop Runtime (x64)\n")
+        os.chmod(marker, 0o644)
+    except OSError:
+        pass
+
+
 def _safe_call(func, *args):
     try:
         return func(*args)
@@ -2211,17 +2352,18 @@ def main():
     for func in (ensure_hostname_units, ensure_kwallet_disabled, ensure_desktop_theme, ensure_boot_flow, ensure_graphics_boot, ensure_recovery_menu, ensure_update_boot_enabled,
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
-                 ensure_kde_lock_pam, ensure_plasma_session, ensure_login_sessions,
+                 ensure_kde_lock_pam, ensure_plasma_session, ensure_terminals, ensure_login_sessions,
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs,
                  ensure_firefox_video_extension,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
-                 ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
+                 ensure_gpu_driver_mode, ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
                  ensure_lockdown_ue4ss,
                  ensure_hdmi_fix,
                  ensure_wifi_stable_mac,
-                 ensure_wine_dotnet, ensure_low_ram_swap):
+                 ensure_wine_dotnet, ensure_community_windows_runtimes,
+                 ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

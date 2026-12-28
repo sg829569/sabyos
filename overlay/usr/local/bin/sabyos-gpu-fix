@@ -33,6 +33,7 @@ BACKPORTS_LINE = ("deb http://deb.debian.org/debian bookworm-backports "
                   "main contrib non-free non-free-firmware")
 OK_MARKER = "/var/lib/sabyos/gpu-vulkan-ok"
 LOG = "/var/log/sabyos-gpu-fix.log"
+DRIVER_CONF = "/etc/sabyos/gpu-driver.conf"
 MIN_MESA = (25, 0)
 APT_TIMEOUT = 600
 NET_WAIT = 90
@@ -204,6 +205,49 @@ def nomodeset_in_cmdline():
     return "nomodeset" in read_small(root_path("/proc/cmdline")).split()
 
 
+def read_driver_mode():
+    """Return "stable" (Debian 12 Mesa 22.3) or "new" (Mesa 25 backports).
+
+    Hotfix 43: stable is the default. Mesa 25.0 from backports fixed DXVK 3.x
+    for Steam games but caused graphics and audio stutter after a few minutes
+    in LOCKDOWN Protocol with its native Vulkan renderer on the AMD Picasso
+    laptop. Users who need Mesa 25 for newer DXVK games can switch to "new"
+    in the sabyOS GPU Driver app or with: sudo sabyos-gpu-fix new
+    """
+    text = read_small(root_path(DRIVER_CONF))
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        key, val = s.split("=", 1)
+        if key.strip() == "SABYOS_GPU_DRIVER":
+            val = val.strip().strip("\"'").lower()
+            if val in ("stable", "stock", "old", "22.3"):
+                return "stable"
+            if val in ("new", "backports", "25", "25.0"):
+                return "new"
+    return "stable"
+
+
+def write_driver_mode(mode):
+    path = root_path(DRIVER_CONF)
+    text = ("# sabyOS Vulkan driver mode (Hotfix 43).\n"
+            "# stable = Debian 12 Mesa 22.3 (best for native Vulkan games).\n"
+            "# new = Mesa 25.0 from bookworm-backports (needed by DXVK 3.x)\n"
+            "SABYOS_GPU_DRIVER=%s\n" % mode)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        log("Could not write %s: %s" % (DRIVER_CONF, exc))
+        return False
+
+
 def status():
     all_gpus = gpus()
     amd = [g for g in all_gpus if g["vendor"] == "1002"]
@@ -228,6 +272,7 @@ def status():
         "needs_upgrade": bool(amd) and driver_ok and not new_enough(mesa),
         "backports_source": has_backports_source(),
         "steam": steam_present(),
+        "mode": read_driver_mode(),
     }
 
 
@@ -235,10 +280,11 @@ def write_ok(info, note=""):
     try:
         os.makedirs(os.path.dirname(root_path(OK_MARKER)), exist_ok=True)
         with open(root_path(OK_MARKER), "w", encoding="utf-8") as fh:
-            fh.write("Vulkan driver is ready for Steam games\n")
+            fh.write("Vulkan driver is ready\n")
             fh.write("mesa_vulkan=%s\n" % (info.get("mesa_vulkan") or "unknown"))
             fh.write("mesa_vulkan_i386=%s\n" % (info.get("mesa_vulkan_i386") or "none"))
             fh.write("driver=%s\n" % (info.get("driver") or "unknown"))
+            fh.write("mode=%s\n" % read_driver_mode())
             if note:
                 fh.write("note=%s\n" % note)
             fh.write("date=%s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -332,13 +378,7 @@ def write_backports_source():
         return False
 
 
-def upgrade_vulkan(use_i386):
-    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
-    if not apt:
-        log("apt-get was not found.")
-        return False, "apt-get was not found."
-    if not has_backports_source() and not write_backports_source():
-        return False, "The Debian backports package source could not be added."
+def apt_env_and_base(apt):
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
     env["LC_ALL"] = "C"
@@ -349,7 +389,20 @@ def upgrade_vulkan(use_i386):
             "-o", "Acquire::http::Timeout=20",
             "-o", "Acquire::https::Timeout=20",
             "-o", "Acquire::Retries=1",
-            "-o", "DPkg::Lock::Timeout=300"]
+            "-o", "DPkg::Lock::Timeout=300",
+            "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold"]
+    return env, base
+
+
+def upgrade_vulkan(use_i386):
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        log("apt-get was not found.")
+        return False, "apt-get was not found."
+    if not has_backports_source() and not write_backports_source():
+        return False, "The Debian backports package source could not be added."
+    env, base = apt_env_and_base(apt)
     log("apt-get update")
     code, out = run(base + ["update"], 240, env)
     if code != 0:
@@ -373,6 +426,54 @@ def upgrade_vulkan(use_i386):
         log("apt-get install failed (rc=%s): %s" % (code, tail))
         return False, "The Vulkan driver package could not be installed."
     return True, "ok"
+
+
+def downgrade_vulkan(use_i386):
+    """Return to the Debian 12 Vulkan driver and libdrm (Hotfix 43)."""
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        log("apt-get was not found.")
+        return False, "apt-get was not found."
+    env, base = apt_env_and_base(apt)
+    log("apt-get update")
+    code, out = run(base + ["update"], 240, env)
+    if code != 0:
+        tail = "\n".join((out or "").strip().splitlines()[-4:])
+        log("apt-get update failed (rc=%s): %s" % (code, tail))
+        return False, "The package list could not be downloaded. Check the Internet connection."
+    packages = ["mesa-vulkan-drivers", "libdrm2", "libdrm-amdgpu1",
+                "libdrm-intel1", "libdrm-nouveau2", "libdrm-radeon1",
+                "libdrm-common"]
+    if use_i386:
+        packages.append("mesa-vulkan-drivers:i386")
+        for pkg in ("libdrm2:i386", "libdrm-amdgpu1:i386"):
+            if package_version(pkg):
+                packages.append(pkg)
+    log("install stable Mesa from bookworm: " + " ".join(packages))
+    code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
+                            "-t", "bookworm", "install"] + packages, APT_TIMEOUT, env)
+    if code != 0 and use_i386:
+        tail = "\n".join((out or "").strip().splitlines()[-5:])
+        log("stable install with i386 failed (rc=%s): %s" % (code, tail))
+        log("retry 64-bit stable packages only")
+        code, out = run(base + ["-y", "--no-install-recommends", "--allow-downgrades",
+                                "-t", "bookworm", "install", "mesa-vulkan-drivers",
+                                "libdrm2", "libdrm-amdgpu1", "libdrm-intel1",
+                                "libdrm-nouveau2", "libdrm-radeon1",
+                                "libdrm-common"], APT_TIMEOUT, env)
+    if code != 0:
+        tail = "\n".join((out or "").strip().splitlines()[-5:])
+        log("apt-get install (stable) failed (rc=%s): %s" % (code, tail))
+        return False, "The stable Vulkan driver could not be installed."
+    return True, "ok"
+
+
+def stable_active(info):
+    if info["mesa_new_enough"]:
+        return False
+    if info["i386_enabled"] and info["mesa_i386_new_enough"]:
+        return False
+    return True
 
 
 def network_available(wait_seconds):
@@ -411,8 +512,30 @@ def cmd_auto():
     if not info["steam"]:
         log("Steam was not found; Vulkan driver fix is not needed.")
         return 0
+    if info["mode"] == "stable":
+        if stable_active(info):
+            write_ok(info, note="stable Mesa (Debian 12)")
+            log("Stable Vulkan driver is in use (mesa=%s)." % info["mesa_vulkan"])
+            return 0
+        try:
+            wait = int(os.environ.get("SABYOS_GPU_FIX_WAIT", str(NET_WAIT)))
+        except ValueError:
+            wait = NET_WAIT
+        if not network_available(wait):
+            log("No Internet connection yet; the stable Vulkan driver switch will try again at the next boot.")
+            return 0
+        use_i386 = info["i386_enabled"]
+        ok, msg = downgrade_vulkan(use_i386)
+        info = status()
+        if stable_active(info):
+            write_ok(info, note="stable Mesa (Debian 12)")
+            log("Vulkan driver switched to stable: mesa=%s i386=%s (%s)"
+                % (info["mesa_vulkan"], info["mesa_vulkan_i386"], msg))
+        else:
+            log("Stable Vulkan driver switch did not finish: %s (mesa=%s)" % (msg, info["mesa_vulkan"]))
+        return 0
     if info["mesa_new_enough"] and (not info["i386_enabled"] or info["mesa_i386_new_enough"]):
-        write_ok(info)
+        write_ok(info, note="Mesa 25 backports")
         log("Vulkan driver is already new enough (mesa=%s)." % info["mesa_vulkan"])
         return 0
     try:
@@ -426,7 +549,7 @@ def cmd_auto():
     ok, msg = upgrade_vulkan(use_i386)
     info = status()
     if info["mesa_new_enough"]:
-        write_ok(info)
+        write_ok(info, note="Mesa 25 backports")
         log("Vulkan driver updated: mesa=%s i386=%s (%s)"
             % (info["mesa_vulkan"], info["mesa_vulkan_i386"], msg))
     else:
@@ -465,9 +588,10 @@ def cmd_fix(auto=False):
             print("The AMD graphics driver (amdgpu) is not active, so Vulkan cannot be used.")
             print("Restart the computer. If this message comes back, run: dmesg | grep -i amdgpu")
             return 1
+    write_driver_mode("new")
     if info["mesa_new_enough"] and (not info["i386_enabled"] or info["mesa_i386_new_enough"]):
-        write_ok(info)
-        print("The Vulkan driver is already new enough (Mesa %s)." % info["mesa_vulkan"])
+        write_ok(info, note="Mesa 25 backports")
+        print("The newer Vulkan driver is already active (Mesa %s)." % info["mesa_vulkan"])
         if info["mesa_vulkan_i386"]:
             print("32-bit Mesa: %s" % info["mesa_vulkan_i386"])
         return 0
@@ -476,7 +600,7 @@ def cmd_fix(auto=False):
     ok, msg = upgrade_vulkan(use_i386)
     info = status()
     if info["mesa_new_enough"]:
-        write_ok(info)
+        write_ok(info, note="Mesa 25 backports")
         extra = ""
         if info["mesa_vulkan_i386"]:
             extra = " (32-bit Mesa %s)" % info["mesa_vulkan_i386"]
@@ -488,12 +612,86 @@ def cmd_fix(auto=False):
     return 1
 
 
+def cmd_stable():
+    """Switch back to the Debian 12 Mesa 22.3 Vulkan driver (Hotfix 43)."""
+    if os.geteuid() != 0 and not PREFIX:
+        admin = which_tool("sabyos-admin-run", ["/usr/local/bin/sabyos-admin-run"])
+        if admin:
+            os.execv(admin, [admin, "/usr/local/bin/sabyos-gpu-fix", "stable"])
+        print("Administrator rights are needed. Run: sudo sabyos-gpu-fix stable")
+        return 1
+    info = status()
+    if not info["amd_gpu"]:
+        print("No AMD graphics card was found. This fix is only for AMD graphics.")
+        return 0
+    write_driver_mode("stable")
+    if not info["driver_ok"]:
+        if info["nomodeset"]:
+            if remove_nomodeset():
+                print("sabyOS removed nomodeset from the GRUB boot settings.")
+                print("Restart the computer, then start the game again.")
+                return 0
+            print("The amdgpu driver is not active because of nomodeset, and GRUB could not be changed.")
+            return 1
+        modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
+        if modprobe:
+            run([modprobe, "amdgpu"], 30)
+            info = status()
+        if not info["driver_ok"]:
+            print("The AMD graphics driver (amdgpu) is not active.")
+            return 1
+    if stable_active(info):
+        write_ok(info, note="stable Mesa (Debian 12)")
+        log("Stable Vulkan driver is already active (mesa=%s)." % info["mesa_vulkan"])
+        print("The stable Vulkan driver is already active (Mesa %s)." % info["mesa_vulkan"])
+        return 0
+    print("Switching to the stable Vulkan driver (Mesa 22.3 from Debian 12)...")
+    ok, msg = downgrade_vulkan(info["i386_enabled"])
+    info = status()
+    if stable_active(info):
+        write_ok(info, note="stable Mesa (Debian 12)")
+        log("Vulkan driver switched to stable: mesa=%s i386=%s"
+            % (info["mesa_vulkan"], info["mesa_vulkan_i386"]))
+        extra = ""
+        if info["mesa_vulkan_i386"]:
+            extra = " (32-bit Mesa %s)" % info["mesa_vulkan_i386"]
+        print("Stable Vulkan driver is active: Mesa %s%s." % (info["mesa_vulkan"], extra))
+        print("Close Steam completely (Steam > Quit), start Steam again and start the game.")
+        return 0
+    log("Stable Vulkan driver switch did not finish: %s (mesa=%s)" % (msg, info["mesa_vulkan"]))
+    print("The stable Vulkan driver was not installed: " + msg)
+    print("Check the Internet connection and run it again: sudo sabyos-gpu-fix stable")
+    return 1
+
+
+def cmd_report():
+    info = status()
+    print("Vulkan driver mode: %s" % info["mode"])
+    print("  AMD GPU: %s (driver: %s)" % ("yes" if info["amd_gpu"] else "no", info["driver"] or "none"))
+    print("  amdgpu active: %s" % ("yes" if info["driver_ok"] else "no"))
+    print("  nomodeset: %s" % ("yes" if info["nomodeset"] else "no"))
+    print("  Mesa Vulkan (64-bit): %s" % (info["mesa_vulkan"] or "not installed"))
+    print("  Mesa Vulkan (32-bit): %s" % (info["mesa_vulkan_i386"] or "not installed"))
+    print("  i386: %s" % ("enabled" if info["i386_enabled"] else "off"))
+    print("  backports source: %s" % ("yes" if info["backports_source"] else "no"))
+    print("  Steam found: %s" % ("yes" if info["steam"] else "no"))
+    tail = []
+    try:
+        with open(root_path(LOG), encoding="utf-8", errors="replace") as fh:
+            tail = fh.read().strip().splitlines()[-12:]
+    except OSError:
+        pass
+    print("  log: %s" % (", ".join(tail) if tail else "(empty)"))
+    return 0
+
+
 def main():
     args = sys.argv[1:]
-    if args and args[0] == "status":
+    cmd = args[0] if args else "fix"
+    if cmd == "status":
         emit(status())
         return 0
-    if args and args[0] in ("--auto", "auto"):
+    if cmd in ("--auto", "auto"):
         if os.geteuid() != 0 and not PREFIX:
             log("--auto needs root.")
             return 0
@@ -502,10 +700,18 @@ def main():
         except Exception as exc:
             log("auto error: %s" % exc)
             return 0
-    if args and args[0] in ("help", "-h", "--help"):
+    if cmd == "stable":
+        try:
+            return cmd_stable()
+        except Exception as exc:
+            print("The stable driver switch failed: %s" % exc)
+            return 1
+    if cmd == "report":
+        return cmd_report()
+    if cmd in ("help", "-h", "--help"):
         print(__doc__.strip())
         return 0
-    if args and args[0] != "fix":
+    if cmd not in ("fix", "new"):
         print(__doc__.strip())
         return 2
     try:

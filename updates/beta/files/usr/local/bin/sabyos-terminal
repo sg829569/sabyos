@@ -1,0 +1,67 @@
+#!/bin/bash
+# sabyOS terminal launcher (Hotfix 43).
+# Starts the first terminal program that really stays open. Some installed
+# systems had a broken Konsole (half installed Plasma) or a broken lxterminal,
+# so clicking the terminal icon did nothing. This wrapper tries lxterminal,
+# Konsole, QTerminal, Xfce Terminal and xterm, in that order.
+set -u
+
+LOG="/tmp/sabyos-terminal-${UID:-$(id -u)}.log"
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null || true
+}
+
+TERMS=()
+if [ $# -eq 0 ]; then
+    TERMS=(/usr/bin/lxterminal /usr/bin/konsole /usr/bin/qterminal
+           /usr/bin/xfce4-terminal /usr/bin/xterm)
+else
+    # A command was given: use the first available terminal with -e.
+    for t in /usr/bin/konsole /usr/bin/qterminal /usr/bin/xfce4-terminal \
+             /usr/bin/xterm /usr/bin/lxterminal; do
+        [ -x "$t" ] || continue
+        case "$t" in
+            */lxterminal) exec "$t" -e "$*" ;;
+            *) exec "$t" -e "$@" ;;
+        esac
+    done
+    log "no terminal program found"
+    exit 127
+fi
+
+found=0
+for t in "${TERMS[@]}"; do
+    [ -x "$t" ] || continue
+    found=1
+    log "trying $t"
+    setsid "$t" >/dev/null 2>&1 &
+    pid=$!
+    # A working terminal stays open. A broken one exits in under a second.
+    sleep 1.2
+    if kill -0 "$pid" 2>/dev/null; then
+        log "$t is running (pid $pid)"
+        exit 0
+    fi
+    wait "$pid" 2>/dev/null
+    rc=$?
+    log "$t exited at once (rc=$rc)"
+done
+
+if [ "$found" -eq 0 ]; then
+    log "no terminal program found"
+else
+    log "all terminal programs failed to stay open"
+fi
+# Last resort: show a small GUI message if a dialog tool exists.
+msg="The terminal program did not open. Open sabyOS Report from the Start menu and save a report."
+for d in kdialog zenity; do
+    if command -v "$d" >/dev/null 2>&1; then
+        if [ "$d" = kdialog ]; then
+            "$d" --title "sabyOS Terminal" --error "$msg" >/dev/null 2>&1 &
+        else
+            "$d" --error --title="sabyOS Terminal" "$msg" >/dev/null 2>&1 &
+        fi
+        break
+    fi
+done
+exit 1
