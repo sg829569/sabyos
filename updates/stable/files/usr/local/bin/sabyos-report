@@ -8,7 +8,7 @@ Usage:
 
 The report shows KDE Plasma repair status and Plasma login checks, the
 terminal check, touchpad devices and modules, GPU/Vulkan driver mode and
-log, Ollama processes and recent graphics/kernel log lines. Hotfix 43/44.
+log, Ollama processes and recent graphics/kernel log lines. Hotfix 43/44/46.
 """
 import glob
 import json
@@ -56,6 +56,21 @@ def which_cmd(name):
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return shutil.which(name) or ""
+
+
+LIBEXEC_DIRS = ("/usr/lib/*/libexec/", "/usr/libexec/", "/usr/lib/")
+
+
+def program_path(name):
+    """Find a program in PATH or a libexec folder (kactivitymanagerd)."""
+    p = which_cmd(name)
+    if p:
+        return p
+    for folder in LIBEXEC_DIRS:
+        for cand in sorted(glob.glob(folder + name)):
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+    return ""
 
 
 def section(out, title, body):
@@ -113,12 +128,14 @@ def plasma_login_section():
         lines.append("  %s: %s" % (folder, ", ".join(names) or "none"))
     programs = ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell",
                 "kded5", "kglobalaccel5", "kactivitymanagerd", "ksplashqml")
-    found = [name for name in programs if which_cmd(name)]
-    missing = [name for name in programs if not which_cmd(name)]
+    found = [name for name in programs if program_path(name)]
+    missing = [name for name in programs if not program_path(name)]
     lines.append("  Plasma session programs: %s" % (", ".join(found) or "none"))
     if missing:
         lines.append("  Plasma session programs missing: %s" % ", ".join(missing))
     autologin = []
+    autologin_user = ""
+    autologin_files = []
     conf_files = ["/etc/sddm.conf"]
     try:
         conf_files += sorted("/etc/sddm.conf.d/" + n for n in os.listdir("/etc/sddm.conf.d")
@@ -127,13 +144,27 @@ def plasma_login_section():
         pass
     for path in conf_files:
         section_name = ""
+        found_here = False
         for line in read_text(path).splitlines():
             s = line.strip()
             if s.startswith("[") and s.endswith("]"):
                 section_name = s
             elif section_name == "[Autologin]" and "=" in s:
                 autologin.append(s)
-    lines.append("  SDDM autologin settings: %s" % ("; ".join(autologin) or "none"))
+                found_here = True
+                if s.startswith("User="):
+                    autologin_user = s.split("=", 1)[1].strip()
+        if found_here:
+            autologin_files.append(path)
+    auto_text = "; ".join(autologin) or "none"
+    if autologin:
+        if autologin_user:
+            auto_text += " (autologin is on for user %s)" % autologin_user
+        else:
+            auto_text += " (autologin is off: no User=)"
+        if autologin_files:
+            auto_text += " [%s]" % ", ".join(autologin_files)
+    lines.append("  SDDM autologin settings: %s" % auto_text)
     state = read_text("/var/lib/sddm/state.conf")
     if state:
         lines.append("  SDDM last state: %s" % state.replace("\n", " | ")[:240])

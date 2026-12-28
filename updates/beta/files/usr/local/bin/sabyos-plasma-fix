@@ -43,9 +43,11 @@ Name=KDE Plasma (X11)
 Comment=KDE Plasma 5.27 (X11)
 """
 
-PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11")
+PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11",
+                        "kactivitymanagerd")
 PLASMA_PACKAGES = (
-    "plasma-desktop", "plasma-workspace", "kwin-x11", "systemsettings",
+    "plasma-desktop", "plasma-workspace", "kwin-x11", "kactivitymanagerd",
+    "systemsettings",
     "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
     "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
     "powerdevil",

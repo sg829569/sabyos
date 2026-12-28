@@ -315,6 +315,39 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 46 (sabyOS 1.6.0.45):** **KDE Plasma is the login session when
+Plasma is complete.**
+
+- **Why Plasma still did not start.** KDE Plasma was installed and complete
+  on the laptop, but SDDM preselects the desktop saved in
+  `/var/lib/sddm/state.conf`. It still saved
+  `Session=/usr/share/xsessions/LXDE.desktop` from the time Plasma was
+  broken, so typing the password at the lock screen started LXDE. The
+  sabyOS SDDM theme sends the desktop index to SDDM correctly (checked with
+  the real theme file on Qt 5.15.8 and the SDDM 0.19 session model). The
+  SDDM autologin setting `Session=plasma` on the laptop has no `User=`, so
+  SDDM ignores it and shows the login screen.
+- **Plasma saved as the default session.** `sabyos-installed-fix`
+  (`ensure_plasma_default_session`) changes `/var/lib/sddm/state.conf` to
+  `Session=/usr/share/xsessions/plasma.desktop` one time, when
+  `/usr/share/xsessions/plasma.desktop` and the programs `startplasma-x11`,
+  `ksmserver`, `kwin_x11` and `plasmashell` exist. The marker
+  `/var/lib/sabyos/plasma-default-session-v1` keeps a later manual choice of
+  LXDE at the login screen. `sabyos-plasma-fix` and `sabyos-installed-fix`
+  now also count the `kactivitymanagerd` package as a core Plasma package.
+- **sabyOS Report.** The Plasma login section finds `kactivitymanagerd` in
+  `/usr/lib/*/libexec` (Debian 12 does not put it in `PATH`), says if SDDM
+  autologin is on or off (it needs `User=`), and shows the SDDM config file
+  with the autologin settings.
+- **Not verified on the laptop hardware.** The helper tests and an offscreen
+  Qt 5.15.8 test of the SDDM theme ran on the build host. After the update,
+  reboot; the login screen shows **Desktop: KDE Plasma (X11)**. Type your
+  password to start KDE Plasma (the desktop name can still be clicked to
+  choose LXDE). Open **sabyOS Report** again and send the saved report if a
+  problem remains.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.45.
+
 **Hotfix 45 (sabyOS 1.6.0.44):** **Stable Vulkan driver switch pins every
 Mesa and libdrm package.**
 

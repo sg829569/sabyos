@@ -987,10 +987,12 @@ Name=KDE Plasma (X11)
 Comment=KDE Plasma 5.27 (X11)
 """
 
-PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11")
+PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11",
+                        "kactivitymanagerd")
 
 PLASMA_PACKAGES = (
-    "plasma-desktop", "plasma-workspace", "kwin-x11", "systemsettings",
+    "plasma-desktop", "plasma-workspace", "kwin-x11", "kactivitymanagerd",
+    "systemsettings",
     "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
     "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
     "powerdevil",
@@ -1281,6 +1283,94 @@ def ensure_login_sessions():
                     fh.writelines(fixed)
     except OSError:
         pass
+
+
+def ensure_plasma_default_session(base=""):
+    """Hotfix 46: preselect KDE Plasma at the SDDM login screen once.
+
+    SDDM saves the last desktop in /var/lib/sddm/state.conf and preselects it
+    at the login screen. When KDE Plasma was incomplete, users signed in with
+    LXDE, so state.conf kept LXDE after Plasma was repaired and the login
+    screen started LXDE again on Enter. When KDE Plasma is complete, set the
+    saved session to Plasma one time. The marker keeps a later manual choice
+    of LXDE.
+    """
+    root = base.rstrip("/")
+    marker = root + "/var/lib/sabyos/plasma-default-session-v1"
+    if os.path.exists(marker):
+        return
+    session_file = root + "/usr/share/xsessions/plasma.desktop"
+    try:
+        with open(session_file, encoding="utf-8", errors="replace") as fh:
+            session_text = fh.read()
+    except OSError:
+        return
+    if "Exec=/usr/bin/startplasma-x11" not in session_text:
+        return
+    if re.search(r"(?mi)^(Hidden|NoDisplay)\s*=\s*true\s*$", session_text):
+        return
+    for prog in ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell"):
+        path = root + "/usr/bin/" + prog
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+            return
+    state = root + "/var/lib/sddm/state.conf"
+    wanted = "/usr/share/xsessions/plasma.desktop"
+    try:
+        text = ""
+        if os.path.isfile(state):
+            with open(state, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        out = []
+        section = ""
+        in_last = False
+        has_last = False
+        set_session = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                if in_last and not set_session:
+                    out.append("Session=" + wanted)
+                    set_session = True
+                section = stripped
+                in_last = section == "[Last]"
+                has_last = has_last or in_last
+                out.append(line)
+                continue
+            if in_last and stripped.startswith("Session="):
+                if not set_session:
+                    out.append("Session=" + wanted)
+                    set_session = True
+                continue
+            out.append(line)
+        if in_last and not set_session:
+            out.append("Session=" + wanted)
+        if not has_last:
+            if out and out[-1].strip():
+                out.append("")
+            out.append("[Last]")
+            out.append("Session=" + wanted)
+        new_text = "\n".join(out).rstrip("\n") + "\n"
+        old_stat = None
+        try:
+            old_stat = os.stat(state)
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(state), exist_ok=True)
+        tmp = state + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(new_text)
+        os.chmod(tmp, stat.S_IMODE(old_stat.st_mode) if old_stat else 0o644)
+        if old_stat is not None:
+            try:
+                os.chown(tmp, old_stat.st_uid, old_stat.st_gid)
+            except OSError:
+                pass
+        os.replace(tmp, state)
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("KDE Plasma is the saved SDDM session since Hotfix 46\n")
+    except OSError:
+        return
 
 
 def ensure_hostname_hosts():
@@ -2353,6 +2443,7 @@ def main():
                  ensure_packagekit_available, ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_kde_lock_pam, ensure_plasma_session, ensure_terminals, ensure_login_sessions,
+                 ensure_plasma_default_session,
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs,

@@ -563,6 +563,20 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 46 (1.6.0.45) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/local/bin/sabyos-installed-fix` (new `ensure_plasma_default_session`
+sets `/var/lib/sddm/state.conf` to `Session=/usr/share/xsessions/plasma.desktop`
+one time when Plasma is complete; marker
+`/var/lib/sabyos/plasma-default-session-v1`; `kactivitymanagerd` added to
+the core Plasma packages), `usr/local/bin/sabyos-plasma-fix`
+(`kactivitymanagerd` added to the core and install lists),
+`usr/local/bin/sabyos-report` (`kactivitymanagerd` found in libexec;
+autologin line says on/off, missing `User=`, and the config file),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update feed
+has the same 677 files.
+
 **Hotfix 45 (1.6.0.44) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/local/bin/sabyos-gpu-fix` (`package_version` asks `dpkg-query` for

@@ -980,6 +980,24 @@ HOTFIX45 = (
     'version 1.6.0.44.'
 )
 
+HOTFIX46 = (
+    'Hotfix 46 (sabyOS 1.6.0.45): KDE Plasma is the saved login session when '
+    'Plasma is complete. On the laptop KDE Plasma was installed and complete, '
+    'but SDDM still preselected LXDE at the login screen: '
+    '/var/lib/sddm/state.conf saved Session=/usr/share/xsessions/LXDE.desktop '
+    'from the time Plasma did not start. Typing the password at the lock '
+    'screen then started LXDE. sabyos-installed-fix now sets the saved SDDM '
+    'session to /usr/share/xsessions/plasma.desktop one time when the Plasma '
+    'session file and startplasma-x11, ksmserver, kwin_x11 and plasmashell '
+    'exist; the marker /var/lib/sabyos/plasma-default-session-v1 keeps a '
+    'later manual choice of LXDE. sabyos-plasma-fix and sabyos-installed-fix '
+    'now also count the kactivitymanagerd package as a core Plasma package. '
+    'sabyOS Report finds kactivitymanagerd in libexec (it is not in PATH on '
+    'Debian 12), and says if SDDM autologin is on or off (SDDM needs User=) '
+    'and which config file sets it. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.45.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1010,7 +1028,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1054,7 +1072,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.44"
+    version = "1.6.0.45"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

@@ -1349,6 +1349,32 @@ Hotfix 31 (update 1.6.0.30)
     because Roblox anti-cheat blocks Wine. The stable and beta update feeds and
     /etc/sabyos-release are version 1.6.0.41.
 
+- Hotfix 46 (update 1.6.0.45): KDE Plasma is the saved login session when
+  Plasma is complete
+  * On the laptop KDE Plasma was installed and complete, but the SDDM login
+    screen still preselected LXDE: /var/lib/sddm/state.conf saved
+    Session=/usr/share/xsessions/LXDE.desktop from the time Plasma did not
+    start. Typing the password at the lock screen then started LXDE. The
+    sabyOS SDDM theme sent the saved session to SDDM and the desktop menu
+    itself worked (checked with the real theme file on Qt 5.15.8).
+  * sabyos-installed-fix now sets the saved SDDM session to
+    /usr/share/xsessions/plasma.desktop one time when Plasma is complete
+    (plasma.desktop and startplasma-x11, ksmserver, kwin_x11, plasmashell
+    exist). The marker /var/lib/sabyos/plasma-default-session-v1 keeps a
+    later manual choice of LXDE at the login screen.
+  * sabyos-plasma-fix and sabyos-installed-fix now also count the
+    kactivitymanagerd package as a core Plasma package.
+  * sabyOS Report: "Plasma session programs" finds kactivitymanagerd in
+    /usr/lib/*/libexec (Debian 12 does not put it in PATH). "SDDM autologin
+    settings" now says if autologin is on or off (SDDM needs User=) and
+    shows the config file.
+  * Not verified on the laptop hardware: the helper tests and an offscreen
+    Qt 5.15.8 test of the SDDM theme ran on the build host. After the
+    update, reboot; the login screen shows "Desktop: KDE Plasma (X11)".
+    Enter your password to start KDE Plasma. Open sabyOS Report again and
+    send the saved report if a problem remains. The stable and beta update
+    feeds and /etc/sabyos-release are version 1.6.0.45.
+
 - Hotfix 45 (update 1.6.0.44): stable Vulkan driver switch pins all Mesa
   and libdrm packages
   * The Hotfix 44 package check ran "dpkg-query -f=${Status}|${Version}"
