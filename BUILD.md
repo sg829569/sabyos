@@ -563,6 +563,16 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 45 (1.6.0.44) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`usr/local/bin/sabyos-gpu-fix` (`package_version` asks `dpkg-query` for
+`${Status}|${Version}|${Architecture}` with a newline, checks the version
+text and picks the 64-bit record when a name matches 64-bit and 32-bit
+packages; without the newline the two records of a multiarch package ran
+together and no version pin was made for them), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed has the same 677 files.
+
 **Hotfix 44 (1.6.0.43) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/local/bin/sabyos-gpu-fix` (`downgrade_vulkan` gets the Debian 12

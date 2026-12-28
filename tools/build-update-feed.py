@@ -963,6 +963,23 @@ HOTFIX44 = (
     'and beta update feeds and /etc/sabyos-release are version 1.6.0.43.'
 )
 
+HOTFIX45 = (
+    'Hotfix 45 (sabyOS 1.6.0.44): stable Vulkan driver switch pins all Mesa '
+    'and libdrm packages. The Hotfix 44 package check ran "dpkg-query '
+    '-f=${Status}|${Version}" without a newline. On the laptop '
+    'mesa-vulkan-drivers, libgl1-mesa-dri, libdrm2 and other packages are '
+    'installed for 64-bit and 32-bit, so dpkg-query put two records on one '
+    'line ("25.0.7-2~bpo12+1install ok installed|25.0.7-2~bpo12+1"). The '
+    'version test failed for those packages, so only libdrm-common and '
+    'mesa-vdpau-drivers got exact version pins and apt-get stopped with '
+    '"held broken packages". sabyos-gpu-fix now reads one record per line '
+    'with the Architecture field and uses the 64-bit record for a name '
+    'without architecture. Every installed Mesa and libdrm package that is '
+    'newer than Debian 12 gets an exact pkg=version pin for 64-bit and '
+    '32-bit. Stable and beta update feeds and /etc/sabyos-release are '
+    'version 1.6.0.44.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -993,7 +1010,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1037,7 +1054,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.43"
+    version = "1.6.0.44"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

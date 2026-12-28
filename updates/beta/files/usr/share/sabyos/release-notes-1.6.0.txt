@@ -1349,6 +1349,25 @@ Hotfix 31 (update 1.6.0.30)
     because Roblox anti-cheat blocks Wine. The stable and beta update feeds and
     /etc/sabyos-release are version 1.6.0.41.
 
+- Hotfix 45 (update 1.6.0.44): stable Vulkan driver switch pins all Mesa
+  and libdrm packages
+  * The Hotfix 44 package check ran "dpkg-query -f=${Status}|${Version}"
+    without a newline. mesa-vulkan-drivers, libgl1-mesa-dri, libdrm2 and
+    other packages are installed for 64-bit and 32-bit on the laptop, so
+    dpkg-query joined two records on one line
+    ("25.0.7-2~bpo12+1install ok installed|25.0.7-2~bpo12+1"). The version
+    test failed for those packages. Only libdrm-common and
+    mesa-vdpau-drivers got exact version pins, so apt-get stopped with
+    "held broken packages". sabyos-gpu-fix now reads one record per line
+    with the Architecture field and uses the 64-bit record for a name
+    without architecture. Every installed Mesa and libdrm package newer
+    than Debian 12 gets an exact pkg=version pin for 64-bit and 32-bit.
+  * Not verified on the laptop hardware: the helper tests and a Debian 12
+    package-list simulation with 64-bit and 32-bit packages ran on the
+    build host. Open sabyOS Report again after the update and send the
+    saved report if a problem remains. The stable and beta update feeds and
+    /etc/sabyos-release are version 1.6.0.44.
+
 - Hotfix 44 (update 1.6.0.43): stable Vulkan driver switch fixed, Plasma
   login checks in sabyOS Report
   * Stable Vulkan driver: the Hotfix 43 switch ran "apt-get --allow-downgrades

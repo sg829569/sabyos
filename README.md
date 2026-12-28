@@ -315,6 +315,31 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 45 (sabyOS 1.6.0.44):** **Stable Vulkan driver switch pins every
+Mesa and libdrm package.**
+
+- **Package version check fixed.** Hotfix 44 read package versions with
+  `dpkg-query -f=${Status}|${Version}`. That format has no newline, and on
+  the laptop `mesa-vulkan-drivers`, `libgl1-mesa-dri`, `libdrm2` and the
+  other Mesa and libdrm packages are installed for 64-bit and 32-bit. So
+  `dpkg-query` put two records on one line:
+  `25.0.7-2~bpo12+1install ok installed|25.0.7-2~bpo12+1`. The version
+  check failed for those packages, only `libdrm-common` and
+  `mesa-vdpau-drivers` got exact version pins, and apt-get stopped with
+  "held broken packages". `sabyos-gpu-fix` now asks for one record per line
+  and reads the Architecture field (the 64-bit record for a name without
+  architecture). Every installed Mesa and libdrm package that is newer than
+  Debian 12 now gets an exact `pkg=version` pin for 64-bit and 32-bit.
+- **Not verified on the laptop hardware.** On the build host, a Debian 12
+  package-list simulation with 64-bit and 32-bit packages showed apt-get
+  downgrades all Mesa 25.0.7 and libdrm 2.4.123 packages to Mesa 22.3.6 and
+  libdrm 2.4.114 with the pinned list, and removes `mesa-libgallium`. The
+  real install on the laptop and the game were not run here. After the
+  update, wait a few minutes and open **sabyOS Report** again; send the
+  saved report if a problem remains.
+- The stable and beta update feeds and `/etc/sabyos-release` are version
+  1.6.0.44.
+
 **Hotfix 44 (sabyOS 1.6.0.43):** **Stable Vulkan driver switch fixed,
 Plasma login checks in sabyOS Report.**
 

@@ -133,17 +133,37 @@ def gpus():
 
 
 def package_version(pkg):
+    """Version of an installed package (Hotfix 45).
+
+    dpkg-query prints a newline only when the format contains one. On a
+    multiarch system a name without architecture matches the 64-bit and the
+    32-bit package, so without "\\n" both records join on one line
+    ("25.0.7...install ok installed|25.0.7..."). Hotfix 44 then made no pin
+    for those packages. Ask for the Architecture field and use the 64-bit
+    record for a name without architecture.
+    """
     tool = which_tool("dpkg-query", ["/usr/bin/dpkg-query"])
     if not tool:
         return ""
-    code, out = run([tool, "-W", "-f=${Status}|${Version}", pkg], 15)
+    code, out = run([tool, "-W", "-f=${Status}|${Version}|${Architecture}\n", pkg], 15)
     if code != 0:
         return ""
+    found = []
     for line in out.splitlines():
-        line = line.strip()
-        if "install ok installed|" in line:
-            return line.split("|", 1)[1].strip()
-    return ""
+        parts = [part.strip() for part in line.strip().split("|")]
+        if len(parts) < 2 or parts[0] != "install ok installed":
+            continue
+        ver = parts[1]
+        if not re.fullmatch(r"[0-9][A-Za-z0-9.+~:-]*", ver):
+            continue
+        arch = parts[2] if len(parts) >= 3 else ""
+        found.append((ver, arch))
+    if not found:
+        return ""
+    for ver, arch in found:
+        if arch in ("amd64", ""):
+            return ver
+    return found[0][0]
 
 
 def version_tuple(ver):
