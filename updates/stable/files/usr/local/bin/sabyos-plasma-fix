@@ -34,10 +34,12 @@ SERVICE_UNIT = "/etc/systemd/system/sabyos-plasma-fix.service"
 HELPER = "/usr/local/bin/sabyos-plasma-fix"
 MAX_LOG = 65536
 
-PLASMA_SESSION_DESKTOP = """[Desktop Entry]
+PLASMA_SESSION_WRAPPER = "/usr/local/bin/sabyos-plasma-session"
+PLASMA_FALLBACK_EXEC = "/usr/bin/startplasma-x11"
+PLASMA_SESSION_TEMPLATE = """[Desktop Entry]
 Type=XSession
-Exec=/usr/bin/startplasma-x11
-TryExec=/usr/bin/startplasma-x11
+Exec=%s
+TryExec=%s
 DesktopNames=KDE
 Name=KDE Plasma (X11)
 Comment=KDE Plasma 5.27 (X11)
@@ -51,9 +53,28 @@ PLASMA_PACKAGES = (
     "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
     "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
     "powerdevil",
+    # Hotfix 48: login and desktop helpers that --no-install-recommends left out.
+    "libpam-systemd", "dbus-user-session", "dbus-x11",
+    "xdg-user-dirs", "locales",
+    "kde-config-screenlocker", "kde-cli-tools", "ksystemstats",
+    "qml-module-org-kde-pipewire", "kio-extras", "kwin-addons",
+    "plasma-workspace-wallpapers", "xdg-desktop-portal-kde",
+    "upower", "udisks2", "fonts-noto-core",
 )
 PLASMA_OPTIONAL_PACKAGES = tuple(p for p in PLASMA_PACKAGES
                                  if p not in PLASMA_CORE_PACKAGES)
+
+
+def session_exec():
+    path = rpath(PLASMA_SESSION_WRAPPER)
+    if os.path.isfile(path) and os.access(path, os.X_OK):
+        return PLASMA_SESSION_WRAPPER
+    return PLASMA_FALLBACK_EXEC
+
+
+def plasma_session_desktop():
+    exe = session_exec()
+    return PLASMA_SESSION_TEMPLATE % (exe, exe)
 
 
 def rpath(path):
@@ -144,8 +165,8 @@ def missing_optional():
 
 def session_file_ok():
     text = read_text(rpath("/usr/share/xsessions/plasma.desktop"))
-    return ("Exec=/usr/bin/startplasma-x11" in text and
-            "TryExec=/usr/bin/startplasma-x11" in text)
+    exe = session_exec()
+    return ("Exec=" + exe) in text and ("TryExec=" + exe) in text
 
 
 def fix_session_file():
@@ -156,7 +177,12 @@ def fix_session_file():
         os.chmod(xsessions, 0o755)
         text = read_text(session_file)
         if not session_file_ok():
-            write_text(session_file, PLASMA_SESSION_DESKTOP, 0o644)
+            write_text(session_file, plasma_session_desktop(), 0o644)
+            if os.path.isfile(rpath(PLASMA_SESSION_WRAPPER)):
+                try:
+                    os.chmod(rpath(PLASMA_SESSION_WRAPPER), 0o755)
+                except OSError:
+                    pass
         else:
             os.chmod(session_file, 0o644)
     except OSError:
@@ -256,6 +282,8 @@ def status_obj():
         "startplasma_x11": os.path.isfile(rpath("/usr/bin/startplasma-x11")),
         "session_file": rpath("/usr/share/xsessions/plasma.desktop"),
         "session_ok": session_file_ok(),
+        "session_exec": session_exec(),
+        "session_wrapper": os.path.isfile(rpath(PLASMA_SESSION_WRAPPER)),
         "timer_enabled": timer_enabled(),
         "helper": os.path.isfile(rpath(HELPER)),
         "attempts": int(state.get("attempts") or 0),
@@ -315,7 +343,8 @@ def repair():
         disable_timer()
         return 0
     missing = missing_packages()
-    if not missing:
+    optional = missing_optional()
+    if not missing and not optional:
         if session_file_ok():
             log("KDE Plasma is complete.")
         write_state(ok=True, installed=True, missing=[], last_error="")
@@ -326,7 +355,8 @@ def repair():
         disable_timer()
         return 0
     if os.environ.get("SABYOS_PLASMA_NO_APT") == "1":
-        log("Plasma packages are missing (%s); apt is disabled for this run." % " ".join(missing))
+        log("Plasma packages are missing (%s); apt is disabled for this run."
+            % " ".join(missing + optional))
         return 0
     lock_path = rpath(LOCK if not PREFIX else "/tmp/sabyos-plasma-fix.lock")
     try:
@@ -346,7 +376,7 @@ def repair():
     write_state(ok=False, installed=True, missing=missing, attempts=attempts,
                 last_try=now_text(), last_error="")
     log("Plasma repair attempt %d: installing %s (missing: %s)"
-        % (attempts, " ".join(PLASMA_PACKAGES), " ".join(missing)))
+        % (attempts, " ".join(PLASMA_PACKAGES), " ".join(missing + optional)))
     env = dict(os.environ)
     env["DEBIAN_FRONTEND"] = "noninteractive"
     env["LC_ALL"] = "C"
@@ -381,11 +411,15 @@ def repair():
         return 1
     fix_session_file()
     missing = missing_packages()
+    optional = missing_optional()
     if missing:
         err = "Packages are still missing: " + " ".join(missing)
         log(err)
         write_state(ok=False, last_error=err, missing=missing)
         return 1
+    if optional:
+        log("Plasma core is complete; optional packages still missing: "
+            + " ".join(optional))
     log("KDE Plasma repair complete.")
     write_state(ok=True, installed=True, missing=[], last_error="")
     try:
@@ -413,6 +447,8 @@ def cmd_report():
         lines.append("  /usr/bin/kwin_x11: %s"
                      % ("yes" if info["kwin_x11"] else "no"))
         lines.append("  session file ok: %s" % ("yes" if info["session_ok"] else "no"))
+        lines.append("  session exec: %s" % info["session_exec"])
+        lines.append("  session wrapper installed: %s" % ("yes" if info["session_wrapper"] else "no"))
         lines.append("  retry timer enabled: %s" % ("yes" if info["timer_enabled"] else "no"))
         lines.append("  repair attempts: %s" % info["attempts"])
         if info["last_try"]:

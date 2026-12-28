@@ -315,6 +315,40 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 48 (sabyOS 1.6.0.47):** **Firefox downloads, locale warnings, apt
+temp file warning, Plasma login log and retries, Funkstrap WebView2, AMD
+firmware and audio power saving.**
+
+- **Firefox downloads.** `~/Downloads` and the other XDG folders did not
+exist and there was no `~/.config/user-dirs.dirs`, so Firefox could not save
+downloads (Mozilla bug 1737926). `sabyos-installed-fix` creates all XDG
+folders and `user-dirs.dirs` for every user, resets a Firefox download folder
+that points to a missing directory, and gives root-owned `.mozilla` files
+back to the user. `sabyos.cfg` and both `policies.json` files set
+`browser.download.folderList=1` and `browser.download.useDownloadDir=true`.
+- **Locale and apt warnings.** `sabyos-installed-fix` generates `en_US.UTF-8`
+(or falls back to `C.UTF-8`) so perl, apt and lxsession stop printing locale
+warnings. It also removes stale `/etc/apt/apt.conf.d/*.sabyos-tmp` files
+(the `Ignoring file 20packagekit.sabyos-tmp` warning).
+- **KDE Plasma login.** `sabyos-plasma-fix` installs missing Plasma helpers
+(`libpam-systemd`, `dbus-user-session`, `xdg-user-dirs`, `locales`,
+`kde-config-screenlocker` and others). The new session wrapper
+`/usr/local/bin/sabyos-plasma-session` logs every start to
+`~/.local/state/sabyos/plasma-session-run.log` and retries with classic boot,
+then with KWin compositing off, when `startplasma-x11` exits in less than
+30 seconds. The report reads this log and more of the user and SDDM journals.
+- **Funkstrap and WebView2.** New helper `sabyos-wine-webview2` installs the
+Microsoft Edge WebView2 Runtime (x64) into the Wine profile once, sets
+Windows 7 app mode for `msedgewebview2.exe`, adds the EdgeUpdate Clients
+registry key and disables the Edge update service. `sabyos-win-runner` sets
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-gpu --no-sandbox` for apps
+with the `.sabyos-needs-webview2` marker (Funkstrap).
+- **Graphics and audio.** `sabyos-hdmi` installs `firmware-amd-graphics`
+20250410 from bookworm-backports once and updates the initramfs. New
+`/etc/modprobe.d/sabyos-audio.conf` keeps `snd-hda-intel` awake
+(`power_save=0`). sabyOS Report adds Firefox, Audio and app stores/locale
+sections, plus `glxinfo`, `vulkaninfo`, `xrandr`, HDMI log and WebView2 state.
+
 **Hotfix 47 (sabyOS 1.6.0.46):** **KDE Plasma is the default at the login
 screen; Funkstrap (WPF) no longer crashes in Wine; PowerShell in all Wine
 profiles; new Debug page in Settings.**

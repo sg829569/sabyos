@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=XSession
-Exec=/usr/bin/startplasma-x11
-TryExec=/usr/bin/startplasma-x11
+Exec=/usr/local/bin/sabyos-plasma-session
+TryExec=/usr/local/bin/sabyos-plasma-session
 DesktopNames=KDE
 Name=KDE Plasma (X11)
 Name[ar]=بلازما (اكس١١)

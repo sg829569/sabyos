@@ -795,6 +795,32 @@ if [ ! -f "$POWERSHELL_MARKER" ]; then
     fi
 fi
 
+# Hotfix 48: Funkstrap and other apps with Microsoft Edge WebView2 need the
+# Edge WebView2 Runtime. A marker file next to the program starts
+# sabyos-wine-webview2 once. WebView2 also needs Windows 7 mode for
+# msedgewebview2.exe (Wine bug 58921) and --no-sandbox on Wine; the helper
+# sets the Windows mode and we add the browser arguments.
+if [ -n "${_overlay_target:-}" ] && \
+   [ -f "$(dirname "$_overlay_target")/.sabyos-needs-webview2" ]; then
+    WEBVIEW2_MARKER="$WINEPREFIX/.sabyos-webview2-v1"
+    if [ ! -f "$WEBVIEW2_MARKER" ]; then
+        if [ -x /usr/local/bin/sabyos-wine-webview2 ]; then
+            echo "=== sabyOS Edge WebView2 setup: $(date) ===" >>"$LOG" 2>&1 || true
+            if /usr/local/bin/sabyos-wine-webview2 ensure --prefix "$WINEPREFIX" \
+                --wine "$WINE_CMD" --log "$LOG" --quiet >>"$LOG" 2>&1; then
+                echo "=== Edge WebView2 ready ===" >>"$LOG" 2>&1 || true
+            else
+                echo "=== Edge WebView2 setup failed; it will retry next time ===" >>"$LOG" 2>&1 || true
+            fi
+        else
+            echo "=== sabyos-wine-webview2 is missing; WebView2 not installed ===" >>"$LOG" 2>&1 || true
+        fi
+    fi
+    if [ -z "${WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:-}" ]; then
+        export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--disable-gpu --no-sandbox"
+    fi
+fi
+
 if { [ "$RUNNER" = "compat" ] || [ "$RUNNER" = "sabywine" ]; } && \
    { [ ! -f "$WINEPREFIX/.sabyos-compat-ready" ] || \
      { [ ! -f "$WINEPREFIX/.sabyos-dxvk-ready" ] && [ ! -f "$WINEPREFIX/.sabyos-dxvk-skip" ]; }; }; then

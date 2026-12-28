@@ -785,6 +785,18 @@ def ensure_packagekit_available():
         except OSError:
             pass
     hook = "/etc/apt/apt.conf.d/20packagekit"
+    # Hotfix 48: an interrupted run left 20packagekit.sabyos-tmp behind and
+    # every apt call then printed "Ignoring file ... invalid filename
+    # extension". Remove stale sabyOS temp files in this folder.
+    try:
+        for name in os.listdir(os.path.dirname(hook)):
+            if name.endswith(".sabyos-tmp"):
+                try:
+                    os.unlink(os.path.join(os.path.dirname(hook), name))
+                except OSError:
+                    pass
+    except OSError:
+        pass
     stock = (
         "// THIS FILE IS USED TO INFORM PACKAGEKIT THAT THE UPDATE-INFO MIGHT HAVE CHANGED\n\n"
         "// sabyOS: only notify PackageKit when it is already running (saves RAM).\n"
@@ -978,10 +990,10 @@ def ensure_kde_lock_pam(base=""):
         pass
 
 
-PLASMA_SESSION_DESKTOP = """[Desktop Entry]
+PLASMA_SESSION_TEMPLATE = """[Desktop Entry]
 Type=XSession
-Exec=/usr/bin/startplasma-x11
-TryExec=/usr/bin/startplasma-x11
+Exec=%s
+TryExec=%s
 DesktopNames=KDE
 Name=KDE Plasma (X11)
 Comment=KDE Plasma 5.27 (X11)
@@ -996,7 +1008,22 @@ PLASMA_PACKAGES = (
     "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
     "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
     "powerdevil",
+    "libpam-systemd", "dbus-user-session", "dbus-x11",
+    "xdg-user-dirs", "locales",
+    "kde-config-screenlocker", "kde-cli-tools", "ksystemstats",
+    "qml-module-org-kde-pipewire", "kio-extras", "kwin-addons",
+    "plasma-workspace-wallpapers", "xdg-desktop-portal-kde",
+    "upower", "udisks2", "fonts-noto-core",
 )
+
+
+def _plasma_session_text(root):
+    wrapper = root + "/usr/local/bin/sabyos-plasma-session"
+    if os.path.isfile(wrapper) and os.access(wrapper, os.X_OK):
+        exe = "/usr/local/bin/sabyos-plasma-session"
+    else:
+        exe = "/usr/bin/startplasma-x11"
+    return PLASMA_SESSION_TEMPLATE % (exe, exe), exe
 
 
 def _dpkg_installed(root, package):
@@ -1074,14 +1101,24 @@ def ensure_plasma_session(base=""):
                       or os.path.isfile(root + "/usr/bin/startplasma-x11"))
     if not plasma_present:
         return
-    # Make sure the SDDM session entry exists and is readable.
+    # Make sure the SDDM session entry exists and is readable. Hotfix 48:
+    # use the logging sabyos-plasma-session wrapper when it is installed.
     try:
-        os.makedirs(xsessions, exist_ok=True)
-        os.chmod(xsessions, 0o755)
-        if not os.path.isfile(session_file) or os.path.getsize(session_file) == 0:
-            _write_preserve(session_file, PLASMA_SESSION_DESKTOP, mode=0o644)
+        wrapper = root + "/usr/local/bin/sabyos-plasma-session"
+        if os.path.isfile(wrapper):
+            os.chmod(wrapper, 0o755)
+        desired, wanted_exec = _plasma_session_text(root)
+        text = ""
+        if os.path.isfile(session_file):
+            with open(session_file, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        if (not text.strip() or ("Exec=" + wanted_exec) not in text
+                or ("TryExec=" + wanted_exec) not in text):
+            _write_preserve(session_file, desired, mode=0o644)
         else:
             os.chmod(session_file, 0o644)
+        os.makedirs(xsessions, exist_ok=True)
+        os.chmod(xsessions, 0o755)
     except OSError:
         pass
     # Old builds packed theme folders as 700; the sddm user cannot read them.
@@ -1131,15 +1168,20 @@ def ensure_plasma_session(base=""):
     timer = root + "/etc/systemd/system/sabyos-plasma-fix.timer"
     link = root + "/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
     missing = plasma_missing_packages(root)
-    if not missing:
-        if os.path.lexists(link) and os.path.isfile(helper):
-            try:
-                subprocess.run([helper, "fix"], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=60)
-            except Exception:
-                pass
+    extra_marker = root + "/var/lib/sabyos/plasma-extra-v1"
+    extra_needed = not os.path.exists(extra_marker)
+    if not missing and not extra_needed:
         return
+    if extra_needed and not missing:
+        # Hotfix 48: install the Plasma helper packages once through the retry
+        # timer. Do not run apt-get synchronously here; a short timeout can
+        # kill apt in the middle of an install.
+        try:
+            os.makedirs(os.path.dirname(extra_marker), exist_ok=True)
+            with open(extra_marker, "w", encoding="utf-8") as fh:
+                fh.write("Hotfix 48: install the missing Plasma helper packages.\n")
+        except OSError:
+            pass
     if not (os.path.isfile(helper) and os.path.isfile(unit) and os.path.isfile(timer)):
         return
     try:
@@ -1319,8 +1361,9 @@ def ensure_plasma_default_session(base=""):
     except OSError:
         log("KDE Plasma session switch skipped: cannot read %s" % session_file)
         return
-    if "Exec=/usr/bin/startplasma-x11" not in session_text:
-        log("KDE Plasma session switch skipped: plasma.desktop does not run /usr/bin/startplasma-x11")
+    if ("Exec=/usr/bin/startplasma-x11" not in session_text
+            and "Exec=/usr/local/bin/sabyos-plasma-session" not in session_text):
+        log("KDE Plasma session switch skipped: plasma.desktop does not run Plasma")
         return
     if re.search(r"(?mi)^(Hidden|NoDisplay)\s*=\s*true\s*$", session_text):
         log("KDE Plasma session switch skipped: plasma.desktop is hidden")
@@ -1949,6 +1992,8 @@ def ensure_firefox_video_extension(base=""):
             pr = policies["Preferences"] = {}
         pr["network.protocol-handler.external.sabyos"] = {"Value": True, "Status": "default"}
         pr["network.protocol-handler.warn-external.sabyos"] = {"Value": False, "Status": "default"}
+        pr["browser.download.folderList"] = {"Value": 1, "Status": "default"}
+        pr["browser.download.useDownloadDir"] = {"Value": True, "Status": "default"}
         new = json.dumps(data, indent=2) + "\n"
         try:
             old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
@@ -1984,6 +2029,22 @@ def ensure_firefox_video_extension(base=""):
                 lines = text.splitlines()
                 at = 1 if lines and lines[0].startswith("//") else 0
                 lines.insert(at, needle)
+                owner, mode = _owner_mode(cfg)
+                _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
+    except OSError:
+        pass
+    # Hotfix 48: Firefox saves downloads in ~/Downloads by default.
+    try:
+        if os.path.isfile(cfg):
+            text = open(cfg, encoding="utf-8").read()
+            wanted = ('defaultPref("browser.download.folderList", 1);',
+                      'defaultPref("browser.download.useDownloadDir", true);',
+                      'defaultPref("browser.download.alwaysOpenPanel", true);')
+            add = [line for line in wanted if line not in text]
+            if add:
+                lines = text.splitlines()
+                at = 1 if lines and lines[0].startswith("//") else 0
+                lines[at:at] = add
                 owner, mode = _owner_mode(cfg)
                 _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
     except OSError:
@@ -2428,25 +2489,275 @@ def ensure_wine_dotnet():
         pass
 
 
-def ensure_community_windows_runtimes(root="/"):
-    """Mark installed Funkstrap for the .NET 6 Desktop Runtime (Hotfix 42).
+AUDIO_POWER_CONF = """# sabyOS: keep the Intel HDA audio codec awake (Hotfix 48).
+# Power saving can make clicks, pops and short silence on laptop speakers.
+options snd-hda-intel power_save=0 power_save_controller=N
+"""
 
-    Hotfix 41 installed Funkstrap without a note that it is a .NET 6 Desktop
-    app, so it failed to start. sabyos-win-runner installs the Microsoft
-    .NET 6 Desktop Runtime on the next start when this marker file is next
-    to Funkstrap.exe. New Store installs write the marker themselves.
+USER_FOLDERS = (("Desktop", "DESKTOP"), ("Documents", "DOCUMENTS"),
+                ("Downloads", "DOWNLOAD"), ("Music", "MUSIC"),
+                ("Pictures", "PICTURES"), ("Videos", "VIDEOS"),
+                ("Templates", "TEMPLATES"))
+
+
+def _locale_available():
+    forced = os.environ.get("SABYOS_LOCALE_AVAILABLE")
+    if forced == "1":
+        return True
+    if forced == "0":
+        return False
+    try:
+        res = subprocess.run(["locale", "-a"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True, errors="replace", timeout=15)
+    except Exception:
+        return False
+    names = res.stdout.lower().replace("-", "")
+    return "en_us.utf8" in names
+
+
+def ensure_locale(base=""):
+    """Generate en_US.UTF-8, or use C.UTF-8 when it cannot be generated (Hotfix 48).
+
+    The installed system had LANG=en_US.UTF-8 but no generated en_US.UTF-8
+    locale. perl, apt and desktop programs then printed locale warnings.
+    """
+    root = base.rstrip("/")
+    if _locale_available():
+        return
+    gen = root + "/etc/locale.gen"
+    try:
+        old = ""
+        if os.path.isfile(gen):
+            with open(gen, encoding="utf-8", errors="replace") as fh:
+                old = fh.read()
+        lines = old.splitlines()
+        done = any(re.match(r"^\s*en_US\.UTF-8\s+UTF-8\s*$", ln) for ln in lines)
+        if not done:
+            changed = False
+            for i, ln in enumerate(lines):
+                if re.match(r"^\s*#\s*en_US\.UTF-8\s+UTF-8\s*$", ln):
+                    lines[i] = "en_US.UTF-8 UTF-8"
+                    changed = True
+                    break
+            if not changed:
+                lines.append("en_US.UTF-8 UTF-8")
+            os.makedirs(os.path.dirname(gen), exist_ok=True)
+            _write_preserve(gen, "\n".join(lines).rstrip("\n") + "\n", None, 0o644)
+    except OSError:
+        pass
+    if not base:
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        for tool in ("/usr/sbin/locale-gen", "/usr/bin/locale-gen"):
+            if os.path.isfile(tool) and os.access(tool, os.X_OK):
+                try:
+                    subprocess.run([tool], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=180, env=env)
+                except Exception:
+                    pass
+                break
+        if not _locale_available() and os.path.isfile("/usr/bin/localedef") \
+                and os.path.isfile("/usr/share/i18n/locales/en_US"):
+            try:
+                subprocess.run(["/usr/bin/localedef", "-i", "en_US", "-f", "UTF-8",
+                                "en_US.UTF-8"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=180, env=env)
+            except Exception:
+                pass
+    if _locale_available():
+        return
+    # Fall back to the built-in C.UTF-8 locale so no program prints warnings.
+    loc = root + "/etc/default/locale"
+    try:
+        text = ""
+        if os.path.isfile(loc):
+            with open(loc, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        out = []
+        saw_lang = False
+        for line in text.splitlines():
+            if re.match(r"^\s*LANG\s*=", line):
+                saw_lang = True
+                if "en_US" in line:
+                    line = "LANG=C.UTF-8"
+            elif re.match(r"^\s*LC_[A-Z]+\s*=", line) and "en_US" in line:
+                line = re.sub(r"=\s*\"?[^\s\"]*en_US[^\s\"]*\"?", "=C.UTF-8", line, count=1)
+            out.append(line)
+        if not saw_lang:
+            out.append("LANG=C.UTF-8")
+        os.makedirs(os.path.dirname(loc), exist_ok=True)
+        _write_preserve(loc, "\n".join(out).rstrip("\n") + "\n", None, 0o644)
+    except OSError:
+        pass
+
+
+def fix_firefox_download_prefs(home):
+    """Reset a broken download folder (folderList=2 with a missing folder)."""
+    base = os.path.join(home, ".mozilla", "firefox")
+    for dirpath, _dirs, files in os.walk(base):
+        if "prefs.js" not in files:
+            continue
+        path = os.path.join(dirpath, "prefs.js")
+        try:
+            st = os.stat(path)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        m_list = re.search(r'user_pref\("browser\.download\.folderList",\s*(\d+)\);', text)
+        m_dir = re.search(r'user_pref\("browser\.download\.dir",\s*"((?:[^"\\]|\\.)*)"\);', text)
+        if not m_list or m_list.group(1) != "2" or not m_dir:
+            continue
+        raw = m_dir.group(1).replace("\\\\", "\\")
+        target = raw
+        if target.startswith("~/"):
+            target = os.path.join(home, target[2:])
+        broken = not target
+        if target:
+            try:
+                dst = os.stat(target)
+                broken = not os.path.isdir(target) or dst.st_uid == 0
+            except OSError:
+                broken = True
+        if not broken:
+            continue
+        new_text = re.sub(r'user_pref\("browser\.download\.folderList",\s*2\);',
+                          'user_pref("browser.download.folderList", 1);', text, count=1)
+        if new_text != text:
+            _write_preserve(path, new_text, (st.st_uid, st.st_gid), stat.S_IMODE(st.st_mode))
+
+
+def ensure_user_folders(base=""):
+    """Create the XDG folders and user-dirs.dirs for every user (Hotfix 48).
+
+    Firefox downloads failed because there was no ~/Downloads and no
+    ~/.config/user-dirs.dirs (Mozilla bug 1737926). Also fix root-owned
+    browser folders and Firefox download folder settings.
+    """
+    root = base.rstrip("/")
+    home_root = root + "/home"
+    try:
+        names = sorted(os.listdir(home_root))
+    except OSError:
+        return
+    for name in names:
+        home = os.path.join(home_root, name)
+        try:
+            st = os.stat(home)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid == 0:
+            continue
+        uid, gid = st.st_uid, st.st_gid
+        for folder, _key in USER_FOLDERS:
+            path = os.path.join(home, folder)
+            try:
+                if not os.path.isdir(path):
+                    os.makedirs(path, exist_ok=True)
+                    os.chmod(path, 0o755)
+                    os.lchown(path, uid, gid)
+                elif os.stat(path).st_uid == 0:
+                    os.lchown(path, uid, gid)
+            except OSError:
+                pass
+        cfg = os.path.join(home, ".config")
+        try:
+            if not os.path.isdir(cfg):
+                os.makedirs(cfg, exist_ok=True)
+                os.lchown(cfg, uid, gid)
+        except OSError:
+            pass
+        ud = os.path.join(cfg, "user-dirs.dirs")
+        if not os.path.exists(ud):
+            lines = ["# This file is written by xdg-user-dirs-update",
+                     "# If you change this file, run xdg-user-dirs-update."]
+            for folder, key in USER_FOLDERS:
+                lines.append('XDG_%s_DIR="$HOME/%s"' % (key, folder))
+            try:
+                _write_preserve(ud, "\n".join(lines) + "\n", (uid, gid), 0o644)
+            except OSError:
+                pass
+        for rel in (".config", ".mozilla", ".cache", ".cache/mozilla"):
+            try:
+                _fix_home_owner_tree(root, home, rel)
+            except Exception:
+                pass
+        fix_firefox_download_prefs(home)
+
+
+def ensure_audio_config(base=""):
+    """Keep the HDA audio codec awake (Hotfix 48)."""
+    path = base.rstrip("/") + "/etc/modprobe.d/sabyos-audio.conf"
+    if not os.path.exists(path):
+        try:
+            _write_preserve(path, AUDIO_POWER_CONF, None, 0o644)
+        except OSError:
+            pass
+
+
+def ensure_amd_firmware_upgrade():
+    """Start the driver helper once to install newer AMD firmware (Hotfix 48)."""
+    if os.environ.get("SABYOS_NO_SYSTEMCTL") == "1":
+        return
+    if os.path.exists("/var/lib/sabyos/amd-firmware-v1"):
+        return
+    amd = False
+    try:
+        for name in os.listdir("/sys/class/drm"):
+            if not re.fullmatch(r"card\d+", name):
+                continue
+            vendor = ""
+            try:
+                with open("/sys/class/drm/%s/device/vendor" % name,
+                          encoding="utf-8", errors="replace") as fh:
+                    vendor = fh.read().strip().lower()
+            except OSError:
+                pass
+            if vendor in ("0x1002", "1002"):
+                amd = True
+                break
+    except OSError:
+        pass
+    if not amd:
+        return
+    if not os.path.isfile("/etc/systemd/system/sabyos-hdmi-fix.service"):
+        return
+    try:
+        subprocess.Popen(["systemctl", "start", "--no-block",
+                          "sabyos-hdmi-fix.service"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception:
+        pass
+
+
+def ensure_community_windows_runtimes(root="/"):
+    """Mark installed Funkstrap for .NET 6 and WebView2 (Hotfix 42/48).
+
+    sabyos-win-runner reads the marker files next to Funkstrap.exe and
+    installs the Microsoft .NET 6 Desktop Runtime and the Edge WebView2
+    Runtime on the next start. New Store installs write the markers too.
     """
     dest = os.path.join(root.rstrip("/"), "opt/sabyos-community/funkstrap")
     exe = os.path.join(dest, "Funkstrap.exe")
-    marker = os.path.join(dest, ".sabyos-needs-dotnet6-desktop")
-    if not os.path.isfile(exe) or os.path.exists(marker):
+    if not os.path.isfile(exe):
         return
-    try:
-        with open(marker, "w", encoding="utf-8") as fh:
-            fh.write("Microsoft .NET 6 Desktop Runtime (x64)\n")
-        os.chmod(marker, 0o644)
-    except OSError:
-        pass
+    for name, text in ((".sabyos-needs-dotnet6-desktop",
+                        "Microsoft .NET 6 Desktop Runtime (x64)\n"),
+                       (".sabyos-needs-webview2",
+                        "Microsoft Edge WebView2 Runtime (x64)\n")):
+        marker = os.path.join(dest, name)
+        if os.path.exists(marker):
+            continue
+        try:
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.chmod(marker, 0o644)
+        except OSError:
+            pass
 
 
 def _safe_call(func, *args):
@@ -2464,18 +2775,19 @@ def main():
     # Repair a dpkg status file with missing stanzas before anything calls apt.
     _safe_call(ensure_dpkg_status)
     for func in (ensure_hostname_units, ensure_kwallet_disabled, ensure_desktop_theme, ensure_boot_flow, ensure_graphics_boot, ensure_recovery_menu, ensure_update_boot_enabled,
-                 ensure_packagekit_available, ensure_wine_provider_package,
+                 ensure_packagekit_available, ensure_locale,
+                 ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_kde_lock_pam, ensure_plasma_session, ensure_terminals, ensure_login_sessions,
-                 ensure_plasma_default_session,
+                 ensure_plasma_default_session, ensure_user_folders,
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
-                 ensure_archives, ensure_hardware_configs,
+                 ensure_archives, ensure_hardware_configs, ensure_audio_config,
                  ensure_firefox_video_extension,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
                  ensure_gpu_driver_mode, ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
                  ensure_lockdown_ue4ss,
-                 ensure_hdmi_fix,
+                 ensure_hdmi_fix, ensure_amd_firmware_upgrade,
                  ensure_wifi_stable_mac,
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
                  ensure_low_ram_swap):

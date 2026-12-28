@@ -524,6 +524,11 @@ install_windows_community_app() {
         printf '%s\n' "Microsoft .NET 6 Desktop Runtime (x64)" > "$dest/.sabyos-needs-dotnet6-desktop"
         chmod 644 "$dest/.sabyos-needs-dotnet6-desktop"
     fi
+    if [ "$APPID" = "funkstrap" ]; then
+        # Hotfix 48: Funkstrap uses Microsoft Edge WebView2 too.
+        printf '%s\n' "Microsoft Edge WebView2 Runtime (x64)" > "$dest/.sabyos-needs-webview2"
+        chmod 644 "$dest/.sabyos-needs-webview2"
+    fi
     cat > "$dest/run" <<RUN
 #!/bin/sh
 exec /usr/local/bin/sabyos-windows-app --wine "$dest/$EXE" "\$@"
@@ -545,6 +550,7 @@ DESK
         echo "This app needs the Microsoft .NET 6 Desktop Runtime (x64); sabyOS installs it on the first start."
     fi
     if [ "$APPID" = "funkstrap" ]; then
+        echo "Funkstrap also needs the Microsoft Edge WebView2 Runtime (x64); sabyOS installs it on the first start."
         echo "Note: Roblox blocks Wine. Install Roblox (Sober) from the Community tab to play Roblox on sabyOS."
     fi
     return 0

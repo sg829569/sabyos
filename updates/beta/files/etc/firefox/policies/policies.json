@@ -49,6 +49,14 @@
         "Value": 512,
         "Status": "default"
       },
+      "browser.download.folderList": {
+        "Value": 1,
+        "Status": "default"
+      },
+      "browser.download.useDownloadDir": {
+        "Value": true,
+        "Status": "default"
+      },
       "network.protocol-handler.external.sabyos": {
         "Value": true,
         "Status": "default"

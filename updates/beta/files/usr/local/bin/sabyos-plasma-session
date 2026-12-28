@@ -1,0 +1,207 @@
+#!/usr/bin/python3
+"""sabyOS KDE Plasma session starter (Hotfix 48).
+
+SDDM starts /usr/local/bin/sabyos-plasma-session for the KDE Plasma entry.
+The wrapper logs every Plasma start to
+~/.local/state/sabyos/plasma-session-run.log and helps when Plasma exits
+back to the login screen:
+
+1. Start /usr/bin/startplasma-x11 as usual.
+2. If it exits in less than 30 seconds, force the classic Plasma boot
+   (startkderc: systemdBoot=false), stop leftover Plasma processes and try
+   again. Some systems fail to start the Plasma systemd user units.
+3. If it exits again, turn KWin compositing off (kwinrc) and try once more.
+
+If Plasma stays running for 30 seconds or more, the wrapper exits when the
+user logs out and does not change any settings.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+START = "/usr/bin/startplasma-x11"
+EARLY_SECONDS = 30
+MAX_LOG = 131072
+HOME = os.path.expanduser("~")
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"),
+    "sabyos")
+LOG_PATH = os.path.join(STATE_DIR, "plasma-session-run.log")
+CONFIG_DIR = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+
+
+def log(message):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > MAX_LOG:
+            os.replace(LOG_PATH, LOG_PATH + ".1")
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def write_text(path, text):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def force_classic_boot():
+    path = os.path.join(CONFIG_DIR, "startkderc")
+    old = read_text(path)
+    if old and not os.path.exists(path + ".sabyos-backup"):
+        write_text(path + ".sabyos-backup", old)
+    if re.search(r"(?m)^systemdBoot\s*=", old):
+        new = re.sub(r"(?m)^systemdBoot\s*=.*$", "systemdBoot=false", old)
+    elif re.search(r"(?m)^\[General\]\s*$", old):
+        new = re.sub(r"(?m)^(\[General\][ \t]*)$",
+                     r"\1\nsystemdBoot=false", old, count=1)
+    else:
+        new = old
+        if new and not new.endswith("\n"):
+            new += "\n"
+        new += "\n[General]\nsystemdBoot=false\n"
+    write_text(path, new)
+    log("set startkderc systemdBoot=false")
+
+
+def _edit_group(path, group, key, value, backup):
+    old = read_text(path)
+    if old and not os.path.exists(backup):
+        write_text(backup, old)
+    lines = old.splitlines()
+    out = []
+    in_group = False
+    found_group = False
+    set_key = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_group and not set_key:
+                out.append("%s=%s" % (key, value))
+                set_key = True
+            in_group = stripped == ("[%s]" % group)
+            found_group = found_group or in_group
+            out.append(line)
+            continue
+        if in_group and re.match(r"^\s*%s\s*=" % re.escape(key), line):
+            if not set_key:
+                out.append("%s=%s" % (key, value))
+                set_key = True
+            continue
+        out.append(line)
+    if in_group and not set_key:
+        out.append("%s=%s" % (key, value))
+        set_key = True
+    if not found_group:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[%s]" % group)
+        out.append("%s=%s" % (key, value))
+    write_text(path, "\n".join(out) + "\n")
+    log("set %s [%s] %s=%s" % (os.path.basename(path), group, key, value))
+
+
+def disable_compositing():
+    path = os.path.join(CONFIG_DIR, "kwinrc")
+    _edit_group(path, "Compositing", "Enabled", "false",
+                path + ".sabyos-backup")
+
+
+def kill_leftovers():
+    uid = str(os.getuid())
+    for name in ("ksmserver", "kwin_x11", "plasmashell", "plasma_session",
+                 "ksplashqml", "kded5", "kactivitymanagerd", "kglobalaccel5",
+                 "kglobalacceld"):
+        try:
+            subprocess.run(["pkill", "-u", uid, "-x", name],
+                           stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
+    time.sleep(1.0)
+
+
+def session_env():
+    env = dict(os.environ)
+    env.update({
+        "XDG_CURRENT_DESKTOP": "KDE",
+        "XDG_SESSION_DESKTOP": "KDE",
+        "KDE_FULL_SESSION": "true",
+        "DESKTOP_SESSION": "plasma",
+        "XDG_SESSION_TYPE": "x11",
+        "QT_QPA_PLATFORM": "xcb",
+    })
+    return env
+
+
+def run_attempt(label, env):
+    if not (os.path.isfile(START) and os.access(START, os.X_OK)):
+        log("attempt %s: %s is missing" % (label, START))
+        return 127, 0.0
+    log("=== Plasma start attempt: %s ===" % label)
+    started = time.monotonic()
+    try:
+        with open(LOG_PATH, "ab") as log_fh:
+            log_fh.write(("%s === running %s ===\n"
+                          % (time.strftime("%Y-%m-%d %H:%M:%S"), START)).encode())
+            log_fh.flush()
+            proc = subprocess.Popen(
+                [START], stdin=subprocess.DEVNULL, stdout=log_fh,
+                stderr=subprocess.STDOUT, cwd=HOME, env=env, close_fds=True)
+            rc = proc.wait()
+    except OSError as exc:
+        log("attempt %s could not start Plasma: %s" % (label, exc))
+        return 1, 0.0
+    elapsed = time.monotonic() - started
+    log("attempt %s: startplasma-x11 exited with code %s after %.1f seconds"
+        % (label, rc, elapsed))
+    return rc, elapsed
+
+
+def main():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    log("Plasma session wrapper start (uid=%s display=%s)"
+        % (os.getuid(), os.environ.get("DISPLAY", "?")))
+    env = session_env()
+    rc, elapsed = run_attempt("default", env)
+    if elapsed >= EARLY_SECONDS:
+        return rc
+    log("Plasma exited quickly; retry with classic boot")
+    force_classic_boot()
+    kill_leftovers()
+    rc, elapsed = run_attempt("classic boot", env)
+    if elapsed >= EARLY_SECONDS:
+        return rc
+    log("Plasma exited quickly again; retry without KWin compositing")
+    disable_compositing()
+    kill_leftovers()
+    rc, elapsed = run_attempt("classic boot, compositing off", env)
+    if elapsed >= EARLY_SECONDS:
+        return rc
+    log("Plasma did not stay running. See the log lines above.")
+    return rc if rc != 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

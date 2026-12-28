@@ -45,6 +45,8 @@ REQUIRED_FILES = [
     "/usr/local/bin/sabyos-wine-dotnet6",
     "/usr/local/bin/sabyos-wine-dlls",
     "/usr/local/bin/sabyos-wine-powershell",
+    "/usr/local/bin/sabyos-wine-webview2",
+    "/usr/local/bin/sabyos-plasma-session",
     "/usr/local/bin/sabyos-boot-debug",
     "/usr/local/bin/sabyos-app-debug",
     "/usr/local/bin/sabyos-pnp-wait",

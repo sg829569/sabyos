@@ -1349,6 +1349,43 @@ Hotfix 31 (update 1.6.0.30)
     because Roblox anti-cheat blocks Wine. The stable and beta update feeds and
     /etc/sabyos-release are version 1.6.0.41.
 
+- Hotfix 48 (update 1.6.0.47): Firefox downloads, locale, Plasma login,
+  WebView2 for Funkstrap, AMD firmware and audio
+  * Firefox could not download files because ~/Downloads and
+    ~/.config/user-dirs.dirs did not exist (Mozilla bug 1737926).
+    sabyos-installed-fix creates the XDG folders and user-dirs.dirs for every
+    user, resets a Firefox download folder that points to a missing folder,
+    and fixes root-owned .mozilla files. sabyos.cfg and policies.json save
+    downloads in ~/Downloads by default. sabyOS Report has a new Firefox
+    section with the folders, profile download prefs and extension files.
+  * Locale warnings from perl, apt and lxsession are fixed:
+    sabyos-installed-fix generates en_US.UTF-8 (or falls back to C.UTF-8 in
+    /etc/default/locale) and removes stale apt temp files
+    (20packagekit.sabyos-tmp).
+  * KDE Plasma login: sabyos-plasma-fix installs missing helper packages
+    (libpam-systemd, dbus-user-session, dbus-x11, xdg-user-dirs, locales,
+    kde-config-screenlocker, kde-cli-tools, ksystemstats, kio-extras, ...).
+    The new wrapper /usr/local/bin/sabyos-plasma-session logs each Plasma
+    start to ~/.local/state/sabyos/plasma-session-run.log and retries with
+    classic boot and then with KWin compositing off when startplasma-x11
+    exits in less than 30 seconds. The report shows the wrapper log, the
+    session file Exec line, login packages, more user journal lines and the
+    SDDM session lines.
+  * Funkstrap now gets Microsoft Edge WebView2: new helper
+    sabyos-wine-webview2 installs the Edge WebView2 Runtime (x64) once into
+    the Wine profile, sets Windows 7 app mode for msedgewebview2.exe, writes
+    the EdgeUpdate Clients registry key and disables the Edge update service.
+    The runner adds --disable-gpu --no-sandbox for Funkstrap.
+  * Graphics and audio: sabyos-hdmi installs firmware-amd-graphics 20250410
+    from bookworm-backports once and updates the initramfs. A new modprobe
+    file /etc/modprobe.d/sabyos-audio.conf keeps snd-hda-intel awake
+    (power_save=0). The report adds Audio,
+    glxinfo, vulkaninfo, xrandr and HDMI log details.
+  * Not verified on the laptop hardware: the helper tests ran on the build
+    host. Open sabyOS Report and send the saved report if a problem remains.
+    The stable and beta update feeds and /etc/sabyos-release are version
+    1.6.0.47.
+
 - Hotfix 47 (update 1.6.0.46): KDE Plasma is the login default; Funkstrap
   (WPF) fix in Wine; PowerShell in all Wine profiles; Debug page
   * The Hotfix 46 state.conf switch did not change the login session on the

@@ -1034,6 +1034,38 @@ HOTFIX47 = (
     'version 1.6.0.46.'
 )
 
+HOTFIX48 = (
+    'Hotfix 48 (sabyOS 1.6.0.47): Firefox downloads, locale, apt temp file, '
+    'Plasma login log and retries, Funkstrap WebView2, AMD firmware and audio. '
+    'sabyos-installed-fix now creates the XDG folders (Downloads, Videos, ...) '
+    'and ~/.config/user-dirs.dirs for every user, resets a Firefox download '
+    'folder that does not exist, and fixes root-owned Firefox folders '
+    '(Mozilla bug 1737926). Firefox sabyos.cfg and policies save downloads in '
+    '~/Downloads by default. sabyos-installed-fix also generates en_US.UTF-8 '
+    '(or falls back to C.UTF-8) so perl, apt and lxsession stop printing '
+    'locale warnings, and removes stale /etc/apt/apt.conf.d/*.sabyos-tmp files '
+    '(the "Ignoring file 20packagekit.sabyos-tmp" apt warning). '
+    'sabyos-plasma-fix installs the missing Plasma helpers (libpam-systemd, '
+    'dbus-user-session, dbus-x11, xdg-user-dirs, locales, '
+    'kde-config-screenlocker, kde-cli-tools, ksystemstats, kio-extras, '
+    'qml-module-org-kde-pipewire, kwin-addons, plasma-workspace-wallpapers, '
+    'xdg-desktop-portal-kde, upower, udisks2, fonts-noto-core). The new Plasma '
+    'session wrapper /usr/local/bin/sabyos-plasma-session logs every start to '
+    '~/.local/state/sabyos/plasma-session-run.log and retries with classic '
+    'boot and then with KWin compositing off when startplasma-x11 exits in '
+    'less than 30 seconds. Funkstrap now gets the Microsoft Edge WebView2 '
+    'Runtime through new helper sabyos-wine-webview2 (Windows 7 app mode for '
+    'msedgewebview2.exe, EdgeUpdate Clients registry key, Edge update service '
+    'disabled) and WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-gpu '
+    '--no-sandbox. sabyos-hdmi installs firmware-amd-graphics 20250410 from '
+    'bookworm-backports once (the bookworm 20230210 firmware is too old for '
+    'the 6.12 kernel) and updates the initramfs. New modprobe setting '
+    'sabyos-audio.conf keeps snd-hda-intel awake (power_save=0) to stop audio '
+    'clicks. sabyOS Report adds Firefox, Audio and app stores/locale sections, '
+    'full Plasma session logs, WebView2 and graphics details. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.47.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1064,7 +1096,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1108,7 +1140,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.46"
+    version = "1.6.0.47"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

@@ -34,6 +34,13 @@ APT_TIMEOUT = 900
 NET_WAIT = 90
 GENERIC_PACKAGES = ["xserver-xorg-core", "x11-xserver-utils", "lxrandr"]
 BAD_DRIVERS = {"", "simpledrm", "efifb", "vesa", "fbdev", "vga16fb"}
+# Hotfix 48: the bookworm firmware-amd-graphics (20230210) is too old for the
+# 6.12 kernel. bookworm-backports has 20250410-2~bpo12+1. Install it once.
+BACKPORTS_FILE = "/etc/apt/sources.list.d/sabyos-bookworm-backports.list"
+BACKPORTS_LINE = ("deb http://deb.debian.org/debian bookworm-backports "
+                  "main contrib non-free non-free-firmware")
+AMD_FW_MARKER = "/var/lib/sabyos/amd-firmware-v1"
+MIN_AMD_FW = 20250410
 
 # vendor, PCI class prefix, device ("" = any), name, kernel modules, packages
 HARDWARE_RULES = [
@@ -499,6 +506,111 @@ def install_packages(missing, reinstall):
     return "", []
 
 
+def package_version(pkg):
+    tool = which_tool("dpkg-query", ["/usr/bin/dpkg-query"])
+    if not tool:
+        return ""
+    code, out = run([tool, "-W", "-f=${Version}", pkg], 15)
+    return out.strip() if code == 0 else ""
+
+
+def firmware_date(version):
+    match = re.match(r"^(\d{8})", version or "")
+    return int(match.group(1)) if match else 0
+
+
+def upgrade_amd_firmware(hw):
+    """Install newer AMD graphics firmware from bookworm-backports once."""
+    if os.environ.get("SABYOS_HDMI_NOAPT"):
+        return ""
+    if os.path.exists(root_path(AMD_FW_MARKER)):
+        return ""
+    amd = any(item.get("vendor") == "1002" and item.get("class", "").startswith("03")
+              for item in hw)
+    if not amd:
+        return ""
+    old = package_version("firmware-amd-graphics")
+    if old and firmware_date(old) >= MIN_AMD_FW:
+        try:
+            os.makedirs(os.path.dirname(root_path(AMD_FW_MARKER)), exist_ok=True)
+            with open(root_path(AMD_FW_MARKER), "w", encoding="utf-8") as fh:
+                fh.write("firmware-amd-graphics %s\n" % old)
+        except OSError:
+            pass
+        return ""
+    apt = which_tool("apt-get", ["/usr/bin/apt-get"])
+    if not apt:
+        return ""
+    try:
+        wait = int(os.environ.get("SABYOS_HDMI_WAIT", str(NET_WAIT)))
+    except ValueError:
+        wait = NET_WAIT
+    if not network_available(wait):
+        msg = "No Internet connection; newer AMD graphics firmware was not installed."
+        log(msg)
+        return msg
+    try:
+        src = root_path(BACKPORTS_FILE)
+        text = ""
+        if os.path.isfile(src):
+            with open(src, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        if "bookworm-backports" not in text:
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            with open(src, "a", encoding="utf-8") as fh:
+                if text.strip() and not text.endswith("\n"):
+                    fh.write("\n")
+                fh.write(BACKPORTS_LINE + "\n")
+    except OSError as exc:
+        log("Could not write the backports source: %s" % exc)
+        return ""
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    base = [apt,
+            "-o", "APT::Sandbox::User=root",
+            "-o", "Acquire::Check-Date=false",
+            "-o", "Acquire::http::Timeout=20",
+            "-o", "Acquire::https::Timeout=20",
+            "-o", "Acquire::Retries=1",
+            "-o", "DPkg::Lock::Timeout=300"]
+    log("apt-get update (AMD firmware)")
+    code, out = run(base + ["update"], 240, env)
+    if code != 0:
+        tail = " | ".join((out or "").strip().splitlines()[-3:])
+        log("apt-get update for AMD firmware failed (rc=%s): %s" % (code, tail))
+        return "Could not download the package list for the newer AMD graphics firmware."
+    log("apt-get install -t bookworm-backports firmware-amd-graphics")
+    code, out = run(base + ["-y", "--no-install-recommends",
+                            "-t", "bookworm-backports", "install",
+                            "firmware-amd-graphics"], 900, env)
+    new = package_version("firmware-amd-graphics")
+    if code != 0 or firmware_date(new) <= firmware_date(old):
+        tail = " | ".join((out or "").strip().splitlines()[-4:])
+        log("AMD firmware upgrade failed (rc=%s, version %s): %s" % (code, new, tail))
+        return "The newer AMD graphics firmware could not be installed."
+    if not PREFIX:
+        initramfs = which_tool("update-initramfs", ["/usr/sbin/update-initramfs",
+                                                    "/sbin/update-initramfs"])
+        if initramfs:
+            log("update-initramfs -u -k all")
+            code, out = run([initramfs, "-u", "-k", "all"], 300, env)
+            if code != 0:
+                tail = " | ".join((out or "").strip().splitlines()[-3:])
+                log("update-initramfs rc=%s: %s" % (code, tail))
+    try:
+        os.makedirs(os.path.dirname(root_path(AMD_FW_MARKER)), exist_ok=True)
+        with open(root_path(AMD_FW_MARKER), "w", encoding="utf-8") as fh:
+            fh.write("firmware-amd-graphics %s\n" % new)
+    except OSError:
+        pass
+    msg = ("Installed newer AMD graphics firmware %s (was %s) from "
+           "bookworm-backports and updated the initramfs." % (new, old or "none"))
+    log(msg)
+    return msg
+
+
 def load_modules(hw):
     modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
     if not modprobe:
@@ -568,6 +680,12 @@ def apply_fixes():
                 log("Could not install: " + ", ".join(failed) + ((" (%s)" % msg) if msg else ""))
     elif (missing or reinstall) and os.environ.get("SABYOS_HDMI_NOAPT"):
         actions.append("Driver packages missing: " + ", ".join(missing + reinstall))
+    try:
+        fw_action = upgrade_amd_firmware(hw)
+        if fw_action:
+            actions.append(fw_action)
+    except Exception as exc:
+        log("AMD firmware upgrade error: %s" % exc)
     loaded = load_modules(hw)
     if loaded:
         actions.append("Loaded kernel modules: " + ", ".join(loaded))

@@ -563,6 +563,23 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 48 (1.6.0.47) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-plasma-session`, `usr/local/bin/sabyos-wine-webview2`,
+`etc/modprobe.d/sabyos-audio.conf`. Changed files:
+`usr/local/bin/sabyos-installed-fix` (locale, XDG folders, `user-dirs.dirs`,
+Firefox download folder repair, apt temp file cleanup, audio modprobe, AMD
+firmware service start, Plasma session wrapper, WebView2 marker),
+`usr/local/bin/sabyos-plasma-fix` (wrapper session file and extra packages),
+`usr/local/bin/sabyos-hdmi` (`firmware-amd-graphics` 20250410 from
+bookworm-backports once, `update-initramfs`), `usr/local/bin/sabyos-win-runner`
+(WebView2 block), `usr/local/bin/sabyos-store-helper` (Funkstrap WebView2
+marker), `usr/local/bin/sabyos-report` (Firefox, Audio, app stores/locale
+sections, Plasma logs, WebView2, glxinfo/vulkaninfo/xrandr),
+`opt/firefox-developer-edition/sabyos.cfg` and both `policies.json` files
+(download prefs), `usr/local/bin/sabyos-check-deps`, `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`. The update feed gains 3 files.
+
 **Hotfix 47 (1.6.0.46) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:
 `usr/share/sddm/themes/sabyos/Main.qml` (`plasmaIndex()` and

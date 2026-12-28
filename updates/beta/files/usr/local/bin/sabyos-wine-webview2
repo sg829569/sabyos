@@ -1,0 +1,507 @@
+#!/usr/bin/python3
+"""sabyOS Wine Microsoft Edge WebView2 Runtime helper (Hotfix 48).
+
+Funkstrap and other modern Windows apps use Microsoft Edge WebView2. Wine
+does not include it, so those apps stop with a WebView2 error. This helper
+installs the official Microsoft Edge WebView2 Runtime (x64) into a 64-bit
+Wine profile.
+
+The installer needs Windows 7 mode for msedgewebview2.exe (Wine bug 58921),
+so the helper sets HKCU\\Software\\Wine\\AppDefaults\\msedgewebview2.exe
+Version=win7. After the install it stops the Edge update service and marks
+it disabled, adds the EdgeUpdate Clients registry key when the installer
+did not write it, and writes .sabyos-webview2-v1 in the profile. On each
+run it also sets HKCU Software Wine AppDefaults for msedgewebview2.exe.
+
+Usage: sabyos-wine-webview2 ensure [--prefix PATH] [--wine PATH] [--log PATH]
+       sabyos-wine-webview2 status [--prefix PATH]
+"""
+import glob
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+URL = "https://go.microsoft.com/fwlink/?linkid=2124701"
+FALLBACK_URL = "https://go.microsoft.com/fwlink/?linkid=2124703"
+EXE = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+FALLBACK_EXE = "MicrosoftEdgeWebview2Setup.exe"
+MARKER_NAME = ".sabyos-webview2-v1"
+
+
+def home_dir():
+    return os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+
+
+def default_log():
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(home_dir(), ".local", "state")
+    return os.path.join(state, "sabyos", "wine-webview2.log")
+
+
+def cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(home_dir(), ".cache")
+    return os.path.join(base, "sabyos", "wine-webview2")
+
+
+def log_line(message, log_path=""):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    path = log_path or default_log()
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def pe_ok(path, min_size=1000000):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) < min_size:
+            return False
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
+def prefix_arch(prefix):
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    match = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+    if match:
+        return match.group(1).decode("ascii")
+    return None
+
+
+def find_webview2_exe(prefix):
+    """Return (version, exe path) for the newest WebView2 runtime, or (None, None)."""
+    roots = (
+        os.path.join(prefix, "drive_c", "Program Files (x86)", "Microsoft",
+                     "EdgeWebView", "Application"),
+        os.path.join(prefix, "drive_c", "Program Files", "Microsoft",
+                     "EdgeWebView", "Application"),
+    )
+    found = []
+    for root in roots:
+        for path in glob.glob(os.path.join(root, "*", "msedgewebview2.exe")):
+            version = os.path.basename(os.path.dirname(path))
+            if re.match(r"^\d+(\.\d+)+$", version):
+                found.append((version, path))
+    if not found:
+        return None, None
+    found.sort(key=lambda item: [int(x) for x in item[0].split(".")])
+    return found[-1]
+
+
+def registry_has_client(prefix):
+    path = os.path.join(prefix, "system.reg")
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return False
+    return GUID.lower().encode() in data.lower()
+
+
+def marker_path(prefix):
+    return os.path.join(prefix, MARKER_NAME)
+
+
+def runtime_installed(prefix):
+    version, _exe = find_webview2_exe(prefix)
+    return bool(version and registry_has_client(prefix))
+
+
+def find_wine(wine_arg):
+    if wine_arg:
+        path = os.path.expanduser(wine_arg)
+        if os.access(path, os.X_OK):
+            return path
+    env_wine = os.environ.get("SABYOS_WINE_CMD", "")
+    if env_wine and os.access(env_wine, os.X_OK):
+        return env_wine
+    helper = "/usr/local/bin/sabyos-wine-version"
+    if os.access(helper, os.X_OK):
+        try:
+            res = subprocess.run([helper, "path"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=15, text=True)
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if lines and os.access(lines[0], os.X_OK):
+                return lines[0]
+        except Exception:
+            pass
+    for path in ("/opt/sabyos-wine/bin/wine", "/opt/wine-stable/bin/wine",
+                 "/opt/wine-devel/bin/wine", "/opt/wine-staging/bin/wine"):
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def base_env(prefix, wine, home=None):
+    env = dict(os.environ)
+    env.pop("WINEARCH", None)
+    env.update({
+        "HOME": home or home_dir(),
+        "WINEPREFIX": prefix,
+        "WINEDEBUG": "-all",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+    })
+    return env
+
+
+def wait_wineserver(wine, env, timeout=30):
+    ws = os.path.join(os.path.dirname(os.path.dirname(wine)), "bin", "wineserver")
+    if not os.access(ws, os.X_OK):
+        return
+    try:
+        subprocess.run([ws, "-w"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=timeout, env=env, check=False)
+    except Exception:
+        pass
+
+
+def wine_reg(wine, env, args, log_path, timeout=60):
+    try:
+        res = subprocess.run([wine, "reg"] + list(args), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             timeout=timeout, cwd=home_dir(), env=env, check=False)
+        return res.returncode == 0
+    except Exception as exc:
+        log_line("wine reg failed: %s" % exc, log_path)
+        return False
+
+
+def set_appdefault_win7(wine, env, log_path):
+    wine_reg(wine, env, ["add", r"HKCU\Software\Wine\AppDefaults\msedgewebview2.exe",
+                         "/v", "Version", "/d", "win7", "/f"], log_path)
+
+
+def add_edgeupdate_client(wine, env, version, log_path):
+    for key in (r"HKLM\Software\Wow6432Node\Microsoft\EdgeUpdate\Clients" + "\\" + GUID,
+                r"HKCU\Software\Microsoft\EdgeUpdate\Clients" + "\\" + GUID):
+        wine_reg(wine, env, ["add", key, "/v", "pv", "/d", version, "/f"], log_path)
+        wine_reg(wine, env, ["add", key, "/v", "name", "/d",
+                             "Microsoft Edge WebView2 Runtime", "/f"], log_path)
+
+
+def disable_edgeupdate_service(wine, env, log_path):
+    for svc in ("edgeupdate", "edgeupdatem"):
+        wine_reg(wine, env, ["add", r"HKLM\SYSTEM\CurrentControlSet\Services" + "\\" + svc,
+                             "/v", "Start", "/t", "REG_DWORD", "/d", "3", "/f"], log_path)
+
+
+def touch(path):
+    try:
+        open(path, "a").close()
+    except OSError:
+        pass
+
+
+def ensure_prefix(prefix, wine, log_path):
+    system_reg = os.path.join(prefix, "system.reg")
+    user_reg = os.path.join(prefix, "user.reg")
+    fresh = not (os.path.isfile(system_reg) and os.path.isfile(user_reg))
+    home = home_dir()
+    if fresh:
+        try:
+            os.makedirs(prefix, exist_ok=True)
+        except OSError as exc:
+            log_line("Could not create prefix folder %s: %s" % (prefix, exc), log_path)
+            return False
+        log_line("Creating Wine profile " + prefix, log_path)
+        env = base_env(prefix, wine, home)
+        env["WINEARCH"] = "win64"
+        env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+        try:
+            subprocess.run([wine, "wineboot", "-u"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=240, cwd=home, env=env, check=False)
+        except Exception as exc:
+            log_line("wineboot failed: %s" % exc, log_path)
+            return False
+        wait_wineserver(wine, env)
+        if not (os.path.isfile(system_reg) and os.path.isfile(user_reg)):
+            log_line("Wine prefix setup failed: " + prefix, log_path)
+            return False
+        touch(os.path.join(prefix, ".sabyos-prefix-ready"))
+    if not os.path.isfile(os.path.join(prefix, ".sabyos-win10")):
+        env = base_env(prefix, wine, home)
+        if wine_reg(wine, env, ["add", r"HKCU\Software\Wine", "/v", "Version",
+                                "/d", "win10", "/f"], log_path):
+            touch(os.path.join(prefix, ".sabyos-win10"))
+    return True
+
+
+def download_file(url, out):
+    tools = []
+    curl = shutil.which("curl")
+    wget = shutil.which("wget")
+    if curl:
+        tools.append([curl, "-fsSL", "--retry", "2", "--connect-timeout", "15",
+                      "--max-time", "900", "-o", out, url])
+    if wget:
+        tools.append([wget, "-q", "-T", "30", "-O", out, url])
+    for cmd in tools:
+        try:
+            if os.path.exists(out):
+                os.unlink(out)
+        except OSError:
+            pass
+        try:
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=960)
+        except Exception:
+            continue
+        if res.returncode == 0 and pe_ok(out):
+            return True
+    try:
+        if os.path.exists(out):
+            os.unlink(out)
+    except OSError:
+        pass
+    return False
+
+
+def ensure_installer(log_path, name, url):
+    folder = cache_dir()
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        log_line("Could not create cache folder %s: %s" % (folder, exc), log_path)
+        return None
+    path = os.path.join(folder, name)
+    if pe_ok(path):
+        return path
+    tmp = path + ".part"
+    log_line("Downloading %s from %s" % (name, url), log_path)
+    if not download_file(url, tmp):
+        log_line("Download failed for " + name, log_path)
+        return None
+    log_line("Downloaded %s (%d bytes, sha256 %s)"
+             % (name, os.path.getsize(tmp), sha256_file(tmp)), log_path)
+    try:
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log_line("Could not save %s: %s" % (path, exc), log_path)
+        return None
+    return path
+
+
+def show_popup(text):
+    if not os.environ.get("DISPLAY"):
+        return
+    kdialog = shutil.which("kdialog")
+    if not kdialog:
+        return
+    try:
+        subprocess.Popen([kdialog, "--title", "Windows app setup",
+                          "--passivepopup", text, "20"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def finalize_registry(wine, prefix, log_path):
+    version, exe = find_webview2_exe(prefix)
+    if not version:
+        return False
+    home = home_dir()
+    env = base_env(prefix, wine, home)
+    set_appdefault_win7(wine, env, log_path)
+    disable_edgeupdate_service(wine, env, log_path)
+    if not registry_has_client(prefix):
+        add_edgeupdate_client(wine, env, version, log_path)
+    # Let the registry writes reach system.reg.
+    wait_wineserver(wine, env, 20)
+    return bool(version and os.path.isfile(exe or ""))
+
+
+def cmd_ensure(prefix, wine_arg, log_path, quiet):
+    if os.geteuid() == 0:
+        print("Run sabyos-wine-webview2 as your normal user, without sudo.",
+              file=sys.stderr)
+        return 2
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    arch = prefix_arch(prefix)
+    if arch == "win32":
+        message = ("Microsoft Edge WebView2 needs a 64-bit Wine profile, but %s "
+                   "is a 32-bit profile." % prefix)
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    version, exe = find_webview2_exe(prefix)
+    if version and registry_has_client(prefix):
+        touch(marker_path(prefix))
+        if not quiet:
+            print("Microsoft Edge WebView2 Runtime %s is already installed in %s."
+                  % (version, prefix))
+        return 0
+    wine = find_wine(wine_arg)
+    if not wine:
+        message = "Wine was not found. Install Wine 11 in sabyOS Store first."
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    if not ensure_prefix(prefix, wine, log_path):
+        print("Could not create the Wine profile at %s." % prefix, file=sys.stderr)
+        return 1
+    home = home_dir()
+    env = base_env(prefix, wine, home)
+    set_appdefault_win7(wine, env, log_path)
+    if version and not registry_has_client(prefix):
+        # Files are there but the registry key is missing (Funkstrap checks it).
+        log_line("WebView2 files found (%s); adding the EdgeUpdate registry key" % version,
+                 log_path)
+        disable_edgeupdate_service(wine, env, log_path)
+        add_edgeupdate_client(wine, env, version, log_path)
+        wait_wineserver(wine, env, 20)
+        if find_webview2_exe(prefix)[0] and registry_has_client(prefix):
+            touch(marker_path(prefix))
+            return 0
+    show_popup("Installing Microsoft Edge WebView2 Runtime for this app...")
+    installers = [(EXE, URL), (FALLBACK_EXE, FALLBACK_URL)]
+    installed = False
+    for name, url in installers:
+        installer = ensure_installer(log_path, name, url)
+        if not installer:
+            continue
+        log_line("Installing WebView2 runtime with %s into %s" % (name, prefix),
+                 log_path)
+        if not quiet:
+            print("Installing Microsoft Edge WebView2 Runtime...")
+        env_run = base_env(prefix, wine, home)
+        env_run["WINEDLLOVERRIDES"] = "mshtml="
+        try:
+            res = subprocess.run([wine, installer, "/silent", "/install"],
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 timeout=1200, cwd=home, env=env_run, check=False)
+            rc = res.returncode
+        except subprocess.TimeoutExpired:
+            log_line("Timeout installing WebView2 runtime with %s" % name, log_path)
+            rc = -1
+        except Exception as exc:
+            log_line("Error installing WebView2 runtime: %s" % exc, log_path)
+            rc = -1
+        # The installer starts MicrosoftEdgeUpdate.exe /c which can hang.
+        try:
+            subprocess.run([wine, "taskkill", "/f", "/im", "MicrosoftEdgeUpdate.exe"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30, env=env_run,
+                           cwd=home, check=False)
+        except Exception:
+            pass
+        wait_wineserver(wine, env_run, 30)
+        version, exe = find_webview2_exe(prefix)
+        log_line("WebView2 setup (%s) exit code %s; runtime: %s" % (name, rc, version or "not found"),
+                 log_path)
+        if version:
+            installed = True
+            break
+    if not installed:
+        message = ("Could not install the Microsoft Edge WebView2 Runtime. "
+                   "Check the Internet connection and try again.")
+        log_line(message, log_path)
+        print(message, file=sys.stderr)
+        return 1
+    if not finalize_registry(wine, prefix, log_path):
+        log_line("WebView2 runtime files are missing after setup.", log_path)
+        return 1
+    version, exe = find_webview2_exe(prefix)
+    if not registry_has_client(prefix):
+        log_line("WebView2 registry key is still missing.", log_path)
+        return 1
+    touch(marker_path(prefix))
+    log_line("Microsoft Edge WebView2 Runtime %s installed in %s" % (version, prefix),
+             log_path)
+    if not quiet:
+        print("Microsoft Edge WebView2 Runtime %s is installed in %s."
+              % (version, prefix))
+    return 0
+
+
+def cmd_status(prefix):
+    prefix = os.path.abspath(os.path.expanduser(prefix))
+    version, exe = find_webview2_exe(prefix)
+    data = {
+        "prefix": prefix,
+        "arch": prefix_arch(prefix) or "unknown",
+        "version": version or "",
+        "exe": exe or "",
+        "installed": bool(version and registry_has_client(prefix)),
+        "registry_client": registry_has_client(prefix),
+        "marker": os.path.isfile(marker_path(prefix)),
+        "cache_files": sorted(os.path.basename(p) for p in
+                              glob.glob(os.path.join(cache_dir(), "*.exe"))),
+        "url": URL,
+        "fallback_url": FALLBACK_URL,
+    }
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def main(argv):
+    mode = "ensure"
+    prefix = os.environ.get("WINEPREFIX") or os.path.join(home_dir(), ".wine")
+    wine_arg = ""
+    log_path = ""
+    quiet = False
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg in ("ensure", "install", "fix"):
+            mode = "ensure"
+        elif arg in ("status", "--status"):
+            mode = "status"
+        elif arg == "--prefix":
+            prefix = args.pop(0) if args else ""
+        elif arg == "--wine":
+            wine_arg = args.pop(0) if args else ""
+        elif arg == "--log":
+            log_path = args.pop(0) if args else ""
+        elif arg in ("-q", "--quiet"):
+            quiet = True
+        elif arg in ("-h", "--help"):
+            print("Usage: sabyos-wine-webview2 [ensure|status] [--prefix PATH] "
+                  "[--wine PATH] [--log PATH] [--quiet]")
+            return 0
+        else:
+            print("Unknown option: " + arg, file=sys.stderr)
+            return 2
+    if not prefix:
+        print("No Wine prefix given.", file=sys.stderr)
+        return 2
+    if mode == "status":
+        return cmd_status(prefix)
+    return cmd_ensure(prefix, wine_arg, log_path, quiet)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
