@@ -1,60 +1,91 @@
 #!/usr/bin/python3
-"""sabyOS KDE Plasma session starter (Hotfix 48).
+"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49).
 
-SDDM starts /usr/local/bin/sabyos-plasma-session for the KDE Plasma entry.
-The wrapper logs every Plasma start to
-~/.local/state/sabyos/plasma-session-run.log and helps when Plasma exits
-back to the login screen:
-
-1. Start /usr/bin/startplasma-x11 as usual.
-2. If it exits in less than 30 seconds, force the classic Plasma boot
-   (startkderc: systemdBoot=false), stop leftover Plasma processes and try
-   again. Some systems fail to start the Plasma systemd user units.
-3. If it exits again, turn KWin compositing off (kwinrc) and try once more.
-
-If Plasma stays running for 30 seconds or more, the wrapper exits when the
-user logs out and does not change any settings.
+SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
+  * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
+    startplasma-x11 looks for; the old lowercase ksplashqml stopped KSplash
+    registration and made Plasma wait 60 seconds on D-Bus),
+  * stops old Plasma user units and leftover Plasma processes (including
+    plasma_waitforname) from an earlier session before it starts Plasma
+    again, so the user target is not already active and does not block
+    startplasma-x11,
+  * runs startplasma-x11, watches it (stops it if it hangs for 75 seconds
+    without any Plasma process) and retries with classic boot, then with
+    KWin compositing off, when it exits in less than 30 seconds.
+Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
 START = "/usr/bin/startplasma-x11"
-EARLY_SECONDS = 30
+EARLY_SECONDS = 30.0
+WATCHDOG_SECONDS = 75.0
 MAX_LOG = 131072
 HOME = os.path.expanduser("~")
-STATE_DIR = os.path.join(
-    os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"),
-    "sabyos")
+STATE_DIR = os.path.join(HOME, ".local", "state", "sabyos")
 LOG_PATH = os.path.join(STATE_DIR, "plasma-session-run.log")
-CONFIG_DIR = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+CONFIG_DIR = os.path.join(HOME, ".config")
+
+# User units from an old or half-started Plasma session. Stopping the
+# targets also stops the services that are PartOf them.
+STALE_UNITS = (
+    "plasma-workspace-x11.target", "plasma-workspace.target",
+    "plasma-core.target", "plasma-ksplash.service",
+    "plasma-ksplash-ready.service", "plasma-ksmserver.service",
+    "plasma-plasmashell.service", "plasma-kwin_x11.service",
+    "plasma-kcminit.service", "plasma-kcminit-phase1.service",
+    "plasma-restoresession.service", "plasma-krunner.service",
+    "plasma-kded.service",
+)
+# Process names (15 character comm limit) that belong to Plasma.
+PLASMA_PROCESSES = (
+    "ksmserver", "kwin_x11", "plasmashell", "plasma_session",
+    "ksplashqml", "kded5", "kactivitymanagerd", "kglobalaccel5",
+    "kglobalacceld", "xembedsniproxy", "gmenudbusmenuproxy", "krunner",
+)
 
 
 def log(message):
-    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
-        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > MAX_LOG:
-            os.replace(LOG_PATH, LOG_PATH + ".1")
+        try:
+            if os.path.getsize(LOG_PATH) > MAX_LOG:
+                with open(LOG_PATH, encoding="utf-8", errors="replace") as fh:
+                    old = fh.read()
+                with open(LOG_PATH, "w", encoding="utf-8") as fh:
+                    fh.write(old[-MAX_LOG // 2:])
+        except OSError:
+            pass
         with open(LOG_PATH, "a", encoding="utf-8") as fh:
-            fh.write(line)
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    try:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
     except OSError:
         pass
 
 
-def write_text(path, text):
+def run_cmd(args, timeout=15):
+    """Run a helper command; return (returncode, combined output)."""
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".sabyos-tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
+        res = subprocess.run(args, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, errors="replace", timeout=timeout)
+        return res.returncode, (res.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, str(exc)
+
+
+def short(text, limit=240):
+    text = " | ".join(part.strip() for part in (text or "").splitlines() if part.strip())
+    return text[:limit]
 
 
 def read_text(path):
@@ -65,113 +96,151 @@ def read_text(path):
         return ""
 
 
-def force_classic_boot():
-    path = os.path.join(CONFIG_DIR, "startkderc")
-    old = read_text(path)
-    if old and not os.path.exists(path + ".sabyos-backup"):
-        write_text(path + ".sabyos-backup", old)
-    if re.search(r"(?m)^systemdBoot\s*=", old):
-        new = re.sub(r"(?m)^systemdBoot\s*=.*$", "systemdBoot=false", old)
-    elif re.search(r"(?m)^\[General\]\s*$", old):
-        new = re.sub(r"(?m)^(\[General\][ \t]*)$",
-                     r"\1\nsystemdBoot=false", old, count=1)
-    else:
-        new = old
-        if new and not new.endswith("\n"):
-            new += "\n"
-        new += "\n[General]\nsystemdBoot=false\n"
-    write_text(path, new)
-    log("set startkderc systemdBoot=false")
+def write_text(path, text):
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return True
+    except OSError:
+        return False
 
 
-def _edit_group(path, group, key, value, backup):
-    old = read_text(path)
-    if old and not os.path.exists(backup):
-        write_text(backup, old)
-    lines = old.splitlines()
-    out = []
-    in_group = False
-    found_group = False
-    set_key = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            if in_group and not set_key:
-                out.append("%s=%s" % (key, value))
-                set_key = True
-            in_group = stripped == ("[%s]" % group)
-            found_group = found_group or in_group
-            out.append(line)
-            continue
-        if in_group and re.match(r"^\s*%s\s*=" % re.escape(key), line):
-            if not set_key:
-                out.append("%s=%s" % (key, value))
-                set_key = True
-            continue
-        out.append(line)
-    if in_group and not set_key:
-        out.append("%s=%s" % (key, value))
-        set_key = True
-    if not found_group:
-        if out and out[-1].strip():
-            out.append("")
-        out.append("[%s]" % group)
-        out.append("%s=%s" % (key, value))
-    write_text(path, "\n".join(out) + "\n")
-    log("set %s [%s] %s=%s" % (os.path.basename(path), group, key, value))
+def ensure_ksplash_engine():
+    """Make sure startplasma-x11 starts ksplashqml (Hotfix 49)."""
+    path = os.path.join(CONFIG_DIR, "ksplashrc")
+    text = read_text(path)
+    if not text:
+        return
+    new = re.sub(r"(?m)^([ \t]*Engine[ \t]*=[ \t]*)ksplashqml[ \t]*$",
+                 r"\1KSplashQML", text)
+    if new != text and write_text(path, new):
+        log("fixed ~/.config/ksplashrc engine name to KSplashQML")
 
 
-def disable_compositing():
-    path = os.path.join(CONFIG_DIR, "kwinrc")
-    _edit_group(path, "Compositing", "Enabled", "false",
-                path + ".sabyos-backup")
+def plasma_process_running(uid):
+    for name in ("ksmserver", "plasmashell", "kwin_x11"):
+        rc, _out = run_cmd(["pgrep", "-u", str(uid), "-x", name], 5)
+        if rc == 0:
+            return True
+    return False
 
 
 def kill_leftovers():
-    uid = str(os.getuid())
-    for name in ("ksmserver", "kwin_x11", "plasmashell", "plasma_session",
-                 "ksplashqml", "kded5", "kactivitymanagerd", "kglobalaccel5",
-                 "kglobalacceld"):
-        try:
-            subprocess.run(["pkill", "-u", uid, "-x", name],
-                           stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=5)
-        except Exception:
-            pass
-    time.sleep(1.0)
+    """Stop Plasma processes left in this user session."""
+    uid = os.getuid()
+    killed = []
+    for name in PLASMA_PROCESSES:
+        rc, _out = run_cmd(["pkill", "-u", str(uid), "-x", name], 5)
+        if rc == 0:
+            killed.append(name)
+    # plasma_waitforname changes its process title to the D-Bus name it
+    # waits for (for example org.kde.KSplash, comm "org.kde.KSplas"), so
+    # match the command line as well.
+    rc, _out = run_cmd(["pkill", "-u", str(uid), "-f", "plasma_waitforname"], 5)
+    if rc == 0:
+        killed.append("plasma_waitforname")
+    rc, _out = run_cmd(["pkill", "-u", str(uid), "-x", "org.kde.KSplas"], 5)
+    if rc == 0 and "plasma_waitforname" not in killed:
+        killed.append("org.kde.KSplash")
+    if killed:
+        log("stopped leftover Plasma processes: %s" % ", ".join(killed))
+        time.sleep(1.0)
+    return killed
+
+
+def stop_stale_plasma(reason):
+    """Stop old Plasma user units and processes before a start attempt."""
+    if shutil.which("systemctl"):
+        rc, out = run_cmd(["systemctl", "--user", "stop"] + list(STALE_UNITS), 30)
+        if out:
+            log("%s: stopped old Plasma units (rc=%s): %s" % (reason, rc, short(out)))
+        else:
+            log("%s: stopped old Plasma units (rc=%s)" % (reason, rc))
+        run_cmd(["systemctl", "--user", "reset-failed"], 15)
+    else:
+        log("%s: systemctl is not available" % reason)
+    kill_leftovers()
 
 
 def session_env():
-    env = dict(os.environ)
-    env.update({
-        "XDG_CURRENT_DESKTOP": "KDE",
-        "XDG_SESSION_DESKTOP": "KDE",
-        "KDE_FULL_SESSION": "true",
-        "DESKTOP_SESSION": "plasma",
-        "XDG_SESSION_TYPE": "x11",
-        "QT_QPA_PLATFORM": "xcb",
-    })
+    env = os.environ.copy()
+    env.setdefault("XDG_CURRENT_DESKTOP", "KDE")
+    env.setdefault("XDG_SESSION_DESKTOP", "KDE")
+    env.setdefault("KDE_FULL_SESSION", "true")
+    env.setdefault("KDE_SESSION_VERSION", "5")
+    for key in ("XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+        if key not in env or not env[key]:
+            log("warning: session variable %s is empty" % key)
     return env
+
+
+def force_classic_boot():
+    cfg = os.path.join(CONFIG_DIR, "startkderc")
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+    except OSError:
+        return
+    text = read_text(cfg)
+    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("systemdBoot=")]
+    lines.append("systemdBoot=false")
+    write_text(cfg, "\n".join(lines) + "\n")
+    log("startkderc written for classic boot")
+
+
+def disable_compositing():
+    for name in ("kwinrc", "kwin_x11rc"):
+        path = os.path.join(CONFIG_DIR, name)
+        text = read_text(path)
+        if re.search(r"(?m)^\[Compositing\]\s*$", text):
+            if re.search(r"(?m)^Enabled\s*=", text):
+                new = re.sub(r"(?m)^Enabled\s*=.*$", "Enabled=false", text)
+            else:
+                new = re.sub(r"(?m)^(\[Compositing\]\s*)$", r"\1\nEnabled=false", text, count=1)
+        else:
+            new = (text.rstrip("\n") + "\n\n[Compositing]\nEnabled=false\n") if text else "[Compositing]\nEnabled=false\n"
+        if new != text:
+            write_text(path, new)
+    log("KWin compositing disabled for the next attempt")
 
 
 def run_attempt(label, env):
     if not (os.path.isfile(START) and os.access(START, os.X_OK)):
-        log("attempt %s: %s is missing" % (label, START))
+        log("startplasma-x11 is missing at %s" % START)
         return 127, 0.0
     log("=== Plasma start attempt: %s ===" % label)
     started = time.monotonic()
+    rc = None
     try:
         with open(LOG_PATH, "ab") as log_fh:
-            log_fh.write(("%s === running %s ===\n"
-                          % (time.strftime("%Y-%m-%d %H:%M:%S"), START)).encode())
+            log_fh.write(("\n=== startplasma-x11 (%s) ===\n" % label).encode())
             log_fh.flush()
-            proc = subprocess.Popen(
-                [START], stdin=subprocess.DEVNULL, stdout=log_fh,
-                stderr=subprocess.STDOUT, cwd=HOME, env=env, close_fds=True)
-            rc = proc.wait()
+            proc = subprocess.Popen([START], stdin=subprocess.DEVNULL,
+                                    stdout=log_fh, stderr=log_fh, cwd=HOME,
+                                    env=env, close_fds=True)
+            next_check = started + WATCHDOG_SECONDS
+            while True:
+                rc = proc.poll()
+                if rc is not None:
+                    break
+                now = time.monotonic()
+                if now >= next_check:
+                    if plasma_process_running(os.getuid()):
+                        next_check = now + 30.0
+                    else:
+                        log("attempt %s: startplasma-x11 is still running after %.0f seconds "
+                            "but no Plasma process started; stopping it"
+                            % (label, now - started))
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
+                        rc = 124
+                        break
+                time.sleep(1.0)
     except OSError as exc:
-        log("attempt %s could not start Plasma: %s" % (label, exc))
+        log("attempt %s could not start startplasma-x11: %s" % (label, exc))
         return 1, 0.0
     elapsed = time.monotonic() - started
     log("attempt %s: startplasma-x11 exited with code %s after %.1f seconds"
@@ -180,22 +249,24 @@ def run_attempt(label, env):
 
 
 def main():
-    os.makedirs(STATE_DIR, exist_ok=True)
-    log("Plasma session wrapper start (uid=%s display=%s)"
-        % (os.getuid(), os.environ.get("DISPLAY", "?")))
+    log("Plasma session wrapper start (uid=%s display=%s wayland=%s session=%s)"
+        % (os.getuid(), os.environ.get("DISPLAY") or "?", os.environ.get("WAYLAND_DISPLAY") or "-",
+           os.environ.get("XDG_SESSION_DESKTOP") or "?"))
     env = session_env()
+    ensure_ksplash_engine()
+    stop_stale_plasma("before first start")
     rc, elapsed = run_attempt("default", env)
     if elapsed >= EARLY_SECONDS:
         return rc
-    log("Plasma exited quickly; retry with classic boot")
+    log("Plasma exited in less than %.0f seconds; retry with classic boot" % EARLY_SECONDS)
+    stop_stale_plasma("before classic boot")
     force_classic_boot()
-    kill_leftovers()
     rc, elapsed = run_attempt("classic boot", env)
     if elapsed >= EARLY_SECONDS:
         return rc
-    log("Plasma exited quickly again; retry without KWin compositing")
+    log("Plasma exited in less than %.0f seconds again; retry with compositing off" % EARLY_SECONDS)
+    stop_stale_plasma("before compositing off")
     disable_compositing()
-    kill_leftovers()
     rc, elapsed = run_attempt("classic boot, compositing off", env)
     if elapsed >= EARLY_SECONDS:
         return rc

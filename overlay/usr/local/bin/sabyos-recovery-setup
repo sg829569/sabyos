@@ -1,25 +1,39 @@
 #!/bin/sh
-# sabyOS Recovery boot setup. Runs at boot before the login screen (from
-# sabyos-lowram.service). When the kernel command line has sabyos.recovery=1,
-# it prepares the graphical recovery session:
+# sabyOS Recovery boot setup (Hotfix 49). Runs at boot before the login
+# screen (from sabyos-lowram.service). When the kernel command line has
+# sabyos.recovery=1, it prepares the graphical recovery session:
 #   - auto-login the main user on the LXDE desktop (or KDE Plasma),
 #   - allow the recovery apps to run as admin during this boot only,
 #   - open sabyOS Recovery (sabyos-recovery) from the desktop autostart.
-# On every normal boot it removes the recovery settings again.
+# On every normal boot it removes the recovery settings again and logs what
+# it did to /var/lib/sabyos/recovery-boot.log (shown in sabyOS Report).
+# SABYOS_ROOT and SABYOS_CMDLINE_FILE are used by host tests only.
 set -u
 
+ROOT="${SABYOS_ROOT:-}"
+CMDLINE_FILE="${SABYOS_CMDLINE_FILE:-/proc/cmdline}"
+SDDM_REC="$ROOT/etc/sddm.conf.d/99-sabyos-recovery.conf"
+SUDOERS_REC="$ROOT/etc/sudoers.d/90-sabyos-recovery"
+FLAG_DIR="$ROOT/run/sabyos"
+FLAG="$FLAG_DIR/recovery"
+BOOT_LOG_DIR="$ROOT/var/lib/sabyos"
+BOOT_LOG="$BOOT_LOG_DIR/recovery-boot.log"
+
+log() {
+    mkdir -p "$BOOT_LOG_DIR" 2>/dev/null || true
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$BOOT_LOG" 2>/dev/null || true
+}
+
 RECOVERY=0
-if grep -qw 'sabyos.recovery=1' /proc/cmdline 2>/dev/null; then
+if grep -qw 'sabyos.recovery=1' "$CMDLINE_FILE" 2>/dev/null; then
     RECOVERY=1
 fi
 
-SDDM_REC="/etc/sddm.conf.d/99-sabyos-recovery.conf"
-SUDOERS_REC="/etc/sudoers.d/90-sabyos-recovery"
-FLAG_DIR="/run/sabyos"
-FLAG="$FLAG_DIR/recovery"
-
 if [ "$RECOVERY" != "1" ]; then
-    rm -f "$SDDM_REC" "$SUDOERS_REC" "$FLAG" 2>/dev/null || true
+    if [ -e "$SDDM_REC" ] || [ -e "$SUDOERS_REC" ] || [ -e "$FLAG" ]; then
+        rm -f "$SDDM_REC" "$SUDOERS_REC" "$FLAG" 2>/dev/null || true
+        log "normal boot: removed leftover recovery settings"
+    fi
     exit 0
 fi
 
@@ -28,22 +42,25 @@ touch "$FLAG" 2>/dev/null || true
 
 # Pick the main desktop user (first normal user in /etc/passwd).
 USER_NAME=""
-if [ -r /etc/passwd ]; then
+if [ -r "$ROOT/etc/passwd" ]; then
     USER_NAME=$(awk -F: '
         $3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false|sync)$/ && $1 != "user" {
             if (first == "") first = $1
         }
         $1 == "user" { live = $1 }
         END { if (first != "") print first; else if (live != "") print live }
-    ' /etc/passwd 2>/dev/null)
+    ' "$ROOT/etc/passwd" 2>/dev/null)
 fi
 [ -n "$USER_NAME" ] || USER_NAME="user"
 
-# LXDE is light and starts fast; fall back to KDE Plasma if it is not installed.
+# LXDE is light and starts fast; fall back to KDE Plasma if it is missing.
 SESSION="LXDE.desktop"
-[ -f /usr/share/xsessions/LXDE.desktop ] || SESSION="plasma.desktop"
+if [ ! -f "$ROOT/usr/share/xsessions/LXDE.desktop" ] || [ ! -x "$ROOT/usr/bin/startlxde" ]; then
+    SESSION="plasma.desktop"
+fi
 
-mkdir -p /etc/sddm.conf.d 2>/dev/null || true
+mkdir -p "$ROOT/etc/sddm.conf.d" 2>/dev/null || true
+chmod 755 "$ROOT/etc/sddm.conf.d" 2>/dev/null || true
 cat > "$SDDM_REC" <<EOF
 # sabyOS Recovery mode (written at boot, removed on the next normal boot).
 [Autologin]
@@ -53,21 +70,30 @@ Relogin=false
 EOF
 chmod 644 "$SDDM_REC" 2>/dev/null || true
 
-# Let the recovery desktop start the recovery apps with admin rights during this
-# recovery boot only. Removed on the next normal boot.
-mkdir -p /etc/sudoers.d 2>/dev/null || true
-TMP=$(mktemp /etc/sudoers.d/.sabyos-recovery.XXXXXX) || exit 0
+# Let the recovery desktop start the recovery apps with admin rights during
+# this recovery boot only. Removed on the next normal boot.
+mkdir -p "$ROOT/etc/sudoers.d" 2>/dev/null || true
+TMP=$(mktemp "$ROOT/etc/sudoers.d/.sabyos-recovery.XXXXXX") || { log "recovery boot: mktemp in sudoers.d failed"; exit 0; }
 cat > "$TMP" <<EOF
 # sabyOS Recovery mode: recovery apps admin rights during recovery boot only.
-Defaults:$USER_NAME env_keep += "DISPLAY XAUTHORITY LANG QT_AUTO_SCREEN_SCALE_FACTOR"
+Defaults:$USER_NAME env_keep += "DISPLAY XAUTHORITY LANG QT_AUTO_SCREEN_SCALE_FACTOR XDG_RUNTIME_DIR"
 $USER_NAME ALL=(ALL:ALL) NOPASSWD: /usr/local/bin/sabyos-recovery, /usr/local/bin/sabyos-recovery *, /usr/local/bin/sabyos-storage, /usr/local/bin/sabyos-storage *
 EOF
-if [ -x /usr/sbin/visudo ]; then
-    if ! /usr/sbin/visudo -cqf "$TMP" >/dev/null 2>&1; then
+VISUDO=""
+for v in "$ROOT/usr/sbin/visudo" /usr/sbin/visudo; do
+    if [ -x "$v" ]; then
+        VISUDO="$v"
+        break
+    fi
+done
+if [ -n "$VISUDO" ]; then
+    if ! "$VISUDO" -cqf "$TMP" >/dev/null 2>&1; then
         rm -f "$TMP"
+        log "recovery boot: visudo rejected the admin rule; recovery apps start as user"
         exit 0
     fi
 fi
 chmod 0440 "$TMP"
 mv -f "$TMP" "$SUDOERS_REC"
+log "recovery boot: autologin user=$USER_NAME session=$SESSION cmdline=$(cut -c1-220 "$CMDLINE_FILE" 2>/dev/null)"
 exit 0

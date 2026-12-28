@@ -390,6 +390,15 @@ def repair():
     # every try until dpkg --configure -a has run.
     if dpkg:
         rc, out = run_cmd([dpkg, "--configure", "-a"], 300, env)
+        # An apt background job (packagekit, unattended-upgrades) or a
+        # previous sabyos-plasma-fix run can hold the dpkg lock at login.
+        # Wait for the lock instead of logging a failed configure step.
+        waited = 0
+        while (rc != 0 and waited < 180
+               and re.search(r"locked by another process|Could not get lock|lock was locked|is locked|Another process", out, re.I)):
+            time.sleep(5)
+            waited += 5
+            rc, out = run_cmd([dpkg, "--configure", "-a"], 300, env)
         if rc != 0:
             log("dpkg --configure -a rc=%s: %s" % (rc, apt_tail(out)))
     base = apt_base(apt)

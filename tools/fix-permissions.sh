@@ -24,6 +24,7 @@ for f in \
     usr/bin/chage usr/bin/expiry usr/bin/wall usr/bin/sg \
     usr/bin/vmware-user-suid-wrapper usr/bin/slock \
     usr/lib/dbus-1.0/dbus-daemon-launch-helper \
+    usr/lib/polkit-1/polkit-agent-helper-1 \
     usr/sbin/unix_chkpwd; do
     [ -f "$ROOT/$f" ] && chmod 4755 "$ROOT/$f"
 done

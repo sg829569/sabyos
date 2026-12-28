@@ -658,6 +658,9 @@ PY
                 if [ -n "$C_PKG" ]; then printf 'package=%s\n' "$C_PKG"; fi
             } > "/var/lib/sabyos/community/${C_ID}.installed"
         fi
+        if [ "$rc" = 0 ] && [ "$C_ID" = "funkstrap-linux" ]; then
+            echo "Funkstrap for Linux is Froststrap. On the first start it installs Sober (the Roblox Linux runtime) from Flathub; keep the Internet connected."
+        fi
     else
         dir=/opt/sabyos-community
         mkdir -p "$dir" || exit 1
@@ -678,7 +681,7 @@ PY
         rm -f "$tmp"
         cat > "$dir/${C_ID}.run" <<RUN
 #!/bin/sh
-if [ -e /dev/fuse ] && command -v fusermount >/dev/null 2>&1 || command -v fusermount3 >/dev/null 2>&1; then
+if [ -e /dev/fuse ] && command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
     exec "$dir/${C_ID}.AppImage" "\$@"
 fi
 exec "$dir/${C_ID}.AppImage" --appimage-extract-and-run "\$@"

@@ -563,6 +563,36 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 49 (1.6.0.48) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. Changed files:
+`etc/skel/.config/ksplashrc` (`Engine=KSplashQML`),
+`etc/xdg/autostart/sabyos-audio-unmute.desktop` and
+`etc/xdg/autostart/calamares-desktop-icon.desktop` (mode 644),
+`etc/grub.d/41_sabyos_recovery` (normal `/etc/default/grub` options,
+`root=UUID=`, valid `--id 'sabyos-recovery'`, new safe graphics entry
+`sabyos-recovery-safe` with `nomodeset`, matching kernel/initrd),
+`usr/local/bin/sabyos-theme` (`Engine=KSplashQML`),
+`usr/local/bin/sabyos-plasma-session` (stop old Plasma user units,
+leftover processes and `plasma_waitforname`; 75 s watchdog; ksplashrc fix),
+`usr/local/bin/sabyos-recovery-setup` (log to
+`/var/lib/sabyos/recovery-boot.log`, `SABYOS_ROOT`/`SABYOS_CMDLINE_FILE`
+test hooks), `usr/local/bin/sabyos-recovery-session` (no `sudo -n true`
+test; `sudo -n <app> --recovery`), `usr/local/bin/sabyos-installed-fix`
+(new `ensure_ksplash_engine`, `ensure_admin_helpers` with
+`polkit-agent-helper-1`, `ensure_sddm_dirs`, `ensure_autostart_modes`,
+rewritten `ensure_recovery_menu` with valid entry check and log,
+`wireless-regdb` in `ensure_archives`), `usr/local/bin/sabyos-plasma-fix`
+(dpkg lock wait), `usr/local/bin/sabyos-store-helper` (AppImage
+`libfuse.so.2` check, Froststrap note), `usr/share/sabyos/community-index.json`
+(new `funkstrap-linux` deb entry, Funkstrap description),
+`usr/local/bin/sabyos-report` (new "Sessions and recovery boot" section,
+admin helper setuid and ksplashrc checks), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, and
+`tools/fix-permissions.sh` (`usr/lib/polkit-1/polkit-agent-helper-1` in the
+setuid list). The stable and beta update feeds are rebuilt with
+`tools/build-update-feed.py` and checked with `tools/verify-update-feed.py`.
+`sabyos-community` `index.json` also gets the `funkstrap-linux` entry.
+
 **Hotfix 48 (1.6.0.47) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New files:
 `usr/local/bin/sabyos-plasma-session`, `usr/local/bin/sabyos-wine-webview2`,

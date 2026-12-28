@@ -1556,3 +1556,48 @@ Hotfix 31 (update 1.6.0.30)
     host. Open sabyOS Report and send the saved report if a problem remains.
     The stable and beta update feeds and /etc/sabyos-release are version
     1.6.0.42.
+
+- Hotfix 49 (update 1.6.0.48): KDE Plasma login, sabyOS Recovery boot,
+  administrator dialogs, and Funkstrap for Linux
+  * KDE Plasma started only after a 60 second D-Bus timeout: ksplashrc had
+    Engine=ksplashqml but startplasma-x11 needs Engine=KSplashQML, so
+    org.kde.KSplash never registered and plasma_waitforname waited 60
+    seconds. sabyos-theme, /etc/skel/.config/ksplashrc and
+    sabyos-installed-fix (system and every user) now write KSplashQML.
+    The Plasma session wrapper stops old Plasma user units
+    (plasma-workspace-x11.target, plasma-workspace.target, plasma-ksplash)
+    and leftover Plasma processes (including plasma_waitforname) before
+    each start, and stops startplasma-x11 if it hangs for 75 seconds
+    without Plasma.
+  * sabyOS Recovery from the installed GRUB menu did not boot: the GRUB
+    hook wrote a broken --id, dropped the normal boot options
+    (amd_iommu=off, quiet, splash) and the session autostart ran
+    "sudo -n true", which the restricted recovery sudoers rule always
+    refuses. The hook now copies the /etc/default/grub options and
+    root=UUID=, adds a valid sabyos-recovery entry and a safe graphics
+    entry (nomodeset), sabyos-installed-fix regenerates grub.cfg when the
+    valid entry is missing and logs the result, and sabyos-recovery-session
+    starts the recovery app directly with sudo -n <app> --recovery. sabyOS
+    Report shows the Recovery GRUB lines, the setup files and the logs.
+  * Administrator dialogs (Plasma system settings, NetworkManager,
+    Discover) failed because /usr/lib/polkit-1/polkit-agent-helper-1 had
+    lost its setuid bit. sabyos-installed-fix restores the setuid bit on
+    it and other admin helpers on every boot, and tools/fix-permissions.sh
+    includes it.
+  * /var/lib/sddm and its .local folders are given to the sddm user
+    (xorg-session.log and wireplumber permission denied errors), XDG
+    autostart .desktop files lose the executable bit (warning at login),
+    and wireless-regdb is installed when regulatory.db is missing.
+    sabyos-plasma-fix waits for the dpkg lock instead of failing at once.
+  * Funkstrap for Linux: the Store Community tab has a new entry "Funkstrap
+    for Linux (Froststrap)". Funkstrap is Windows-only, so it is combined
+    with Froststrap 2.0.12 (Linux, Avalonia, MPL-2.0, official
+    froststrap-linux-x86_64.deb, SHA-256 checked), which uses Sober
+    (Flatpak) for Roblox. The Windows Funkstrap entry stays. The AppImage
+    launcher now checks libfuse.so.2 (FUSE) correctly.
+  * sabyOS Report adds a "Sessions and recovery boot" section (loginctl
+    sessions and linger, desktop processes, desktop start sources, the
+    first boot session journal lines, Recovery GRUB lines and logs), admin
+    helper setuid status and the ksplashrc Engine lines.
+  * Not verified on the laptop hardware: the helper tests ran on the build
+    host. Open sabyOS Report and send the saved report if a problem remains.

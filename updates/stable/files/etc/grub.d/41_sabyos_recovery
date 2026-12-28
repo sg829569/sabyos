@@ -1,27 +1,32 @@
 #!/bin/sh
-set -e
+# sabyOS Recovery menu entries for installed systems (Hotfix 49).
+#
+# 40_custom style hook run by update-grub. It adds two entries to the
+# installed GRUB menu:
+#   * sabyOS Recovery: boots the installed kernel with sabyos.recovery=1 and
+#     sabyos.pnp=0, copies the normal boot options from /etc/default/grub
+#     (for example amd_iommu=off and quiet/splash) and uses the root UUID of
+#     / from /etc/fstab. The kernel and initrd come from the same version.
+#   * sabyOS Recovery (safe graphics): the same with nomodeset.
+# sabyos-recovery-setup enables SDDM autologin for the recovery user when
+# sabyos.recovery=1 is on the kernel command line; the live ISO uses its own
+# GRUB/ISOLINUX entries and does not run this hook.
+# Test hooks: SABYOS_ROOT (prefix for /etc, tests), SABYOS_BOOT_DIR,
+# SABYOS_GRUB_DEFAULT, SABYOS_ROOT_UUID.
+set -u
 
-# sabyOS Recovery menu entry for installed systems.
-# It starts the installed sabyOS kernel with sabyos.recovery=1. Recovery mode
-# auto-logins and opens sabyOS Recovery (sabyos-recovery) to repair sabyOS,
-# Windows and partition tables, and to expand or retract storage space.
+ROOT="${SABYOS_ROOT:-}"
+BOOT="${SABYOS_BOOT_DIR:-$ROOT/boot}"
+GRUB_DEFAULTS="${SABYOS_GRUB_DEFAULT:-$ROOT/etc/default/grub}"
 
-prefix="/usr"
-exec_prefix="/usr"
-datarootdir="/usr/share"
+[ -d "$BOOT" ] || exit 0
 
-[ -d /boot ] || exit 0
-
-vmlinuz=""
-for f in /boot/vmlinuz-*; do
-    [ -f "$f" ] || continue
-    vmlinuz="$f"
-done
-[ -n "$vmlinuz" ] || exit 0
-ver="${vmlinuz#/boot/vmlinuz-}"
+vmlinuz=$(ls -1 "$BOOT"/vmlinuz-* 2>/dev/null | sort -V | tail -n 1)
+[ -n "$vmlinuz" ] && [ -f "$vmlinuz" ] || exit 0
+ver="${vmlinuz##*/vmlinuz-}"
 
 initrd=""
-for f in "/boot/initrd.img-$ver" "/boot/initramfs-$ver.img" /boot/initrd.img-*; do
+for f in "$BOOT/initrd.img-$ver" "$BOOT/initramfs-$ver.img"; do
     if [ -f "$f" ]; then
         initrd="$f"
         break
@@ -29,26 +34,50 @@ for f in "/boot/initrd.img-$ver" "/boot/initramfs-$ver.img" /boot/initrd.img-*; 
 done
 [ -n "$initrd" ] || exit 0
 
-root_uuid=""
-fstab="${SABYOS_ROOT:-}/etc/fstab"
-if [ -r "$fstab" ]; then
-    root_spec=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' "$fstab" 2>/dev/null || true)
-    case "$root_spec" in
-        UUID=*) root_uuid="${root_spec#UUID=}" ;;
-        /dev/*)
-            if command -v blkid >/dev/null 2>&1; then
-                root_uuid=$(blkid -s UUID -o value "$root_spec" 2>/dev/null || true)
-            fi
-            ;;
-    esac
+root_uuid="${SABYOS_ROOT_UUID:-}"
+if [ -z "$root_uuid" ]; then
+    fstab="$ROOT/etc/fstab"
+    if [ -r "$fstab" ]; then
+        root_spec=$(awk '$1 !~ /^#/ && $2 == "/" { print $1; exit }' "$fstab" 2>/dev/null || true)
+        case "$root_spec" in
+            UUID=*) root_uuid="${root_spec#UUID=}" ;;
+            /dev/*)
+                if command -v blkid >/dev/null 2>&1; then
+                    root_uuid=$(blkid -s UUID -o value "$root_spec" 2>/dev/null || true)
+                fi
+                ;;
+        esac
+    fi
 fi
-if [ -z "$root_uuid" ] && command -v grub-probe >/dev/null 2>&1; then
+if [ -z "$root_uuid" ] && [ -z "$ROOT" ] && command -v grub-probe >/dev/null 2>&1; then
     root_uuid=$(grub-probe --target=fs_uuid / 2>/dev/null || true)
 fi
 [ -n "$root_uuid" ] || exit 0
 
-cat <<EOF
-menuentry 'sabyOS Recovery (repair sabyOS, Windows and partitions)' --class sabyos --class os \$menuentry_id_option 'sabyos-recovery' {
+grub_value() {
+    # $1 = key in GRUB_DEFAULTS, for example GRUB_CMDLINE_LINUX_DEFAULT.
+    [ -r "$GRUB_DEFAULTS" ] || return 0
+    sed -n "s/^[[:space:]]*$1=//p" "$GRUB_DEFAULTS" 2>/dev/null | tail -n 1 | \
+        sed 's/^"//; s/"[[:space:]]*$//; s/^'\''//; s/'\''[[:space:]]*$//'
+}
+
+default_args=$(grub_value GRUB_CMDLINE_LINUX_DEFAULT)
+linux_args=$(grub_value GRUB_CMDLINE_LINUX)
+# Keep the normal boot options (such as amd_iommu=off) and add the recovery
+# flags. Remove duplicate words.
+all_args="root=UUID=$root_uuid ro $default_args $linux_args sabyos.recovery=1 sabyos.pnp=0"
+all_args=$(printf '%s\n' $all_args | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+
+print_entry() {
+    title="$1"
+    eid="$2"
+    extra="$3"
+    cmdline="$all_args"
+    if [ -n "$extra" ]; then
+        cmdline="$cmdline $extra"
+    fi
+    cat <<EOF
+menuentry '$title' --class sabyos --class os --id '$eid' {
 	load_video
 	insmod gzio
 	if [ x\$grub_platform = xxen ]; then insmod xzio; insmod lzopio; fi
@@ -57,8 +86,13 @@ menuentry 'sabyOS Recovery (repair sabyOS, Windows and partitions)' --class saby
 	insmod ext2
 	search --no-floppy --fs-uuid --set=root $root_uuid
 	echo 'Loading sabyOS Recovery kernel...'
-	linux $vmlinuz root=UUID=$root_uuid ro quiet splash sabyos.recovery=1
+	linux $vmlinuz $cmdline \$vt_handoff
 	echo 'Loading sabyOS Recovery initial ramdisk...'
 	initrd $initrd
 }
 EOF
+}
+
+print_entry 'sabyOS Recovery (repair sabyOS, Windows and partitions)' 'sabyos-recovery' ''
+echo
+print_entry 'sabyOS Recovery (safe graphics, nomodeset)' 'sabyos-recovery-safe' 'nomodeset'

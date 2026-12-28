@@ -315,6 +315,45 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 49 (sabyOS 1.6.0.48):** **KDE Plasma login fixed, sabyOS Recovery
+from GRUB fixed, admin helper setuid, and Funkstrap for Linux (Froststrap).**
+
+- **KDE Plasma login.** `ksplashrc` had `Engine=ksplashqml`, but
+  `startplasma-x11` only starts ksplashqml with `Engine=KSplashQML`. KSplash
+  never registered on D-Bus and `plasma_waitforname` waited 60 seconds at
+  every Plasma login. `sabyos-theme`, `/etc/skel/.config/ksplashrc` and
+  `sabyos-installed-fix` (system and every user) now write `KSplashQML`.
+  `sabyos-plasma-session` now stops old Plasma user units
+  (`plasma-workspace-x11.target`, `plasma-workspace.target`, `plasma-ksplash`)
+  and leftover Plasma processes and `plasma_waitforname` before each start,
+  and stops `startplasma-x11` if it hangs for 75 seconds without Plasma.
+- **sabyOS Recovery from the installed GRUB menu.** The hook wrote a broken
+  `--id`, dropped the normal boot options (`amd_iommu=off`, `quiet`,
+  `splash`), and `sabyos-recovery-session` ran `sudo -n true`, which the
+  restricted recovery sudoers rule always refuses, so Recovery did not
+  start. `/etc/grub.d/41_sabyos_recovery` now copies the
+  `/etc/default/grub` options and `root=UUID=`, writes valid
+  `sabyos-recovery` and `sabyos-recovery-safe` (`nomodeset`) entries, and
+  `sabyos-installed-fix` regenerates `grub.cfg` when the valid entry is
+  missing and logs to `/var/lib/sabyos/recovery-grub.log`.
+  `sabyos-recovery-session` starts the recovery app with
+  `sudo -n <app> --recovery`.
+- **Administrator dialogs.** `/usr/lib/polkit-1/polkit-agent-helper-1` lost
+  its setuid bit (`needs to be setuid root`). `sabyos-installed-fix`
+  restores the setuid bit on it and other admin helpers at every boot, and
+  `tools/fix-permissions.sh` includes it.
+- **Other fixes.** `/var/lib/sddm` and its `.local` folders are given to the
+  `sddm` user, XDG autostart `.desktop` files lose the executable bit
+  (warning at login), `wireless-regdb` is installed when `regulatory.db` is
+  missing, `sabyos-plasma-fix` waits for the dpkg lock, and the AppImage
+  launcher checks `libfuse.so.2` correctly.
+- **Funkstrap for Linux (Froststrap).** Funkstrap is Windows-only, so the
+  Store Community tab has a new `funkstrap-linux` entry: Froststrap 2.0.12
+  (Linux, Avalonia, MPL-2.0, official `froststrap-linux-x86_64.deb`,
+  SHA-256 checked) with Sober (Flatpak) for Roblox. The Windows Funkstrap
+  entry stays. `sabyOS Report` adds a "Sessions and recovery boot" section
+  and admin helper/ksplashrc checks.
+
 **Hotfix 48 (sabyOS 1.6.0.47):** **Firefox downloads, locale warnings, apt
 temp file warning, Plasma login log and retries, Funkstrap WebView2, AMD
 firmware and audio power saving.**

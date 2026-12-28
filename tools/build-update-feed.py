@@ -1066,6 +1066,49 @@ HOTFIX48 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.47.'
 )
 
+HOTFIX49 = (
+    'Hotfix 49 (sabyOS 1.6.0.48): KDE Plasma login (KSplash Engine name, '
+    'old Plasma units and plasma_waitforname), sabyOS Recovery GRUB entries '
+    'and session, admin helpers setuid (polkit-agent-helper-1), SDDM home '
+    'folders, autostart file modes, wireless-regdb, dpkg lock wait, and '
+    'Funkstrap combined with Froststrap (funkstrap-linux in the Store). '
+    'sabyOS wrote Engine=ksplashqml in ksplashrc, but startplasma-x11 only '
+    'starts ksplashqml with Engine=KSplashQML, so org.kde.KSplash was never '
+    'registered and plasma_waitforname waited 60 seconds at every Plasma '
+    'login. sabyos-theme, /etc/skel/.config/ksplashrc and a new '
+    'sabyos-installed-fix check (system and every user) now write '
+    'KSplashQML. /usr/local/bin/sabyos-plasma-session now stops old Plasma '
+    'user units (plasma-workspace-x11.target, plasma-workspace.target, '
+    'plasma-ksplash) and leftover Plasma processes and plasma_waitforname '
+    'before each start, and stops startplasma-x11 if it hangs for 75 '
+    'seconds without a Plasma process. /etc/grub.d/41_sabyos_recovery now '
+    'copies the /etc/default/grub options (amd_iommu=off, quiet, splash) '
+    'and root=UUID= to the Recovery entries, uses a valid --id '
+    '"sabyos-recovery" and adds "sabyos-recovery-safe" (nomodeset); '
+    'sabyos-installed-fix regenerates grub.cfg when the valid entry is '
+    'missing and logs to /var/lib/sabyos/recovery-grub.log. '
+    'sabyos-recovery-session no longer runs "sudo -n true" (which the '
+    'restricted recovery sudoers rule always refuses), so sabyOS Recovery '
+    'starts as admin from the installed GRUB entry. '
+    'sabyos-installed-fix restores the setuid bit on sudo, pkexec, su, '
+    'passwd, the polkit agent helper and other admin helpers '
+    '(polkit-agent-helper-1 lost its setuid bit; administrator dialogs '
+    'failed), gives /var/lib/sddm and its .local folders to the sddm user, '
+    'sets XDG autostart .desktop files to mode 644, installs wireless-regdb '
+    'when regulatory.db is missing, and tools/fix-permissions.sh includes '
+    'polkit-agent-helper-1. The Store Community tab now has "Funkstrap for '
+    'Linux (Froststrap)": Windows-only Funkstrap is combined with '
+    'Froststrap 2.0.12 (Linux, Avalonia, MPL-2.0, official '
+    'froststrap-linux-x86_64.deb with SHA-256 check), which uses Sober '
+    '(Flatpak) for Roblox. The AppImage launcher checks libfuse.so.2 with '
+    'ldconfig. sabyos-plasma-fix waits for the dpkg lock. sabyOS Report adds '
+    'a "Sessions and recovery boot" section (loginctl sessions and linger, '
+    'desktop processes, start sources, first boot session journal lines, '
+    'Recovery GRUB lines and logs), admin helper setuid status and '
+    'ksplashrc Engine lines. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.48.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1096,7 +1139,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1140,7 +1183,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.47"
+    version = "1.6.0.48"
     codename = "Green Bloom"
     released = "2026-12-28"
     if os.path.isdir(files_dir):

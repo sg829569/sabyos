@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -260,6 +261,37 @@ def plasma_login_section():
             lines.extend("    " + ln[:220] for ln in (hits[-14:] or out.splitlines()[-8:]))
         else:
             lines.append("  sddm journal: not readable by this user")
+    helpers = []
+    for rel in ("usr/bin/sudo", "usr/bin/pkexec", "usr/lib/polkit-1/polkit-agent-helper-1",
+                "usr/lib/dbus-1.0/dbus-daemon-launch-helper", "usr/sbin/unix_chkpwd"):
+        path = "/" + rel
+        try:
+            st = os.stat(path)
+        except OSError:
+            helpers.append("%s missing" % rel)
+            continue
+        bits = ""
+        if st.st_mode & 0o4000:
+            bits += " setuid"
+        if st.st_mode & 0o2000:
+            bits += " setgid"
+        helpers.append("%s mode=%s uid=%s%s"
+                       % (rel, oct(stat.S_IMODE(st.st_mode)), st.st_uid,
+                          bits or " NO-SETUID"))
+    lines.append("  admin helper permissions: %s" % " | ".join(helpers))
+    alog = read_text("/var/lib/sabyos/admin-helpers.log")
+    if alog:
+        lines.append("  admin-helpers.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(alog, 3).splitlines())
+    for path in ("/etc/xdg/ksplashrc", os.path.join(home, ".config", "ksplashrc")):
+        text = read_text(path)
+        eng = [ln.strip() for ln in text.splitlines()
+               if ln.strip().lower().startswith("engine")]
+        if eng:
+            note = "" if any("KSplashQML" in e for e in eng) else " (WRONG: Plasma needs KSplashQML)"
+            lines.append("  %s: %s%s" % (path, " | ".join(eng), note))
+        else:
+            lines.append("  %s: missing" % path)
     return "\n".join(lines)
 
 
@@ -540,6 +572,103 @@ def ollama_section():
     return "\n".join(lines)
 
 
+def sessions_recovery_section():
+    """Sessions, desktop start sources and Recovery boot state (Hotfix 49)."""
+    lines = []
+    cmdline = read_text("/proc/cmdline").strip() or "?"
+    lines.append("  kernel cmdline: %s" % cmdline[:320])
+    rec_now = ("sabyos.recovery=1" in cmdline.split()
+               or os.path.exists("/run/sabyos/recovery"))
+    lines.append("  recovery mode now: %s" % ("yes" if rec_now else "no"))
+    loginctl = which_cmd("loginctl")
+    if loginctl:
+        out = run([loginctl, "list-sessions", "--no-legend"], 10)
+        rows = [ln.strip()[:220] for ln in out.splitlines()[:8]] if out and not out.startswith("(could not") else []
+        lines.append("  loginctl sessions:")
+        lines.extend("    " + ln for ln in (rows or ["(none)"]))
+        user = os.environ.get("USER") or ""
+        if user:
+            out = run([loginctl, "show-user", user, "-p", "Linger", "-p", "State", "-p", "Sessions"], 10)
+            lines.append("  loginctl user %s: %s"
+                         % (user, " | ".join(out.splitlines()[:4])[:240] or "?"))
+    ps = which_cmd("ps")
+    if ps:
+        out = run([ps, "-eo", "pid,ppid,user,stat,etimes,args"], 10)
+        keep = []
+        for ln in out.splitlines():
+            if "sabyos-report" in ln or "journalctl" in ln or "ps -eo" in ln:
+                continue
+            if re.search(r"(Xorg|Xwayland|sddm|startplasma|plasma[-_]session|plasma_waitforname|"
+                         r"ksplashqml|plasmashell|ksmserver|kwin_x11|lxsession|startlxde|openbox)", ln):
+                keep.append(ln.strip()[:200])
+        lines.append("  desktop processes (%d):" % len(keep))
+        lines.extend("    " + ln for ln in keep[:16])
+    sources = []
+    getty_dir = "/etc/systemd/system/getty@tty1.service.d"
+    try:
+        for name in sorted(os.listdir(getty_dir)):
+            body = read_text(os.path.join(getty_dir, name)).strip().replace("\n", " | ")
+            sources.append("%s/%s [%s]" % (getty_dir, name, body[:180]))
+    except OSError:
+        pass
+    home = os.path.expanduser("~")
+    for name in (".bash_profile", ".profile", ".xinitrc", ".xprofile", ".xsessionrc", ".xsession"):
+        path = os.path.join(home, name)
+        if os.path.exists(path):
+            sources.append(path)
+    for folder in ("/etc/systemd/user", os.path.join(home, ".config", "systemd", "user")):
+        try:
+            entries = sorted(n for n in os.listdir(folder) if not n.startswith("."))
+        except OSError:
+            entries = []
+        if entries:
+            sources.append(folder + ": " + ", ".join(entries[:14]))
+    lines.append("  desktop start sources: %s" % ("; ".join(sources)[:500] or "none found"))
+    journal = which_cmd("journalctl")
+    if journal:
+        rc, out = run_full([journal, "-b", "--no-pager", "-o", "short-monotonic"], 20)
+        if rc == 0:
+            pattern = re.compile(r"(sddm|loginctl|New session|session [0-9]+|startplasma|plasma-session|"
+                                 r"plasma_waitforname|org\.kde\.KSplash|ksplash|startlxde|Xorg|getty|"
+                                 r"autologin|Created session|startkde)", re.I)
+            hits = [ln for ln in out.splitlines() if pattern.search(ln)][:30]
+            lines.append("  boot session lines (first 30 matches):")
+            lines.extend("    " + ln[:220] for ln in (hits or ["(none)"]))
+        else:
+            lines.append("  boot session journal: not readable by this user")
+    hook = "/etc/grub.d/41_sabyos_recovery"
+    try:
+        st = os.stat(hook)
+        lines.append("  recovery GRUB hook: present, mode=%s" % oct(stat.S_IMODE(st.st_mode)))
+    except OSError:
+        lines.append("  recovery GRUB hook: missing")
+    cfg = read_text("/boot/grub/grub.cfg")
+    rec_lines = [ln.strip() for ln in cfg.splitlines()
+                 if re.search(r"sabyos-recovery|sabyOS Recovery|sabyos\.recovery=1", ln)]
+    lines.append("  recovery GRUB lines: %s"
+                 % (" | ".join(x[:180] for x in rec_lines[:6]) or "none (entry missing)"))
+    rlog = read_text("/var/lib/sabyos/recovery-grub.log")
+    if rlog:
+        lines.append("  recovery-grub.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(rlog, 4).splitlines())
+    conf = read_text("/etc/sddm.conf.d/99-sabyos-recovery.conf").strip()
+    lines.append("  99-sabyos-recovery.conf: %s" % (conf.replace("\n", " | ")[:220] or "missing"))
+    blog = read_text("/var/lib/sabyos/recovery-boot.log")
+    if blog:
+        lines.append("  recovery-boot.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(blog, 4).splitlines())
+    try:
+        tmp_logs = sorted(n for n in os.listdir("/tmp") if n.startswith("sabyos-recovery-session-"))
+    except OSError:
+        tmp_logs = []
+    for name in tmp_logs[:2]:
+        text = read_text("/tmp/" + name)
+        if text:
+            lines.append("  /tmp/%s (last lines):" % name)
+            lines.extend("    " + ln[:200] for ln in tail(text, 4).splitlines())
+    return "\n".join(lines)
+
+
 def build_report():
     out = []
     out.append("sabyOS support report")
@@ -559,6 +688,8 @@ def build_report():
         section(out, "KDE Plasma", "sabyos-plasma-fix is not installed (update is old).\n" + run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n", "plasma-desktop", "plasma-workspace", "kwin-x11"], 10))
 
     section(out, "Plasma login", plasma_login_section())
+
+    section(out, "Sessions and recovery boot", sessions_recovery_section())
 
     section(out, "Firefox and downloads", firefox_section())
 

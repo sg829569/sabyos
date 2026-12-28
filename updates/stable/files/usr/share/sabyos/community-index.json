@@ -53,7 +53,7 @@
     {
       "id": "funkstrap",
       "name": "Funkstrap (Roblox bootstrapper, Windows)",
-      "description": "Alternative Windows Roblox bootstrapper with extra window features. Installs the official Funkstrap.exe and adds a Start menu launcher that runs it with the sabyOS Windows layer (Wine) and the Microsoft .NET 6 Desktop Runtime.",
+      "description": "Alternative Windows Roblox bootstrapper with extra window features. Windows only: on sabyOS use \"Funkstrap for Linux (Froststrap)\" below. Installs Funkstrap.exe with the Windows layer (Wine) and .NET 6 Desktop Runtime.",
       "long_description": "Funkstrap is a Windows-only program that replaces the normal Roblox bootstrapper and adds extra features, such as moving the Roblox window and changing its title and color.\n\nThis entry downloads Funkstrap v1.2.0 from the official DawndreamerStudios GitHub release, checks its SHA-256 and installs it to /opt/sabyos-community/funkstrap. The Start menu launcher runs Funkstrap.exe with the sabyOS Windows layer (Wine).\n\nFunkstrap is a .NET 6 Desktop app, so it needs the Microsoft .NET 6 Desktop Runtime (x64), not Wine Mono. sabyOS downloads the official runtime from Microsoft, checks SHA-256 and installs it into the Wine profile on the first start.\n\nRoblox Player does not run under Wine: Roblox anti-cheat blocks it, so Funkstrap cannot start Roblox games on Linux. To play Roblox on sabyOS, install Roblox (Sober, Linux runtime) from this same Community tab.",
       "kind": "windows",
       "windows_runtime": "dotnet6-desktop",
@@ -65,6 +65,22 @@
       "license": "MIT",
       "version": "1.2.0",
       "size": "12 MB download + Wine layer + .NET 6 runtime (57 MB, first start)",
+      "icon": "applications-games"
+    },
+    {
+      "id": "funkstrap-linux",
+      "name": "Funkstrap for Linux (Froststrap, Roblox bootstrapper)",
+      "description": "Funkstrap combined with Froststrap: the community Linux version of Funkstrap for Roblox with extra window features. Installs the official Froststrap 2.0.12 .deb and uses Sober (Flatpak).",
+      "long_description": "Funkstrap itself is a Windows-only WPF program, so sabyOS combines it with Froststrap, the Linux fork from the same Fishstrap/Bloxstrap family. Froststrap has the same extra features (custom Roblox window, fast flags, server list, multi-instance) and runs natively on Linux with Avalonia.\\n\\nThis entry downloads froststrap-linux-x86_64.deb v2.0.12 from the official Froststrap GitHub release, checks its SHA-256 and installs it with apt (package froststrap, adds the Start menu entry). On the first start Froststrap installs Sober (org.vinegarhq.Sober) from Flathub if it is missing, so keep the Internet connected. Sober is the Linux Roblox runtime; Roblox anti-cheat blocks the Windows Roblox Player under Wine.\\n\\nThe Funkstrap (Windows) entry stays in the Store for Windows apps with Wine.",
+      "kind": "deb",
+      "ref": "https://github.com/Froststrap/Froststrap/releases/download/v2.0.12/froststrap-linux-x86_64.deb",
+      "sha256": "0f1ae9f97bfd5b2b9a07641f81923ada30ad45202a2636ec6c81eb475329d8c6",
+      "author": "Froststrap contributors",
+      "category": "Games",
+      "homepage": "https://github.com/Froststrap/Froststrap",
+      "license": "MPL-2.0",
+      "version": "2.0.12",
+      "size": "30 MB download + Sober (Flatpak, first start)",
       "icon": "applications-games"
     },
     {
