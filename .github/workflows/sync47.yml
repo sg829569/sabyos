@@ -1,0 +1,45 @@
+name: Sync main (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+      sh:
+        description: check script url
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "9318d284a57a65881ea3b0ae5e61ffc7650b66998d7b50656c4abccd986dc7c7"
+          tar -xzf /tmp/sync.tgz -C .
+          curl -fsSL -o /tmp/check47.py "${{ inputs.sh }}"
+          python3 tools/verify-update-feed.py
+          python3 /tmp/check47.py
+          test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 47 (1.6.0.46): KDE Plasma login default, WPF fonts, PowerShell in all Wine profiles, Debug page in Settings"
+          git push origin HEAD:main
