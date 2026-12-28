@@ -29,11 +29,11 @@ jobs:
           curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
           test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "0f8ca78631a5eccaf741318a2239660e10033f29aab375be22f53ac062660215"
           tar -xzf /tmp/sync.tgz -C .
-          mkdir -p .debug
-          curl -fsSL -o .debug/check48.py "${{ inputs.sh }}"
+          mkdir -p /tmp/verify/.debug
+          ln -s "$PWD" /tmp/verify/sabyos
+          curl -fsSL -o /tmp/verify/.debug/check48.py "${{ inputs.sh }}"
           python3 tools/verify-update-feed.py
-          python3 .debug/check48.py
-          rm -rf .debug
+          python3 /tmp/verify/.debug/check48.py
           test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
           git status --short | head -80 || true
       - name: Commit and push
