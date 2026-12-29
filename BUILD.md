@@ -572,6 +572,23 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 56 (1.6.0.55) files for a rebuild:** no new files and no new
+packages. Changed files: `usr/local/bin/sabyos-installed-fix`
+(`ensure_chrome_remote_session`, `CHROME_REMOTE_PATHS`,
+`CHROME_REMOTE_LXDE`, `_session_text_runs_plasma`, `_alternative_target`,
+`fix_kwin` adds `UnredirectFullscreen=true`),
+`usr/local/bin/sabyos-lxde-tune` (local LXDE login stops leftover Plasma
+user units and processes), `usr/local/bin/sabyos-plasma-session`
+(`PROC_ROOT`, `proc_display`, `on_our_display`, `norm_display`,
+display-filtered `proc_running`, `sync_systemd_env`,
+`cleanup_glcore_settings` + `glcore-settings-cleanup-v2`; XRender cleanup
+sets `GLCore=false` and `UnredirectFullscreen=true`),
+`usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.55`, `GLCore=false`,
+`UnredirectFullscreen=true`), `usr/local/bin/sabyos-report`
+(`chrome_remote_section`, kwin_x11 X display, OpenGL cleanup marker), the
+release notes, `README.md`, `BUILD.md` and `tools/build-update-feed.py`.
+The update feed keeps its file count (701).
+
 **Hotfix 55 (1.6.0.54) files for a rebuild:** no new files and no new
 packages. Changed files: `usr/local/bin/sabyos-update` (`--uninstall-last`,
 `is_protected`, `keep_on_uninstall`, `PROTECTED_PREFIXES`,

@@ -315,6 +315,30 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 56 (sabyOS 1.6.0.55):** **KDE Plasma login and KWin speed (hidden
+Chrome Remote Desktop session).**
+
+- **Hidden Plasma session stopped.** Chrome Remote Desktop starts its own X
+  session at boot on display `:20`. On the laptop it ran KDE Plasma there:
+  `kwin_x11` and `plasmashell` kept running in the background next to the
+  desktop on the screen, used CPU and GPU, lowered the game frame rate, and
+  blocked the KDE Plasma login on the screen. `sabyos-installed-fix` now
+  makes Chrome Remote Desktop start the light LXDE desktop when its session
+  command would start Plasma (per-user `~/.chrome-remote-desktop-session`;
+  other desktops stay). Log: `/var/lib/sabyos/chrome-remote.log`.
+- **LXDE login cleans up.** A local LXDE login stops leftover Plasma user
+  units and processes. The Plasma wrapper counts only processes on the
+  login's X display and gives the systemd user manager this session's
+  `DISPLAY` and `XAUTHORITY`, so Plasma starts on the screen.
+- **KWin speed.** `sabyos-lowram` (stamp `lowram-1.6.0.55`) and the one-time
+  `glcore-settings-cleanup-v2` use KWin's default OpenGL compatibility
+  profile (`GLCore=false`) and set `UnredirectFullscreen=true` for
+  fullscreen games. Effects and animations stay off.
+- **sabyOS Report** adds a "Chrome Remote Desktop" section and the X
+  display of `kwin_x11`.
+- Not verified on the laptop hardware: found in the 1.6.0.52 report log;
+  this fix ran in host tests only.
+
 **Hotfix 55 (sabyOS 1.6.0.54):** **Uninstall the last update; important files
 stay safe.**
 

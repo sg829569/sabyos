@@ -238,7 +238,8 @@ def fix_kwin(path):
             text = fh.read()
     except OSError:
         return False
-    wanted = (("AllowTearing", "true"), ("WindowsBlockCompositing", "false"))
+    wanted = (("AllowTearing", "true"), ("WindowsBlockCompositing", "false"),
+              ("UnredirectFullscreen", "true"))
     want_map = dict(wanted)
     out = []
     in_comp = False
@@ -1404,6 +1405,123 @@ def ensure_plasma_session(base=""):
                                  start_new_session=True)
             except Exception:
                 pass
+
+
+CHROME_REMOTE_PATHS = (
+    "/opt/google/chrome-remote-desktop/chrome-remote-desktop",
+    "/etc/systemd/system/chrome-remote-desktop@.service",
+    "/lib/systemd/system/chrome-remote-desktop@.service",
+    "/usr/lib/systemd/system/chrome-remote-desktop@.service",
+    "/etc/init.d/chrome-remote-desktop",
+)
+CHROME_REMOTE_LXDE = """# sabyOS Hotfix 56: Chrome Remote Desktop uses the light LXDE desktop.
+# A hidden Plasma session on the remote display runs kwin_x11 in the
+# background and blocks the KDE Plasma login on the main screen.
+exec /usr/bin/startlxde
+"""
+
+
+def _read_text_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _session_text_runs_plasma(text, alt_plasma):
+    """True when a Chrome Remote Desktop session command starts Plasma."""
+    if not text.strip():
+        return False
+    if re.search(r"(?i)startplasma|startkde|plasma_session|plasma\.desktop", text):
+        return True
+    if re.search(r"(?i)xsession", text):
+        return alt_plasma
+    return False
+
+
+def _alternative_target(root, rel):
+    """Follow a symlink inside root (for tests with a fake root)."""
+    path = root + rel
+    for _ in range(8):
+        if not os.path.islink(path):
+            break
+        target = os.readlink(path)
+        if os.path.isabs(target):
+            path = root + target
+        else:
+            path = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    return path
+
+
+def ensure_chrome_remote_session(base=""):
+    """Hotfix 56: do not let Chrome Remote Desktop start a hidden Plasma.
+
+    Chrome Remote Desktop starts its own X session at boot on display :20
+    (login session chrome-remote-desktop). When that session runs Plasma,
+    kwin_x11 and plasmashell keep running next to the desktop on the
+    screen, use CPU and GPU and lower the game frame rate. A second
+    Plasma session for the same user also blocks the KDE Plasma login on
+    the screen. Point the remote session to the light LXDE desktop (on
+    every sabyOS system) through the per-user session file when it would
+    start Plasma. Other desktops are left alone.
+    """
+    root = base.rstrip("/")
+    log_path = root + "/var/lib/sabyos/chrome-remote.log"
+    if not any(os.path.exists(root + rel) for rel in CHROME_REMOTE_PATHS):
+        return
+    lxde = root + "/usr/bin/startlxde"
+    if not (os.path.isfile(lxde) and os.access(lxde, os.X_OK)):
+        return
+    alt = _alternative_target(root, "/etc/alternatives/x-session-manager")
+    alt_name = os.path.basename(alt).lower()
+    alt_exists = os.path.isfile(alt)
+    alt_plasma = "plasma" in alt_name
+    sys_text = _read_text_file(root + "/etc/chrome-remote-desktop-session")
+    sys_plasma = _session_text_runs_plasma(sys_text, alt_plasma)
+    # Without a system session file Chrome Remote Desktop runs
+    # /etc/X11/Xsession, which starts the x-session-manager alternative.
+    default_plasma = (not sys_text.strip()) and (alt_plasma or not alt_exists)
+    homes = []
+    try:
+        for name in sorted(os.listdir(root + "/home")):
+            path = root + "/home/" + name
+            if os.path.isdir(path):
+                homes.append(path)
+    except OSError:
+        pass
+    root_home = root + "/root"
+    if os.path.isdir(root_home) and os.path.isdir(root_home + "/.config"):
+        homes.append(root_home)
+    messages = []
+    for home in homes:
+        user_file = os.path.join(home, ".chrome-remote-desktop-session")
+        text = _read_text_file(user_file)
+        if text.strip():
+            if not _session_text_runs_plasma(text, alt_plasma):
+                continue
+            owner, mode = _owner_mode(user_file)
+            if _write_preserve(user_file, CHROME_REMOTE_LXDE, owner,
+                               mode if mode is not None else 0o644):
+                messages.append("changed %s to start LXDE (was Plasma)" % user_file)
+            continue
+        if not (sys_plasma or default_plasma):
+            continue
+        try:
+            st = os.stat(home)
+            owner = (st.st_uid, st.st_gid)
+        except OSError:
+            continue
+        if _write_preserve(user_file, CHROME_REMOTE_LXDE, owner, 0o644):
+            messages.append("created %s to start LXDE (Chrome Remote Desktop)" % user_file)
+    if messages:
+        try:
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                      "; ".join(messages)))
+        except OSError:
+            pass
 
 
 def ensure_terminals():
@@ -3296,7 +3414,8 @@ def main():
                  ensure_app_stores_service, ensure_vmware_display,
                  ensure_kde_lock_pam, ensure_admin_helpers, ensure_sddm_dirs, ensure_autostart_modes,
                  ensure_plasma_session, ensure_terminals, ensure_login_sessions,
-                 ensure_plasma_default_session, ensure_user_folders,
+                 ensure_plasma_default_session, ensure_chrome_remote_session,
+                 ensure_user_folders,
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs, ensure_audio_config,

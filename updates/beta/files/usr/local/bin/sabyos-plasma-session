@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53).
+"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53, 56).
 
 SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
@@ -25,7 +25,11 @@ SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
     marker (classic boot, KWin compositing off) once, so Plasma runs with
     compositing (fast windows, normal frame rate) again,
   * starts the PipeWire sound stack (sabyos-audio-user) before Plasma, so
-    the Plasma volume applet finds the sound server.
+    the Plasma volume applet finds the sound server,
+  * counts only Plasma processes on this login's X display (a hidden
+    Chrome Remote Desktop session on display :20 must not look like a
+    running Plasma session) and gives the systemd user manager this
+    session's DISPLAY and XAUTHORITY (Hotfix 56).
 Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
 """
 import os
@@ -60,6 +64,10 @@ LEGACY_CLEANUP_MARKER = os.path.join(STATE_DIR, "retry-settings-cleanup-v1")
 # One-time cleanup of the XRender compositor settings that sabyos-lowram
 # wrote to kwinrc on 8 GB machines (slow Plasma, low frame rate).
 LEGACY_XRENDER_MARKER = os.path.join(STATE_DIR, "xrender-settings-cleanup-v1")
+# One-time cleanup of GLCore=true that Hotfix 54 wrote to kwinrc. KWin's
+# default OpenGL compatibility profile (GLCore=false) works on more drivers.
+GLCORE_CLEANUP_MARKER = os.path.join(STATE_DIR, "glcore-settings-cleanup-v2")
+PROC_ROOT = "/proc"
 AUDIO_USER = "/usr/local/bin/sabyos-audio-user"
 
 # User units from an old or half-started Plasma session. Stopping the
@@ -236,9 +244,41 @@ def ensure_ksplash_engine():
         log("fixed ~/.config/ksplashrc (Engine=KSplashQML, valid theme)")
 
 
+def norm_display(value):
+    value = (value or "").strip()
+    if value.endswith(".0"):
+        value = value[:-2]
+    return value
+
+
+def proc_display(pid):
+    """Return the X display of a process from /proc/PID/environ."""
+    text = read_text(os.path.join(PROC_ROOT, str(pid), "environ"))
+    for item in text.split("\0"):
+        if item.startswith("DISPLAY="):
+            return item.split("=", 1)[1].strip()
+    return ""
+
+
+def on_our_display(pid):
+    """True when pid runs on this login's X display (or is unknown)."""
+    shown = norm_display(proc_display(pid))
+    ours = norm_display(os.environ.get("DISPLAY") or "")
+    if not shown or not ours:
+        return True
+    return shown == ours
+
+
 def proc_running(name):
-    rc, _out = run_cmd(["pgrep", "-u", str(os.getuid()), "-x", name], 5)
-    return rc == 0
+    rc, out = run_cmd(["pgrep", "-u", str(os.getuid()), "-x", name], 5)
+    if rc != 0:
+        return False
+    pids = [int(item) for item in out.split() if item.isdigit()]
+    if not pids:
+        return True
+    # A Plasma process on another X display (for example a hidden Chrome
+    # Remote Desktop session on :20) does not mean this session is running.
+    return any(on_our_display(pid) for pid in pids)
 
 
 def plasma_process_running():
@@ -344,6 +384,33 @@ def stop_stale_plasma(reason):
     kill_leftovers()
 
 
+def sync_systemd_env(env):
+    """Give systemd --user units this session's DISPLAY and XAUTHORITY.
+
+    The user manager keeps the environment of the first login of the user.
+    When Chrome Remote Desktop starts a session at boot (display :20), a
+    later login on the screen (display :0) can still start the Plasma user
+    units on :20. Then kwin_x11 and plasmashell run on the hidden remote
+    display and the screen shows no Plasma desktop (Hotfix 56).
+    """
+    tool = shutil.which("systemctl")
+    if not tool:
+        return False
+    pairs = []
+    for key in ("DISPLAY", "XAUTHORITY"):
+        value = env.get(key) or ""
+        if value:
+            pairs.append("%s=%s" % (key, value))
+    if not pairs:
+        return False
+    rc, out = run_cmd([tool, "--user", "set-environment"] + pairs, 10)
+    if rc == 0:
+        log("systemd user manager set to %s" % " ".join(pairs))
+        return True
+    log("systemctl --user set-environment rc=%s: %s" % (rc, short(out, 120)))
+    return False
+
+
 def session_env():
     env = os.environ.copy()
     env.setdefault("XDG_CURRENT_DESKTOP", "KDE")
@@ -376,6 +443,7 @@ def session_env():
         rc, out = run_cmd([updater, "--systemd"] + names, 10)
         if rc != 0:
             log("dbus-update-activation-environment rc=%s: %s" % (rc, short(out, 120)))
+    sync_systemd_env(env)
     return env
 
 
@@ -530,8 +598,9 @@ def cleanup_legacy_xrender_settings():
     sabyos-lowram wrote Backend=XRender, GLCore=false and
     OpenGLIsUnsafe=true to ~/.config/kwinrc on 8 GB machines. XRender
     composites on the CPU, so Plasma was slow with a low frame rate
-    (Hotfix 54). Set the OpenGL backend again once; after the marker a
-    later choice of the user is kept.
+    (Hotfix 54/56). Set the OpenGL backend again once (GLCore=false is
+    KWin's default compatibility profile); after the marker a later
+    choice of the user is kept.
     """
     if os.path.exists(LEGACY_XRENDER_MARKER):
         return []
@@ -549,14 +618,16 @@ def cleanup_legacy_xrender_settings():
         new = text
         if backend == "xrender":
             new = set_ini_key(new, "Compositing", "Backend", "OpenGL")
-        if glcore == "false":
-            new = set_ini_key(new, "Compositing", "GLCore", "true")
+        if glcore == "false" or ini_value(new, "Compositing", "GLCore") == "true":
+            new = set_ini_key(new, "Compositing", "GLCore", "false")
         if unsafe == "true":
             new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
         if ini_value(new, "Compositing", "Enabled") != "true":
             new = set_ini_key(new, "Compositing", "Enabled", "true")
         if ini_value(new, "Compositing", "AllowTearing") != "true":
             new = set_ini_key(new, "Compositing", "AllowTearing", "true")
+        if ini_value(new, "Compositing", "UnredirectFullscreen") != "true":
+            new = set_ini_key(new, "Compositing", "UnredirectFullscreen", "true")
         if new != text and write_text(path, new):
             changed.append("%s: KWin OpenGL compositing" % name)
     try:
@@ -570,6 +641,43 @@ def cleanup_legacy_xrender_settings():
         log("old low-RAM XRender settings fixed: %s" % ", ".join(changed))
     else:
         log("no old low-RAM XRender settings found")
+    return changed
+
+
+def cleanup_glcore_settings():
+    """Use KWin's default OpenGL compatibility profile (Hotfix 56).
+
+    Hotfix 54 set GLCore=true in kwinrc. Some X11 drivers start KWin only
+    with the compatibility profile; the KDE default is GLCore=false. Set it
+    back once; after the marker a later choice of the user is kept. Also
+    turn on fullscreen unredirecting so games get the full frame rate.
+    """
+    if os.path.exists(GLCORE_CLEANUP_MARKER):
+        return []
+    changed = []
+    for name in ("kwinrc", "kwin_x11rc"):
+        path = os.path.join(CONFIG_DIR, name)
+        text = read_text(path)
+        if not text:
+            continue
+        if ini_value(text, "Compositing", "GLCore") != "true":
+            continue
+        new = set_ini_key(text, "Compositing", "GLCore", "false")
+        if ini_value(new, "Compositing", "UnredirectFullscreen") != "true":
+            new = set_ini_key(new, "Compositing", "UnredirectFullscreen", "true")
+        if new != text and write_text(path, new):
+            changed.append("%s: KWin OpenGL compatibility profile" % name)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(GLCORE_CLEANUP_MARKER, "w", encoding="utf-8") as fh:
+            fh.write("old GLCore=true settings cleaned: %s\n"
+                     % (", ".join(changed) or "nothing"))
+    except OSError:
+        pass
+    if changed:
+        log("old GLCore=true settings fixed: %s" % ", ".join(changed))
+    else:
+        log("no old GLCore=true settings found")
     return changed
 
 
@@ -758,6 +866,7 @@ def main():
     restore_retry_settings()
     cleanup_legacy_retry_settings()
     cleanup_legacy_xrender_settings()
+    cleanup_glcore_settings()
     start_audio(env)
     ensure_ksplash_engine()
     diagnostics("before first start")

@@ -1304,6 +1304,26 @@ HOTFIX55 = (
     '/etc/sabyos-release are version 1.6.0.54.'
 )
 
+HOTFIX56 = (
+    'Hotfix 56 (sabyOS 1.6.0.55): KDE Plasma login and KWin speed. A '
+    'hidden Chrome Remote Desktop session started a second Plasma desktop at '
+    'boot on display :20. Its kwin_x11 and plasmashell kept running in the '
+    'background (high CPU use, low game FPS) and blocked the KDE Plasma '
+    'login on the screen. sabyos-installed-fix now points Chrome Remote '
+    'Desktop to the light LXDE desktop when it would start Plasma (one-time, '
+    'per-user .chrome-remote-desktop-session; other desktops stay). Local '
+    'LXDE login stops leftover Plasma units and processes; the Plasma '
+    'wrapper counts only processes on the login display (Plasma now starts on '
+    'the screen, not on the hidden remote display), sets the systemd '
+    'user manager DISPLAY/XAUTHORITY for the session, and falls back to '
+    'KWin\'s default OpenGL compatibility profile (GLCore=false, one-time '
+    'cleanup glcore-settings-cleanup-v2) and UnredirectFullscreen=true for '
+    'fullscreen games. sabyos-lowram stamp '
+    'lowram-1.6.0.55. sabyOS Report adds a Chrome Remote Desktop section and '
+    'the X display of kwin_x11 and other Plasma processes. Stable and beta '
+    'update feeds and /etc/sabyos-release are version 1.6.0.55.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1334,7 +1354,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1378,7 +1398,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.54"
+    version = "1.6.0.55"
     codename = "Green Bloom"
     released = "2026-12-29"
     if os.path.isdir(files_dir):

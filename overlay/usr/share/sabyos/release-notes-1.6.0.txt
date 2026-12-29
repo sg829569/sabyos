@@ -1864,3 +1864,38 @@ Hotfix 55 (sabyOS 1.6.0.54).
     update added them.
   * Not verified on the laptop hardware: the uninstall feature ran in host
     tests only; no 1.6.0.53 report was available.
+
+Hotfix 56 (sabyOS 1.6.0.55).
+
+  * KDE Plasma login and KWin speed: Chrome Remote Desktop starts a
+    desktop session at boot on its own X display (:20). On this laptop it
+    started KDE Plasma there. The hidden kwin_x11 and plasmashell stayed on
+    in the background next to the desktop on the screen, used CPU and GPU
+    and lowered the game frame rate. The second Plasma session for the
+    same user also blocked the KDE Plasma login on the screen (the wrapper
+    saw its processes as a running session).
+  * sabyos-installed-fix now makes Chrome Remote Desktop start the light
+    LXDE desktop when its session command would start Plasma. It writes or
+    fixes the per-user ~/.chrome-remote-desktop-session file once and
+    leaves other desktops alone. Log: /var/lib/sabyos/chrome-remote.log.
+  * A local LXDE login stops leftover Plasma user units and processes
+    (ksmserver, kwin_x11, plasmashell, ...). A remote desktop session
+    keeps its own desktop.
+  * sabyos-plasma-session counts only Plasma processes on the login's X
+    display and sets DISPLAY and XAUTHORITY in the systemd user manager
+    for this session, so Plasma starts on the screen and not on the
+    hidden remote display.
+  * KWin settings: sabyos-lowram (new stamp lowram-1.6.0.55) and a one-time
+    cleanup (glcore-settings-cleanup-v2) use KWin's default OpenGL
+    compatibility profile (GLCore=false) instead of GLCore=true and set
+    UnredirectFullscreen=true, so a fullscreen game draws directly for
+    more FPS. sabyos-installed-fix also keeps UnredirectFullscreen=true in
+    kwinrc.
+  * sabyOS Report: new "Chrome Remote Desktop" section (session files,
+    x-session-manager, session list, Plasma processes with their X
+    display, chrome-remote.log) and the X display of kwin_x11, plus the
+    OpenGL compatibility cleanup marker.
+  * Not verified on the laptop hardware: the hidden Chrome Remote Desktop
+    Plasma session was found in the 1.6.0.52 report log; the fixes ran in
+    host tests only. If Plasma still does not start, log in to LXDE, open
+    sabyOS Report and send the report.

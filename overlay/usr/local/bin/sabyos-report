@@ -233,7 +233,8 @@ def plasma_login_section():
             elif section_name == "[Compositing]" and "=" in s:
                 key, value = s.split("=", 1)
                 if key.strip() in ("Enabled", "OpenGLIsUnsafe", "Backend", "GLCore",
-                                   "AllowTearing", "AnimationSpeed"):
+                                   "AllowTearing", "AnimationSpeed",
+                                   "UnredirectFullscreen"):
                     values.append("%s=%s" % (key.strip(), value.strip()))
         if values:
             lines.append("  %s [Compositing]: %s" % (name, ", ".join(values)))
@@ -245,17 +246,25 @@ def plasma_login_section():
     if which_cmd("pgrep"):
         kpids = run(["pgrep", "-u", str(os.getuid()), "-x", "kwin_x11"], 6).split()
         for pid in kpids[:2]:
-            flags = [item for item in read_text("/proc/%s/environ" % pid).split("\0")
+            env_items = read_text("/proc/%s/environ" % pid).split("\0")
+            disp = next((item.split("=", 1)[1] for item in env_items
+                         if item.startswith("DISPLAY=")), "")
+            flags = [item for item in env_items
                      if item.startswith(("LIBGL_ALWAYS_SOFTWARE=", "KWIN_COMPOSE=",
                                          "MESA_LOADER_DRIVER_OVERRIDE="))]
-            lines.append("  kwin_x11 (PID %s) environment flags: %s"
-                         % (pid, ", ".join(flags) or "none (hardware compositing)"))
+            lines.append("  kwin_x11 (PID %s) display=%s environment flags: %s"
+                         % (pid, disp or "?", ", ".join(flags) or "none (hardware compositing)"))
+        if len(kpids) > 2:
+            lines.append("  kwin_x11 processes in total: %d" % len(kpids))
     cleanup = os.path.join(home, ".local", "state", "sabyos", "retry-settings-cleanup-v1")
     if os.path.isfile(cleanup):
         lines.append("  old retry settings cleanup: %s" % (read_text(cleanup)[:120] or "done"))
     xr = os.path.join(home, ".local", "state", "sabyos", "xrender-settings-cleanup-v1")
     if os.path.isfile(xr):
         lines.append("  old XRender settings cleanup: %s" % (read_text(xr)[:120] or "done"))
+    gl = os.path.join(home, ".local", "state", "sabyos", "glcore-settings-cleanup-v2")
+    if os.path.isfile(gl):
+        lines.append("  OpenGL compatibility cleanup: %s" % (read_text(gl)[:120] or "done"))
     lowram_stamp = read_text(os.path.join(home, ".config", "sabyos-lowram.stamp")).strip()
     if lowram_stamp:
         lines.append("  low-RAM settings stamp: %s" % lowram_stamp[:60])
@@ -801,6 +810,56 @@ def sessions_recovery_section():
     return "\n".join(lines)
 
 
+def chrome_remote_section():
+    """Chrome Remote Desktop session command and Plasma X displays (Hotfix 56)."""
+    lines = []
+    markers = ("/opt/google/chrome-remote-desktop/chrome-remote-desktop",
+               "/etc/systemd/system/chrome-remote-desktop@.service",
+               "/lib/systemd/system/chrome-remote-desktop@.service",
+               "/usr/lib/systemd/system/chrome-remote-desktop@.service",
+               "/etc/init.d/chrome-remote-desktop")
+    found = [p for p in markers if os.path.exists(p)]
+    lines.append("  Chrome Remote Desktop installed: %s" % ("yes" if found else "no"))
+    home = os.path.expanduser("~")
+    for path in (os.path.join(home, ".chrome-remote-desktop-session"),
+                 "/etc/chrome-remote-desktop-session"):
+        text = read_text(path)
+        body = " | ".join(ln.strip() for ln in text.splitlines()
+                          if ln.strip() and not ln.strip().startswith("#"))
+        if body:
+            lines.append("  %s: %s" % (path, body[:240]))
+        else:
+            lines.append("  %s: missing" % path)
+    alt = "/etc/alternatives/x-session-manager"
+    try:
+        target = os.readlink(alt)
+    except OSError:
+        target = ""
+    lines.append("  x-session-manager alternative: %s" % (target or "missing"))
+    if which_cmd("pgrep"):
+        for name in ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell",
+                     "plasma_session"):
+            pids = run(["pgrep", "-u", str(os.getuid()), "-x", name], 6).split()
+            entries = []
+            for pid in pids[:4]:
+                items = read_text("/proc/%s/environ" % pid).split("\0")
+                disp = next((item.split("=", 1)[1] for item in items
+                             if item.startswith("DISPLAY=")), "?")
+                entries.append("%s(DISPLAY=%s)" % (pid, disp))
+            if entries:
+                lines.append("  %s: %s" % (name, ", ".join(entries)))
+        out = run(["loginctl", "list-sessions", "--no-legend"], 6)
+        crd = [ln.strip()[:160] for ln in out.splitlines()
+               if "chrome-remote-desktop" in ln]
+        if crd:
+            lines.append("  Chrome Remote Desktop sessions: %s" % " | ".join(crd[:4]))
+    log = read_text("/var/lib/sabyos/chrome-remote.log")
+    if log:
+        lines.append("  /var/lib/sabyos/chrome-remote.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(log, 6).splitlines())
+    return "\n".join(lines)
+
+
 def funkstrap_section():
     """Funkstrap bridge state (Hotfix 50): identity PNGs, log, permissions."""
     lines = []
@@ -971,6 +1030,8 @@ def build_report():
         section(out, "KDE Plasma", "sabyos-plasma-fix is not installed (update is old).\n" + run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n", "plasma-desktop", "plasma-workspace", "kwin-x11"], 10))
 
     section(out, "Plasma login", plasma_login_section())
+
+    section(out, "Chrome Remote Desktop", chrome_remote_section())
 
     section(out, "Sessions and recovery boot", sessions_recovery_section())
 

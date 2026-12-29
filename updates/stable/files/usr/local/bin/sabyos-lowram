@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.53"
+LOWRAM_STAMP="lowram-1.6.0.55"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -284,13 +284,16 @@ values = {
 }
 # Low-RAM machines (8 GB and less): keep the compositor on, because
 # transparent windows (Unity desktop pets and overlay apps) need it, and
-# use the OpenGL backend (Hotfix 54). XRender painted on the CPU and made
-# Plasma slow with a low frame rate; OpenGL uses the GPU. Effects and
-# animations stay off to keep the desktop light.
+# use the OpenGL backend (Hotfix 54/56). XRender painted on the CPU and made
+# Plasma slow with a low frame rate; OpenGL uses the GPU. GLCore=false is
+# KWin's default OpenGL compatibility profile (best driver support on older
+# GPUs), and UnredirectFullscreen=true lets a fullscreen game draw directly
+# for more FPS. Effects and animations stay off to keep the desktop light.
 values["Compositing"].update({
     "Enabled": "true", "AnimationSpeed": "0", "Backend": "OpenGL",
     "AllowTearing": "true", "WindowsBlockCompositing": "false",
-    "GLCore": "true", "OpenGLIsUnsafe": "false",
+    "GLCore": "false", "OpenGLIsUnsafe": "false",
+    "UnredirectFullscreen": "true",
 })
 values["Windows"] = {
     "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",
