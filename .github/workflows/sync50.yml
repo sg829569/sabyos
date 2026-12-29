@@ -1,0 +1,42 @@
+name: Sync main 1.6.0.50 (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          echo "3e2458f14a236a8fb211ca329c9f07f14e401f39941f41694c26f186fbf40bee  /tmp/sync.tgz" | sha256sum -c -
+          tar -xzf /tmp/sync.tgz -C .
+          test -f overlay/etc/sabyos-release
+          grep -q 'SABYOS_VERSION=1.6.0.50' overlay/etc/sabyos-release
+          test -x overlay/usr/local/lib/sabyos/qjs
+          test -f overlay/opt/sabyos/yt-dlp/yt_dlp_ejs/yt/solver/core.min.js
+          test -x overlay/usr/local/bin/sabyos-ytdlp-update
+          python3 tools/verify-update-feed.py
+          git status --short | head -60 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 51 (1.6.0.50): Firefox speed and YouTube video downloader; Hotfix 50 (1.6.0.49): Funkstrap layer, KDE Plasma login, AMD IP discovery firmware"
+          git push origin HEAD:main
