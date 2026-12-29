@@ -68,8 +68,8 @@ PLASMA_PACKAGES = (
     "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
     "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
     "qml-module-org-kde-qqc2desktopstyle",
-    # Hotfix 53: PipeWire sound stack (no PulseAudio daemon).
-    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils",
+    # Hotfix 53/54: PipeWire sound stack (no PulseAudio daemon) and rtkit.
+    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils", "rtkit",
 )
 PLASMA_OPTIONAL_PACKAGES = tuple(p for p in PLASMA_PACKAGES
                                  if p not in PLASMA_CORE_PACKAGES)

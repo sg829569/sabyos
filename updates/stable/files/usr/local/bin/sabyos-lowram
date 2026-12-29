@@ -7,7 +7,7 @@ set -u
 
 # Version of the light desktop settings. Change this string when the settings
 # below change, so every user and /etc/xdg get the new values once.
-LOWRAM_STAMP="lowram-1.6.0.37"
+LOWRAM_STAMP="lowram-1.6.0.53"
 
 # Files written here as root in a user home folder must belong to that user,
 # or Plasma (kded5, KWin, Plasma) cannot save its settings and shows
@@ -283,13 +283,14 @@ values = {
     "KDE": {"AnimationDurationFactor": "0"},
 }
 # Low-RAM machines (8 GB and less): keep the compositor on, because
-# transparent windows (Unity desktop pets and overlay apps) need it. The
-# XRender backend uses much less memory than OpenGL and has no effect
-# animations.
+# transparent windows (Unity desktop pets and overlay apps) need it, and
+# use the OpenGL backend (Hotfix 54). XRender painted on the CPU and made
+# Plasma slow with a low frame rate; OpenGL uses the GPU. Effects and
+# animations stay off to keep the desktop light.
 values["Compositing"].update({
-    "Enabled": "true", "AnimationSpeed": "0", "Backend": "XRender",
-    "AllowTearing": "false", "WindowsBlockCompositing": "false",
-    "GLCore": "false", "OpenGLIsUnsafe": "true",
+    "Enabled": "true", "AnimationSpeed": "0", "Backend": "OpenGL",
+    "AllowTearing": "true", "WindowsBlockCompositing": "false",
+    "GLCore": "true", "OpenGLIsUnsafe": "false",
 })
 values["Windows"] = {
     "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",

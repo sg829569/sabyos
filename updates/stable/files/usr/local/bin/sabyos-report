@@ -232,7 +232,8 @@ def plasma_login_section():
                 section_name = s
             elif section_name == "[Compositing]" and "=" in s:
                 key, value = s.split("=", 1)
-                if key.strip() in ("Enabled", "OpenGLIsUnsafe", "Backend", "AllowTearing"):
+                if key.strip() in ("Enabled", "OpenGLIsUnsafe", "Backend", "GLCore",
+                                   "AllowTearing", "AnimationSpeed"):
                     values.append("%s=%s" % (key.strip(), value.strip()))
         if values:
             lines.append("  %s [Compositing]: %s" % (name, ", ".join(values)))
@@ -252,6 +253,12 @@ def plasma_login_section():
     cleanup = os.path.join(home, ".local", "state", "sabyos", "retry-settings-cleanup-v1")
     if os.path.isfile(cleanup):
         lines.append("  old retry settings cleanup: %s" % (read_text(cleanup)[:120] or "done"))
+    xr = os.path.join(home, ".local", "state", "sabyos", "xrender-settings-cleanup-v1")
+    if os.path.isfile(xr):
+        lines.append("  old XRender settings cleanup: %s" % (read_text(xr)[:120] or "done"))
+    lowram_stamp = read_text(os.path.join(home, ".config", "sabyos-lowram.stamp")).strip()
+    if lowram_stamp:
+        lines.append("  low-RAM settings stamp: %s" % lowram_stamp[:60])
     runlog = read_text(os.path.join(home, ".local", "state", "sabyos",
                                     "plasma-session-run.log"))
     if runlog:
@@ -481,7 +488,25 @@ def audio_section():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
     for path in (os.path.join(runtime, "pulse", "native"),
                  "/etc/xdg/autostart/pulseaudio.desktop"):
-        lines.append("  %s: %s" % (path, "present" if os.path.exists(path) else "missing"))
+        if os.path.exists(path):
+            extra = ""
+            if path.endswith("pulseaudio.desktop"):
+                pa = read_text(path)
+                if "sabyOS uses PipeWire" in pa or "Hidden=true" in pa:
+                    extra = " (disabled)"
+            lines.append("  %s: present%s" % (path, extra))
+        else:
+            lines.append("  %s: missing" % path)
+    amarker = "/var/lib/sabyos/pipewire-audio-v1"
+    if os.path.isfile(amarker):
+        lines.append("  PipeWire audio marker: present (%s)"
+                     % (read_text(amarker).strip()[:80] or "ok"))
+    else:
+        lines.append("  PipeWire audio marker: missing")
+    alog = read_text("/var/lib/sabyos/audio-fix.log")
+    if alog:
+        lines.append("  /var/lib/sabyos/audio-fix.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(alog, 15).splitlines())
     if which_cmd("systemctl"):
         states = []
         for unit in ("pipewire.service", "pipewire.socket", "pipewire-pulse.service",
@@ -498,13 +523,14 @@ def audio_section():
         names = []
         for ln in procs.splitlines():
             name = ln.strip()
-            if name in ("pipewire", "pipewire-pulse", "wireplumber", "pulseaudio") and name not in names:
+            if name in ("pipewire", "pipewire-pulse", "wireplumber", "pulseaudio",
+                        "rtkit-daemon") and name not in names:
                 names.append(name)
         lines.append("  audio processes: %s" % (", ".join(names) or "none"))
     if which_cmd("dpkg-query"):
         pkgs = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n",
                     "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio",
-                    "pulseaudio-utils", "plasma-pa"], 8)
+                    "pulseaudio-utils", "plasma-pa", "rtkit"], 8)
         lines.append("  audio packages:")
         for ln in (pkgs.splitlines() or ["(no output)"]):
             if ln.strip():
@@ -832,6 +858,20 @@ def funkstrap_section():
         lines.append("  allowed game IDs: %s | blocked: %s"
                      % (cfg.get("window_allowed_universes") or "none",
                         cfg.get("window_blocked_universes") or "none"))
+        lines.append("  identity files ok: %s" % info.get("identity_files_ok"))
+        if pids:
+            first_pid = pids.split()[0]
+            try:
+                with open("/proc/%s/environ" % first_pid, "rb") as fh:
+                    envs = [item for item in
+                            fh.read().decode("utf-8", "replace").split("\0")
+                            if item.startswith(("DISPLAY=", "XAUTHORITY=",
+                                                "WAYLAND_DISPLAY="))]
+                if envs:
+                    lines.append("  bridge process environment (PID %s): %s"
+                                 % (first_pid, ", ".join(envs)))
+            except OSError:
+                pass
         lines.append("  Sober log: %s (%s)"
                      % ("found" if info.get("sober_log_exists") else "not found",
                         info.get("sober_log") or "?"))
@@ -876,6 +916,18 @@ def funkstrap_section():
         if joins:
             lines.append("    last join: %s" % joins[-1].strip()[:200])
         if rpc:
+            counts = {}
+            for ln in rpc:
+                match = re.search(r'"command"\s*:\s*"([^"]+)"', ln)
+                if match:
+                    counts[match.group(1)] = counts.get(match.group(1), 0) + 1
+            if counts:
+                lines.append("    RPC commands in Sober log: %s"
+                             % ", ".join("%s=%d" % kv for kv in sorted(counts.items())))
+            reqs = [ln for ln in rpc if "RequestWindowPermission" in ln]
+            if reqs:
+                lines.append("    RequestWindowPermission lines in Sober log (last %d):" % len(reqs))
+                lines.extend("      " + ln.strip()[:220] for ln in reqs[-3:])
             lines.append("    RPC lines (last):")
             lines.extend("      " + ln.strip()[:220] for ln in rpc[-3:])
         enabled = [ln for ln in all_lines if "bloxstrap/enabled.png" in ln]
@@ -891,6 +943,12 @@ def funkstrap_section():
     if blog:
         lines.append("  funkstrap-bridge.log (last lines):")
         lines.extend("    " + ln[:220] for ln in tail(blog, 10).splitlines())
+        marks = re.compile(r"game join|game leave|RequestWindowPermission|permission|"
+                           r"error|failed|dialog|identity files restored|RPC |bridge started")
+        hits = [ln for ln in blog.splitlines() if marks.search(ln)]
+        if hits:
+            lines.append("  funkstrap-bridge.log (game, RPC and permission lines, last 25):")
+            lines.extend("    " + ln[:220] for ln in hits[-25:])
     return "\n".join(lines)
 
 

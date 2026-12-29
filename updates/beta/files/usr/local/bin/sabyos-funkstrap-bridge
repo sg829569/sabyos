@@ -326,6 +326,40 @@ def wanted_universes(cfg, universe, active):
     return wanted
 
 
+def identity_missing(cfg, universe, create=True):
+    """True when the identity PNGs in Sober's folders are absent or stale."""
+    active = bool(cfg["enabled"] and cfg["use_window_control"])
+    wanted = wanted_universes(cfg, universe, active)
+    dirs = bloxstrap_dirs(create=create and active)
+    if not dirs:
+        return False
+    png = permission_png(cfg)
+    for folder in dirs:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        own = [n for n in names if n == "enabled.png" or re.fullmatch(r"\d+\.png", n)]
+        if not active:
+            if own:
+                return True
+            continue
+        expected = {"enabled.png": ENABLED_PNG}
+        for value in wanted:
+            expected["%d.png" % value] = png
+        if set(own) != set(expected):
+            return True
+        for name, data in expected.items():
+            try:
+                with open(os.path.join(folder, name), "rb") as fh:
+                    if fh.read() == data:
+                        continue
+            except OSError:
+                pass
+            return True
+    return False
+
+
 def update_exposed(cfg, universe):
     """Write enabled.png and <universeId>.png for every allowed game.
 
@@ -1130,6 +1164,7 @@ class Bridge:
         self.cfg = load_config()
         self.stamp = config_stamp()
         self.state = {"universe": 0, "last_requested": 0}
+        self.seen_rpcs = set()
         self.x11 = x11 if x11 is not None else X11()
         self.window = WindowController(self.x11)
         self.tail = LogTail(SOBER_LOG)
@@ -1158,16 +1193,49 @@ class Bridge:
     def apply_identity(self):
         return update_exposed(self.cfg, self.state["universe"])
 
+    def _set_universe(self, universe, source):
+        if universe != self.state["universe"]:
+            if source == "log":
+                log("game join: universe %d" % universe)
+            else:
+                log("game join (%s): universe %d" % (source, universe))
+            self.window.reset_window()
+            self.window._forget()
+            self.state["universe"] = universe
+            self.state["last_requested"] = 0
+            self.seen_rpcs = set()
+        update_exposed(self.cfg, universe)
+
+    def recover_universe(self):
+        """Read the active universe from Sober's log when a join line was missed.
+
+        The bridge can start after the join line is in the log (for example
+        after a restart or a login). Without the universe ID a permission
+        request is ignored, so look it up before giving up.
+        """
+        active = 0
+        try:
+            with open(SOBER_LOG, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 524288))
+                data = fh.read(524288)
+        except OSError:
+            return 0
+        for line in data.decode("utf-8", errors="replace").splitlines():
+            found = log_universe(line)
+            if found:
+                active = found
+            elif log_game_left(line):
+                active = 0
+        if active:
+            self._set_universe(active, "log tail")
+        return active
+
     def handle_line(self, line):
         universe = log_universe(line)
         if universe:
-            if universe != self.state["universe"]:
-                log("game join: universe %d" % universe)
-                self.window.reset_window()
-                self.window._forget()
-                self.state["universe"] = universe
-                self.state["last_requested"] = 0
-            update_exposed(self.cfg, universe)
+            self._set_universe(universe, "log")
             return
         if log_game_left(line):
             if self.state["universe"]:
@@ -1176,6 +1244,7 @@ class Bridge:
             self.window._forget()
             self.state["universe"] = 0
             self.state["last_requested"] = 0
+            self.seen_rpcs = set()
             return
         rpc = parse_rpc_line(line)
         if not rpc:
@@ -1183,6 +1252,12 @@ class Bridge:
         command, data = rpc
         if not self.cfg["enabled"] or not self.cfg["use_window_control"]:
             return
+        if not self.state["universe"]:
+            self.recover_universe()
+        if command not in self.seen_rpcs:
+            self.seen_rpcs.add(command)
+            log("RPC %s (universe %d, allowed=%s)"
+                % (command, self.state["universe"], self.allowed()))
         if command == "RequestWindowPermission":
             self.request_permission()
             return
@@ -1244,11 +1319,13 @@ class Bridge:
         log("bridge started (pid=%d display=%s x11=%s config=%s)"
             % (os.getpid(), os.environ.get("DISPLAY") or "-", self.x11.ok(), CONFIG_PATH))
         next_x11_try = 0.0
+        next_identity_check = 0.0
         try:
             dirs = self.apply_identity()
             log("identity files written at startup (enabled=%s allowed=%s): %s"
                 % (self.cfg["enabled"], self.cfg["window_allowed_universes"],
                    ", ".join(dirs or []) or "no Sober folder"))
+            self.recover_universe()
             while not STOP:
                 self.refresh_config()
                 for line in self.tail.poll():
@@ -1256,6 +1333,15 @@ class Bridge:
                         self.handle_line(line)
                     except Exception as exc:
                         log("error handling log line: %s" % exc)
+                if time.time() >= next_identity_check:
+                    next_identity_check = time.time() + 5.0
+                    try:
+                        if identity_missing(self.cfg, self.state["universe"]):
+                            self.apply_identity()
+                            log("identity files restored (enabled=%s allowed=%s)"
+                                % (self.cfg["enabled"], self.cfg["window_allowed_universes"]))
+                    except Exception as exc:
+                        log("identity check failed: %s" % exc)
                 if not self.window.x11.ok() and time.time() >= next_x11_try:
                     self.window.reconnect_x11()
                     next_x11_try = time.time() + 5.0
@@ -1307,6 +1393,7 @@ def status():
         "sober_log": SOBER_LOG,
         "sober_log_exists": os.path.isfile(SOBER_LOG),
         "bloxstrap_files": files,
+        "identity_files_ok": not identity_missing(cfg, 0, create=False),
     }
 
 

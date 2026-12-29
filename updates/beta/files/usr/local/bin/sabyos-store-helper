@@ -306,7 +306,7 @@ install_extension() {
     EXT="$1"
     PACKAGES=""
     case "$EXT" in
-        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils" ;;
+        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils rtkit" ;;
         desktop-lxde) PACKAGES="lxde-core lxterminal lxsession-logout lxrandr" ;;
         office) PACKAGES="libreoffice-writer libreoffice-calc libreoffice-impress" ;;
         dev) PACKAGES="build-essential git python3-pip python3-venv" ;;

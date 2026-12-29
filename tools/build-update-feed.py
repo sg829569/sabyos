@@ -1248,6 +1248,38 @@ HOTFIX53 = (
     '/etc/sabyos-release are version 1.6.0.52.'
 )
 
+HOTFIX54 = (
+    'Hotfix 54 (sabyOS 1.6.0.53): Plasma graphics speed on 8 GB machines '
+    'and Funkstrap identity files. Graphics: sabyos-lowram (runs before the '
+    'login screen) wrote Backend=XRender, GLCore=false and '
+    'OpenGLIsUnsafe=true to ~/.config/kwinrc on machines with 8 GB RAM and '
+    'less. XRender composites on the CPU, so Plasma was still slow with a '
+    'low frame rate after Hotfix 53. sabyos-lowram now keeps the compositor '
+    'on with the OpenGL backend (Backend=OpenGL, GLCore=true, '
+    'OpenGLIsUnsafe=false, AllowTearing=true, Enabled=true, AnimationSpeed=0, '
+    'effects off) and uses the new stamp lowram-1.6.0.53, so every user gets '
+    'the new settings once. sabyos-plasma-session also moves old XRender '
+    'settings back to OpenGL once (marker xrender-settings-cleanup-v1). '
+    'Audio: Debian 12 plasma-pa depends on the pulseaudio package, so the '
+    'purge pulseaudio step of 1.6.0.52 failed and repeated at each boot. '
+    'sabyos-installed-fix now keeps the pulseaudio package when plasma-pa '
+    'needs it (the daemon stays off with masked user units), disables '
+    '/etc/xdg/autostart/pulseaudio.desktop, installs rtkit for realtime audio '
+    'priority and writes the pipewire-audio-v1 marker; sabyOS Report shows '
+    'audio-fix.log, the marker, rtkit and the pulseaudio autostart state. '
+    'Funkstrap: the bridge checks every 5 seconds that enabled.png and the '
+    'allowed <universeId>.png files exist and are current in Sober\'s '
+    'asset_overlay and assets/content folders and writes them again if Sober '
+    'removed or changed them. When a game join line was missed (for example '
+    'after a bridge restart), the bridge reads the active universe from the '
+    'end of Sober\'s log and logs each RPC command once per game. sabyOS '
+    'Report shows GLCore, AnimationSpeed, the XRender cleanup marker, the '
+    'low-RAM settings stamp, RPC command counts, RequestWindowPermission '
+    'lines, the bridge process environment and the game, RPC and permission '
+    'lines of the bridge log. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.53.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1278,7 +1310,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1322,7 +1354,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.52"
+    version = "1.6.0.53"
     codename = "Green Bloom"
     released = "2026-12-29"
     if os.path.isdir(files_dir):

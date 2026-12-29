@@ -1209,8 +1209,9 @@ PLASMA_PACKAGES = (
     "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
     "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
     "qml-module-org-kde-qqc2desktopstyle",
-    # Hotfix 53: PipeWire sound stack (no PulseAudio daemon).
-    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils",
+    # Hotfix 53/54: PipeWire sound stack (no PulseAudio daemon) and rtkit
+    # for realtime audio priority.
+    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils", "rtkit",
 )
 
 
@@ -3038,14 +3039,39 @@ def ensure_audio_config(base=""):
             pass
 
 
-AUDIO_PIPEWIRE_INSTALL = ("pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils")
+AUDIO_PIPEWIRE_INSTALL = ("pipewire", "pipewire-pulse", "wireplumber",
+                          "pulseaudio-utils", "rtkit")
 AUDIO_PIPEWIRE_PURGE = ("pulseaudio", "pulseaudio-module-gsettings")
 AUDIO_PIPEWIRE_BINARIES = {
     "pipewire": "/usr/bin/pipewire",
     "pipewire-pulse": "/usr/bin/pipewire-pulse",
     "wireplumber": "/usr/bin/wireplumber",
     "pulseaudio-utils": "/usr/bin/pactl",
+    "rtkit": "/usr/sbin/rtkitctl",
 }
+PULSEAUDIO_AUTOSTART_OFF = (
+    "[Desktop Entry]\n"
+    "Type=Application\n"
+    "Name=PulseAudio Sound System (disabled: sabyOS uses PipeWire)\n"
+    "Comment=The PulseAudio daemon is off; sabyOS uses PipeWire for sound.\n"
+    "Exec=/bin/true\n"
+    "Hidden=true\n"
+    "NoDisplay=true\n"
+    "X-GNOME-Autostart-enabled=false\n"
+)
+
+
+def disable_pulseaudio_autostart(root=""):
+    """Stop the pulseaudio package from starting its daemon at login."""
+    path = root.rstrip("/") + "/etc/xdg/autostart/pulseaudio.desktop"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    if "sabyOS uses PipeWire" in text:
+        return False
+    return _write_preserve(path, PULSEAUDIO_AUTOSTART_OFF, None, 0o644)
 
 
 def pipewire_audio_plan(root=""):
@@ -3056,7 +3082,13 @@ def pipewire_audio_plan(root=""):
         if (not _dpkg_installed(root, pkg)
                 and not os.path.isfile(root + AUDIO_PIPEWIRE_BINARIES[pkg])):
             install.append(pkg)
-    purge = [pkg for pkg in AUDIO_PIPEWIRE_PURGE if _dpkg_installed(root, pkg)]
+    if _dpkg_installed(root, "plasma-pa"):
+        # Debian 12 plasma-pa (the Plasma volume applet) depends on the
+        # pulseaudio package. Keep the package; its daemon stays off with
+        # masked user units and the disabled autostart entry (Hotfix 54).
+        purge = []
+    else:
+        purge = [pkg for pkg in AUDIO_PIPEWIRE_PURGE if _dpkg_installed(root, pkg)]
     return install, purge
 
 
@@ -3080,6 +3112,9 @@ def ensure_pipewire_audio():
     install, purge = pipewire_audio_plan(root)
     marker = root + "/var/lib/sabyos/pipewire-audio-v1"
     log_path = root + "/var/lib/sabyos/audio-fix.log"
+    # The pulseaudio package stays when plasma-pa needs it, but its daemon
+    # must never start at login.
+    disable_pulseaudio_autostart(root)
     if not install and not purge:
         if not os.path.exists(marker):
             _write_preserve(marker, "PipeWire sound is active\n", None, 0o644)

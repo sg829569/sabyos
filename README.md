@@ -315,6 +315,49 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 54 (sabyOS 1.6.0.53):** **Plasma graphics speed on 8 GB machines
+and Funkstrap identity files.**
+
+- **Slow Plasma graphics on 8 GB machines.** After Hotfix 53 the
+  compositor was on, but `sabyos-lowram` (runs before the login screen)
+  still wrote `Backend=XRender`, `GLCore=false` and `OpenGLIsUnsafe=true`
+  to `~/.config/kwinrc` on machines with 8 GB RAM and less. XRender
+  composites on the CPU, so Plasma stayed slow with a low frame rate.
+  `sabyos-lowram` now uses the OpenGL backend (`Backend=OpenGL`,
+  `GLCore=true`, `OpenGLIsUnsafe=false`, `AllowTearing=true`,
+  `Enabled=true`, `AnimationSpeed=0`) and keeps effects off; the new stamp
+  `lowram-1.6.0.53` writes these values to every user once.
+  `sabyos-plasma-session` also moves old XRender settings back to OpenGL
+  once (marker `xrender-settings-cleanup-v1`).
+- **Audio glitches and the unfinished sound fix.** In Debian 12,
+  `plasma-pa` (the Plasma volume applet) depends on the `pulseaudio`
+  package. The `purge pulseaudio` step of Hotfix 53 therefore failed with
+  `--no-remove` and repeated at each boot, so the `pulseaudio` package and
+  its autostart entry stayed. `sabyos-installed-fix` now keeps the
+  `pulseaudio` package when `plasma-pa` needs it (the daemon stays off
+  with the masked user units), disables
+  `/etc/xdg/autostart/pulseaudio.desktop`, installs `rtkit` for realtime
+  audio priority and writes the `pipewire-audio-v1` marker. `sabyOS
+  Report` shows `audio-fix.log`, the marker, `rtkit` and the `pulseaudio`
+  autostart state.
+- **Funkstrap identity files and missed game joins.** The bridge now
+  checks every 5 seconds that `enabled.png` and the allowed
+  `<universeId>.png` files still exist and are current in Sober's
+  `asset_overlay` and `assets/content` folders and writes them again if
+  Sober removed or changed them. When the bridge starts after the game
+  join line (for example after a restart), it reads the active universe
+  from the end of Sober's log, so a permission request is not dropped
+  with "no universeid". The bridge logs each RPC command once per game.
+  `sabyos-funkstrap-bridge --status` shows `identity_files_ok`; `sabyOS
+  Report` shows `GLCore`, `AnimationSpeed`, the XRender cleanup marker,
+  the low-RAM settings stamp, RPC command counts, `RequestWindowPermission`
+  lines, the bridge process environment and the game, RPC and permission
+  lines of the bridge log.
+- Not verified on the laptop hardware: these fixes ran in host tests only
+  and no 1.6.0.52 report for these changes was available. If Plasma is
+  still slow or Funkstrap still does not work, log in to Plasma (or
+  LXDE), open `sabyOS Report` and send the report.
+
 **Hotfix 53 (sabyOS 1.6.0.52):** **Plasma graphics speed fixed, Plasma
 sound fixed ("No output or input devices found"), Funkstrap core files
 load before Sober starts.**

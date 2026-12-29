@@ -57,6 +57,9 @@ COMPOSITING_MARKER = os.path.join(STATE_DIR, "compositing-off-retry")
 # One-time cleanup of the retry settings that 1.6.0.50 wrote without a
 # marker (classic boot, KWin compositing off).
 LEGACY_CLEANUP_MARKER = os.path.join(STATE_DIR, "retry-settings-cleanup-v1")
+# One-time cleanup of the XRender compositor settings that sabyos-lowram
+# wrote to kwinrc on 8 GB machines (slow Plasma, low frame rate).
+LEGACY_XRENDER_MARKER = os.path.join(STATE_DIR, "xrender-settings-cleanup-v1")
 AUDIO_USER = "/usr/local/bin/sabyos-audio-user"
 
 # User units from an old or half-started Plasma session. Stopping the
@@ -521,6 +524,55 @@ def cleanup_legacy_retry_settings():
     return changed
 
 
+def cleanup_legacy_xrender_settings():
+    """Move KWin back to OpenGL when old sabyOS low-RAM settings set XRender.
+
+    sabyos-lowram wrote Backend=XRender, GLCore=false and
+    OpenGLIsUnsafe=true to ~/.config/kwinrc on 8 GB machines. XRender
+    composites on the CPU, so Plasma was slow with a low frame rate
+    (Hotfix 54). Set the OpenGL backend again once; after the marker a
+    later choice of the user is kept.
+    """
+    if os.path.exists(LEGACY_XRENDER_MARKER):
+        return []
+    changed = []
+    for name in ("kwinrc", "kwin_x11rc"):
+        path = os.path.join(CONFIG_DIR, name)
+        text = read_text(path)
+        if not text:
+            continue
+        backend = (ini_value(text, "Compositing", "Backend") or "").lower()
+        glcore = (ini_value(text, "Compositing", "GLCore") or "").lower()
+        unsafe = (ini_value(text, "Compositing", "OpenGLIsUnsafe") or "").lower()
+        if backend != "xrender" and glcore != "false" and unsafe != "true":
+            continue
+        new = text
+        if backend == "xrender":
+            new = set_ini_key(new, "Compositing", "Backend", "OpenGL")
+        if glcore == "false":
+            new = set_ini_key(new, "Compositing", "GLCore", "true")
+        if unsafe == "true":
+            new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
+        if ini_value(new, "Compositing", "Enabled") != "true":
+            new = set_ini_key(new, "Compositing", "Enabled", "true")
+        if ini_value(new, "Compositing", "AllowTearing") != "true":
+            new = set_ini_key(new, "Compositing", "AllowTearing", "true")
+        if new != text and write_text(path, new):
+            changed.append("%s: KWin OpenGL compositing" % name)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(LEGACY_XRENDER_MARKER, "w", encoding="utf-8") as fh:
+            fh.write("old XRender settings cleaned: %s\n"
+                     % (", ".join(changed) or "nothing"))
+    except OSError:
+        pass
+    if changed:
+        log("old low-RAM XRender settings fixed: %s" % ", ".join(changed))
+    else:
+        log("no old low-RAM XRender settings found")
+    return changed
+
+
 def start_audio(env):
     """Start the PipeWire sound stack before Plasma (Hotfix 53).
 
@@ -705,6 +757,7 @@ def main():
     env = session_env()
     restore_retry_settings()
     cleanup_legacy_retry_settings()
+    cleanup_legacy_xrender_settings()
     start_audio(env)
     ensure_ksplash_engine()
     diagnostics("before first start")

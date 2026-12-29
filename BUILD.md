@@ -572,6 +572,26 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 54 (1.6.0.53) files for a rebuild:** no new files. New package:
+`rtkit` (realtime audio priority; installed by `sabyos-installed-fix`).
+Changed files: `usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.53`;
+kwinrc `Backend=OpenGL`, `GLCore=true`, `OpenGLIsUnsafe=false`,
+`AllowTearing=true`, `AnimationSpeed=0`), `usr/local/bin/sabyos-plasma-session`
+(one-time XRender cleanup `xrender-settings-cleanup-v1`),
+`usr/local/bin/sabyos-installed-fix` (`rtkit` in `AUDIO_PIPEWIRE_INSTALL`
+and `PLASMA_PACKAGES`, keep the `pulseaudio` package when `plasma-pa` is
+installed, `disable_pulseaudio_autostart`),
+`usr/local/bin/sabyos-plasma-fix` and `usr/local/bin/sabyos-store-helper`
+(`rtkit` in the Plasma package lists), `usr/local/bin/sabyos-funkstrap-bridge`
+(identity check every 5 s, `identity_missing`, `recover_universe`,
+`_set_universe`, RPC command logging, status `identity_files_ok`),
+`usr/local/bin/sabyos-report` (`GLCore`, `AnimationSpeed`, XRender cleanup
+marker, low-RAM stamp, `audio-fix.log`, PipeWire marker, `rtkit`,
+pulseaudio autostart state, RPC command counts,
+`RequestWindowPermission` lines, bridge process environment, filtered
+bridge log), the release notes, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed keeps its file count (701).
+
 **Hotfix 53 (1.6.0.52) files for a rebuild:** no new files and no new
 binary packages. Changed files: `etc/xdg/autostart/sabyos-audio-unmute.desktop`
 (`OnlyShowIn=KDE;` removed, runs in LXDE too),
