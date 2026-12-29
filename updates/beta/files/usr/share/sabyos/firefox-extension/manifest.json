@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "sabyOS Video Downloader",
-  "version": "1.0.1",
-  "description": "Download videos from YouTube and other sites from the right-click menu.",
+  "version": "1.1.0",
+  "description": "Download YouTube and other videos from the toolbar button or the right-click menu.",
   "browser_specific_settings": {
     "gecko": {
       "id": "sabyos-video-downloader@sabyos.org",
@@ -12,12 +12,20 @@
   "permissions": [
     "contextMenus",
     "nativeMessaging",
-    "notifications"
+    "notifications",
+    "tabs"
   ],
   "background": {
     "scripts": [
       "background.js"
     ]
+  },
+  "browser_action": {
+    "default_icon": {
+      "48": "icons/icon48.png",
+      "96": "icons/icon96.png"
+    },
+    "default_title": "Download this video with sabyOS"
   },
   "icons": {
     "48": "icons/icon48.png",

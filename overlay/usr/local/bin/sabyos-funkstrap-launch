@@ -1,0 +1,19 @@
+#!/bin/sh
+# sabyOS Funkstrap launcher: start the bridge, write the Funkstrap identity
+# files, then start the official Froststrap program (Funkstrap for Linux).
+BRIDGE=/usr/local/bin/sabyos-funkstrap-bridge
+FROSTSTRAP=/usr/bin/froststrap
+
+if [ -x "$BRIDGE" ]; then
+    # Write enabled.png now: Froststrap can start Sober right after this.
+    "$BRIDGE" --write-identity --quiet >/dev/null 2>&1 || true
+    if ! pgrep -u "$(id -u)" -f "sabyos-funkstrap-bridge --daemon" >/dev/null 2>&1; then
+        nohup "$BRIDGE" --daemon --background >/dev/null 2>&1 &
+    fi
+fi
+
+if [ -x "$FROSTSTRAP" ]; then
+    exec "$FROSTSTRAP" "$@"
+fi
+echo "Froststrap is not installed. Install \"Funkstrap for Linux\" from sabyOS Store." >&2
+exit 1

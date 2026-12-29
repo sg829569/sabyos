@@ -1109,6 +1109,86 @@ HOTFIX49 = (
     '/etc/sabyos-release are version 1.6.0.48.'
 )
 
+HOTFIX50 = (
+    'Hotfix 50 (sabyOS 1.6.0.49): Funkstrap settings and identity in Roblox '
+    '(Project: Afternight), KDE Plasma login hardening, AMD IP discovery '
+    'firmware. The new sabyOS Funkstrap layer turns the official Froststrap '
+    'package into Funkstrap for Linux: sabyos-funkstrap-bridge writes '
+    'enabled.png and <universeId>.png (6 x 1 permission pixels) into '
+    "Sober's asset_overlay/content/bloxstrap (and the merged "
+    'assets/content/bloxstrap), follows sober_logs/latest.log for '
+    'game_join_loadtime universeid and [BloxstrapRPC] commands, asks the '
+    'user on RequestWindowPermission (sabyos-funkstrap-ask) and controls '
+    'the Sober X11 window with libX11 (SetWindow, SetWindowTitle, '
+    'SetWindowTransparency, SetWindowBorderless, ResetWindow/StopWindow, '
+    'SendNotification; _NET_WM_WINDOW_OPACITY, _MOTIF_WM_HINTS, '
+    '_NET_WM_NAME). New "Funkstrap settings" app (sabyos-funkstrap) has '
+    'the Funkstrap window permissions, allow-all and allowed/blocked game '
+    'IDs; window color, wallpaper and desktop toggles are shown as '
+    'Windows-only. sabyos-funkstrap-setup adds the bridge autostart '
+    'entry, per-user default settings, the Froststrap menu launcher '
+    '(sabyos-funkstrap-launch, /usr/local/bin/froststrap wrapper) and '
+    'starts the bridge; sabyos-store-helper calls it after the '
+    'funkstrap-linux deb install and removes it on uninstall, and '
+    'sabyos-installed-fix runs it at boot when Froststrap is installed. '
+    'sabyOS Report adds a "Funkstrap bridge (Froststrap)" section '
+    '(package, autostart, bridge state, settings, identity files, Sober '
+    'log RPC/join lines, bridge log). KDE Plasma: sabyos-plasma-session '
+    'now checks that Plasma really runs, waits for the session to end '
+    'instead of starting a second copy, stops a broken session when '
+    'kwin_x11 or plasmashell is missing 8 seconds after the start, logs '
+    'loginctl/user-unit/process state and the failed attempt user journal, '
+    'kills an old startplasma-x11, fills DBUS_SESSION_BUS_ADDRESS and runs '
+    'dbus-update-activation-environment, uses a valid [General] '
+    'systemdBoot=false entry, checks the ksplash theme exists, and adds a '
+    'fourth attempt with software OpenGL. sabyos-plasma-fix and '
+    'sabyos-installed-fix install the missing Plasma QML modules '
+    '(qml-module-qt-labs-platform, qml-module-qtquick-controls2, '
+    'qml-module-qtquick-templates2, qml-module-qtquick-shapes, '
+    'qml-module-qtgraphicaleffects, qml-module-org-kde-kirigami2, '
+    'qml-module-org-kde-kquickcontrolsaddons, '
+    'qml-module-org-kde-qqc2desktopstyle and others; new plasma-extra-v2 '
+    'marker), and the Plasma default session switch runs again '
+    '(plasma-default-session-v3). New sabyos-amd-ip-firmware downloads '
+    'the AMD IP discovery firmware files Debian does not ship '
+    '(amdgpu/picasso_ip_discovery.bin, raven_ip_discovery.bin, '
+    'raven2_ip_discovery.bin) from the official linux-firmware repository '
+    'with pinned SHA-256 values, installs them in /lib/firmware/amdgpu and '
+    'updates the initramfs once; sabyos-hdmi --auto/fix calls it and '
+    'sabyos-installed-fix starts the HDMI helper once more for it. sabyOS '
+    'Report shows the IP discovery files, marker and log and whether '
+    'wireless regulatory.db is present. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.49.'
+)
+
+HOTFIX51 = (
+    'Hotfix 51 (sabyOS 1.6.0.50): Firefox video downloader and Firefox '
+    'speed. The video downloader works on YouTube again: the extension '
+    '(1.1.0) has the "tabs" permission (a YouTube page address was hidden '
+    'and the player uses a blob: address), a new toolbar button starts a '
+    'download with one click, and YouTube links (www.youtube.com/watch, '
+    'youtu.be, /shorts/, /live/, music.youtube.com) are changed to a clean '
+    'watch address. The overlay carries yt_dlp_ejs 0.9.0 and the QuickJS-ng '
+    '0.19.0 runtime (/usr/local/lib/sabyos/qjs); the yt-dlp wrapper adds '
+    '--js-runtimes quickjs:<path>. New sabyos-ytdlp-update keeps the '
+    'official yt-dlp release file (with yt-dlp-ejs inside) and QuickJS-ng '
+    'up to date in ~/.local/share/sabyos/yt-dlp (GitHub releases, SHA-256 '
+    'checked, one check per day, new file must start). The helper '
+    'sabyos-video-downloader-host waits for the first update, runs a '
+    'worker, tries again with Firefox cookies when the first try fails, '
+    'shows "Download finished" or "Download failed" and prefers H.264 MP4 '
+    'up to 1080p. Firefox speed: multi-process and Fission are back '
+    '(4 content processes, tab prelaunch on), VA-API hardware video '
+    'decode, 500 MB disk cache, 64 MB memory cache, 256 MB media cache, '
+    'Back/Forward cache on, faster first paint, and telemetry, studies, '
+    'sponsored links, Pocket and Quick Suggest off. '
+    'sabyos-installed-fix (ensure_firefox_speed_prefs) updates sabyos.cfg '
+    'and both policy files on installed systems. sabyOS Report shows the '
+    'speed prefs, locked policy prefs, yt-dlp-ejs, QuickJS, the update '
+    'state and 10 log lines. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.50.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1139,7 +1219,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1183,9 +1263,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.48"
+    version = "1.6.0.50"
     codename = "Green Bloom"
-    released = "2026-12-28"
+    released = "2026-12-29"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

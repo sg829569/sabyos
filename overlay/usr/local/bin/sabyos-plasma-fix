@@ -60,6 +60,14 @@ PLASMA_PACKAGES = (
     "qml-module-org-kde-pipewire", "kio-extras", "kwin-addons",
     "plasma-workspace-wallpapers", "xdg-desktop-portal-kde",
     "upower", "udisks2", "fonts-noto-core",
+    # Hotfix 50: QML modules for Plasma applets and dialogs (Qt.labs.platform,
+    # QtQuick.Controls 2, Kirigami, KDE QQC2 style).
+    "qml-module-qt-labs-platform", "qml-module-qt-labs-settings",
+    "qml-module-qt-labs-folderlistmodel", "qml-module-qtquick-controls2",
+    "qml-module-qtquick-templates2", "qml-module-qtquick-shapes",
+    "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
+    "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
+    "qml-module-org-kde-qqc2desktopstyle",
 )
 PLASMA_OPTIONAL_PACKAGES = tuple(p for p in PLASMA_PACKAGES
                                  if p not in PLASMA_CORE_PACKAGES)

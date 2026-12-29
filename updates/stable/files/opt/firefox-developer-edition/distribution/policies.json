@@ -2,51 +2,111 @@
   "policies": {
     "Preferences": {
       "fission.autostart": {
-        "Value": false,
-        "Status": "locked"
-      },
-      "dom.ipc.processCount": {
-        "Value": 1,
-        "Status": "locked"
-      },
-      "dom.ipc.processCount.webIsolated": {
-        "Value": 1,
+        "Value": true,
         "Status": "locked"
       },
       "browser.tabs.remote.autostart": {
-        "Value": false,
+        "Value": true,
         "Status": "locked"
       },
       "browser.tabs.remote.autostart.2": {
-        "Value": false,
+        "Value": true,
         "Status": "locked"
       },
-      "dom.ipc.processCount.file": {
-        "Value": 1,
+      "dom.ipc.processCount": {
+        "Value": 4,
         "Status": "locked"
       },
-      "dom.ipc.processCount.extension": {
-        "Value": 1,
+      "dom.ipc.processCount.webIsolated": {
+        "Value": 4,
         "Status": "locked"
       },
       "dom.ipc.processPrelaunch.enabled": {
-        "Value": false,
-        "Status": "locked"
-      },
-      "dom.ipc.processPrelaunch.fission.number": {
-        "Value": 0,
-        "Status": "locked"
-      },
-      "browser.tabs.unloadOnLowMemory": {
         "Value": true,
         "Status": "default"
       },
-      "browser.tabs.min_inactive_duration_before_unload": {
-        "Value": 120000,
+      "media.ffmpeg.vaapi.enabled": {
+        "Value": true,
         "Status": "default"
       },
-      "browser.low_commit_space_threshold_mb": {
-        "Value": 512,
+      "media.hardware-video-decoding.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "media.rdd-ffmpeg.enabled": {
+        "Value": true,
+        "Status": "default"
+      },
+      "browser.cache.disk.capacity": {
+        "Value": 512000,
+        "Status": "default"
+      },
+      "browser.cache.disk.smart_size.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.cache.memory.capacity": {
+        "Value": 65536,
+        "Status": "default"
+      },
+      "media.memory_cache_max_size": {
+        "Value": 65536,
+        "Status": "default"
+      },
+      "media.memory_caches_combined_limit_kb": {
+        "Value": 262144,
+        "Status": "default"
+      },
+      "nglayout.initialpaint.delay": {
+        "Value": 0,
+        "Status": "default"
+      },
+      "nglayout.initialpaint.delay.cache": {
+        "Value": 0,
+        "Status": "default"
+      },
+      "browser.sessionhistory.max_total_viewers": {
+        "Value": -1,
+        "Status": "default"
+      },
+      "toolkit.telemetry.unified": {
+        "Value": false,
+        "Status": "default"
+      },
+      "toolkit.telemetry.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "datareporting.healthreport.uploadEnabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "app.shield.optoutstudies.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.discovery.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "extensions.pocket.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.newtabpage.activity-stream.showSponsored": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.newtabpage.activity-stream.showSponsoredTopSites": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.urlbar.quicksuggest.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.urlbar.merino.enabled": {
+        "Value": false,
         "Status": "default"
       },
       "browser.download.folderList": {
@@ -63,6 +123,38 @@
       },
       "network.protocol-handler.warn-external.sabyos": {
         "Value": false,
+        "Status": "default"
+      },
+      "browser.tabs.unloadOnLowMemory": {
+        "Value": true,
+        "Status": "default"
+      },
+      "browser.tabs.min_inactive_duration_before_unload": {
+        "Value": 120000,
+        "Status": "default"
+      },
+      "browser.low_commit_space_threshold_mb": {
+        "Value": 512,
+        "Status": "default"
+      },
+      "browser.tabs.animate": {
+        "Value": false,
+        "Status": "default"
+      },
+      "toolkit.cosmeticAnimations.enabled": {
+        "Value": false,
+        "Status": "default"
+      },
+      "browser.sessionstore.max_tabs_undo": {
+        "Value": 5,
+        "Status": "default"
+      },
+      "browser.sessionstore.max_windows_undo": {
+        "Value": 1,
+        "Status": "default"
+      },
+      "browser.sessionstore.interval": {
+        "Value": 600000,
         "Status": "default"
       }
     },

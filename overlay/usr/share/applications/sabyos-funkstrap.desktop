@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Funkstrap settings
+Comment=Funkstrap window control, game permissions and Funkstrap identity for Roblox (Froststrap)
+Exec=/usr/local/bin/sabyos-funkstrap
+Icon=preferences-system-windows
+Terminal=false
+Categories=Settings;Game;Utility;

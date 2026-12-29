@@ -1,0 +1,1223 @@
+#!/usr/bin/python3
+"""sabyOS Funkstrap bridge for Froststrap and Sober (Hotfix 50).
+
+Funkstrap (Windows) integrates with Roblox games (for example Project:
+Afternight) through four things:
+  * rbxasset://bloxstrap/enabled.png tells the game "Funkstrap is here",
+  * rbxasset://bloxstrap/<universeId>.png is a 6 x 1 PNG with six
+    permission pixels (move, title, transparency, color, wallpaper, desktop),
+  * print("[BloxstrapRPC] {...}") lines in the Roblox log are commands,
+  * [FLog::GameJoinLoadTime] ... universeid:<id> in the log names the game.
+
+Froststrap on Linux reads the same log lines, but it does not write the
+identity PNGs, has no permission dialog and cannot control the Linux window.
+This bridge adds those parts for Sober (Flatpak org.vinegarhq.Sober):
+  * writes enabled.png and <universeId>.png into Sober's asset overlay
+    (and into the merged assets folder while Sober is running),
+  * follows ~/.var/app/org.vinegarhq.Sober/data/sober/sober_logs/latest.log,
+  * shows a permission dialog on RequestWindowPermission,
+  * controls the Sober X11 window with libX11 (move/resize, title,
+    transparency, borderless, reset) and shows notifications.
+
+Settings: ~/.config/sabyos-funkstrap/config.json
+  (edit them in the "Funkstrap settings" app: sabyos-funkstrap)
+State:    ~/.local/state/sabyos/funkstrap-bridge.log
+
+Usage:
+  sabyos-funkstrap-bridge --daemon [--background]
+  sabyos-funkstrap-bridge --write-identity
+  sabyos-funkstrap-bridge --status
+"""
+import ctypes
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+import zlib
+
+HOME = os.path.expanduser("~")
+CONFIG_DIR = os.environ.get("SABYOS_FUNKSTRAP_CONFIG_DIR") or os.path.join(
+    HOME, ".config", "sabyos-funkstrap")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+STATE_DIR = os.environ.get("SABYOS_FUNKSTRAP_STATE_DIR") or os.path.join(
+    HOME, ".local", "state", "sabyos")
+LOG_PATH = os.path.join(STATE_DIR, "funkstrap-bridge.log")
+LOCK_PATH = os.path.join(STATE_DIR, "funkstrap-bridge.lock")
+PID_PATH = os.path.join(STATE_DIR, "funkstrap-bridge.pid")
+SOBER_DATA = os.environ.get("SABYOS_SOBER_DATA") or os.path.join(
+    HOME, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
+OVERLAY_BLOXSTRAP = os.path.join(SOBER_DATA, "asset_overlay", "content", "bloxstrap")
+LIVE_BLOXSTRAP = os.path.join(SOBER_DATA, "assets", "content", "bloxstrap")
+SOBER_LOG = os.path.join(SOBER_DATA, "sober_logs", "latest.log")
+ASK_HELPER = os.environ.get("SABYOS_FUNKSTRAP_ASK") or "/usr/local/bin/sabyos-funkstrap-ask"
+MAX_LOG = 131072
+MAX_RPC_BYTES = 16384
+
+# Funkstrap default values, with UseWindowControl on so games see sabyOS as a
+# Funkstrap install right after the deb is installed.
+DEFAULT_CONFIG = {
+    "enabled": True,
+    "use_window_control": True,
+    "move_window_allowed": True,
+    "title_control_allowed": True,
+    "window_transparency_allowed": True,
+    "can_game_change_color": False,     # Windows DWM only
+    "wallpaper_control": False,         # Windows only
+    "desktop_control": False,           # Windows only
+    "window_allow_all": False,
+    "window_allowed_universes": [],
+    "window_blocked_universes": [],
+    "window_read_fps": 60,
+}
+BOOL_KEYS = ("enabled", "use_window_control", "move_window_allowed",
+             "title_control_allowed", "window_transparency_allowed",
+             "can_game_change_color", "wallpaper_control", "desktop_control",
+             "window_allow_all")
+ID_LIST_KEYS = ("window_allowed_universes", "window_blocked_universes")
+
+# PNG pixel order in <universeId>.png (Funkstrap UpdateExposedData).
+PERMISSION_PIXELS = ("move_window_allowed", "title_control_allowed",
+                     "window_transparency_allowed", "can_game_change_color",
+                     "wallpaper_control", "desktop_control")
+
+RPC_MARK = "[BloxstrapRPC]"
+JOIN_MARK = "Report game_join_loadtime:"
+LEAVE_MARKS = ("[FLog::Network] Time to disconnect replication data:",
+               "[FLog::SingleSurfaceApp] leaveUGCGameInternal",
+               "app: lifecycle: will_do_clean_exit",
+               '"type":"game_left"')
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+UNIVERSE_RE = re.compile(r"universeid:(\d+)")
+
+STOP = False
+VERBOSE = True
+
+
+def log(message):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        try:
+            if os.path.getsize(LOG_PATH) > MAX_LOG:
+                with open(LOG_PATH, encoding="utf-8", errors="replace") as fh:
+                    old = fh.read()
+                with open(LOG_PATH, "w", encoding="utf-8") as fh:
+                    fh.write(old[-MAX_LOG // 2:])
+        except OSError:
+            pass
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    if VERBOSE:
+        try:
+            sys.stderr.write(line + "\n")
+            sys.stderr.flush()
+        except OSError:
+            pass
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def clean_ids(values):
+    out = []
+    for value in values if isinstance(values, list) else []:
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if number > 0 and number not in out:
+            out.append(number)
+    return out
+
+
+def normalize_config(raw):
+    cfg = dict(DEFAULT_CONFIG)
+    if isinstance(raw, dict):
+        for key in BOOL_KEYS:
+            if key in raw:
+                cfg[key] = bool(raw[key])
+        for key in ID_LIST_KEYS:
+            if key in raw:
+                cfg[key] = clean_ids(raw[key])
+        try:
+            cfg["window_read_fps"] = max(1, min(240, int(raw.get("window_read_fps", 60))))
+        except (TypeError, ValueError):
+            cfg["window_read_fps"] = 60
+    return cfg
+
+
+def load_config(create=True):
+    """Read the settings. Create the file with defaults when it is missing."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+            raw = json.load(fh)
+        cfg = normalize_config(raw)
+    except (OSError, ValueError):
+        cfg = dict(DEFAULT_CONFIG)
+    if create and not os.path.exists(CONFIG_PATH):
+        save_config(cfg)
+    return cfg
+
+
+def save_config(cfg):
+    cfg = normalize_config(cfg)
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = CONFIG_PATH + ".sabyos-tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CONFIG_PATH)
+    except OSError as exc:
+        log("could not save settings: %s" % exc)
+    return cfg
+
+
+def config_stamp():
+    try:
+        st = os.stat(CONFIG_PATH)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# PNG files
+# ---------------------------------------------------------------------------
+
+def make_png(width, height, pixels):
+    """Build an RGBA PNG (8-bit, no interlace) from a list of (r,g,b,a)."""
+    rows = []
+    for y in range(height):
+        row = b"".join(bytes(pixels[y * width + x]) for x in range(width))
+        rows.append(b"\x00" + row)
+    raw = b"".join(rows)
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9))
+            + chunk(b"IEND", b""))
+
+
+ENABLED_PNG = make_png(1, 1, [(255, 255, 255, 255)])
+
+
+def permission_png(cfg):
+    pixels = []
+    for key in PERMISSION_PIXELS:
+        if cfg.get(key):
+            pixels.append((255, 255, 255, 255))
+        else:
+            pixels.append((0, 0, 0, 0))
+    return make_png(6, 1, pixels)
+
+
+def bloxstrap_dirs(create=True):
+    """Folders where Roblox finds rbxasset://bloxstrap/*."""
+    dirs = []
+    if create:
+        try:
+            os.makedirs(OVERLAY_BLOXSTRAP, exist_ok=True)
+        except OSError:
+            pass
+    if os.path.isdir(OVERLAY_BLOXSTRAP):
+        dirs.append(OVERLAY_BLOXSTRAP)
+    live_parent = os.path.dirname(LIVE_BLOXSTRAP)
+    if os.path.isdir(live_parent):
+        if create:
+            try:
+                os.makedirs(LIVE_BLOXSTRAP, exist_ok=True)
+            except OSError:
+                pass
+        if os.path.isdir(LIVE_BLOXSTRAP):
+            dirs.append(LIVE_BLOXSTRAP)
+    return dirs
+
+
+def write_file_atomic(path, data):
+    try:
+        tmp = path + ".sabyos-tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        log("could not write %s: %s" % (path, exc))
+        return False
+
+
+def remove_quiet(path):
+    try:
+        os.unlink(path)
+        return True
+    except OSError:
+        return False
+
+
+def universe_allowed(cfg, universe):
+    if universe <= 0:
+        return False
+    if universe in cfg["window_blocked_universes"]:
+        return False
+    return bool(cfg["window_allow_all"] or universe in cfg["window_allowed_universes"])
+
+
+def update_exposed(cfg, universe):
+    """Write enabled.png and the current <universeId>.png like Funkstrap.
+
+    Other <universeId>.png files are removed, so one game cannot see the
+    permissions of another game.
+    """
+    active = bool(cfg["enabled"] and cfg["use_window_control"])
+    allowed = active and universe_allowed(cfg, universe)
+    dirs = bloxstrap_dirs(create=active)
+    if active:
+        for folder in dirs:
+            write_file_atomic(os.path.join(folder, "enabled.png"), ENABLED_PNG)
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                names = []
+            for name in names:
+                if not re.fullmatch(r"\d+\.png", name):
+                    continue
+                # Clear the old game's file and also the current game's file
+                # when it is blocked or not allowed any more.
+                if name != "%d.png" % universe or not allowed:
+                    remove_quiet(os.path.join(folder, name))
+            if allowed:
+                write_file_atomic(os.path.join(folder, "%d.png" % universe),
+                                  permission_png(cfg))
+        return dirs
+    for folder in dirs:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        for name in names:
+            if name == "enabled.png" or re.fullmatch(r"\d+\.png", name):
+                remove_quiet(os.path.join(folder, name))
+    return dirs
+
+
+# ---------------------------------------------------------------------------
+# Roblox log parsing
+# ---------------------------------------------------------------------------
+
+class LogTail:
+    """Follow Sober's latest.log; skip old lines, handle a new or cut file."""
+
+    def __init__(self, path, now=None):
+        self.path = path
+        self.ident = None
+        self.offset = 0
+        self.partial = b""
+        self.first = True
+        self.now = now
+
+    def _now(self):
+        return self.now() if self.now is not None else time.time()
+
+    def poll(self):
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            self.ident = None
+            self.offset = 0
+            self.partial = b""
+            return []
+        ident = (st.st_dev, st.st_ino)
+        if self.first:
+            self.first = False
+            # An old log from an earlier Roblox run must not be replayed.
+            if st.st_mtime < self._now() - 3:
+                self.ident = ident
+                self.offset = st.st_size
+                return []
+            self.partial = b""
+        elif ident != self.ident or st.st_size < self.offset:
+            # Roblox started a new log file or cut the old one.
+            self.partial = b""
+            self.offset = 0
+        self.ident = ident
+        if st.st_size <= self.offset:
+            return []
+        try:
+            with open(self.path, "rb") as fh:
+                fh.seek(self.offset)
+                data = fh.read(1048576)
+        except OSError:
+            return []
+        if not data:
+            return []
+        self.offset += len(data)
+        data = self.partial + data
+        lines = data.split(b"\n")
+        self.partial = lines.pop()[-65536:]
+        return [ln.decode("utf-8", errors="replace").rstrip("\r") for ln in lines]
+
+
+def parse_rpc_line(line):
+    """Return (command, data) for a [BloxstrapRPC] JSON log line."""
+    text = ANSI_RE.sub("", line)
+    index = text.find(RPC_MARK)
+    if index < 0:
+        return None
+    rest = text[index + len(RPC_MARK):].lstrip()
+    if not rest.startswith("{") or len(rest) > MAX_RPC_BYTES:
+        return None
+    try:
+        message, _end = json.JSONDecoder().raw_decode(rest)
+    except ValueError:
+        return None
+    if not isinstance(message, dict):
+        return None
+    command = message.get("command")
+    if not isinstance(command, str) or not command:
+        return None
+    return command, message.get("data")
+
+
+def log_universe(line):
+    """Universe ID from "Report game_join_loadtime: ... universeid:123"."""
+    text = ANSI_RE.sub("", line)
+    if JOIN_MARK not in text:
+        return 0
+    match = UNIVERSE_RE.search(text)
+    return int(match.group(1)) if match else 0
+
+
+def log_game_left(line):
+    text = ANSI_RE.sub("", line)
+    return any(mark in text for mark in LEAVE_MARKS)
+
+
+def strip_rich_text(title):
+    """Remove simple <font> tags from Roblox window titles for plain X11 WMs."""
+    return re.sub(r"</?font[^>]*>", "", title, flags=re.I)
+
+
+# ---------------------------------------------------------------------------
+# X11 window control (ctypes, no extra Python packages)
+# ---------------------------------------------------------------------------
+
+class X11Error(Exception):
+    pass
+
+
+class X11:
+    PROP_MODE_REPLACE = 0
+
+    def __init__(self):
+        self.lib = None
+        self.dpy = None
+        self.root = 0
+        self.screen = 0
+        if not os.environ.get("DISPLAY"):
+            return
+        for name in ("libX11.so.6", "libX11.so"):
+            try:
+                self.lib = ctypes.CDLL(name)
+                break
+            except OSError:
+                self.lib = None
+        if self.lib is None:
+            return
+        L = self.lib
+        L.XOpenDisplay.restype = ctypes.c_void_p
+        L.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        L.XDefaultRootWindow.restype = ctypes.c_ulong
+        L.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        L.XDefaultScreen.restype = ctypes.c_int
+        L.XDefaultScreen.argtypes = [ctypes.c_void_p]
+        L.XDisplayWidth.restype = ctypes.c_int
+        L.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.XDisplayHeight.restype = ctypes.c_int
+        L.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.XInternAtom.restype = ctypes.c_ulong
+        L.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        L.XGetWindowProperty.restype = ctypes.c_int
+        L.XGetWindowProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+            ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_void_p)]
+        L.XFree.restype = ctypes.c_int
+        L.XFree.argtypes = [ctypes.c_void_p]
+        L.XChangeProperty.restype = ctypes.c_int
+        L.XChangeProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+            ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        L.XDeleteProperty.restype = ctypes.c_int
+        L.XDeleteProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        L.XMoveResizeWindow.restype = ctypes.c_int
+        L.XMoveResizeWindow.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+            ctypes.c_uint, ctypes.c_uint]
+        L.XStoreName.restype = ctypes.c_int
+        L.XStoreName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p]
+        L.XSync.restype = ctypes.c_int
+        L.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.XFlush.restype = ctypes.c_int
+        L.XFlush.argtypes = [ctypes.c_void_p]
+        L.XQueryTree.restype = ctypes.c_int
+        L.XQueryTree.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+            ctypes.POINTER(ctypes.c_uint)]
+        L.XGetGeometry.restype = ctypes.c_int
+        L.XGetGeometry.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+            ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+        L.XTranslateCoordinates.restype = ctypes.c_int
+        L.XTranslateCoordinates.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int,
+            ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong)]
+        L.XSetErrorHandler.restype = ctypes.c_void_p
+        L.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+        # Xlib's default error handler exits the process. Ignore BadWindow and
+        # other X errors that happen when a window closes during a command.
+        self._error_handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
+                                               ctypes.c_void_p)(lambda d, e: 0)
+        L.XSetErrorHandler(ctypes.cast(self._error_handler, ctypes.c_void_p))
+        self.dpy = L.XOpenDisplay(None)
+        if not self.dpy:
+            self.lib = None
+            return
+        self.screen = L.XDefaultScreen(self.dpy)
+        self.root = L.XDefaultRootWindow(self.dpy)
+        self._atoms = {}
+
+    def ok(self):
+        return bool(self.lib and self.dpy)
+
+    def atom(self, name):
+        if name not in self._atoms:
+            self._atoms[name] = self.lib.XInternAtom(self.dpy, name.encode(), 0)
+        return self._atoms[name]
+
+    def get_property(self, window, name):
+        """Return (format, data) where data is bytes (8) or list of ints (32)."""
+        actual_type = ctypes.c_ulong()
+        actual_format = ctypes.c_int()
+        nitems = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        prop = ctypes.c_void_p()
+        rc = self.lib.XGetWindowProperty(
+            self.dpy, window, self.atom(name), 0, 4096, 0, 0,
+            ctypes.byref(actual_type), ctypes.byref(actual_format),
+            ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(prop))
+        if rc != 0 or not prop.value:
+            return None
+        try:
+            count = nitems.value
+            if actual_format.value == 8:
+                return 8, ctypes.string_at(prop.value, count)
+            if actual_format.value == 32:
+                return 32, list((ctypes.c_ulong * count).from_address(prop.value))
+            if actual_format.value == 16:
+                return 16, list((ctypes.c_ushort * count).from_address(prop.value))
+            return None
+        finally:
+            self.lib.XFree(prop)
+
+    def get_cardinal(self, window, name):
+        got = self.get_property(window, name)
+        if not got or got[0] != 32 or not got[1]:
+            return 0
+        return int(got[1][0])
+
+    def get_text(self, window, name):
+        got = self.get_property(window, name)
+        if not got or got[0] != 8:
+            return ""
+        return got[1].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+
+    def window_title(self, window):
+        title = self.get_text(window, "_NET_WM_NAME")
+        if not title:
+            title = self.get_text(window, "WM_NAME")
+        return title
+
+    def wm_class(self, window):
+        raw = self.get_text(window, "WM_CLASS").split("\x00")
+        return [part for part in raw if part]
+
+    def client_windows(self):
+        got = self.get_property(self.root, "_NET_CLIENT_LIST")
+        windows = []
+        if got and got[0] == 32 and got[1]:
+            windows = [int(w) for w in got[1] if w]
+        if windows:
+            return windows
+        root_ret = ctypes.c_ulong()
+        parent_ret = ctypes.c_ulong()
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        count = ctypes.c_uint()
+        if not self.lib.XQueryTree(self.dpy, self.root, ctypes.byref(root_ret),
+                                   ctypes.byref(parent_ret), ctypes.byref(children),
+                                   ctypes.byref(count)):
+            return []
+        try:
+            return [int(children[i]) for i in range(count.value)]
+        finally:
+            if children:
+                self.lib.XFree(children)
+
+    def geometry(self, window):
+        """Return the absolute client area (x, y, width, height)."""
+        root_ret = ctypes.c_ulong()
+        x = ctypes.c_int()
+        y = ctypes.c_int()
+        w = ctypes.c_uint()
+        h = ctypes.c_uint()
+        bw = ctypes.c_uint()
+        depth = ctypes.c_uint()
+        if not self.lib.XGetGeometry(self.dpy, window, ctypes.byref(root_ret),
+                                     ctypes.byref(x), ctypes.byref(y), ctypes.byref(w),
+                                     ctypes.byref(h), ctypes.byref(bw), ctypes.byref(depth)):
+            return None
+        dx = ctypes.c_int()
+        dy = ctypes.c_int()
+        child = ctypes.c_ulong()
+        if not self.lib.XTranslateCoordinates(self.dpy, window, self.root, 0, 0,
+                                              ctypes.byref(dx), ctypes.byref(dy),
+                                              ctypes.byref(child)):
+            return None
+        return int(dx.value), int(dy.value), int(w.value), int(h.value)
+
+    def screen_size(self):
+        if not self.ok():
+            return 1280, 720
+        w = self.lib.XDisplayWidth(self.dpy, self.screen)
+        h = self.lib.XDisplayHeight(self.dpy, self.screen)
+        return (w if w > 0 else 1280), (h if h > 0 else 720)
+
+    def _cargo(self, data):
+        return ctypes.cast(data, ctypes.c_void_p)
+
+    def set_cardinal(self, window, name, value):
+        number = ctypes.c_ulong(int(value))
+        self.lib.XChangeProperty(self.dpy, window, self.atom(name),
+                                 self.atom("CARDINAL"), 32, self.PROP_MODE_REPLACE,
+                                 self._cargo(ctypes.byref(number)), 1)
+
+    def delete_property(self, window, name):
+        self.lib.XDeleteProperty(self.dpy, window, self.atom(name))
+
+    def set_title(self, window, title):
+        raw = title.encode("utf-8", errors="replace")
+        self.lib.XStoreName(self.dpy, window, raw)
+        buf = ctypes.create_string_buffer(raw)
+        self.lib.XChangeProperty(self.dpy, window, self.atom("_NET_WM_NAME"),
+                                 self.atom("UTF8_STRING"), 8, self.PROP_MODE_REPLACE,
+                                 self._cargo(buf), len(raw))
+
+    def set_borderless(self, window, borderless):
+        hints = (ctypes.c_ulong * 5)(2, 0, 0 if borderless else 1, 0, 0)
+        self.lib.XChangeProperty(self.dpy, window, self.atom("_MOTIF_WM_HINTS"),
+                                 self.atom("_MOTIF_WM_HINTS"), 32,
+                                 self.PROP_MODE_REPLACE, self._cargo(hints), 5)
+
+    def set_opacity(self, window, alpha):
+        if alpha >= 0.999:
+            self.delete_property(window, "_NET_WM_WINDOW_OPACITY")
+        else:
+            value = int(max(0.0, min(1.0, alpha)) * 0xFFFFFFFF)
+            self.set_cardinal(window, "_NET_WM_WINDOW_OPACITY", value)
+
+    def move_resize(self, window, x, y, width, height):
+        self.lib.XMoveResizeWindow(self.dpy, window, int(x), int(y),
+                                   max(1, int(width)), max(1, int(height)))
+
+    def flush(self):
+        if self.ok():
+            self.lib.XSync(self.dpy, 0)
+
+    # -- Sober window lookup -------------------------------------------------
+
+    @staticmethod
+    def _proc_text(pid, name):
+        try:
+            with open("/proc/%d/%s" % (pid, name), "rb") as fh:
+                return fh.read().decode("utf-8", errors="replace").replace("\x00", " ")
+        except OSError:
+            return ""
+
+    @classmethod
+    def _proc_ppid(cls, pid):
+        text = cls._proc_text(pid, "stat")
+        close = text.rfind(")")
+        if close < 0:
+            return 0
+        fields = text[close + 2:].split()
+        try:
+            return int(fields[1])
+        except (IndexError, ValueError):
+            return 0
+
+    @classmethod
+    def is_sober_pid(cls, pid):
+        """True for Sober's process or one of its child processes."""
+        if pid <= 1 or pid == os.getpid():
+            return False
+        seen = 0
+        while pid > 1 and seen < 8:
+            seen += 1
+            cgroup = cls._proc_text(pid, "cgroup")
+            comm = cls._proc_text(pid, "comm").strip().lower()
+            cmdline = cls._proc_text(pid, "cmdline").lower()
+            if "vinegarhq.sober" in cgroup.lower():
+                return True
+            if comm in ("sober", "roblox"):
+                return True
+            if "org.vinegarhq.sober" in cmdline:
+                return True
+            if re.search(r"/sober(\s|$)", cmdline):
+                return True
+            pid = cls._proc_ppid(pid)
+        return False
+
+    def find_window(self):
+        """Find the Sober/Roblox window. Return (window, score)."""
+        if not self.ok():
+            return 0, 0
+        best_window = 0
+        best_key = None
+        for window in self.client_windows():
+            score = 0
+            pid = self.get_cardinal(window, "_NET_WM_PID")
+            if pid and self.is_sober_pid(pid):
+                score = 100
+            classes = " ".join(self.wm_class(window)).lower()
+            title = self.window_title(window)
+            if not score:
+                if "vinegar" in classes or "sober" in classes:
+                    score = 60
+                elif "roblox" in classes:
+                    score = 50
+            if score and "roblox" in title.lower():
+                score += 5
+            if score <= 0:
+                continue
+            geometry = self.geometry(window)
+            area = (geometry[2] * geometry[3]) if geometry else 0
+            key = (score, area)
+            if best_key is None or key > best_key:
+                best_window, best_key = window, key
+        return best_window, (best_key[0] if best_key else 0)
+
+
+# ---------------------------------------------------------------------------
+# Window controller (Funkstrap WindowController semantics on X11)
+# ---------------------------------------------------------------------------
+
+class WindowController:
+    def __init__(self, x11):
+        self.x11 = x11
+        self.window = 0
+        self.original_title = "Roblox"
+        self.orig_geom = None
+        self.changed = False
+        self.last_x = 0
+        self.last_y = 0
+        self.last_w = 1280
+        self.last_h = 720
+        self.scale_w = 1280
+        self.scale_h = 720
+        self.transparency = 1.0
+        self.borderless = False
+        self.notes = set()
+
+    def note(self, text):
+        if text not in self.notes:
+            self.notes.add(text)
+            log(text)
+
+    def attach(self, force=False):
+        if not self.x11.ok():
+            return 0
+        if self.window and not force:
+            return self.window
+        window, _score = self.x11.find_window()
+        if not window:
+            return 0
+        self.window = window
+        self.original_title = self.x11.window_title(window) or "Roblox"
+        self.orig_geom = self.x11.geometry(window)
+        self.changed = False
+        self.transparency = 1.0
+        self.borderless = False
+        self.scale_w, self.scale_h = 1280, 720
+        if self.orig_geom:
+            self.last_x, self.last_y, self.last_w, self.last_h = self.orig_geom
+        log("found Sober window 0x%x (title=%r, geometry=%s)"
+            % (window, self.original_title[:60], self.orig_geom))
+        return window
+
+    def _ensure_window(self):
+        window = self.attach()
+        if not window and self.x11.ok():
+            # The RPC line can arrive a few milliseconds before the window map.
+            for _ in range(10):
+                time.sleep(0.1)
+                window = self.attach()
+                if window:
+                    break
+        return window
+
+    def _forget(self):
+        self.window = 0
+        self.orig_geom = None
+        self.changed = False
+        self.transparency = 1.0
+        self.borderless = False
+
+    def reset_geometry(self):
+        window = self.attach()
+        if not window or not self.orig_geom:
+            return
+        self.x11.move_resize(window, *self.orig_geom)
+        self.last_x, self.last_y, self.last_w, self.last_h = self.orig_geom
+        self.x11.flush()
+
+    def reset_window(self, title=True):
+        """Funkstrap resetWindow(): geometry, transparency, borderless, title."""
+        window = self.window
+        if window and self.x11.ok():
+            if self.orig_geom:
+                self.x11.move_resize(window, *self.orig_geom)
+                self.last_x, self.last_y, self.last_w, self.last_h = self.orig_geom
+            self.x11.set_opacity(window, 1.0)
+            self.x11.set_borderless(window, False)
+            if title:
+                self.x11.set_title(window, self.original_title or "Roblox")
+            self.x11.flush()
+        self.changed = False
+        self.transparency = 1.0
+        self.borderless = False
+
+    def handle(self, command, data, cfg, allowed):
+        """Run one Funkstrap WindowController command. Return True if known."""
+        if command == "SetWindowTitle":
+            if not self.x11.ok():
+                return True
+            window = self._ensure_window()
+            if not window:
+                self.note("SetWindowTitle: Sober window not found")
+                return True
+            text = data if isinstance(data, str) else "Roblox"
+            text = strip_rich_text(text)[:512] or "Roblox"
+            self.x11.set_title(window, text)
+            self.x11.flush()
+            return True
+        if command in ("StartWindow", "StopWindow", "ResetWindow", "SetWindow",
+                       "SetWindowTransparency", "SetWindowBorderless"):
+            if not self.x11.ok():
+                return True
+            if not allowed:
+                return True
+            if command == "StartWindow":
+                self._ensure_window()
+                return True
+            if command == "StopWindow":
+                self.reset_window()
+                return True
+            if command == "ResetWindow":
+                self.reset_geometry()
+                return True
+            if command == "SetWindow":
+                self.do_set_window(data, cfg)
+                return True
+            if command == "SetWindowTransparency":
+                self.do_transparency(data, cfg)
+                return True
+            if command == "SetWindowBorderless":
+                self.do_borderless(data)
+                return True
+        if command == "SetWindowColor":
+            self.note("SetWindowColor: window color is a Windows-only feature; ignored")
+            return True
+        if command == "SendNotification":
+            self.do_notification(data)
+            return True
+        if command in ("SetWallpaper", "CacheWallpaper", "ResetWallpaper",
+                       "SetDesktopVisibility", "ResetDesktopVisibility"):
+            self.note("%s: wallpaper/desktop control is Windows-only; ignored" % command)
+            return True
+        if command in ("SetLaunchData", "SetRichPresence"):
+            return True  # Froststrap handles these itself
+        return False
+
+    def do_set_window(self, data, cfg):
+        if not cfg["move_window_allowed"] or not isinstance(data, dict):
+            return
+        if data.get("reset"):
+            self.reset_window()
+            return
+        window = self._ensure_window()
+        if not window:
+            self.note("SetWindow: Sober window not found")
+            return
+        if not self.changed:
+            geometry = self.x11.geometry(window)
+            if geometry:
+                self.orig_geom = geometry
+                self.last_x, self.last_y, self.last_w, self.last_h = geometry
+        for key, attr in (("scaleWidth", "scale_w"), ("scaleHeight", "scale_h")):
+            try:
+                value = int(data.get(key) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                setattr(self, attr, value)
+        screen_w, screen_h = self.x11.screen_size()
+        scale_x = float(screen_w) / max(1, self.scale_w)
+        scale_y = float(screen_h) / max(1, self.scale_h)
+        for key, attr in (("width", "last_w"), ("height", "last_h")):
+            if data.get(key) is not None:
+                try:
+                    setattr(self, attr, int(float(data[key]) * (scale_x if key == "width" else scale_y)))
+                except (TypeError, ValueError):
+                    pass
+        if data.get("x") is not None:
+            try:
+                self.last_x = int(float(data["x"]) * scale_x)
+            except (TypeError, ValueError):
+                pass
+        if data.get("y") is not None:
+            try:
+                self.last_y = int(float(data["y"]) * scale_y)
+            except (TypeError, ValueError):
+                pass
+        self.changed = True
+        self.x11.move_resize(window, self.last_x, self.last_y, self.last_w, self.last_h)
+        self.x11.flush()
+
+    def do_transparency(self, data, cfg):
+        if not cfg["window_transparency_allowed"] or not isinstance(data, dict):
+            return
+        window = self._ensure_window()
+        if not window:
+            return
+        value = data.get("transparency")
+        if value is not None:
+            try:
+                self.transparency = max(0.0, min(1.0, float(value)))
+            except (TypeError, ValueError):
+                pass
+        if data.get("useAlpha") is False:
+            # X11 compositors have no chroma key. Apply the same alpha to the
+            # whole window instead of leaving one color fully transparent.
+            self.note("SetWindowTransparency: chroma key is not available on X11; using window alpha")
+        self.x11.set_opacity(window, self.transparency)
+        self.x11.flush()
+        self.changed = True
+
+    def do_borderless(self, data):
+        window = self._ensure_window()
+        if not window:
+            return
+        self.borderless = bool(data)
+        self.x11.set_borderless(window, self.borderless)
+        self.x11.flush()
+        self.changed = True
+
+    def do_notification(self, data):
+        if not isinstance(data, dict):
+            data = {}
+        title = str(data.get("title") or "Roblox")[:120]
+        caption = str(data.get("caption") or "")[:400]
+        try:
+            duration = max(1, int(float(data.get("duration") or 5)))
+        except (TypeError, ValueError):
+            duration = 5
+        notify = shutil.which("notify-send")
+        if notify:
+            try:
+                subprocess.Popen([notify, "-a", "Funkstrap", "-i", "applications-games",
+                                  "-t", str(duration * 1000), title, caption],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                return
+            except OSError:
+                pass
+        kdialog = shutil.which("kdialog")
+        if kdialog:
+            try:
+                subprocess.Popen([kdialog, "--title", title, "--passivepopup", caption,
+                                  str(duration)],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Permission requests
+# ---------------------------------------------------------------------------
+
+def game_name(universe):
+    """Best-effort game name for the permission dialog (offline fallback)."""
+    url = "https://games.roblox.com/v1/games?universeIds=%d" % universe
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "sabyOS-Funkstrap/1.0"})
+        with urllib.request.urlopen(request, timeout=4) as response:
+            payload = json.loads(response.read(262144).decode("utf-8", errors="replace"))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            name = str(data[0].get("name") or "").strip()
+            if name:
+                return name[:80]
+    except Exception:
+        pass
+    return "Game %d" % universe
+
+
+def ask_permission(universe):
+    """Run the dialog helper. 0=allow, 10=block, 20=allow all, other=cancel."""
+    helper = ASK_HELPER
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        log("permission dialog helper is missing: %s" % helper)
+        return 1
+    name = game_name(universe)
+    try:
+        res = subprocess.run([helper, "--universe", str(universe), "--game", name],
+                             stdin=subprocess.DEVNULL, timeout=600)
+        return res.returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        log("permission dialog failed: %s" % exc)
+        return 1
+
+
+class Bridge:
+    def __init__(self, x11=None):
+        self.cfg = load_config()
+        self.stamp = config_stamp()
+        self.state = {"universe": 0, "last_requested": 0}
+        self.x11 = x11 if x11 is not None else X11()
+        self.window = WindowController(self.x11)
+        self.tail = LogTail(SOBER_LOG)
+
+    def allowed(self, cfg=None):
+        cfg = cfg or self.cfg
+        return universe_allowed(cfg, self.state["universe"])
+
+    def refresh_config(self):
+        stamp = config_stamp()
+        if stamp == self.stamp:
+            return False
+        self.stamp = stamp
+        old = self.cfg
+        self.cfg = load_config(create=False)
+        log("settings reloaded (enabled=%s, allow_all=%s, allowed=%s, blocked=%s)"
+            % (self.cfg["enabled"], self.cfg["window_allow_all"],
+               self.cfg["window_allowed_universes"], self.cfg["window_blocked_universes"]))
+        if not self.cfg["enabled"] or not self.cfg["use_window_control"]:
+            self.window.reset_window()
+        update_exposed(self.cfg, self.state["universe"])
+        if old.get("title_control_allowed") and not self.cfg["title_control_allowed"]:
+            self.window.reset_window(title=True)
+        return True
+
+    def apply_identity(self):
+        update_exposed(self.cfg, self.state["universe"])
+
+    def handle_line(self, line):
+        universe = log_universe(line)
+        if universe:
+            if universe != self.state["universe"]:
+                log("game join: universe %d" % universe)
+                self.window.reset_window()
+                self.window._forget()
+                self.state["universe"] = universe
+                self.state["last_requested"] = 0
+            update_exposed(self.cfg, universe)
+            return
+        if log_game_left(line):
+            if self.state["universe"]:
+                log("game leave: universe %d" % self.state["universe"])
+            self.window.reset_window()
+            self.window._forget()
+            self.state["universe"] = 0
+            self.state["last_requested"] = 0
+            return
+        rpc = parse_rpc_line(line)
+        if not rpc:
+            return
+        command, data = rpc
+        if not self.cfg["enabled"] or not self.cfg["use_window_control"]:
+            return
+        if command == "RequestWindowPermission":
+            self.request_permission()
+            return
+        self.window.handle(command, data, self.cfg, self.allowed())
+
+    def request_permission(self):
+        cfg = self.cfg
+        universe = self.state["universe"]
+        if universe <= 0:
+            log("RequestWindowPermission: no universeid in the Sober log yet; ignored")
+            return
+        if universe in cfg["window_blocked_universes"]:
+            update_exposed(cfg, universe)
+            return
+        if universe_allowed(cfg, universe):
+            update_exposed(cfg, universe)
+            log("RequestWindowPermission: universe %d already allowed" % universe)
+            return
+        if self.state["last_requested"] == universe:
+            return
+        self.state["last_requested"] = universe
+        log("RequestWindowPermission: asking the user for universe %d" % universe)
+        rc = ask_permission(universe)
+        cfg = load_config()
+        if rc == 0:
+            if universe not in cfg["window_allowed_universes"]:
+                cfg["window_allowed_universes"].append(universe)
+            log("permission allowed for universe %d" % universe)
+        elif rc == 20:
+            cfg["window_allow_all"] = True
+            log("permission: allow all games is on")
+        elif rc == 10:
+            if universe not in cfg["window_blocked_universes"]:
+                cfg["window_blocked_universes"].append(universe)
+            log("permission blocked for universe %d" % universe)
+        else:
+            log("permission request closed without a choice for universe %d" % universe)
+            return
+        self.cfg = save_config(cfg)
+        self.stamp = config_stamp()
+        update_exposed(self.cfg, universe)
+
+    def run(self):
+        os.makedirs(STATE_DIR, exist_ok=True)
+        lock_fh = open(LOCK_PATH, "w")
+        try:
+            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0  # another bridge is already running
+        try:
+            with open(PID_PATH, "w", encoding="utf-8") as fh:
+                fh.write("%d\n" % os.getpid())
+        except OSError:
+            pass
+        log("bridge started (pid=%d display=%s x11=%s config=%s)"
+            % (os.getpid(), os.environ.get("DISPLAY") or "-", self.x11.ok(), CONFIG_PATH))
+        self.apply_identity()
+        try:
+            while not STOP:
+                self.refresh_config()
+                for line in self.tail.poll():
+                    try:
+                        self.handle_line(line)
+                    except Exception as exc:
+                        log("error handling log line: %s" % exc)
+                time.sleep(0.3)
+        finally:
+            log("bridge stopped")
+            remove_quiet(PID_PATH)
+            try:
+                lock_fh.close()
+            except OSError:
+                pass
+        return 0
+
+
+def status():
+    cfg = load_config(create=False)
+    pid = 0
+    try:
+        with open(PID_PATH, encoding="utf-8") as fh:
+            pid = int(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+    alive = False
+    if pid > 1:
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except OSError:
+            alive = False
+    dirs = bloxstrap_dirs(create=False)
+    files = {}
+    for folder in dirs:
+        try:
+            files[folder] = sorted(n for n in os.listdir(folder)
+                                   if n == "enabled.png" or re.fullmatch(r"\d+\.png", n))
+        except OSError:
+            files[folder] = []
+    try:
+        x11_ok = bool(X11().ok())
+    except Exception:
+        x11_ok = False
+    return {
+        "config": CONFIG_PATH,
+        "settings": cfg,
+        "pid": pid if alive else 0,
+        "running": alive,
+        "x11": x11_ok,
+        "display": os.environ.get("DISPLAY") or "",
+        "sober_log": SOBER_LOG,
+        "sober_log_exists": os.path.isfile(SOBER_LOG),
+        "bloxstrap_files": files,
+    }
+
+
+def _on_signal(_signum, _frame):
+    global STOP
+    STOP = True
+
+
+def main(argv):
+    global VERBOSE
+    args = argv[1:]
+    if "--background" in args:
+        VERBOSE = False
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    if not args or "--daemon" in args:
+        return Bridge().run()
+    if "--write-identity" in args:
+        cfg = load_config()
+        dirs = update_exposed(cfg, 0)
+        if "--quiet" not in args:
+            print("Funkstrap identity written to: %s" % (", ".join(dirs) or "no Sober folder"))
+        return 0
+    if "--status" in args:
+        print(json.dumps(status(), indent=2, sort_keys=True))
+        return 0
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
+    sys.stderr.write("Unknown option. Try --help.\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

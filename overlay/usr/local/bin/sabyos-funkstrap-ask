@@ -1,0 +1,79 @@
+#!/usr/bin/python3
+"""Ask the user to allow Funkstrap window control for one Roblox game.
+
+Called by sabyos-funkstrap-bridge on a RequestWindowPermission message.
+Exit codes: 0 = allow this game, 10 = block this game,
+20 = allow all games, 1 = closed without a choice.
+"""
+import sys
+
+if "/usr/lib/python3/dist-packages" not in sys.path:
+    sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+import argparse
+import shutil
+import subprocess
+
+
+def fallback(game):
+    """Simple dialog if PyQt5 is not installed (kdialog or zenity)."""
+    text = ("Allow \"%s\" to move, resize and change the Roblox window?"
+            % game)
+    kdialog = shutil.which("kdialog")
+    if kdialog:
+        rc = subprocess.call([kdialog, "--title", "Funkstrap",
+                              "--yesno", text + "\n\nYes = allow this game, No = block this game."])
+        return 0 if rc == 0 else (10 if rc == 1 else 1)
+    zenity = shutil.which("zenity")
+    if zenity:
+        rc = subprocess.call([zenity, "--question", "--title", "Funkstrap",
+                              "--ok-label", "Allow this game",
+                              "--cancel-label", "Block this game",
+                              "--text", text])
+        return 0 if rc == 0 else (10 if rc == 1 else 1)
+    return 1
+
+
+def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--universe", default="0")
+    parser.add_argument("--game", default="Roblox game")
+    args, _unknown = parser.parse_known_args()
+    game = " ".join(str(args.game).split())[:80] or ("Game %s" % args.universe)
+
+    try:
+        from PyQt5 import QtCore, QtWidgets
+    except Exception:
+        return fallback(game)
+
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName("Funkstrap")
+    box = QtWidgets.QMessageBox()
+    box.setWindowTitle("Funkstrap window control")
+    box.setIcon(QtWidgets.QMessageBox.Question)
+    box.setTextFormat(QtCore.Qt.RichText)
+    box.setText("<b>%s</b> wants to control the Roblox window." % game.replace("<", "&lt;").replace(">", "&gt;"))
+    box.setInformativeText(
+        "Funkstrap on sabyOS can let this game move and resize the Roblox window, "
+        "change its title and change its transparency.\n\n"
+        "Universe ID: %s\n"
+        "You can change this later in Funkstrap settings." % args.universe)
+    allow = box.addButton("Allow this game", QtWidgets.QMessageBox.AcceptRole)
+    always = box.addButton("Always allow all games", QtWidgets.QMessageBox.ActionRole)
+    block = box.addButton("Block this game", QtWidgets.QMessageBox.DestructiveRole)
+    later = box.addButton("Not now", QtWidgets.QMessageBox.RejectRole)
+    box.setDefaultButton(allow)
+    box.exec_()
+    clicked = box.clickedButton()
+    if clicked is allow:
+        return 0
+    if clicked is always:
+        return 20
+    if clicked is block:
+        return 10
+    _ = later
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

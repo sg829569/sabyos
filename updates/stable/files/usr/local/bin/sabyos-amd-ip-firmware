@@ -1,0 +1,201 @@
+#!/usr/bin/python3
+"""Install the AMD GPU IP discovery firmware that Debian does not ship (Hotfix 50).
+
+Kernel 6.12 amdgpu asks for amdgpu/<gpu>_ip_discovery.bin at boot. Debian's
+firmware-amd-graphics (20250410) does not include the Raven/Picasso files,
+so update-initramfs warns "Possible missing firmware" and the kernel falls
+back to hardcoded defaults (and logs the missing file). The files are part
+of the official linux-firmware repository (git.kernel.org); this helper
+downloads them with pinned SHA-256 values, installs them in
+/lib/firmware/amdgpu and updates the initramfs once.
+
+Usage:
+  sabyos-amd-ip-firmware            install missing files (root)
+  sabyos-amd-ip-firmware --check    show the state (any user)
+"""
+import os
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+LOG_PATH = PREFIX + "/var/lib/sabyos/amd-ip-firmware.log"
+MARKER = PREFIX + "/var/lib/sabyos/amd-ip-firmware-v1"
+BASE_URL = ("https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
+            "linux-firmware.git/plain/amdgpu/")
+FILES = (
+    ("picasso_ip_discovery.bin",
+     "b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"),
+    ("raven_ip_discovery.bin",
+     "b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"),
+    ("raven2_ip_discovery.bin",
+     "3686618ca031c4284d22227a99454a28dc42e7371505a70c994c09d6e45f5c6e"),
+)
+
+
+def root_path(path):
+    return PREFIX + path
+
+
+def now_text():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def log(message):
+    line = "%s %s" % (now_text(), message)
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        try:
+            if os.path.getsize(LOG_PATH) > 32768:
+                os.replace(LOG_PATH, LOG_PATH + ".1")
+        except OSError:
+            pass
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    try:
+        sys.stderr.write(line + "\n")
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(65536), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError:
+        return ""
+
+
+def firmware_dir():
+    return root_path("/lib/firmware/amdgpu")
+
+
+def amd_gpu_present():
+    if PREFIX:
+        return True
+    try:
+        for name in os.listdir("/sys/class/drm"):
+            if not name.startswith("card") or not name[4:].isdigit():
+                continue
+            try:
+                with open("/sys/class/drm/%s/device/vendor" % name,
+                          encoding="utf-8", errors="replace") as fh:
+                    vendor = fh.read().strip().lower()
+            except OSError:
+                continue
+            if vendor in ("0x1002", "1002"):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def state():
+    folder = firmware_dir()
+    items = []
+    for name, expected in FILES:
+        path = os.path.join(folder, name)
+        actual = sha256_file(path)
+        items.append({"name": name, "path": path, "present": actual == expected,
+                      "exists": os.path.isfile(path), "sha256": actual})
+    return {"firmware": items, "marker": os.path.isfile(MARKER),
+            "amd_gpu": amd_gpu_present()}
+
+
+def fetch(name, expected):
+    url = BASE_URL + name
+    request = urllib.request.Request(url, headers={"User-Agent": "sabyOS-firmware/1.0"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = response.read(262144)
+    if not data or len(data) > 65536:
+        raise ValueError("unexpected size %d" % len(data))
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        raise ValueError("SHA-256 mismatch (%s)" % actual)
+    return data
+
+
+def install():
+    if not amd_gpu_present():
+        print("No AMD GPU found; nothing to install.")
+        return 0
+    folder = firmware_dir()
+    todo = [(name, expected) for name, expected in FILES
+            if sha256_file(os.path.join(folder, name)) != expected]
+    if not todo:
+        write_marker(["already installed"])
+        print("AMD IP discovery firmware is already installed.")
+        return 0
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        log("cannot create %s: %s" % (folder, exc))
+        return 1
+    added = []
+    for name, expected in todo:
+        target = os.path.join(folder, name)
+        try:
+            data = fetch(name, expected)
+        except Exception as exc:
+            log("download %s failed: %s" % (name, exc))
+            continue
+        try:
+            tmp = target + ".sabyos-tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, target)
+            added.append(name)
+            log("installed %s (%d bytes, sha256 ok)" % (target, len(data)))
+        except OSError as exc:
+            log("write %s failed: %s" % (target, exc))
+    if not added:
+        return 1
+    if not PREFIX and os.path.isdir("/run/systemd/system"):
+        initramfs = shutil.which("update-initramfs") or "/usr/sbin/update-initramfs"
+        if os.path.isfile(initramfs):
+            log("update-initramfs -u -k all")
+            try:
+                res = subprocess.run([initramfs, "-u", "-k", "all"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, errors="replace", timeout=600)
+                tail = " | ".join((res.stdout or "").strip().splitlines()[-2:])
+                log("update-initramfs rc=%s: %s" % (res.returncode, tail))
+            except (OSError, subprocess.SubprocessError) as exc:
+                log("update-initramfs failed: %s" % exc)
+    write_marker(added)
+    print("Installed AMD IP discovery firmware: %s" % ", ".join(added))
+    return 0
+
+
+def write_marker(names):
+    try:
+        os.makedirs(os.path.dirname(MARKER), exist_ok=True)
+        with open(MARKER, "w", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (now_text(), ", ".join(names)))
+    except OSError:
+        pass
+
+
+def main(argv):
+    args = argv[1:]
+    if "--check" in args or "--status" in args:
+        print(json.dumps(state(), indent=2, sort_keys=True))
+        return 0
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
+    return install()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

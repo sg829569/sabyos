@@ -611,6 +611,41 @@ def upgrade_amd_firmware(hw):
     return msg
 
 
+def install_ip_discovery_firmware():
+    """Install the AMD IP discovery firmware files Debian does not ship (Hotfix 50).
+
+    Kernel 6.12 amdgpu asks for amdgpu/<gpu>_ip_discovery.bin. The Raven and
+    Picasso files are in the official linux-firmware repository, but not in
+    Debian's firmware-amd-graphics, so initramfs warns "Possible missing
+    firmware" and the driver falls back to hardcoded defaults. The helper
+    sabyos-amd-ip-firmware downloads the files with pinned SHA-256 values.
+    """
+    helper = ""
+    for cand in (root_path("/usr/local/bin/sabyos-amd-ip-firmware"),
+                 "/usr/local/bin/sabyos-amd-ip-firmware"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            helper = cand
+            break
+    if not helper:
+        return ""
+    fwdir = root_path("/lib/firmware/amdgpu")
+    names = ("picasso_ip_discovery.bin", "raven_ip_discovery.bin",
+             "raven2_ip_discovery.bin")
+    missing = [n for n in names if not os.path.isfile(os.path.join(fwdir, n))]
+    if not missing:
+        return ""
+    if not network_available(3):
+        log("No Internet connection; AMD IP discovery firmware not installed (%s)"
+            % ", ".join(missing))
+        return ""
+    code, out = run([helper], 420)
+    tail = " | ".join((out or "").strip().splitlines()[-2:])
+    log("sabyos-amd-ip-firmware rc=%s: %s" % (code, tail))
+    if code == 0:
+        return "Installed AMD GPU IP discovery firmware: " + ", ".join(missing)
+    return ""
+
+
 def load_modules(hw):
     modprobe = which_tool("modprobe", ["/usr/sbin/modprobe", "/sbin/modprobe"])
     if not modprobe:
@@ -686,6 +721,12 @@ def apply_fixes():
             actions.append(fw_action)
     except Exception as exc:
         log("AMD firmware upgrade error: %s" % exc)
+    try:
+        ip_action = install_ip_discovery_firmware()
+        if ip_action:
+            actions.append(ip_action)
+    except Exception as exc:
+        log("AMD IP discovery firmware error: %s" % exc)
     loaded = load_modules(hw)
     if loaded:
         actions.append("Loaded kernel modules: " + ", ".join(loaded))

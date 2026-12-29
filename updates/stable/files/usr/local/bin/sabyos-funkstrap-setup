@@ -1,0 +1,400 @@
+#!/usr/bin/python3
+"""sabyOS Funkstrap extension setup (Hotfix 50).
+
+Installs and starts the parts that turn the official Froststrap package into
+the sabyOS Funkstrap for Linux:
+  * the bridge autostart entry (/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop),
+  * a default settings file in every user home,
+  * the Froststrap menu launcher override (starts the bridge before Froststrap),
+  * the running bridge for the current graphical user.
+
+Usage (root):
+  sabyos-funkstrap-setup install [--user NAME | --all-users] [--no-start]
+  sabyos-funkstrap-setup remove  [--user NAME | --all-users]
+  sabyos-funkstrap-setup status
+"""
+import sys
+
+if "/usr/lib/python3/dist-packages" not in sys.path:
+    sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+import argparse
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import time
+
+BRIDGE = "/usr/local/bin/sabyos-funkstrap-bridge"
+WRAPPER = "/usr/local/bin/sabyos-funkstrap-launch"
+AUTOSTART = "/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop"
+ORIGINAL_DESKTOP = "/usr/share/applications/froststrap.desktop"
+DESKTOP_OVERRIDE = "/usr/local/share/applications/froststrap.desktop"
+SETTINGS_DESKTOP = "/usr/share/applications/sabyos-funkstrap.desktop"
+LOG_PATH = "/var/lib/sabyos/funkstrap-setup.log"
+LOCK_PATH = "/run/sabyos-funkstrap-setup.lock"
+
+DEFAULT_CONFIG = {
+    "enabled": True,
+    "use_window_control": True,
+    "move_window_allowed": True,
+    "title_control_allowed": True,
+    "window_transparency_allowed": True,
+    "can_game_change_color": False,
+    "wallpaper_control": False,
+    "desktop_control": False,
+    "window_allow_all": False,
+    "window_allowed_universes": [],
+    "window_blocked_universes": [],
+    "window_read_fps": 60,
+}
+
+AUTOSTART_TEXT = """[Desktop Entry]
+Type=Application
+Name=sabyOS Funkstrap bridge
+Comment=Writes the Funkstrap identity files for Roblox (Froststrap) and handles Funkstrap window commands
+Exec=/usr/local/bin/sabyos-funkstrap-bridge --daemon --background
+Icon=applications-games
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;
+"""
+
+DESKTOP_TEXT = """[Desktop Entry]
+Type=Application
+Name=Funkstrap settings
+Comment=Funkstrap window control, game permissions and Funkstrap identity for Roblox (Froststrap)
+Exec=/usr/local/bin/sabyos-funkstrap
+Icon=preferences-system-windows
+Terminal=false
+Categories=Settings;Game;Utility;
+"""
+
+
+def log(message):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        try:
+            if os.path.getsize(LOG_PATH) > 65536:
+                os.replace(LOG_PATH, LOG_PATH + ".1")
+        except OSError:
+            pass
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    try:
+        sys.stderr.write(line + "\n")
+    except OSError:
+        pass
+
+
+def write_file(path, text, mode=0o644):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    tmp = path + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def froststrap_installed():
+    return os.path.isfile("/usr/bin/froststrap") or os.path.isfile(
+        "/var/lib/dpkg/info/froststrap.list")
+
+
+def users_from_args(args):
+    users = []
+    if args.user:
+        users = [args.user]
+    elif args.all_users or os.geteuid() != 0:
+        if os.geteuid() != 0:
+            users = [pwd.getpwuid(os.geteuid()).pw_name]
+        else:
+            users = [name for name in sorted(os.listdir("/home"))
+                     if os.path.isdir("/home/" + name)]
+    else:
+        candidates = []
+        if os.environ.get("SUDO_USER") and os.environ.get("SUDO_USER") != "root":
+            candidates.append(os.environ["SUDO_USER"])
+        pkexec_uid = os.environ.get("PKEXEC_UID", "")
+        if pkexec_uid.isdigit():
+            try:
+                candidates.append(pwd.getpwuid(int(pkexec_uid)).pw_name)
+            except KeyError:
+                pass
+        candidates += [name for name in sorted(os.listdir("/home"))
+                       if os.path.isdir("/home/" + name)]
+        for name in candidates:
+            if name not in users:
+                users.append(name)
+    out = []
+    for name in users:
+        try:
+            entry = pwd.getpwnam(name)
+        except KeyError:
+            continue
+        if entry.pw_uid >= 1000 and os.path.isdir(entry.pw_dir) and name not in out:
+            out.append(name)
+    return out
+
+
+def user_entry(name):
+    try:
+        return pwd.getpwnam(name)
+    except KeyError:
+        return None
+
+
+def ensure_user_config(name):
+    """Create the default settings file for a user when it is missing."""
+    entry = user_entry(name)
+    if not entry:
+        return False
+    folder = os.path.join(entry.pw_dir, ".config", "sabyos-funkstrap")
+    path = os.path.join(folder, "config.json")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        os.chown(folder, entry.pw_uid, entry.pw_gid)
+        os.chmod(folder, 0o700)
+        if os.path.exists(path):
+            return False
+        write_file(path, json.dumps(DEFAULT_CONFIG, indent=2, sort_keys=True) + "\n", 0o600)
+        os.chown(path, entry.pw_uid, entry.pw_gid)
+        return True
+    except OSError as exc:
+        log("could not write settings for %s: %s" % (name, exc))
+        return False
+
+
+def bridge_pid(name):
+    entry = user_entry(name)
+    if not entry:
+        return 0
+    path = os.path.join(entry.pw_dir, ".local", "state", "sabyos", "funkstrap-bridge.pid")
+    try:
+        pid = int(read_text(path).strip() or 0)
+    except ValueError:
+        pid = 0
+    if pid > 1:
+        try:
+            os.kill(pid, 0)
+            return pid
+        except OSError:
+            return 0
+    return 0
+
+
+def start_bridge(name):
+    """Start the bridge in the user's graphical session (best effort)."""
+    entry = user_entry(name)
+    if not entry:
+        return False
+    if bridge_pid(name):
+        return True
+    runtime = "/run/user/%d" % entry.pw_uid
+    if not os.path.isdir(runtime):
+        return False  # no active login session; the autostart entry starts it next time
+    display = os.environ.get("DISPLAY", "")
+    if not display:
+        display = ":0"
+    env = {
+        "HOME": entry.pw_dir,
+        "USER": name,
+        "LOGNAME": name,
+        "DISPLAY": display,
+        "XAUTHORITY": os.environ.get("XAUTHORITY") or os.path.join(entry.pw_dir, ".Xauthority"),
+        "XDG_RUNTIME_DIR": runtime,
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % runtime,
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+    }
+    if os.geteuid() == entry.pw_uid:
+        argv = [BRIDGE, "--daemon", "--background"]
+        kwargs = {}
+    elif os.geteuid() == 0:
+        runuser = shutil.which("runuser") or "/usr/sbin/runuser"
+        argv = [runuser, "-u", name, "--", "/usr/bin/env"]
+        argv += ["%s=%s" % (k, v) for k, v in env.items()]
+        argv += [BRIDGE, "--daemon", "--background"]
+        kwargs = {}
+    else:
+        return False
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, **kwargs)
+        return True
+    except OSError as exc:
+        log("could not start the bridge for %s: %s" % (name, exc))
+        return False
+
+
+def stop_bridge(name):
+    pid = bridge_pid(name)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            time.sleep(0.3)
+        except OSError:
+            pass
+
+
+def clear_identity_files(name):
+    """Remove enabled.png and <universeId>.png from the user's Sober folders."""
+    entry = user_entry(name)
+    if not entry:
+        return
+    sober = os.path.join(entry.pw_dir, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
+    for folder in (os.path.join(sober, "asset_overlay", "content", "bloxstrap"),
+                   os.path.join(sober, "assets", "content", "bloxstrap")):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for item in names:
+            if item == "enabled.png" or re.fullmatch(r"\d+\.png", item):
+                try:
+                    os.unlink(os.path.join(folder, item))
+                except OSError:
+                    pass
+
+
+def install_launcher_override():
+    """Use the sabyOS launcher (bridge first) in the Froststrap menu entry."""
+    text = read_text(ORIGINAL_DESKTOP)
+    if not text:
+        try:
+            os.unlink(DESKTOP_OVERRIDE)
+        except OSError:
+            pass
+        return
+    out = []
+    changed = False
+    for line in text.splitlines():
+        if line.startswith("Exec="):
+            out.append("Exec=%s %%u" % WRAPPER)
+            changed = True
+        else:
+            out.append(line)
+    if not changed:
+        out.append("Exec=%s %%u" % WRAPPER)
+    new = "\n".join(out).rstrip("\n") + "\n"
+    if read_text(DESKTOP_OVERRIDE) != new:
+        write_file(DESKTOP_OVERRIDE, new, 0o644)
+
+
+def desktop_database():
+    tool = shutil.which("update-desktop-database")
+    if tool:
+        try:
+            subprocess.run([tool, "-q", os.path.dirname(DESKTOP_OVERRIDE)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def cmd_install(args):
+    os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+    if read_text(AUTOSTART) != AUTOSTART_TEXT:
+        write_file(AUTOSTART, AUTOSTART_TEXT, 0o644)
+    else:
+        try:
+            os.chmod(AUTOSTART, 0o644)
+        except OSError:
+            pass
+    for path in (BRIDGE, WRAPPER):
+        if os.path.isfile(path):
+            try:
+                os.chmod(path, 0o755)
+            except OSError:
+                pass
+    if read_text(SETTINGS_DESKTOP) != DESKTOP_TEXT:
+        write_file(SETTINGS_DESKTOP, DESKTOP_TEXT, 0o644)
+    install_launcher_override()
+    desktop_database()
+    users = users_from_args(args)
+    for name in users:
+        created = ensure_user_config(name)
+        started = False
+        if not args.no_start:
+            started = start_bridge(name)
+        log("install: user=%s settings_created=%s bridge_started=%s" % (name, created, started))
+    if not users:
+        log("install: no normal users found yet")
+    return 0
+
+
+def cmd_remove(args):
+    for path in (AUTOSTART, DESKTOP_OVERRIDE, SETTINGS_DESKTOP):
+        try:
+            if path != SETTINGS_DESKTOP or not froststrap_installed():
+                os.unlink(path)
+        except OSError:
+            pass
+    desktop_database()
+    for name in users_from_args(args):
+        stop_bridge(name)
+        clear_identity_files(name)
+        log("remove: user=%s" % name)
+    return 0
+
+
+def cmd_status(_args):
+    users = users_from_args(argparse.Namespace(user=None, all_users=True))
+    info = {
+        "froststrap_installed": froststrap_installed(),
+        "bridge": os.path.isfile(BRIDGE) and os.access(BRIDGE, os.X_OK),
+        "launcher": os.path.isfile(WRAPPER) and os.access(WRAPPER, os.X_OK),
+        "autostart": os.path.isfile(AUTOSTART),
+        "autostart_mode": oct(os.stat(AUTOSTART).st_mode & 0o777) if os.path.isfile(AUTOSTART) else "",
+        "desktop_override": os.path.isfile(DESKTOP_OVERRIDE),
+        "users": {},
+    }
+    for name in users:
+        entry = user_entry(name)
+        home = entry.pw_dir if entry else ""
+        info["users"][name] = {
+            "config": os.path.isfile(os.path.join(home, ".config", "sabyos-funkstrap", "config.json")),
+            "bridge_pid": bridge_pid(name),
+        }
+    print(json.dumps(info, indent=2, sort_keys=True))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="sabyOS Funkstrap extension setup")
+    sub = parser.add_subparsers(dest="command")
+    for name in ("install", "remove"):
+        part = sub.add_parser(name)
+        part.add_argument("--user", default="")
+        part.add_argument("--all-users", action="store_true")
+        part.add_argument("--no-start", action="store_true")
+    sub.add_parser("status")
+    args = parser.parse_args()
+    if args.command == "install":
+        return cmd_install(args)
+    if args.command == "remove":
+        return cmd_remove(args)
+    if args.command == "status":
+        return cmd_status(args)
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,256 @@
+#!/usr/bin/python3
+"""sabyOS yt-dlp updater.
+
+Keeps a user-local copy of the official yt-dlp release file and the
+QuickJS-ng JavaScript runtime in ~/.local/share/sabyos/yt-dlp.
+
+YouTube needs a JavaScript runtime for its player challenges. yt-dlp is
+updated often because YouTube changes. The official "yt-dlp" release file
+is one Python file with yt-dlp and the yt-dlp-ejs scripts inside; it runs
+with the system python3 (3.11 or newer). The yt-dlp wrapper
+(/usr/local/bin/yt-dlp) uses this user-local copy when it exists.
+
+Both files come from GitHub releases. The SHA-256 value of the asset from
+the GitHub release API is checked before a file is installed. A new file
+must also start correctly (yt-dlp --version, qjs --help) or it is not
+installed. The update check runs at most once per day.
+
+Run: sabyos-ytdlp-update [--force] [--quiet]
+Exit code 0: a working local yt-dlp file is present.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+API = os.environ.get("SABYOS_YTDLP_API", "https://api.github.com").rstrip("/")
+DATA = os.environ.get("SABYOS_YTDLP_DATA") or os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+    "sabyos", "yt-dlp")
+YTDLP = os.path.join(DATA, "yt-dlp")
+QJS = os.path.join(DATA, "qjs")
+STATE = os.path.join(DATA, "state.json")
+LOCK = os.path.join(DATA, "update.lock")
+CHECK_SECONDS = 24 * 3600
+MAX_BYTES = 80 * 1024 * 1024
+UA = "sabyos-ytdlp-update/1.0"
+QJS_ASSETS = {
+    "x86_64": "qjs-linux-x86_64",
+    "amd64": "qjs-linux-x86_64",
+    "aarch64": "qjs-linux-aarch64",
+    "arm64": "qjs-linux-aarch64",
+    "armv7l": "qjs-linux-armv7",
+}
+
+
+def log(quiet, text):
+    if not quiet:
+        print(text, flush=True)
+
+
+def is_exec(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def load_state():
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATE)
+
+
+def http_json(url, timeout=20):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Accept": "application/vnd.github+json",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise RuntimeError("answer is too large")
+    return json.loads(raw.decode("utf-8"))
+
+
+def release_info(repo, asset_name):
+    """Return tag, asset url and SHA-256 for one release asset."""
+    data = http_json("%s/repos/%s/releases/latest" % (API, repo))
+    tag = str(data.get("tag_name") or "")
+    assets = data.get("assets") or []
+    asset = None
+    for item in assets:
+        if item.get("name") == asset_name:
+            asset = item
+            break
+    if not tag or asset is None:
+        raise RuntimeError("asset %s not found in the latest release" % asset_name)
+    url = str(asset.get("browser_download_url") or "")
+    # The real GitHub API is HTTPS and must give HTTPS download addresses.
+    # A plain http API address is only used by local tests.
+    if not (url.startswith("https://")
+            or (url.startswith("http://") and API.startswith("http://"))):
+        raise RuntimeError("bad download address")
+    sha = ""
+    digest = str(asset.get("digest") or "")
+    if digest.startswith("sha256:"):
+        sha = digest[7:].strip().lower()
+    if len(sha) != 64:
+        # Older GitHub answers have no digest field. Use the checksum file
+        # of the same release.
+        for sums_name in ("SHA2-256SUMS", "SHA256SUMS"):
+            sums = None
+            for item in assets:
+                if item.get("name") == sums_name:
+                    sums = item
+                    break
+            if sums is None:
+                continue
+            req = urllib.request.Request(str(sums.get("browser_download_url") or ""),
+                                         headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                text = resp.read(256 * 1024).decode("utf-8", "replace")
+            for line in text.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].lstrip("*") == asset_name:
+                    sha = parts[0].strip().lower()
+                    break
+            if len(sha) == 64:
+                break
+    if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise RuntimeError("no SHA-256 value for %s" % asset_name)
+    return {"tag": tag, "url": url, "sha256": sha}
+
+
+def download(url, dest, timeout=180):
+    """Download url to dest and return its SHA-256 value."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    digest = hashlib.sha256()
+    total = 0
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as fh:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_BYTES:
+                raise RuntimeError("download is too large")
+            digest.update(chunk)
+            fh.write(chunk)
+    return digest.hexdigest()
+
+
+def probe(path, kind, tag):
+    """Check that a downloaded file runs on this computer."""
+    if kind == "ytdlp":
+        cmd = [sys.executable, path, "--version"]
+        want = tag
+    else:
+        cmd = [path, "--help"]
+        want = ""
+    try:
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("new file does not start: %s" % exc)
+    out = res.stdout.decode("utf-8", "replace").strip()
+    if res.returncode != 0:
+        raise RuntimeError("new file exits with code %d" % res.returncode)
+    if want and out.splitlines() and out.splitlines()[0].strip() != want:
+        raise RuntimeError("new file reports version %r, not %r"
+                           % (out.splitlines()[0].strip(), want))
+
+
+def install_one(state, key, repo, asset_name, target, kind, quiet):
+    """Install the latest release file if it changed. Return True on success."""
+    label = "yt-dlp" if key == "ytdlp" else key
+    try:
+        info = release_info(repo, asset_name)
+    except Exception as exc:
+        log(quiet, "%s: update check failed: %s" % (label, exc))
+        return is_exec(target)
+    old = str(state.get(key + "_version") or "")
+    if old == info["tag"] and is_exec(target):
+        log(quiet, "%s: %s (current)" % (label, info["tag"]))
+        return True
+    fd, tmp = tempfile.mkstemp(prefix=target + ".", dir=DATA)
+    os.close(fd)
+    try:
+        got = download(info["url"], tmp)
+        if got != info["sha256"]:
+            raise RuntimeError("SHA-256 mismatch")
+        os.chmod(tmp, 0o755)
+        probe(tmp, kind, info["tag"])
+        os.replace(tmp, target)
+        tmp = None
+    except Exception as exc:
+        log(quiet, "%s: update failed: %s" % (label, exc))
+        return is_exec(target)
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    state[key + "_version"] = info["tag"]
+    state[key + "_sha256"] = info["sha256"]
+    state[key + "_installed"] = int(time.time())
+    log(quiet, "%s: %s (%s)" % (label, info["tag"], "updated from " + old if old else "installed"))
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Update the sabyOS yt-dlp files.")
+    parser.add_argument("--force", action="store_true", help="check now, not after 24 hours")
+    parser.add_argument("--quiet", action="store_true", help="print only errors")
+    args = parser.parse_args()
+
+    os.makedirs(DATA, mode=0o755, exist_ok=True)
+    lock_fh = open(LOCK, "w")
+    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+    try:
+        state = load_state()
+        now = int(time.time())
+        local_ok = is_exec(YTDLP) and is_exec(QJS)
+        try:
+            checked = int(state.get("checked") or 0)
+        except (TypeError, ValueError):
+            checked = 0
+        if not args.force and local_ok and now - checked < CHECK_SECONDS:
+            return 0
+        ok = True
+        if not install_one(state, "ytdlp", "yt-dlp/yt-dlp", "yt-dlp",
+                           YTDLP, "ytdlp", args.quiet):
+            ok = False
+        qjs_asset = QJS_ASSETS.get(os.uname().machine)
+        if qjs_asset:
+            if not install_one(state, "qjs", "quickjs-ng/quickjs", qjs_asset,
+                               QJS, "qjs", args.quiet):
+                ok = False
+        state["checked"] = now
+        save_state(state)
+        return 0 if (ok and is_exec(YTDLP)) else 1
+    finally:
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+        lock_fh.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

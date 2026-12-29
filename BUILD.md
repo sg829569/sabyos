@@ -125,13 +125,22 @@ Notes:
   to `system32` and x32 DLLs to `syswow64`; a Wine 11 `win32` prefix copies
   the x32 DLLs to `system32`.
 - **yt-dlp**: unpack the latest `yt-dlp` wheel into `/opt/sabyos/yt-dlp` and
-  put the wrapper at `/usr/local/bin/yt-dlp` (provided in `overlay/`).
+  put the wrapper at `/usr/local/bin/yt-dlp` (provided in `overlay/`). The
+  overlay adds `opt/sabyos/yt-dlp/yt_dlp_ejs/` (yt-dlp-ejs 0.9.0, the
+  JavaScript scripts for YouTube) and `usr/local/lib/sabyos/qjs` (QuickJS-ng
+  0.19.0, 2.8 MB static binary, sha256
+  `a3ccc5e977de30b9441a9100fa07479f2e307330d9df6cd62dec0ea7e14393cb`). The
+  wrapper adds `--js-runtimes quickjs:<path>`. `sabyos-ytdlp-update` keeps a
+  user-local copy of the official yt-dlp release file (with yt-dlp-ejs
+  inside) in `~/.local/share/sabyos/yt-dlp` up to date; the wrapper uses it
+  when it exists.
 - **Firefox Developer Edition** is not in Debian. Download the Linux x64
   tarball from Mozilla and unpack it to `/opt/firefox-developer-edition`.
-  The overlay adds the launcher, icon, locked single-process preferences
-  (`sabyos.cfg` with `lockPref` and `distribution/policies.json`) and the
-  live-only disk-cache lock. Purge `firefox-esr` if it was installed by the
-  desktop task.
+  The overlay adds the launcher, icon, speed preferences (`sabyos.cfg` with
+  `lockPref`/`defaultPref` and `distribution/policies.json`: 4 content
+  processes, Fission, VA-API video decode, bigger caches, Back/Forward
+  cache, no telemetry) and the live-only disk-cache lock. Purge
+  `firefox-esr` if it was installed by the desktop task.
 - **Browser alternative**: after unpacking Firefox, run
   `update-alternatives --install /usr/bin/x-www-browser x-www-browser
   /opt/firefox-developer-edition/firefox 200` and the same for
@@ -562,6 +571,62 @@ stable-per-network texts), `etc/sabyos-release` and the release notes. The
 update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
+
+**Hotfix 51 (1.6.0.50) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-ytdlp-update`, `usr/local/lib/sabyos/qjs` (QuickJS-ng
+0.19.0, mode 755), `opt/sabyos/yt-dlp/yt_dlp_ejs/` (yt-dlp-ejs 0.9.0 files
+from the wheel) and `tools/build-firefox-xpi.py` (rebuilds the XPI from
+`usr/share/sabyos/firefox-extension`, run it with `python3` after extension
+changes; the XPI is now 1.1.0). Changed files: `usr/local/bin/yt-dlp`
+(user-local updated copy first, `--js-runtimes quickjs:<path>`),
+`usr/local/bin/sabyos-video-downloader-host` (update wait, worker,
+Firefox-cookie retry, finish/fail notification, new format order, file
+name with video ID), `usr/share/sabyos/firefox-extension/manifest.json`
+(`tabs` permission, `browser_action`, version 1.1.0),
+`usr/share/sabyos/firefox-extension/background.js` (YouTube link clean-up,
+toolbar button, blob: player fallback), the XPI,
+`opt/firefox-developer-edition/sabyos.cfg` and `firefox/sabyos.cfg`
+(speed prefs), both `policies.json` files (identical, speed prefs),
+`usr/local/bin/sabyos-installed-fix` (new `ensure_firefox_speed_prefs`),
+`usr/local/bin/sabyos-report` (speed prefs, locked policy prefs,
+`yt-dlp-ejs`/QuickJS, update state, 10 log lines),
+`usr/local/bin/sabyos-check-deps` (`yt-dlp`, `sabyos-ytdlp-update`, qjs),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`,
+`BUILD.md` and `tools/build-update-feed.py`. The update feed gains 9 files
+(qjs and the 7 `yt_dlp_ejs` files are in it too, about 3 MB). The ISO
+carries the new helpers, the qjs runtime and the yt_dlp_ejs files.
+
+**Hotfix 50 (1.6.0.49) files for a rebuild:** no new packages in the ISO and
+no live boot menu change. Copy the overlay as before. New files:
+`usr/local/bin/sabyos-funkstrap-bridge`,
+`usr/local/bin/sabyos-funkstrap` (Funkstrap settings app),
+`usr/local/bin/sabyos-funkstrap-ask` (permission dialog),
+`usr/local/bin/sabyos-funkstrap-setup`,
+`usr/local/bin/sabyos-funkstrap-launch`,
+`usr/local/bin/froststrap` (wrapper), `usr/local/bin/sabyos-amd-ip-firmware`,
+`etc/xdg/autostart/sabyos-funkstrap-bridge.desktop` (mode 644) and
+`usr/share/applications/sabyos-funkstrap.desktop`. Changed files:
+`usr/local/bin/sabyos-plasma-session` (check that Plasma really runs, wait
+for the session, broken-session detection, old `startplasma-x11`,
+DBUS/activation environment, valid `[General]` entry, ksplash theme check,
+software OpenGL attempt, diagnostics and failed-attempt journal),
+`usr/local/bin/sabyos-installed-fix` (new `ensure_funkstrap_bridge`, Plasma
+QML packages, `plasma-extra-v2` and `plasma-default-session-v3` markers,
+`ensure_amd_firmware_upgrade` runs once more for the IP discovery firmware),
+`usr/local/bin/sabyos-plasma-fix` (QML packages),
+`usr/local/bin/sabyos-store-helper` (`sabyos-funkstrap-setup install` after
+the `funkstrap-linux` deb and `remove` on uninstall),
+`usr/local/bin/sabyos-hdmi` (calls `sabyos-amd-ip-firmware`),
+`usr/local/bin/sabyos-report` (new "Funkstrap bridge (Froststrap)" section,
+AMD IP discovery firmware/log, `regulatory.db`, marker v3, longer Plasma
+log), `usr/share/sabyos/community-index.json`, `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`. The bridge needs `python3`,
+`libx11-6` and (for its windows) `python3-pyqt5`, which the desktop already
+has. The stable and beta update feeds are rebuilt with
+`tools/build-update-feed.py` and checked with `tools/verify-update-feed.py`.
+`sabyos-community` `apps/funkstrap-linux` (`app.json`, `README.md`) and
+`index.json` get the new Funkstrap description.
 
 **Hotfix 49 (1.6.0.48) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. Changed files:

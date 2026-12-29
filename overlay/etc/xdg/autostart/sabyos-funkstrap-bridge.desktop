@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Funkstrap bridge
+Comment=Writes the Funkstrap identity files for Roblox (Froststrap) and handles Funkstrap window commands
+Exec=/usr/local/bin/sabyos-funkstrap-bridge --daemon --background
+Icon=applications-games
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;

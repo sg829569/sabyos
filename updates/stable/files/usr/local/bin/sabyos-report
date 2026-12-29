@@ -195,7 +195,8 @@ def plasma_login_section():
     if state:
         lines.append("  SDDM last state: %s" % state.replace("\n", " | ")[:240])
     markers = []
-    for name in ("plasma-default-session-v1", "plasma-default-session-v2"):
+    for name in ("plasma-default-session-v1", "plasma-default-session-v2",
+                 "plasma-default-session-v3"):
         if os.path.isfile("/var/lib/sabyos/" + name):
             markers.append(name.rsplit("-", 1)[-1])
     lines.append("  Plasma default session markers: %s" % (", ".join(markers) or "none"))
@@ -222,7 +223,7 @@ def plasma_login_section():
                                     "plasma-session-run.log"))
     if runlog:
         lines.append("  plasma-session-run.log (last lines):")
-        lines.extend("    " + ln[:220] for ln in tail(runlog, 25).splitlines())
+        lines.extend("    " + ln[:220] for ln in tail(runlog, 45).splitlines())
     xerrors = read_text(os.path.join(home, ".xsession-errors"))
     if xerrors:
         xhits = [ln for ln in xerrors.splitlines()
@@ -324,6 +325,24 @@ def firefox_section():
     cfg = read_text("/opt/firefox-developer-edition/sabyos.cfg")
     dl = [ln.strip() for ln in cfg.splitlines() if "browser.download" in ln]
     lines.append("  sabyos.cfg download prefs: %s" % ("; ".join(dl) or "missing"))
+    speed_keys = ("fission.autostart", "browser.tabs.remote.autostart",
+                  "dom.ipc.processCount", "dom.ipc.processCount.webIsolated",
+                  "media.ffmpeg.vaapi.enabled", "browser.cache.disk.capacity")
+    speed = [ln.strip() for ln in cfg.splitlines()
+             if ln.strip().startswith(("lockPref(", "defaultPref("))
+             and any(('"%s"' % k) in ln for k in speed_keys)]
+    lines.append("  sabyos.cfg speed prefs: %s" % ("; ".join(speed) or "missing"))
+    for pol in ("/opt/firefox-developer-edition/distribution/policies.json",
+                "/etc/firefox/policies/policies.json"):
+        try:
+            pdata = json.loads(read_text(pol, 500000) or "{}")
+            prefs = (pdata.get("policies") or {}).get("Preferences") or {}
+        except Exception:
+            prefs = {}
+        locked = sorted(k for k, v in prefs.items()
+                        if isinstance(v, dict) and v.get("Status") == "locked")
+        lines.append("  %s locked prefs: %s"
+                     % (pol, "; ".join("%s=%s" % (k, prefs[k].get("Value")) for k in locked) or "none"))
     prof_root = os.path.join(home, ".mozilla", "firefox")
     try:
         entries = sorted(os.listdir(prof_root))
@@ -352,12 +371,35 @@ def firefox_section():
     host = "/usr/local/bin/sabyos-video-downloader-host"
     lines.append("  sabyos-video-downloader-host: %s"
                  % ("yes" if os.access(host, os.X_OK) else "missing"))
-    vlog = read_text(os.path.join(home, ".cache", "sabyos-video-downloader.log"))
+    vlog = read_text(os.path.join(home, ".cache", "sabyos-video-downloader.log"), 1000000)
     if vlog:
         lines.append("  video downloader log (last lines):")
-        lines.extend("    " + ln[:200] for ln in tail(vlog, 6).splitlines())
+        lines.extend("    " + ln[:200] for ln in tail(vlog, 10).splitlines())
     if which_cmd("yt-dlp"):
-        lines.append("  yt-dlp: %s" % (run(["yt-dlp", "--version"], 20) or "?"))
+        lines.append("  yt-dlp: %s" % (run(["yt-dlp", "--version"], 30) or "?"))
+    data = os.environ.get("SABYOS_YTDLP_DATA") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"),
+        "sabyos", "yt-dlp")
+    local = []
+    for name in ("yt-dlp", "qjs"):
+        path = os.path.join(data, name)
+        if os.path.isfile(path):
+            local.append("%s=%d bytes" % (name, os.path.getsize(path)))
+    try:
+        st = json.loads(read_text(os.path.join(data, "state.json"), 20000) or "{}")
+    except Exception:
+        st = {}
+    checked = st.get("checked")
+    lines.append("  local yt-dlp update: files=%s versions=%s checked=%s"
+                 % (", ".join(local) or "none",
+                    "yt-dlp %s, qjs %s" % (st.get("ytdlp_version") or "?",
+                                           st.get("qjs_version") or "?"),
+                    time.strftime("%Y-%m-%d %H:%M", time.localtime(checked)) if checked else "never"))
+    ejs = "/opt/sabyos/yt-dlp/yt_dlp_ejs/yt/solver/core.min.js"
+    qjs = "/usr/local/lib/sabyos/qjs"
+    lines.append("  yt-dlp-ejs: %s | QuickJS runtime: %s"
+                 % ("present" if os.path.isfile(ejs) else "MISSING",
+                    "present" if os.access(qjs, os.X_OK) else "MISSING"))
     return "\n".join(lines)
 
 
@@ -669,6 +711,115 @@ def sessions_recovery_section():
     return "\n".join(lines)
 
 
+def funkstrap_section():
+    """Funkstrap bridge state (Hotfix 50): identity PNGs, log, permissions."""
+    lines = []
+    home = os.path.expanduser("~")
+    pkg = ""
+    if which_cmd("dpkg-query"):
+        pkg = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\\n", "froststrap"], 8)
+    if pkg and "install ok installed" in pkg:
+        lines.append("  Froststrap package: %s" % pkg.strip())
+    else:
+        lines.append("  Froststrap package: not installed")
+    for path in ("/usr/bin/froststrap", "/usr/local/bin/froststrap",
+                 "/usr/local/bin/sabyos-funkstrap-launch",
+                 "/usr/local/bin/sabyos-funkstrap-bridge",
+                 "/usr/local/bin/sabyos-funkstrap",
+                 "/usr/local/bin/sabyos-funkstrap-setup",
+                 "/usr/local/bin/sabyos-funkstrap-ask"):
+        lines.append("  %s: %s" % (path, "yes" if os.path.isfile(path) else "missing"))
+    auto = "/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop"
+    try:
+        mode = oct(stat.S_IMODE(os.stat(auto).st_mode))
+        lines.append("  bridge autostart: present (%s mode=%s)" % (auto, mode))
+    except OSError:
+        lines.append("  bridge autostart: missing")
+    override = "/usr/local/share/applications/froststrap.desktop"
+    lines.append("  Froststrap menu launcher override: %s"
+                 % ("present" if os.path.isfile(override) else "missing"))
+    lines.append("  Funkstrap settings menu entry: %s"
+                 % ("present" if os.path.isfile("/usr/share/applications/sabyos-funkstrap.desktop") else "missing"))
+    pids = ""
+    if which_cmd("pgrep"):
+        pids = run(["pgrep", "-u", str(os.getuid()), "-f", "sabyos-funkstrap-bridge --daemon"], 6)
+    lines.append("  bridge process: %s"
+                 % (("running (PID %s)" % ", ".join(pids.split())) if pids else "not running"))
+    bridge = "/usr/local/bin/sabyos-funkstrap-bridge"
+    info = {}
+    if os.path.isfile(bridge) and os.access(bridge, os.X_OK):
+        rc, out = run_full([bridge, "--status"], 12)
+        try:
+            info = json.loads(out) if rc == 0 else {}
+        except ValueError:
+            info = {}
+    if info:
+        cfg = info.get("settings") or {}
+        lines.append("  bridge status: running=%s pid=%s x11=%s display=%s"
+                     % (info.get("running"), info.get("pid") or "-",
+                        info.get("x11"), info.get("display") or "-"))
+        lines.append("  settings: enabled=%s use_window_control=%s move=%s title=%s "
+                     "transparency=%s allow_all=%s color=%s wallpaper=%s desktop=%s"
+                     % (cfg.get("enabled"), cfg.get("use_window_control"),
+                        cfg.get("move_window_allowed"), cfg.get("title_control_allowed"),
+                        cfg.get("window_transparency_allowed"), cfg.get("window_allow_all"),
+                        cfg.get("can_game_change_color"), cfg.get("wallpaper_control"),
+                        cfg.get("desktop_control")))
+        lines.append("  allowed game IDs: %s | blocked: %s"
+                     % (cfg.get("window_allowed_universes") or "none",
+                        cfg.get("window_blocked_universes") or "none"))
+        lines.append("  Sober log: %s (%s)"
+                     % ("found" if info.get("sober_log_exists") else "not found",
+                        info.get("sober_log") or "?"))
+        files = info.get("bloxstrap_files") or {}
+        if files:
+            for folder, names in files.items():
+                lines.append("    %s: %s" % (folder, ", ".join(names) or "(empty)"))
+        else:
+            lines.append("    no Sober asset_overlay/content/bloxstrap folder yet")
+    elif os.path.isfile(bridge):
+        lines.append("  bridge status: could not read")
+    flatpak = which_cmd("flatpak")
+    if flatpak:
+        fl = run([flatpak, "list", "--app", "--columns=application,version"], 12)
+        sober = [ln for ln in fl.splitlines() if "vinegarhq.Sober" in ln]
+        lines.append("  Sober (Flatpak): %s" % (sober[0] if sober else "not installed"))
+    sober_dir = os.path.join(home, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
+    lines.append("  Sober data dir: %s" % ("present" if os.path.isdir(sober_dir) else "missing"))
+    for rel in ("asset_overlay/content/bloxstrap", "assets/content/bloxstrap"):
+        folder = os.path.join(sober_dir, rel)
+        try:
+            names = sorted(os.listdir(folder))
+            lines.append("  %s: %s" % (rel, ", ".join(names[:12]) or "(empty)"))
+        except OSError:
+            lines.append("  %s: missing" % rel)
+    logpath = os.path.join(sober_dir, "sober_logs", "latest.log")
+    logtext = read_text(logpath, 4000000)
+    if logtext:
+        all_lines = logtext.splitlines()
+        rpc = [ln for ln in all_lines if "[BloxstrapRPC]" in ln]
+        joins = [ln for ln in all_lines if "Report game_join_loadtime:" in ln]
+        creator = sum(1 for ln in all_lines if "FLog::CreatorOutput" in ln)
+        lines.append("  Sober latest.log: %d bytes, %d CreatorOutput lines, %d BloxstrapRPC lines"
+                     % (len(logtext), creator, len(rpc)))
+        if joins:
+            lines.append("    last join: %s" % joins[-1].strip()[:200])
+        if rpc:
+            lines.append("    RPC lines (last):")
+            lines.extend("      " + ln.strip()[:220] for ln in rpc[-3:])
+        enabled = [ln for ln in all_lines if "bloxstrap/enabled.png" in ln]
+        if enabled:
+            lines.append("    enabled.png lookups in Sober log (last): %s"
+                         % enabled[-1].strip()[:200])
+    else:
+        lines.append("  Sober latest.log: missing or empty (%s)" % logpath)
+    blog = read_text(os.path.join(home, ".local", "state", "sabyos", "funkstrap-bridge.log"))
+    if blog:
+        lines.append("  funkstrap-bridge.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(blog, 10).splitlines())
+    return "\n".join(lines)
+
+
 def build_report():
     out = []
     out.append("sabyOS support report")
@@ -690,6 +841,8 @@ def build_report():
     section(out, "Plasma login", plasma_login_section())
 
     section(out, "Sessions and recovery boot", sessions_recovery_section())
+
+    section(out, "Funkstrap bridge (Froststrap)", funkstrap_section())
 
     section(out, "Firefox and downloads", firefox_section())
 
@@ -738,6 +891,22 @@ def build_report():
         gpu.extend("    " + ln[:200] for ln in tail(hlog, 10).splitlines())
     fwmarker = read_text("/var/lib/sabyos/amd-firmware-v1")
     gpu.append("  amd-firmware marker: %s" % (fwmarker.replace("\n", " | ") or "missing"))
+    ipmarker = read_text("/var/lib/sabyos/amd-ip-firmware-v1")
+    gpu.append("  amd-ip-firmware marker: %s" % (ipmarker.replace("\n", " | ") or "missing"))
+    ipnames = ("picasso_ip_discovery.bin", "raven_ip_discovery.bin",
+               "raven2_ip_discovery.bin")
+    have = [n for n in ipnames if os.path.isfile("/lib/firmware/amdgpu/" + n)]
+    gpu.append("  AMD IP discovery firmware: %s"
+               % (", ".join(have) if have else "missing (picasso/raven/raven2)"))
+    regulatory = ("/lib/firmware/regulatory.db", "/usr/lib/firmware/regulatory.db")
+    gpu.append("  wireless regulatory.db: %s"
+               % ("present" if any(os.path.isfile(p) and os.path.getsize(p) > 0
+                                   for p in regulatory)
+                  else "missing (install wireless-regdb)"))
+    iplog = read_text("/var/lib/sabyos/amd-ip-firmware.log")
+    if iplog:
+        gpu.append("  amd-ip-firmware.log (last lines):")
+        gpu.extend("    " + ln[:200] for ln in tail(iplog, 4).splitlines())
     section(out, "GPU and Vulkan driver", "\n".join(gpu))
 
     section(out, "Audio", audio_section())

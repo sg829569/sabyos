@@ -2,17 +2,43 @@
 """sabyOS Video Downloader native helper for Firefox.
 
 Firefox starts this program for the sabyOS Video Downloader extension.
-It reads one JSON message (URL of the video page) and starts yt-dlp in the
-background. The file is saved in ~/Videos (or ~/Downloads if Videos is absent).
+It reads one JSON message (URL of the video page), starts a worker in the
+background and answers at once. The worker runs yt-dlp, saves the file in
+~/Videos (or ~/Downloads if Videos is absent) and shows a notification when
+the download ends: "Download finished: <file>" or "Download failed: <why>".
+
+YouTube needs a JavaScript runtime and fresh yt-dlp. On the first use the
+helper runs sabyos-ytdlp-update so the user-local yt-dlp (with yt-dlp-ejs)
+and QuickJS-ng are ready before yt-dlp starts. If a YouTube download fails
+without cookies, the worker tries again with the Firefox cookies
+(--cookies-from-browser firefox).
+
+Test hooks: SABYOS_VIDEO_YTDLP, SABYOS_VIDEO_UPDATER, SABYOS_VIDEO_LOG.
 """
+import glob
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
+import time
 
-YTDLP = "/usr/local/bin/yt-dlp"
-LOG = os.path.expanduser("~/.cache/sabyos-video-downloader.log")
+YTDLP = os.environ.get("SABYOS_VIDEO_YTDLP", "/usr/local/bin/yt-dlp")
+UPDATER = os.environ.get("SABYOS_VIDEO_UPDATER", "/usr/local/bin/sabyos-ytdlp-update")
+LOG = os.environ.get("SABYOS_VIDEO_LOG") or os.path.expanduser(
+    "~/.cache/sabyos-video-downloader.log")
+TITLE = "sabyOS Video Downloader"
+# Prefer H.264 MP4 up to 1080p (fast on old AMD GPUs), then VP9 WebM, then
+# the best single MP4 (no merge needed), then the best of any format.
+FORMAT = ("bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/"
+          "bv*[vcodec^=vp9][height<=1080]+ba[ext=webm]/"
+          "b[ext=mp4][height<=1080]/"
+          "bv*[height<=1080]+ba/b[height<=1080]/b")
+OUTPUT_RE = re.compile(
+    r'\[Merger\] Merging formats into "(.+)"'
+    r'|\[download\] Destination: (.+)'
+    r'|\[download\] (.+) has already been downloaded')
 
 
 def read_message():
@@ -20,6 +46,8 @@ def read_message():
     if len(raw) < 4:
         return None
     length = struct.unpack("<I", raw)[0]
+    if length > 1024 * 1024:
+        return None
     data = sys.stdin.buffer.read(length)
     if not data:
         return None
@@ -37,49 +65,154 @@ def send_message(obj):
 
 
 def notify(title, message):
-    for cmd in (["notify-send", title, message],
-                ["kdialog", "--passivepopup", message, "4", "--title", title]):
+    for cmd in (["notify-send", "-a", TITLE, "--icon=video-x-generic", title, message],
+                ["kdialog", "--passivepopup", message, "6", "--title", title],
+                ["zenity", "--notification", "--text=%s: %s" % (title, message)]):
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+                             stdin=subprocess.DEVNULL, start_new_session=True,
+                             close_fds=True)
             return
-        except Exception:
-            pass
+        except OSError:
+            continue
+
+
+def local_data_dir():
+    base = (os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"))
+    return os.environ.get("SABYOS_YTDLP_DATA") or os.path.join(base, "sabyos", "yt-dlp")
+
+
+def local_ytdlp_ready():
+    data = local_data_dir()
+    return (os.access(os.path.join(data, "yt-dlp"), os.R_OK)
+            and os.access(os.path.join(data, "qjs"), os.X_OK))
+
+
+def run_updater(wait):
+    if not os.access(UPDATER, os.X_OK):
+        return
+    try:
+        if wait:
+            subprocess.run([UPDATER, "--quiet"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=45)
+        else:
+            subprocess.Popen([UPDATER, "--quiet"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True)
+    except Exception:
+        pass
+
+
+def firefox_has_cookies():
+    home = os.path.expanduser("~")
+    for root in (os.path.join(home, ".mozilla", "firefox"),
+                 os.path.join(home, ".var/app/org.mozilla.firefox/.mozilla/firefox"),
+                 os.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox")):
+        if glob.glob(os.path.join(root, "*", "cookies.sqlite")):
+            return True
+    return False
+
+
+def build_cmd(url, outdir, cookies):
+    cmd = [YTDLP, "--no-playlist", "--no-progress", "--no-mtime",
+           "-f", FORMAT, "-P", outdir,
+           "-o", "%(title).150s [%(id)s].%(ext)s"]
+    if cookies:
+        cmd += ["--cookies-from-browser", "firefox"]
+    cmd += ["--", url]
+    return cmd
+
+
+def output_path(text):
+    path = ""
+    for match in OUTPUT_RE.finditer(text):
+        for group in match.groups():
+            if group:
+                path = group.strip()
+    return path
+
+
+def error_summary(text):
+    lines = [ln.strip() for ln in text.splitlines() if "ERROR:" in ln]
+    if not lines:
+        return "yt-dlp stopped with an error."
+    msg = lines[-1]
+    msg = msg.split("ERROR:", 1)[1].strip()
+    # Drop the long help links and client tags to keep the notification short.
+    msg = re.sub(r"See\s+https?://\S+.*$", "", msg).strip()
+    msg = re.sub(r"\s+", " ", msg)
+    if len(msg) > 150:
+        msg = msg[:147].rstrip() + "..."
+    return msg or "yt-dlp stopped with an error."
+
+
+def worker(outdir, url):
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    attempts = [False]
+    if firefox_has_cookies():
+        attempts.append(True)
+    start = os.path.getsize(LOG) if os.path.isfile(LOG) else 0
+    text = ""
+    for number, cookies in enumerate(attempts, 1):
+        note = ", Firefox cookies" if cookies else ""
+        with open(LOG, "a", encoding="utf-8") as log:
+            log.write("\n[%s] %s (attempt %d%s)\n"
+                      % (time.strftime("%Y-%m-%d %H:%M:%S"), url, number, note))
+            log.flush()
+            try:
+                rc = subprocess.run(build_cmd(url, outdir, cookies),
+                                    stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=log, timeout=6 * 3600).returncode
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log.write("ERROR: %s\n" % exc)
+                rc = 1
+        try:
+            with open(LOG, "r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(start)
+                text = fh.read()
+        except OSError:
+            text = ""
+        if rc == 0:
+            path = output_path(text)
+            if path:
+                notify(TITLE, "Download finished: %s" % os.path.basename(path))
+            else:
+                notify(TITLE, "Download finished in %s" % outdir)
+            return 0
+    notify(TITLE, "Download failed: %s" % error_summary(text))
+    return 1
 
 
 def main():
+    if len(sys.argv) >= 4 and sys.argv[1] == "--worker":
+        return worker(sys.argv[2], sys.argv[3])
+
     msg = read_message() or {}
     url = str(msg.get("url", "")).strip()
-    if not url.startswith(("http://", "https://")):
-        send_message({"ok": False, "message": "No video address found."})
+    if not url.startswith(("http://", "https://")) or len(url) > 4096:
+        send_message({"ok": False, "message": "No video address found. Open the video page and try again."})
         return 0
 
     outdir = os.path.expanduser("~/Videos")
     if not os.path.isdir(outdir):
         outdir = os.path.expanduser("~/Downloads")
     os.makedirs(outdir, exist_ok=True)
-    os.makedirs(os.path.dirname(LOG), exist_ok=True)
 
-    # Prefer 1080p MP4. yt-dlp merges video + audio when ffmpeg is present.
-    fmt = "bv*[ext=mp4][height<=1080]+ba[ext=m4a]/b[ext=mp4]/b"
-    cmd = [
-        YTDLP, "--no-playlist", "--newline", "--no-mtime",
-        "-f", fmt, "-P", outdir, "-o", "%(title).180s.%(ext)s", url,
-    ]
+    # First use: wait until yt-dlp and the JavaScript runtime are ready.
+    # Later: check for a newer yt-dlp in the background.
+    run_updater(wait=not local_ytdlp_ready())
+
     try:
-        with open(LOG, "a", encoding="utf-8") as log:
-            log.write("\n[%s] %s\n" % (__import__("time").strftime("%Y-%m-%d %H:%M:%S"), url))
-            log.flush()
-            proc = subprocess.Popen(cmd, stdout=log, stderr=log,
-                                    stdin=subprocess.DEVNULL, start_new_session=True,
-                                    close_fds=True)
-    except Exception as exc:
-        send_message({"ok": False, "message": "Could not run yt-dlp: %s" % exc})
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker", outdir, url],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True,
+                         close_fds=True)
+    except OSError as exc:
+        send_message({"ok": False, "message": "Could not start yt-dlp: %s" % exc})
         return 1
 
-    message = "Download started in %s" % outdir
-    notify("sabyOS Video Downloader", message)
-    send_message({"ok": True, "pid": proc.pid, "message": message})
+    send_message({"ok": True, "message": "Download started in %s" % outdir})
     return 0
 
 

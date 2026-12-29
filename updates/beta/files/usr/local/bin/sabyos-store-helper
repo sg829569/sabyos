@@ -453,6 +453,9 @@ do_uninstall() {
             rc=$?
             if [ "$rc" = 0 ]; then
                 rm -f "$marker"
+                if [ "$pkg" = "froststrap" ] && [ -x /usr/local/bin/sabyos-funkstrap-setup ]; then
+                    /usr/local/bin/sabyos-funkstrap-setup remove >/dev/null 2>&1 || true
+                fi
             fi
             ;;
         *)
@@ -659,7 +662,13 @@ PY
             } > "/var/lib/sabyos/community/${C_ID}.installed"
         fi
         if [ "$rc" = 0 ] && [ "$C_ID" = "funkstrap-linux" ]; then
-            echo "Funkstrap for Linux is Froststrap. On the first start it installs Sober (the Roblox Linux runtime) from Flathub; keep the Internet connected."
+            # Hotfix 50: add the sabyOS Funkstrap layer (identity files for
+            # Roblox games, permission dialog, X11 window control, settings).
+            if [ -x /usr/local/bin/sabyos-funkstrap-setup ]; then
+                /usr/local/bin/sabyos-funkstrap-setup install || true
+            fi
+            echo "Funkstrap for Linux is Froststrap with the sabyOS Funkstrap layer: Roblox games (for example Project: Afternight) now find Funkstrap and can ask to move or change the Roblox window. On the first start it installs Sober (the Roblox Linux runtime) from Flathub; keep the Internet connected."
+            echo "Open \"Funkstrap settings\" in the Start menu to change the Funkstrap window permissions."
         fi
     else
         dir=/opt/sabyos-community

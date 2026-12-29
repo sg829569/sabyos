@@ -1,17 +1,21 @@
 #!/usr/bin/python3
-"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49).
+"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50).
 
 SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
-    startplasma-x11 looks for; the old lowercase ksplashqml stopped KSplash
-    registration and made Plasma wait 60 seconds on D-Bus),
+    startplasma-x11 looks for) and a splash theme that exists,
+  * fills DBUS_SESSION_BUS_ADDRESS and sends the session variables to the
+    user systemd manager (dbus-update-activation-environment),
   * stops old Plasma user units and leftover Plasma processes (including
-    plasma_waitforname) from an earlier session before it starts Plasma
-    again, so the user target is not already active and does not block
-    startplasma-x11,
-  * runs startplasma-x11, watches it (stops it if it hangs for 75 seconds
-    without any Plasma process) and retries with classic boot, then with
-    KWin compositing off, when it exits in less than 30 seconds.
+    plasma_waitforname and an old startplasma-x11) before it starts Plasma
+    again, and waits until they are gone,
+  * runs startplasma-x11 and checks that Plasma really runs. If Plasma
+    starts it waits for the session to end instead of starting a second
+    copy. If KWin or plasmashell is not running 10 seconds after the start,
+    it stops the broken session and tries the next mode,
+  * retries with classic boot, then KWin compositing off, then software
+    OpenGL when an attempt does not start Plasma or exits in under 30
+    seconds. The user journal from the failed attempt is copied to the log.
 Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
 """
 import os
@@ -24,6 +28,10 @@ import time
 START = "/usr/bin/startplasma-x11"
 EARLY_SECONDS = 30.0
 WATCHDOG_SECONDS = 75.0
+HEALTH_SECONDS = 8.0
+MIN_SESSION_SECONDS = 20.0
+POLL_SECONDS = 1.0
+RETRY_PAUSE = 1.0
 MAX_LOG = 131072
 HOME = os.path.expanduser("~")
 STATE_DIR = os.path.join(HOME, ".local", "state", "sabyos")
@@ -46,7 +54,9 @@ PLASMA_PROCESSES = (
     "ksmserver", "kwin_x11", "plasmashell", "plasma_session",
     "ksplashqml", "kded5", "kactivitymanagerd", "kglobalaccel5",
     "kglobalacceld", "xembedsniproxy", "gmenudbusmenuproxy", "krunner",
+    "startplasma-x11",
 )
+CORE_PROCESSES = ("ksmserver", "kwin_x11", "plasmashell")
 
 
 def log(message):
@@ -105,6 +115,45 @@ def write_text(path, text):
         return False
 
 
+def set_ini_key(text, group, key, value):
+    """Set key=value inside [group] in a KConfig/INI text."""
+    lines = text.splitlines()
+    out = []
+    section = None
+    done = False
+    group_seen = False
+    any_group = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if section == group and not done:
+                out.append("%s=%s" % (key, value))
+                done = True
+            section = stripped[1:-1]
+            any_group = True
+            if section == group:
+                group_seen = True
+            out.append(line)
+            continue
+        if section == group and re.match(r"^\s*%s\s*=" % re.escape(key), line):
+            if not done:
+                out.append("%s=%s" % (key, value))
+                done = True
+            continue
+        out.append(line)
+    if section == group and not done:
+        out.append("%s=%s" % (key, value))
+        done = True
+    if not done:
+        if any_group:
+            # Add a new group at the end; never change the group of a key
+            # that is already in another section.
+            out += ["", "[%s]" % group, "%s=%s" % (key, value)]
+        else:
+            out = ["[%s]" % group, "%s=%s" % (key, value), ""] + out
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def ensure_ksplash_engine():
     """Make sure startplasma-x11 starts ksplashqml (Hotfix 49)."""
     path = os.path.join(CONFIG_DIR, "ksplashrc")
@@ -113,16 +162,35 @@ def ensure_ksplash_engine():
         return
     new = re.sub(r"(?m)^([ \t]*Engine[ \t]*=[ \t]*)ksplashqml[ \t]*$",
                  r"\1KSplashQML", text)
+    new = re.sub(r"(?m)^([ \t]*Engine[ \t]*=[ \t]*)ksplash_qml[ \t]*$",
+                 r"\1KSplashQML", new)
+    # A theme id that does not exist makes ksplashqml exit at once. Fall
+    # back to the Breeze splash when the configured theme has no Splash.qml.
+    match = re.search(r"(?m)^[ \t]*Theme[ \t]*=[ \t]*(\S+)[ \t]*$", new)
+    if match:
+        theme = match.group(1)
+        theme_qml = "/usr/share/plasma/look-and-feel/%s/contents/splash/Splash.qml" % theme
+        breeze_qml = "/usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/Splash.qml"
+        if not os.path.isfile(theme_qml) and os.path.isfile(breeze_qml):
+            new = re.sub(r"(?m)^([ \t]*Theme[ \t]*=[ \t]*)\S+[ \t]*$",
+                         r"\1org.kde.breeze.desktop", new)
+            log("ksplash theme %s is missing; using org.kde.breeze.desktop" % theme)
     if new != text and write_text(path, new):
-        log("fixed ~/.config/ksplashrc engine name to KSplashQML")
+        log("fixed ~/.config/ksplashrc (Engine=KSplashQML, valid theme)")
 
 
-def plasma_process_running(uid):
-    for name in ("ksmserver", "plasmashell", "kwin_x11"):
-        rc, _out = run_cmd(["pgrep", "-u", str(uid), "-x", name], 5)
-        if rc == 0:
-            return True
-    return False
+def proc_running(name):
+    rc, _out = run_cmd(["pgrep", "-u", str(os.getuid()), "-x", name], 5)
+    return rc == 0
+
+
+def plasma_process_running():
+    return any(proc_running(name) for name in CORE_PROCESSES)
+
+
+def session_health():
+    """Return (ksmserver, kwin, plasmashell) running states."""
+    return tuple(proc_running(name) for name in CORE_PROCESSES)
 
 
 def kill_leftovers():
@@ -144,8 +212,65 @@ def kill_leftovers():
         killed.append("org.kde.KSplash")
     if killed:
         log("stopped leftover Plasma processes: %s" % ", ".join(killed))
-        time.sleep(1.0)
+    # Give the X server and D-Bus time to release the service names.
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        if not any(proc_running(name) for name in CORE_PROCESSES + ("ksplashqml",)):
+            break
+        time.sleep(0.3)
+    for name in CORE_PROCESSES + ("ksplashqml",):
+        if proc_running(name):
+            rc, _out = run_cmd(["pkill", "-u", str(uid), "-9", "-x", name], 5)
+            if rc == 0:
+                log("force-stopped %s" % name)
+    if killed:
+        time.sleep(0.5)
     return killed
+
+
+def diagnostics(reason):
+    """Write the session state to the log so a failed start can be found."""
+    rc, out = run_cmd(["loginctl", "list-sessions", "--no-legend"], 8)
+    if rc == 0:
+        uid = os.getuid()
+        mine = [ln.split()[0] for ln in out.splitlines()
+                if len(ln.split()) > 2 and ln.split()[2] == str(uid)]
+        log("%s: loginctl sessions for uid %d: %s" % (reason, uid, ", ".join(mine) or "none"))
+    rc, out = run_cmd(["loginctl", "show-user", str(os.getuid()),
+                       "-p", "Linger", "-p", "State"], 8)
+    if rc == 0:
+        log("%s: %s" % (reason, short(out, 120)))
+    if shutil.which("systemctl"):
+        rc, out = run_cmd(["systemctl", "--user", "is-system-running"], 8)
+        log("%s: user systemd is %s" % (reason, out.splitlines()[-1] if out else "?"))
+        states = []
+        for unit in ("plasma-workspace-x11.target", "plasma-ksmserver.service",
+                     "plasma-kwin_x11.service", "plasma-plasmashell.service"):
+            _rc, state = run_cmd(["systemctl", "--user", "is-active", unit], 5)
+            states.append("%s=%s" % (unit.replace("plasma-", "").replace(".service", ""),
+                                     (state.splitlines() or ["?"])[-1]))
+        log("%s: units: %s" % (reason, " ".join(states)))
+    rc, out = run_cmd(["ps", "-u", str(os.getuid()), "-o", "comm="], 6)
+    if rc == 0:
+        running = sorted({ln.strip() for ln in out.splitlines()
+                          if ln.strip() in PLASMA_PROCESSES or ln.strip() == "org.kde.KSplas"})
+        log("%s: Plasma processes now: %s" % (reason, ", ".join(running) or "none"))
+
+
+def copy_user_journal(label):
+    """Put the Plasma lines of the failed attempt in the wrapper log."""
+    if not shutil.which("journalctl"):
+        return
+    rc, out = run_cmd(["journalctl", "--user", "-b", "--no-pager", "-n", "300"], 10)
+    if rc != 0 or not out:
+        return
+    pattern = re.compile(r"plasma|kwin|ksmserver|ksplash|kded|kactivitymanagerd|"
+                         r"startkde|startplasma|kglobalaccel|drkonqi|segfault|"
+                         r"could not|failed|error", re.I)
+    hits = [ln for ln in out.splitlines() if pattern.search(ln)]
+    log("%s: user journal from the failed attempt (last lines):" % label)
+    for line in hits[-14:]:
+        log("  journal: " + line[:220])
 
 
 def stop_stale_plasma(reason):
@@ -171,6 +296,21 @@ def session_env():
     for key in ("XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
         if key not in env or not env[key]:
             log("warning: session variable %s is empty" % key)
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    if (not env.get("DBUS_SESSION_BUS_ADDRESS") and runtime
+            and os.path.exists(os.path.join(runtime, "bus"))):
+        env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=%s/bus" % runtime
+        log("set DBUS_SESSION_BUS_ADDRESS to the user bus")
+    # Make sure D-Bus activated services and the user systemd units see the
+    # same environment as startplasma-x11 (DISPLAY, XAUTHORITY, ...).
+    updater = shutil.which("dbus-update-activation-environment")
+    if updater:
+        names = ["DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
+                 "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "KDE_FULL_SESSION",
+                 "KDE_SESSION_VERSION", "DBUS_SESSION_BUS_ADDRESS"]
+        rc, out = run_cmd([updater, "--systemd"] + names, 10)
+        if rc != 0:
+            log("dbus-update-activation-environment rc=%s: %s" % (rc, short(out, 120)))
     return env
 
 
@@ -181,9 +321,9 @@ def force_classic_boot():
     except OSError:
         return
     text = read_text(cfg)
-    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("systemdBoot=")]
-    lines.append("systemdBoot=false")
-    write_text(cfg, "\n".join(lines) + "\n")
+    new = set_ini_key(text, "General", "systemdBoot", "false")
+    if new != text:
+        write_text(cfg, new)
     log("startkderc written for classic boot")
 
 
@@ -191,13 +331,7 @@ def disable_compositing():
     for name in ("kwinrc", "kwin_x11rc"):
         path = os.path.join(CONFIG_DIR, name)
         text = read_text(path)
-        if re.search(r"(?m)^\[Compositing\]\s*$", text):
-            if re.search(r"(?m)^Enabled\s*=", text):
-                new = re.sub(r"(?m)^Enabled\s*=.*$", "Enabled=false", text)
-            else:
-                new = re.sub(r"(?m)^(\[Compositing\]\s*)$", r"\1\nEnabled=false", text, count=1)
-        else:
-            new = (text.rstrip("\n") + "\n\n[Compositing]\nEnabled=false\n") if text else "[Compositing]\nEnabled=false\n"
+        new = set_ini_key(text, "Compositing", "Enabled", "false")
         if new != text:
             write_text(path, new)
     log("KWin compositing disabled for the next attempt")
@@ -206,10 +340,11 @@ def disable_compositing():
 def run_attempt(label, env):
     if not (os.path.isfile(START) and os.access(START, os.X_OK)):
         log("startplasma-x11 is missing at %s" % START)
-        return 127, 0.0
+        return 127, 0.0, False
     log("=== Plasma start attempt: %s ===" % label)
     started = time.monotonic()
     rc = None
+    saw_plasma = False
     try:
         with open(LOG_PATH, "ab") as log_fh:
             log_fh.write(("\n=== startplasma-x11 (%s) ===\n" % label).encode())
@@ -218,13 +353,38 @@ def run_attempt(label, env):
                                     stdout=log_fh, stderr=log_fh, cwd=HOME,
                                     env=env, close_fds=True)
             next_check = started + WATCHDOG_SECONDS
+            missing_since = None
             while True:
                 rc = proc.poll()
                 if rc is not None:
                     break
                 now = time.monotonic()
+                # KWin or plasmashell missing after ksmserver started: the
+                # session would show a black screen or no panel. Stop it and
+                # let the next attempt start with compositing off.
+                ksms, kwin, shell = session_health()
+                if ksms or kwin or shell:
+                    saw_plasma = True
+                if ksms and (not kwin or not shell):
+                    if missing_since is None:
+                        missing_since = now
+                    elif (now - missing_since >= HEALTH_SECONDS
+                          and now - started >= HEALTH_SECONDS):
+                        missing = "kwin_x11" if not kwin else "plasmashell"
+                        log("attempt %s: %s is not running %.0f seconds after the start; "
+                            "stopping the broken Plasma session" % (label, missing, now - started))
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
+                        stop_stale_plasma("after broken session (%s)" % label)
+                        return 125, now - started, True
+                else:
+                    missing_since = None
                 if now >= next_check:
-                    if plasma_process_running(os.getuid()):
+                    if plasma_process_running():
                         next_check = now + 30.0
                     else:
                         log("attempt %s: startplasma-x11 is still running after %.0f seconds "
@@ -238,14 +398,40 @@ def run_attempt(label, env):
                             proc.wait()
                         rc = 124
                         break
-                time.sleep(1.0)
+                time.sleep(POLL_SECONDS)
     except OSError as exc:
         log("attempt %s could not start startplasma-x11: %s" % (label, exc))
-        return 1, 0.0
+        return 1, 0.0, False
     elapsed = time.monotonic() - started
     log("attempt %s: startplasma-x11 exited with code %s after %.1f seconds"
         % (label, rc, elapsed))
-    return rc, elapsed
+    return rc, elapsed, saw_plasma
+
+
+def wait_for_session(label):
+    """Wait while Plasma runs. Return 'ok', 'broken' or 'ended'."""
+    started = time.monotonic()
+    log("Plasma is running (%s); waiting for the session to end" % label)
+    missing_since = None
+    while plasma_process_running():
+        time.sleep(POLL_SECONDS)
+        now = time.monotonic()
+        ksms, kwin, shell = session_health()
+        if ksms and (not kwin or not shell):
+            missing = "kwin_x11" if not kwin else "plasmashell"
+            if missing_since is None:
+                missing_since = now
+                log("warning: %s is not running (%.0f s after start)"
+                    % (missing, now - started))
+            elif now - missing_since >= HEALTH_SECONDS:
+                log("%s did not start; stopping the broken Plasma session" % missing)
+                stop_stale_plasma("after broken session (%s)" % label)
+                return "broken"
+        else:
+            missing_since = None
+    lived = time.monotonic() - started
+    log("Plasma session ended after %.1f seconds (%s)" % (lived, label))
+    return "ok" if lived >= MIN_SESSION_SECONDS else "ended"
 
 
 def main():
@@ -254,24 +440,53 @@ def main():
            os.environ.get("XDG_SESSION_DESKTOP") or "?"))
     env = session_env()
     ensure_ksplash_engine()
+    diagnostics("before first start")
     stop_stale_plasma("before first start")
-    rc, elapsed = run_attempt("default", env)
-    if elapsed >= EARLY_SECONDS:
-        return rc
-    log("Plasma exited in less than %.0f seconds; retry with classic boot" % EARLY_SECONDS)
-    stop_stale_plasma("before classic boot")
-    force_classic_boot()
-    rc, elapsed = run_attempt("classic boot", env)
-    if elapsed >= EARLY_SECONDS:
-        return rc
-    log("Plasma exited in less than %.0f seconds again; retry with compositing off" % EARLY_SECONDS)
-    stop_stale_plasma("before compositing off")
-    disable_compositing()
-    rc, elapsed = run_attempt("classic boot, compositing off", env)
-    if elapsed >= EARLY_SECONDS:
-        return rc
+    software_env = dict(env)
+    software_env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    software_env["KWIN_COMPOSE"] = "N"
+    attempts = (
+        ("default", env, None),
+        ("classic boot", env, force_classic_boot),
+        ("classic boot, compositing off", env, disable_compositing),
+        ("classic boot, compositing off, software OpenGL", software_env, None),
+    )
+    last_rc = 1
+    for index, (label, attempt_env, prepare) in enumerate(attempts):
+        if index > 0:
+            copy_user_journal(label)
+            stop_stale_plasma("before " + label)
+            if prepare:
+                prepare()
+        rc, elapsed, saw_plasma = run_attempt(label, attempt_env)
+        last_rc = rc
+        time.sleep(RETRY_PAUSE)
+        if rc == 125:
+            log("Plasma session (%s) was broken; trying the next mode" % label)
+            continue
+        if plasma_process_running():
+            result = wait_for_session(label)
+            if result == "ok":
+                return 0
+            if result == "ended" and elapsed >= EARLY_SECONDS:
+                # A real session that closed (for example logout).
+                return rc
+            log("Plasma session (%s) did not stay up; trying the next mode" % label)
+            continue
+        if saw_plasma and elapsed >= MIN_SESSION_SECONDS:
+            # Plasma ran and the session ended (for example logout).
+            log("Plasma session (%s) ended after %.1f seconds" % (label, elapsed))
+            return rc if rc != 0 else 0
+        if saw_plasma:
+            log("Plasma session (%s) ended after %.1f seconds; trying the next mode"
+                % (label, elapsed))
+        elif elapsed >= EARLY_SECONDS:
+            log("Plasma did not run with %s (startplasma-x11 ran %.0f seconds)" % (label, elapsed))
+        else:
+            log("Plasma exited in less than %.0f seconds without Plasma (%s); trying the next mode"
+                % (EARLY_SECONDS, label))
     log("Plasma did not stay running. See the log lines above.")
-    return rc if rc != 0 else 1
+    return last_rc if last_rc != 0 else 1
 
 
 if __name__ == "__main__":

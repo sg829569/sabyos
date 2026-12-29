@@ -1601,3 +1601,127 @@ Hotfix 31 (update 1.6.0.30)
     helper setuid status and the ksplashrc Engine lines.
   * Not verified on the laptop hardware: the helper tests ran on the build
     host. Open sabyOS Report and send the saved report if a problem remains.
+
+Hotfix 50 (sabyOS 1.6.0.49).
+
+  * Funkstrap settings and Funkstrap identity in Roblox. Installed Froststrap
+    (the official Linux package) now gets the sabyOS Funkstrap layer:
+    - sabyos-funkstrap-bridge writes rbxasset://bloxstrap/enabled.png and
+      <universeId>.png (the 6 x 1 permission PNG) into Sober's
+      asset_overlay/content/bloxstrap and assets/content/bloxstrap. Roblox
+      games such as Project: Afternight now find Funkstrap.
+    - The bridge follows Sober's sober_logs/latest.log: it reads
+      "Report game_join_loadtime: ... universeid:<id>" and the
+      "[BloxstrapRPC] {...}" lines (RequestWindowPermission, StartWindow,
+      StopWindow, ResetWindow, SetWindow, SetWindowTitle,
+      SetWindowTransparency, SetWindowBorderless, SendNotification).
+    - On RequestWindowPermission a dialog asks whether the game may control
+      the Roblox window: allow this game, always allow, block, or not now.
+    - Window commands work through X11 (libX11): move and resize, title
+      (font tags removed), window transparency (_NET_WM_WINDOW_OPACITY),
+      borderless (_MOTIF_WM_HINTS), reset and desktop notifications.
+      Window color, wallpaper and desktop control are Windows-only; they
+      stay off and the game sees "not allowed" for them.
+    - New app "Funkstrap settings" (sabyos-funkstrap) in the Start menu:
+      window permissions, allow all games, allowed and blocked game IDs
+      (universe IDs), and a live bridge status line.
+    - sabyos-funkstrap-setup installs the bridge autostart entry, a default
+      settings file for every user, the Froststrap menu launcher
+      (sabyos-funkstrap-launch, /usr/local/bin/froststrap wrapper that
+      starts the bridge before Froststrap starts Sober) and starts the
+      bridge. sabyos-store-helper runs it after the funkstrap-linux install
+      and removes it on uninstall; sabyos-installed-fix keeps it up to date.
+  * KDE Plasma login. sabyos-plasma-session now:
+    - checks that Plasma really runs after startplasma-x11 (it used to
+      start a second copy and kill a working session when startplasma-x11
+      exited early),
+    - waits for the session to end when Plasma is running,
+    - stops a broken session when kwin_x11 or plasmashell is missing
+      8 seconds after the start, then retries with KWin compositing off,
+    - adds a fourth attempt with software OpenGL (LIBGL_ALWAYS_SOFTWARE=1),
+    - kills an old startplasma-x11, waits until old Plasma processes are
+      gone, fills DBUS_SESSION_BUS_ADDRESS from the user bus and runs
+      dbus-update-activation-environment --systemd,
+    - writes [General] systemdBoot=false correctly in startkderc,
+    - checks that the ksplash theme has a Splash.qml (falls back to
+      org.kde.breeze.desktop),
+    - logs loginctl sessions, linger, user units, running Plasma processes
+      and the Plasma lines of the failed attempt's user journal.
+    sabyos-plasma-fix and sabyos-installed-fix install the missing QML
+    modules (qml-module-qt-labs-platform, qml-module-qt-labs-settings,
+    qml-module-qt-labs-folderlistmodel, qml-module-qtquick-controls2,
+    qml-module-qtquick-templates2, qml-module-qtquick-shapes,
+    qml-module-qtquick-xmllistmodel, qml-module-qtgraphicaleffects,
+    qml-module-org-kde-kirigami2, qml-module-org-kde-kquickcontrolsaddons,
+    qml-module-org-kde-qqc2desktopstyle) with the new plasma-extra-v2
+    marker. The default SDDM session is set to Plasma again once
+    (plasma-default-session-v3).
+  * AMD graphics firmware. New sabyos-amd-ip-firmware installs
+    amdgpu/picasso_ip_discovery.bin, raven_ip_discovery.bin and
+    raven2_ip_discovery.bin (these files are in the official
+    linux-firmware repository but not in Debian's firmware-amd-graphics)
+    with pinned SHA-256 values and updates the initramfs once.
+    sabyos-hdmi --auto and fix call it; sabyos-installed-fix starts the
+    HDMI helper once more for it.
+  * sabyOS Report: new "Funkstrap bridge (Froststrap)" section (package,
+    autostart, launcher, bridge state, settings, identity files, Sober
+    log RPC and join lines, bridge log), plus AMD IP discovery firmware,
+    its log and the wireless regulatory.db state. The Plasma log shows
+    more lines of the wrapper log.
+  * Not verified on the laptop hardware: the helper tests ran on the build
+    host. Open sabyOS Report and send the saved report if a problem remains.
+
+Hotfix 51 (sabyOS 1.6.0.50).
+
+  * Firefox video downloader works on YouTube again.
+    - The Firefox extension had no "tabs" permission. On a YouTube page
+      the address of the page and of the tab was hidden, and the video
+      player uses a blob: address, so "Download video with sabyOS" said
+      "This item has no video address." The extension now has the "tabs"
+      permission.
+    - New toolbar button: one click on a YouTube page starts the
+      download. Right-click on a video, a link or the page still works.
+    - YouTube links (www.youtube.com/watch?v=..., youtu.be/...,
+      /shorts/, /live/, music.youtube.com) are changed to a clean watch
+      address. Playlist and tracking parts are dropped.
+    - yt-dlp needs a JavaScript runtime for YouTube player challenges.
+      The overlay now carries yt_dlp_ejs 0.9.0
+      (/opt/sabyos/yt-dlp/yt_dlp_ejs) and the QuickJS-ng 0.19.0 runtime
+      (/usr/local/lib/sabyos/qjs). The yt-dlp wrapper adds
+      --js-runtimes quickjs:<path>.
+    - New sabyos-ytdlp-update keeps yt-dlp and QuickJS-ng up to date in
+      ~/.local/share/sabyos/yt-dlp (official yt-dlp release file with
+      yt-dlp-ejs inside, from GitHub, SHA-256 checked, at most one check
+      per day). yt-dlp uses this copy when it exists.
+    - The video helper waits for the first update, then starts a worker.
+      The worker tries again with the Firefox cookies
+      (--cookies-from-browser firefox) when the first try fails, shows
+      "Download finished: <file>" or "Download failed: <reason>" and
+      writes all output to ~/.cache/sabyos-video-downloader.log.
+    - Formats: H.264 MP4 up to 1080p first (fast on old AMD GPUs), then
+      VP9 WebM, then the best single MP4, then the best of any format.
+      File names include the video ID.
+    - Extension 1.1.0; the XPI is rebuilt by tools/build-firefox-xpi.py.
+  * Firefox speed.
+    - Hotfix 50 and older locked Firefox to one process (Fission and
+      remote autostart off) and turned off the Back/Forward cache. That
+      made YouTube and pages with many tabs slow.
+    - sabyos.cfg and both policies.json files now use 4 content
+      processes, Fission on, tab prelaunch on, VA-API hardware video
+      decode (media.ffmpeg.vaapi.enabled), a 500 MB disk cache, 64 MB
+      memory cache, 256 MB media cache, faster first paint and the
+      Back/Forward cache on.
+    - Telemetry, studies, sponsored new-tab links, Pocket suggestions
+      and Quick Suggest are off.
+    - sabyos-installed-fix (ensure_firefox_speed_prefs) updates sabyos.cfg
+      and both policy files on installed systems. Restart Firefox after
+      the update.
+  * sabyOS Report: Firefox speed prefs, locked policy prefs, yt-dlp-ejs,
+    QuickJS runtime, the local yt-dlp update state and 10 lines of the
+    video downloader log.
+  * sabyos-check-deps checks yt-dlp, sabyos-ytdlp-update and the QuickJS
+    runtime.
+  * Not verified on the laptop hardware: YouTube asked for a sign-in
+    from the build network, so the YouTube extraction itself could not
+    be tested there. The yt-dlp JavaScript runtime, the extension logic,
+    the helper and a complete download through the helper were tested.

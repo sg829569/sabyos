@@ -1,0 +1,4 @@
+#!/bin/sh
+# sabyOS: Froststrap menu entries call "froststrap"; go through the Funkstrap
+# launcher so the bridge and the Funkstrap identity files are ready first.
+exec /usr/local/bin/sabyos-funkstrap-launch "$@"

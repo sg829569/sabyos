@@ -1,0 +1,269 @@
+#!/usr/bin/python3
+"""Funkstrap settings for sabyOS (Froststrap + Sober bridge, Hotfix 50).
+
+This window has the Funkstrap window-control settings that work on Linux:
+  * move and resize the Roblox window,
+  * change the Roblox window title,
+  * change the Roblox window transparency,
+  * allow all games, or allow/block single games (universe IDs),
+  * turn the Funkstrap integration in Roblox (Froststrap) on or off.
+
+Window color, wallpaper and desktop control use Windows features (DWM and
+the Windows desktop). They stay off on Linux.
+
+The settings are saved in ~/.config/sabyos-funkstrap/config.json and the
+bridge (sabyos-funkstrap-bridge) reloads them at once.
+"""
+import sys
+
+if "/usr/lib/python3/dist-packages" not in sys.path:
+    sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+import json
+import os
+import re
+import subprocess
+
+HOME = os.path.expanduser("~")
+CONFIG_DIR = os.path.join(HOME, ".config", "sabyos-funkstrap")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+BRIDGE = "/usr/local/bin/sabyos-funkstrap-bridge"
+DEFAULTS = {
+    "enabled": True,
+    "use_window_control": True,
+    "move_window_allowed": True,
+    "title_control_allowed": True,
+    "window_transparency_allowed": True,
+    "can_game_change_color": False,
+    "wallpaper_control": False,
+    "desktop_control": False,
+    "window_allow_all": False,
+    "window_allowed_universes": [],
+    "window_blocked_universes": [],
+    "window_read_fps": 60,
+}
+BOOL_KEYS = ("enabled", "use_window_control", "move_window_allowed",
+             "title_control_allowed", "window_transparency_allowed",
+             "can_game_change_color", "wallpaper_control", "desktop_control",
+             "window_allow_all")
+
+
+def clean_ids(text):
+    out = []
+    for item in re.split(r"[\s,;]+", text or ""):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            number = int(item)
+        except ValueError:
+            continue
+        if number > 0 and number not in out:
+            out.append(number)
+    return out
+
+
+def load_config():
+    raw = {}
+    try:
+        with open(CONFIG_PATH, encoding="utf-8", errors="replace") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        raw = {}
+    cfg = dict(DEFAULTS)
+    if isinstance(raw, dict):
+        cfg.update(raw)
+        for key in BOOL_KEYS:
+            cfg[key] = bool(cfg.get(key))
+        for key in ("window_allowed_universes", "window_blocked_universes"):
+            cfg[key] = clean_ids(" ".join(str(x) for x in (cfg.get(key) or []))
+                                 if isinstance(cfg.get(key), list) else str(cfg.get(key) or ""))
+    return cfg
+
+
+def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONFIG_PATH + ".sabyos-tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def bridge_status():
+    if not (os.path.isfile(BRIDGE) and os.access(BRIDGE, os.X_OK)):
+        return None
+    try:
+        res = subprocess.run([BRIDGE, "--status"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True, timeout=8)
+        if res.returncode == 0:
+            return json.loads(res.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def main():
+    try:
+        from PyQt5 import QtCore, QtWidgets
+    except Exception as exc:
+        sys.stderr.write("The Funkstrap settings window needs python3-pyqt5: %s\n" % exc)
+        return 1
+
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("Funkstrap settings")
+    cfg = load_config()
+
+    win = QtWidgets.QWidget()
+    win.setWindowTitle("Funkstrap settings - sabyOS")
+    win.setMinimumWidth(620)
+    outer = QtWidgets.QVBoxLayout(win)
+
+    head = QtWidgets.QLabel(
+        "Funkstrap window control for Roblox (Froststrap + Sober)\n"
+        "These settings let Roblox games such as Project: Afternight find "
+        "Funkstrap and ask to move or change the Roblox window.")
+    head.setWordWrap(True)
+    outer.addWidget(head)
+
+    enabled_box = QtWidgets.QCheckBox("Enable Funkstrap integration in Roblox (Froststrap bridge)")
+    enabled_box.setChecked(cfg["enabled"])
+    outer.addWidget(enabled_box)
+
+    group = QtWidgets.QGroupBox("Window permissions")
+    grid = QtWidgets.QVBoxLayout(group)
+    move_box = QtWidgets.QCheckBox("Let games move and resize the Roblox window")
+    move_box.setChecked(cfg["move_window_allowed"])
+    title_box = QtWidgets.QCheckBox("Let games change the Roblox window title")
+    title_box.setChecked(cfg["title_control_allowed"])
+    alpha_box = QtWidgets.QCheckBox("Let games change the Roblox window transparency")
+    alpha_box.setChecked(cfg["window_transparency_allowed"])
+    for widget in (move_box, title_box, alpha_box):
+        grid.addWidget(widget)
+    for text in ("Let games change the window color (Windows only)",
+                 "Let games change the wallpaper (Windows only)",
+                 "Let games hide the desktop and taskbar (Windows only)"):
+        box = QtWidgets.QCheckBox(text)
+        box.setEnabled(False)
+        grid.addWidget(box)
+    outer.addWidget(group)
+
+    games = QtWidgets.QGroupBox("Games")
+    games_layout = QtWidgets.QVBoxLayout(games)
+    allow_all_box = QtWidgets.QCheckBox(
+        "Allow all games without asking (not recommended for unknown games)")
+    allow_all_box.setChecked(cfg["window_allow_all"])
+    games_layout.addWidget(allow_all_box)
+    note = QtWidgets.QLabel(
+        "The first time a game sends a window request, sabyOS asks you. "
+        "You can also add game universe IDs here, one per line:")
+    note.setWordWrap(True)
+    games_layout.addWidget(note)
+    columns = QtWidgets.QHBoxLayout()
+    allowed_edit = QtWidgets.QPlainTextEdit("\n".join(str(x) for x in cfg["window_allowed_universes"]))
+    allowed_edit.setPlaceholderText("Allowed game IDs")
+    allowed_edit.setFixedHeight(84)
+    blocked_edit = QtWidgets.QPlainTextEdit("\n".join(str(x) for x in cfg["window_blocked_universes"]))
+    blocked_edit.setPlaceholderText("Blocked game IDs")
+    blocked_edit.setFixedHeight(84)
+    col_a = QtWidgets.QVBoxLayout()
+    col_a.addWidget(QtWidgets.QLabel("Allowed game IDs"))
+    col_a.addWidget(allowed_edit)
+    col_b = QtWidgets.QVBoxLayout()
+    col_b.addWidget(QtWidgets.QLabel("Blocked game IDs"))
+    col_b.addWidget(blocked_edit)
+    columns.addLayout(col_a)
+    columns.addLayout(col_b)
+    games_layout.addLayout(columns)
+    outer.addWidget(games)
+
+    status = QtWidgets.QLabel("")
+    status.setWordWrap(True)
+    status.setStyleSheet("color: #555;")
+    outer.addWidget(status)
+
+    buttons = QtWidgets.QHBoxLayout()
+    save_btn = QtWidgets.QPushButton("Save")
+    reload_btn = QtWidgets.QPushButton("Reload")
+    buttons.addWidget(save_btn)
+    buttons.addWidget(reload_btn)
+    buttons.addStretch(1)
+    close_btn = QtWidgets.QPushButton("Close")
+    buttons.addWidget(close_btn)
+    outer.addLayout(buttons)
+
+    message = QtWidgets.QLabel("")
+    outer.addWidget(message)
+
+    def set_widgets(data):
+        enabled_box.setChecked(bool(data["enabled"]))
+        move_box.setChecked(bool(data["move_window_allowed"]))
+        title_box.setChecked(bool(data["title_control_allowed"]))
+        alpha_box.setChecked(bool(data["window_transparency_allowed"]))
+        allow_all_box.setChecked(bool(data["window_allow_all"]))
+        allowed_edit.setPlainText("\n".join(str(x) for x in data["window_allowed_universes"]))
+        blocked_edit.setPlainText("\n".join(str(x) for x in data["window_blocked_universes"]))
+
+    def refresh_status():
+        info = bridge_status()
+        if not info:
+            status.setText("Bridge: not available")
+            return
+        files = []
+        for _folder, names in (info.get("bloxstrap_files") or {}).items():
+            files.extend(names)
+        identity = "yes" if "enabled.png" in files else "no"
+        games_png = [n for n in files if n != "enabled.png"]
+        status.setText(
+            "Bridge: %s%s   |   Funkstrap identity (enabled.png): %s%s   |   "
+            "Sober log: %s   |   X11 window control: %s" % (
+                "running (PID %s)" % info.get("pid") if info.get("running") else "not running",
+                "",
+                identity,
+                " (%s)" % ", ".join(sorted(games_png)) if games_png else "",
+                "found" if info.get("sober_log_exists") else "not found yet",
+                "ready" if info.get("x11") else "no display"))
+
+    def save():
+        data = dict(cfg)
+        data.update({
+            "enabled": enabled_box.isChecked(),
+            "use_window_control": True,
+            "move_window_allowed": move_box.isChecked(),
+            "title_control_allowed": title_box.isChecked(),
+            "window_transparency_allowed": alpha_box.isChecked(),
+            "window_allow_all": allow_all_box.isChecked(),
+            "window_allowed_universes": clean_ids(allowed_edit.toPlainText()),
+            "window_blocked_universes": clean_ids(blocked_edit.toPlainText()),
+        })
+        try:
+            save_config(data)
+        except OSError as exc:
+            message.setText("Could not save the settings: %s" % exc)
+            return
+        message.setText("Saved. Froststrap and Roblox use the new settings at once.")
+        refresh_status()
+
+    def reload():
+        nonlocal cfg
+        cfg = load_config()
+        set_widgets(cfg)
+        message.setText("Settings loaded from disk.")
+        refresh_status()
+
+    timer = QtCore.QTimer(win)
+    timer.timeout.connect(refresh_status)
+    timer.start(2000)
+    save_btn.clicked.connect(save)
+    reload_btn.clicked.connect(reload)
+    close_btn.clicked.connect(win.close)
+
+    refresh_status()
+    win.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

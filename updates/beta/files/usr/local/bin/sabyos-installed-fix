@@ -1198,6 +1198,16 @@ PLASMA_PACKAGES = (
     "qml-module-org-kde-pipewire", "kio-extras", "kwin-addons",
     "plasma-workspace-wallpapers", "xdg-desktop-portal-kde",
     "upower", "udisks2", "fonts-noto-core",
+    # Hotfix 50: QML modules that --no-install-recommends left out. Plasma
+    # applets and dialogs need Qt.labs.platform, QtQuick.Controls 2, the
+    # Kirigami and KDE QQC2 styles; without them ksplash, the wallpaper
+    # dialog and several applets stop with QML import errors.
+    "qml-module-qt-labs-platform", "qml-module-qt-labs-settings",
+    "qml-module-qt-labs-folderlistmodel", "qml-module-qtquick-controls2",
+    "qml-module-qtquick-templates2", "qml-module-qtquick-shapes",
+    "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
+    "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
+    "qml-module-org-kde-qqc2desktopstyle",
 )
 
 
@@ -1352,18 +1362,18 @@ def ensure_plasma_session(base=""):
     timer = root + "/etc/systemd/system/sabyos-plasma-fix.timer"
     link = root + "/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
     missing = plasma_missing_packages(root)
-    extra_marker = root + "/var/lib/sabyos/plasma-extra-v1"
+    extra_marker = root + "/var/lib/sabyos/plasma-extra-v2"
     extra_needed = not os.path.exists(extra_marker)
     if not missing and not extra_needed:
         return
     if extra_needed and not missing:
-        # Hotfix 48: install the Plasma helper packages once through the retry
-        # timer. Do not run apt-get synchronously here; a short timeout can
-        # kill apt in the middle of an install.
+        # Hotfix 50: install the missing Plasma helper packages once through
+        # the retry timer. Do not run apt-get synchronously here; a short
+        # timeout can kill apt in the middle of an install.
         try:
             os.makedirs(os.path.dirname(extra_marker), exist_ok=True)
             with open(extra_marker, "w", encoding="utf-8") as fh:
-                fh.write("Hotfix 48: install the missing Plasma helper packages.\n")
+                fh.write("Hotfix 50: install the missing Plasma helper packages.\n")
         except OSError:
             pass
     if not (os.path.isfile(helper) and os.path.isfile(unit) and os.path.isfile(timer)):
@@ -1525,7 +1535,7 @@ def ensure_plasma_default_session(base=""):
     theme also preselects KDE Plasma (Hotfix 47).
     """
     root = base.rstrip("/")
-    marker = root + "/var/lib/sabyos/plasma-default-session-v2"
+    marker = root + "/var/lib/sabyos/plasma-default-session-v3"
     log_path = root + "/var/lib/sabyos/plasma-session.log"
 
     def log(message):
@@ -1617,7 +1627,7 @@ def ensure_plasma_default_session(base=""):
         os.replace(tmp, state)
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         with open(marker, "w", encoding="utf-8") as fh:
-            fh.write("KDE Plasma is the saved SDDM session since Hotfix 47\n")
+            fh.write("KDE Plasma is the saved SDDM session since Hotfix 50\n")
         log("state.conf session: %s -> %s" % (old_session or "(none)", wanted))
     except OSError as exc:
         log("KDE Plasma session switch failed: %s" % exc)
@@ -2238,6 +2248,144 @@ def ensure_firefox_video_extension(base=""):
                 _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
     except OSError:
         pass
+
+
+FIREFOX_SPEED_LOCKED = (
+    ("fission.autostart", True),
+    ("browser.tabs.remote.autostart", True),
+    ("browser.tabs.remote.autostart.2", True),
+    ("dom.ipc.processCount", 4),
+    ("dom.ipc.processCount.webIsolated", 4),
+)
+FIREFOX_SPEED_DEFAULTS = (
+    ("dom.ipc.processPrelaunch.enabled", True),
+    ("media.ffmpeg.vaapi.enabled", True),
+    ("media.hardware-video-decoding.enabled", True),
+    ("media.rdd-ffmpeg.enabled", True),
+    ("browser.cache.disk.capacity", 512000),
+    ("browser.cache.disk.smart_size.enabled", False),
+    ("browser.cache.memory.capacity", 65536),
+    ("media.memory_cache_max_size", 65536),
+    ("media.memory_caches_combined_limit_kb", 262144),
+    ("nglayout.initialpaint.delay", 0),
+    ("nglayout.initialpaint.delay.cache", 0),
+    ("browser.sessionhistory.max_total_viewers", -1),
+    ("toolkit.telemetry.unified", False),
+    ("toolkit.telemetry.enabled", False),
+    ("datareporting.healthreport.uploadEnabled", False),
+    ("app.shield.optoutstudies.enabled", False),
+    ("browser.discovery.enabled", False),
+    ("extensions.pocket.enabled", False),
+    ("browser.newtabpage.activity-stream.showSponsored", False),
+    ("browser.newtabpage.activity-stream.showSponsoredTopSites", False),
+    ("browser.urlbar.quicksuggest.enabled", False),
+    ("browser.urlbar.merino.enabled", False),
+    ("browser.tabs.unloadOnLowMemory", True),
+    ("browser.tabs.min_inactive_duration_before_unload", 120000),
+    ("browser.low_commit_space_threshold_mb", 512),
+    ("browser.tabs.animate", False),
+    ("toolkit.cosmeticAnimations.enabled", False),
+    ("browser.sessionstore.max_tabs_undo", 5),
+    ("browser.sessionstore.max_windows_undo", 1),
+    ("browser.sessionstore.interval", 600000),
+)
+FIREFOX_OLD_SINGLE_PROCESS = (
+    "dom.ipc.processCount.file",
+    "dom.ipc.processCount.extension",
+    "dom.ipc.processCount.privilegedabout",
+    "dom.ipc.processCount.privilegedmozilla",
+    "dom.ipc.processPrelaunch.fission.number",
+)
+FIREFOX_SPEED_MARKER = "// Hotfix 51: Firefox speed prefs (multi-process, VA-API, caches)."
+
+
+def _js_literal(value):
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return str(value)
+
+
+def ensure_firefox_speed_prefs(base=""):
+    """Hotfix 51: faster Firefox on installed systems.
+
+    Hotfix 50 and older locked Firefox to one process (Fission and remote
+    autostart off) and turned off the Back/Forward cache. Replace the managed
+    prefs in sabyos.cfg and in both policy files with: multi-process and
+    Fission (4 content processes), VA-API hardware video decode, bigger disk
+    and memory caches, Back/Forward cache and no telemetry, studies or
+    sponsored links. Other prefs and extension settings stay unchanged.
+    """
+    prefix = base.rstrip("/")
+    managed = set(k for k, _ in FIREFOX_SPEED_LOCKED)
+    managed.update(k for k, _ in FIREFOX_SPEED_DEFAULTS)
+    managed.update(FIREFOX_OLD_SINGLE_PROCESS)
+    cfg = prefix + "/opt/firefox-developer-edition/sabyos.cfg"
+    try:
+        if os.path.isfile(cfg):
+            with open(cfg, encoding="utf-8") as fh:
+                text = fh.read()
+            out = []
+            for line in text.splitlines():
+                s = line.strip()
+                if s == FIREFOX_SPEED_MARKER:
+                    continue
+                low = s.lower()
+                if s.startswith("//") and ("single-process" in low
+                                           or "cannot override them" in low
+                                           or "memory saver setup" in low):
+                    continue
+                if s.startswith(("lockPref(", "defaultPref(")) and any(
+                        ('"%s"' % key) in s for key in managed):
+                    continue
+                out.append(line)
+            block = [FIREFOX_SPEED_MARKER]
+            block += ['lockPref("%s", %s);' % (k, _js_literal(v))
+                      for k, v in FIREFOX_SPEED_LOCKED]
+            block += ['defaultPref("%s", %s);' % (k, _js_literal(v))
+                      for k, v in FIREFOX_SPEED_DEFAULTS]
+            at = 1 if out and out[0].startswith("//") else 0
+            out[at:at] = block
+            new = "\n".join(out).rstrip("\n") + "\n"
+            if new != text:
+                owner, mode = _owner_mode(cfg)
+                _write_preserve(cfg, new, owner, mode)
+    except OSError:
+        pass
+    for rel in FIREFOX_POLICY_RELS:
+        path = prefix + "/" + rel
+        try:
+            data = {}
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            if not isinstance(data, dict):
+                data = {}
+            policies = data.get("policies")
+            if not isinstance(policies, dict):
+                policies = data["policies"] = {}
+            prefs = policies.get("Preferences")
+            if not isinstance(prefs, dict):
+                prefs = policies["Preferences"] = {}
+            for key in managed:
+                prefs.pop(key, None)
+            for key, value in FIREFOX_SPEED_LOCKED:
+                prefs[key] = {"Value": value, "Status": "locked"}
+            for key, value in FIREFOX_SPEED_DEFAULTS:
+                prefs[key] = {"Value": value, "Status": "default"}
+            new = json.dumps(data, indent=2) + "\n"
+            old = None
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as fh:
+                    old = fh.read()
+                owner, mode = _owner_mode(path)
+            else:
+                owner, mode = None, 0o644
+            if old != new:
+                _write_preserve(path, new, owner, mode)
+        except (OSError, ValueError):
+            pass
 
 
 def ensure_hardware_configs(base=""):
@@ -2887,11 +3035,42 @@ def ensure_audio_config(base=""):
             pass
 
 
+def ensure_funkstrap_bridge():
+    """Add the sabyOS Funkstrap layer when Froststrap is installed (Hotfix 50).
+
+    The Store entry installs the official Froststrap package. The sabyOS
+    Funkstrap for Linux layer (identity PNGs for Roblox games, permission
+    dialog, X11 window control, settings app and launcher wrapper) is added
+    by sabyos-funkstrap-setup. Run it again at boot so the autostart entry,
+    the settings files and the Froststrap launcher follow Froststrap updates.
+    """
+    if os.environ.get("SABYOS_NO_SYSTEMCTL") == "1" and not os.environ.get("SABYOS_ROOT"):
+        return
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    if not (os.path.isfile(root + "/usr/bin/froststrap")
+            or os.path.isfile(root + "/var/lib/dpkg/info/froststrap.list")):
+        return
+    setup = root + "/usr/local/bin/sabyos-funkstrap-setup"
+    if not (os.path.isfile(setup) and os.access(setup, os.X_OK)):
+        return
+    try:
+        subprocess.run([setup, "install", "--all-users", "--no-start"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=60)
+    except Exception:
+        pass
+
+
 def ensure_amd_firmware_upgrade():
-    """Start the driver helper once to install newer AMD firmware (Hotfix 48)."""
+    """Start the driver helper once to install newer AMD firmware (Hotfix 48).
+
+    Hotfix 50: also run it once more for the AMD IP discovery firmware files
+    that Debian does not ship.
+    """
     if os.environ.get("SABYOS_NO_SYSTEMCTL") == "1":
         return
-    if os.path.exists("/var/lib/sabyos/amd-firmware-v1"):
+    if (os.path.exists("/var/lib/sabyos/amd-firmware-v1")
+            and os.path.exists("/var/lib/sabyos/amd-ip-firmware-v1")):
         return
     amd = False
     try:
@@ -2973,11 +3152,12 @@ def main():
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs, ensure_audio_config,
-                 ensure_firefox_video_extension,
+                 ensure_firefox_video_extension, ensure_firefox_speed_prefs,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
                  ensure_gpu_driver_mode, ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
                  ensure_lockdown_ue4ss,
                  ensure_hdmi_fix, ensure_amd_firmware_upgrade,
+                 ensure_funkstrap_bridge,
                  ensure_wifi_stable_mac,
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
                  ensure_low_ram_swap):
