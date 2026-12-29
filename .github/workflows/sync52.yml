@@ -1,0 +1,44 @@
+name: Sync main (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "0271b51740c5d13e46357dd9d989e383c79f7ba93867d6db5184135957217687"
+          tar -xzf /tmp/sync.tgz -C .
+          mkdir -p /tmp/verify/.debug
+          ln -s "$PWD" /tmp/verify/sabyos
+          curl -fsSL -o /tmp/verify/.debug/check52.py "https://pomf2.lain.la/f/acinetfb.txt"
+          python3 tools/verify-update-feed.py
+          python3 /tmp/verify/.debug/check52.py | tail -n 4
+          test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 52 (1.6.0.51): KDE Plasma login loop"
+          git push origin HEAD:main
