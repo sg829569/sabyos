@@ -57,6 +57,7 @@ Installed systems read these files from the public GitHub repository:
       sabyos-update --check
       sudo sabyos-update --apply
       sabyos-update --history
+      sudo sabyos-update --uninstall-last
       sudo sabyos-update --rollback
       sudo sabyos-update --rollback 1.1.0
       sudo sabyos-update --delete-backups
@@ -65,12 +66,25 @@ Installed systems read these files from the public GitHub repository:
   files first. Then it saves the old files and `/etc/sabyos-release` in
   `/var/lib/sabyos-updates/backups/<snapshot>/` and writes
   `/var/lib/sabyos-updates/history.json`.
-- `--rollback` with no version undoes the last update. `--rollback 1.1.0`
-  undoes all updates back to `1.1.0`. Rollback restores the old files and the
-  old version number. If an update fails halfway, the old files are put back
-  at once and the version number is not changed.
-- Rollback does not remove your personal files, apps or settings. Reboot
-  after an update or rollback to make every change active.
+- `--uninstall-last` uninstalls the last update. `--rollback` with no version
+  does the same. `--rollback 1.1.0` undoes all updates back to `1.1.0`.
+  Uninstall puts back the old files and the old version number, removes
+  files that the update added and the old version does not need, and removes
+  empty folders that the update created. If an update fails halfway, the old
+  files are put back at once and the version number is not changed.
+- Important files are never removed or changed by an update or uninstall:
+  `/home`, `/root`, `/boot`, `/etc/passwd`, `/etc/shadow`, `/etc/group`,
+  `/etc/gshadow`, `/etc/sudoers`, `/etc/sudoers.d`, `/etc/fstab`,
+  `/etc/hostname`, `/etc/hosts`, `/etc/machine-id`,
+  `/etc/NetworkManager/system-connections`, `/etc/ssh`, `/etc/ssl/private`,
+  `/var/lib/sabyos-updates` and `/etc/sabyos/installed`. A manifest that
+  lists one of these paths is refused. Saved settings
+  (`/etc/sabyos/update.conf`, `/etc/sabyos/sudo-password`) stay when an
+  update added them.
+- Uninstall does not remove your personal files, apps or settings. Reboot
+  after an update or uninstall to make every change active.
+- The Update app shows an **Uninstall last update** button for the same
+  action and keeps one snapshot per update until you delete old versions.
 - `--delete-backups` deletes all saved old versions and clears the rollback
   history. This frees disk space. The installed system, apps and personal
   files are not removed. The Update app has a **Delete old versions** button

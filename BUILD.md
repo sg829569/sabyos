@@ -572,6 +572,17 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 55 (1.6.0.54) files for a rebuild:** no new files and no new
+packages. Changed files: `usr/local/bin/sabyos-update` (`--uninstall-last`,
+`is_protected`, `keep_on_uninstall`, `PROTECTED_PREFIXES`,
+`PROTECTED_FILES`, `KEEP_ON_UNINSTALL`, `_missing_rel_dirs`, snapshot
+`created_dirs`, rollback removes files and empty folders added by the
+update and keeps important files, `_resolve_entries` refuses important
+paths), `usr/local/bin/sabyos-update-gui` ("Uninstall last update" button,
+new note and question), `etc/sabyos-release`, the release notes,
+`README.md`, `BUILD.md`, `updates/README.md` and
+`tools/build-update-feed.py`. The update feed keeps its file count (701).
+
 **Hotfix 54 (1.6.0.53) files for a rebuild:** no new files. New package:
 `rtkit` (realtime audio priority; installed by `sabyos-installed-fix`).
 Changed files: `usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.53`;

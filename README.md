@@ -315,6 +315,31 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 55 (sabyOS 1.6.0.54):** **Uninstall the last update; important files
+stay safe.**
+
+- **Uninstall the last update (rollback).** The sabyOS Update app now has an
+  **Uninstall last update** button (the rollback card). In a terminal run
+  `sudo sabyos-update --uninstall-last` (`--rollback` still works). It puts
+  back the system files and the version number from before the update. It
+  removes files that the update added and the old version does not need,
+  and removes empty folders that the update created.
+- **Important files are never removed or changed.** Personal files in
+  `/home` and `/root`, `/boot`, accounts (`/etc/passwd`, `/etc/shadow`,
+  `/etc/group`, `/etc/gshadow`, `/etc/sudoers`, `/etc/sudoers.d`),
+  `/etc/fstab`, `/etc/hostname`, `/etc/hosts`, `/etc/machine-id`, saved
+  Wi-Fi profiles (`/etc/NetworkManager/system-connections`), `/etc/ssh`,
+  `/etc/ssl/private`, the update backups in `/var/lib/sabyos-updates` and
+  `/etc/sabyos/installed` are protected. Saved settings
+  (`/etc/sabyos/update.conf`, `/etc/sabyos/sudo-password`) stay when an
+  update added them. An update whose file list contains an important file
+  is refused before any file changes. Uninstall only removes files that the
+  update itself added; old files are put back from the saved copy. If an
+  update fails halfway, all files are put back and the folders it created
+  are removed.
+- Not verified on the laptop hardware: the uninstall feature ran in host
+  tests only; no 1.6.0.53 report was available.
+
 **Hotfix 54 (sabyOS 1.6.0.53):** **Plasma graphics speed on 8 GB machines
 and Funkstrap identity files.**
 
@@ -2425,11 +2450,15 @@ normal Linux programs. Nothing runs in a web page.
   `sabyos-wine-compat` provider package, but not whole desktop packages.
   Install LXDE from sabyOS Store or use the 1.4.0 ISO for the complete LXDE
   desktop; Wine 12 is always downloaded on demand
-- **Rollback.** Before an update changes any file, the old files and
-  `/etc/sabyos-release` are saved under `/var/lib/sabyos-updates/backups/`.
-  Roll back the last update in the Update app, or use
-  `sudo sabyos-update --rollback`. To go back to a specific version, use
-  `sudo sabyos-update --rollback 1.1.0`. `sabyos-update --history` shows the
+- **Uninstall the last update (rollback).** Before an update changes any
+  file, the old files and `/etc/sabyos-release` are saved under
+  `/var/lib/sabyos-updates/backups/`. Uninstall the last update in the
+  Update app (**Uninstall last update**), or use
+  `sudo sabyos-update --uninstall-last` (or `--rollback`). Uninstall puts
+  back the old files, removes files and empty folders that the update added
+  and the old version does not need, and keeps personal files, apps,
+  settings and important system files. To go back to a specific version,
+  use `sudo sabyos-update --rollback 1.1.0`. `sabyos-update --history` shows the
   saved snapshots and their size. Use **Delete old versions** in the Update
   app or `sudo sabyos-update --delete-backups` to remove all saved old
   versions and free disk space. You cannot roll back after this. If an update

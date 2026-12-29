@@ -3,6 +3,7 @@
 #
 #   sabyos-update --check                 check the selected channel
 #   sabyos-update --apply                 download, verify and install it
+#   sabyos-update --uninstall-last        uninstall the last update (rollback)
 #   sabyos-update --rollback [VERSION]    undo the last update or go back to VERSION
 #   sabyos-update --history               show saved rollback snapshots
 #   sabyos-update --delete-backups        delete old versions to free disk space
@@ -20,6 +21,10 @@
 # Before an update changes any file, the old files and /etc/sabyos-release
 # are saved under /var/lib/sabyos-updates/backups/. Every update can be
 # rolled back to the version it replaced, even after a reboot.
+# Uninstalling the last update removes files that the update added and the
+# old version does not need, and empty folders that the update created.
+# Important files (user data, accounts, boot files, saved settings and the
+# update backups) are never removed or overwritten by an update or rollback.
 import datetime
 import hashlib
 import json
@@ -42,6 +47,83 @@ USER_AGENT = "sabyOS-Update/2.0"
 STATE_DIR = "/var/lib/sabyos-updates"
 MAX_MANIFEST = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
+
+# Important files that an update, an uninstall or a rollback must never
+# remove or change. They hold user data, accounts, boot files, network
+# secrets and the update backups. No update manifest may list them.
+PROTECTED_PREFIXES = (
+    "home/",
+    "root/",
+    "boot/",
+    "var/",
+    "proc/",
+    "sys/",
+    "dev/",
+    "run/",
+    "tmp/",
+    "etc/sudoers.d/",
+    "etc/NetworkManager/system-connections/",
+    "etc/ssh/",
+    "etc/ssl/private/",
+)
+PROTECTED_FILES = {
+    "etc/passwd",
+    "etc/shadow",
+    "etc/group",
+    "etc/gshadow",
+    "etc/sudoers",
+    "etc/fstab",
+    "etc/hostname",
+    "etc/hosts",
+    "etc/machine-id",
+    "etc/sabyos/installed",
+}
+# Settings files that stay when an update added them, so an uninstall never
+# deletes saved user settings.
+KEEP_ON_UNINSTALL = {
+    "etc/sabyos/update.conf",
+    "etc/sabyos/sudo-password",
+}
+
+
+def is_protected(rel):
+    """True for important files that an update or uninstall must not touch."""
+    rel = str(rel or "").lstrip("/")
+    if not rel:
+        return True
+    if rel in PROTECTED_FILES:
+        return True
+    return any(rel.startswith(prefix) for prefix in PROTECTED_PREFIXES)
+
+
+def keep_on_uninstall(rel):
+    """True when an uninstall must not remove this file if the update added it."""
+    rel = str(rel or "").lstrip("/")
+    return is_protected(rel) or rel in KEEP_ON_UNINSTALL
+
+
+def _missing_rel_dirs(rel):
+    """Parent folders of rel that do not exist yet, top-down, as relative paths."""
+    parts = rel.split("/")[:-1]
+    missing = []
+    current = ""
+    for part in parts:
+        current = (current + "/" + part) if current else part
+        full = os.path.join(root_dir().rstrip("/") + "/", current)
+        if not os.path.isdir(full):
+            missing.append(current)
+    return missing
+
+
+def _empty_summary():
+    return {"restored": 0, "removed": 0, "removed_dirs": 0,
+            "kept_important": []}
+
+
+def _merge_summary(target, part):
+    for key in ("restored", "removed", "removed_dirs"):
+        target[key] += part[key]
+    target["kept_important"].extend(part["kept_important"])
 
 
 def root_dir():
@@ -485,7 +567,7 @@ def do_check(quiet, channel_override=None, as_json=False):
         print("Install it with: sabyos-update --apply")
     if info["rollback_to"]:
         print(
-            "You can undo it later with: sabyos-update --rollback"
+            "You can uninstall it later with: sudo sabyos-update --uninstall-last"
         )
     print("Or open the sabyOS Update app from the Start menu.")
     return 0
@@ -533,6 +615,8 @@ def _resolve_entries(manifest, url):
         rel = _valid_rel(entry.get("path"))
         if not rel:
             raise RuntimeError("Skipping bad path: %r" % entry.get("path"))
+        if is_protected(rel):
+            raise RuntimeError("The update tries to change an important file: %s" % rel)
         if rel in seen:
             raise RuntimeError("Duplicate path in the update manifest: %s" % rel)
         seen.add(rel)
@@ -612,8 +696,15 @@ def _safe_unlink(path):
         pass
 
 
-def _restore_record(snapshot, record):
-    """Put back the files saved by one snapshot record."""
+def _restore_record(snapshot, record, summary=None):
+    """Put back the files saved by one snapshot record.
+
+    Files that the update added are removed when the old version does not
+    need them. Empty folders that the update created are removed too.
+    Important files and saved settings are never removed.
+    """
+    if summary is None:
+        summary = _empty_summary()
     for item in record.get("files", []):
         rel = _valid_rel(item.get("path"))
         if not rel:
@@ -621,6 +712,9 @@ def _restore_record(snapshot, record):
         dest = os.path.join(root_dir().rstrip("/") + "/", rel)
         backup_rel = item.get("backup") or ""
         if item.get("existed"):
+            if is_protected(rel):
+                summary["kept_important"].append(rel)
+                continue
             backup = os.path.join(snapshot, backup_rel)
             if not backup_rel or not os.path.isfile(backup):
                 raise RuntimeError("Backup file is missing for %s" % rel)
@@ -634,8 +728,28 @@ def _restore_record(snapshot, record):
                 os.replace(tmp, dest)
             finally:
                 _safe_unlink(tmp)
+            summary["restored"] += 1
         else:
-            _safe_unlink(dest)
+            if keep_on_uninstall(rel):
+                if os.path.lexists(dest):
+                    summary["kept_important"].append(rel)
+                continue
+            if os.path.lexists(dest) and not (os.path.isdir(dest) and not os.path.islink(dest)):
+                _safe_unlink(dest)
+                summary["removed"] += 1
+    created = sorted(record.get("created_dirs") or [],
+                     key=lambda d: str(d).count("/"), reverse=True)
+    for rel_dir in created:
+        rel_dir = _valid_rel(rel_dir)
+        if not rel_dir or keep_on_uninstall(rel_dir + "/"):
+            continue
+        path = os.path.join(root_dir().rstrip("/") + "/", rel_dir)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path) and not os.listdir(path):
+                os.rmdir(path)
+                summary["removed_dirs"] += 1
+        except OSError:
+            pass
     release = root_dir() + "/etc/sabyos-release"
     save_release = os.path.join(snapshot, "release")
     if record.get("release_existed"):
@@ -703,6 +817,7 @@ def do_apply(channel_override=None):
     stage = tempfile.mkdtemp(prefix="stage-", dir=state_root())
     snapshot = None
     records = []
+    created_dirs = []
     release_existed = False
     try:
         print("Downloading sabyOS %s from the %s channel..." % (remote, channel))
@@ -749,6 +864,10 @@ def do_apply(channel_override=None):
                 "path": rel, "existed": existed, "backup": backup_rel,
                 "mode": mode,
             })
+        for entry in needed:
+            for rel_dir in _missing_rel_dirs(entry["path"]):
+                if rel_dir not in created_dirs:
+                    created_dirs.append(rel_dir)
         meta = {
             "id": os.path.basename(snapshot),
             "from_version": local,
@@ -757,6 +876,7 @@ def do_apply(channel_override=None):
             "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
             "notes": (manifest.get("notes") or "").strip(),
             "release_existed": release_existed,
+            "created_dirs": created_dirs,
             "files": records,
         }
         _atomic_write(os.path.join(snapshot, "meta.json"),
@@ -798,7 +918,8 @@ def do_apply(channel_override=None):
         save_history(history)
         _run_installed_fix()
         print("sabyOS %s is installed. Reboot to be sure every change is active." % remote)
-        print("To undo this update later: sabyos-update --rollback")
+        print("To uninstall this update later: sudo sabyos-update --uninstall-last")
+        print("(or sudo sabyos-update --rollback)")
         live_note()
         return 0
     except Exception as exc:
@@ -809,6 +930,7 @@ def do_apply(channel_override=None):
                     _restore_record(snapshot, {
                         "files": records,
                         "release_existed": release_existed,
+                        "created_dirs": created_dirs,
                     })
             except Exception:
                 pass
@@ -971,6 +1093,7 @@ def do_apply_staged():
         snapshot = os.path.join(backups_dir(), "%s-%d" % (snap_id, suffix))
     snapshot_created = False
     records = []
+    created_dirs = []
     release = root_dir() + "/etc/sabyos-release"
     release_existed = os.path.isfile(release)
     result = {"ok": False, "version": remote, "from_version": local,
@@ -994,11 +1117,16 @@ def do_apply_staged():
                 mode = stat.S_IMODE(os.stat(dest).st_mode)
             records.append({"path": rel, "existed": existed,
                             "backup": backup_rel, "mode": mode})
+        for entry, _staged_file in staged:
+            for rel_dir in _missing_rel_dirs(entry["path"]):
+                if rel_dir not in created_dirs:
+                    created_dirs.append(rel_dir)
         meta = {
             "id": os.path.basename(snapshot), "from_version": local,
             "to_version": remote, "channel": channel,
             "timestamp": now, "notes": (pending.get("notes") or "").strip(),
-            "release_existed": release_existed, "files": records,
+            "release_existed": release_existed, "created_dirs": created_dirs,
+            "files": records,
         }
         _atomic_write(os.path.join(snapshot, "meta.json"),
                       json.dumps(meta, indent=2) + "\n", 0o644)
@@ -1041,7 +1169,8 @@ def do_apply_staged():
         if snapshot_created and os.path.isdir(snapshot):
             try:
                 _restore_record(snapshot, {"files": records,
-                                           "release_existed": release_existed})
+                                           "release_existed": release_existed,
+                                           "created_dirs": created_dirs})
             except Exception:
                 pass
             shutil.rmtree(snapshot, ignore_errors=True)
@@ -1121,12 +1250,26 @@ def do_rollback(target=None):
             if meta.get("release_existed") and not os.path.isfile(os.path.join(snapshot, "release")):
                 raise RuntimeError("Snapshot %s has no release backup" % snap_id)
             prepared.append((record, snapshot, meta))
-        print("Rolling back sabyOS %s to %s..." % (current, expected))
+        print("Uninstalling sabyOS %s and going back to %s..." % (current, expected))
+        summary = _empty_summary()
         for record, snapshot, meta in reversed(prepared):
-            _restore_record(snapshot, meta)
+            part = _empty_summary()
+            _restore_record(snapshot, meta, part)
+            _merge_summary(summary, part)
             print("  restored state before %s (from %s)" % (
                 record.get("to_version"), record.get("from_version")))
         save_history(history[:start])
+        line = "  restored %d files, removed %d files added by the update" % (
+            summary["restored"], summary["removed"])
+        if summary["removed_dirs"]:
+            line += ", removed %d empty folders" % summary["removed_dirs"]
+        print(line + ".")
+        if summary["kept_important"]:
+            shown = ", ".join(summary["kept_important"][:5])
+            if len(summary["kept_important"]) > 5:
+                shown += ", ..."
+            print("  kept %d important files: %s" % (
+                len(summary["kept_important"]), shown))
         print("sabyOS %s is restored. Reboot to be sure every change is reversed." % expected)
         return 0
     except Exception as exc:
@@ -1158,6 +1301,7 @@ def do_history(as_json=False):
             record.get("from_version"), record.get("to_version"),
             record.get("channel"), record.get("timestamp"), record.get("id")))
     print("Saved old versions use %s." % format_bytes(size))
+    print("Uninstall the last update with: sudo sabyos-update --uninstall-last")
     print("Roll back with: sabyos-update --rollback [VERSION]")
     print("Delete old versions with: sabyos-update --delete-backups")
     return 0
@@ -1235,6 +1379,7 @@ def usage():
   sabyos-update --apply-staged        offline install (used at boot)
   sabyos-update --apply [--channel stable|beta]
                                       download and install now (legacy/live)
+  sabyos-update --uninstall-last      uninstall the last update (same as --rollback)
   sabyos-update --rollback [VERSION]  undo the last update or go back
   sabyos-update --history [--json]
   sabyos-update --delete-backups         delete saved old versions to free space
@@ -1252,7 +1397,10 @@ Channels:
   stable   tested releases for normal users
   beta     hotfixes and test updates first
 
-Updates save the old files so you can always roll back.""")
+Updates save the old files, so you can uninstall the last update. Uninstall
+removes files and empty folders that the update added and the old version
+does not need. Your personal files, apps, settings and important system
+files are not removed.""")
 
 
 def main():
@@ -1289,6 +1437,8 @@ def main():
             return do_restart()
         if "--apply" in action_args:
             return do_apply(channel_override)
+        if "--uninstall-last" in action_args:
+            return do_rollback(None)
         if "--rollback" in action_args:
             idx = action_args.index("--rollback")
             target = None

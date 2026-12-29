@@ -1844,3 +1844,23 @@ Hotfix 54 (sabyOS 1.6.0.53).
     no 1.6.0.52 report was available. If Plasma is still slow or Funkstrap
     still does not work, log in to Plasma (or LXDE), open sabyOS Report
     and send the report.
+
+Hotfix 55 (sabyOS 1.6.0.54).
+
+  * Uninstall the last update: the sabyOS Update app has a new "Uninstall
+    last update" button, and the new command sudo sabyos-update
+    --uninstall-last does the same as --rollback. It puts back the system
+    files and the version from before the update.
+  * Files that are not needed: uninstall removes files that the update
+    added and the old version does not need, and removes empty folders that
+    the update created.
+  * Important files are protected: /home, /root, /boot, /etc/passwd,
+    /etc/shadow, /etc/group, /etc/gshadow, /etc/sudoers, /etc/sudoers.d,
+    /etc/fstab, /etc/hostname, /etc/hosts, /etc/machine-id,
+    /etc/NetworkManager/system-connections, /etc/ssh, /etc/ssl/private,
+    /var/lib/sabyos-updates and /etc/sabyos/installed are never removed or
+    changed by an update or uninstall. Saved settings
+    (/etc/sabyos/update.conf, /etc/sabyos/sudo-password) are kept when an
+    update added them.
+  * Not verified on the laptop hardware: the uninstall feature ran in host
+    tests only; no 1.6.0.53 report was available.

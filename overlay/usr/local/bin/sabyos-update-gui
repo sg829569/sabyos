@@ -4,8 +4,10 @@
 It uses the same sabyos-update engine as the command line:
   stable channel = normal tested releases
   beta channel   = hotfixes and test updates first
-Every update saves a rollback snapshot. The Roll back button restores an
-older version without needing the USB stick.
+Every update saves a rollback snapshot. The Uninstall last update button
+puts back an older version without needing the USB stick. It removes files
+and empty folders that the update added and the old version does not need,
+and keeps personal files and important system files.
 """
 import sys as _sabyos_sys
 if "/usr/lib/python3/dist-packages" not in _sabyos_sys.path:
@@ -316,14 +318,14 @@ class UpdateWindow(QtWidgets.QMainWindow):
         rl = QtWidgets.QVBoxLayout(rollback_card)
         rl.setContentsMargins(16, 12, 16, 12)
         rl.setSpacing(6)
-        rt = QtWidgets.QLabel("Rollback")
+        rt = QtWidgets.QLabel("Uninstall last update (rollback)")
         rt.setObjectName("cardTitle")
         rl.addWidget(rt)
         rrow = QtWidgets.QHBoxLayout()
         self.rollback_combo = QtWidgets.QComboBox()
         self.rollback_combo.setMinimumWidth(260)
         rrow.addWidget(self.rollback_combo, 1)
-        self.rollback_btn = QtWidgets.QPushButton("Roll back")
+        self.rollback_btn = QtWidgets.QPushButton("Uninstall last update")
         self.rollback_btn.setObjectName("danger")
         self.rollback_btn.clicked.connect(self.rollback)
         rrow.addWidget(self.rollback_btn)
@@ -340,8 +342,10 @@ class UpdateWindow(QtWidgets.QMainWindow):
         self.old_versions_label.setObjectName("muted")
         rl.addWidget(self.old_versions_label)
         self.rollback_note = QtWidgets.QLabel(
-            "Rollback restores the version saved before your last sabyOS update. "
-            "Your personal files and installed apps are not removed. "
+            "Uninstall last update puts back the system files from before your "
+            "last sabyOS update and removes files and empty folders that the "
+            "update added and the old version does not need. Your personal files, "
+            "apps, settings and important system files are not removed. "
             "Saved old versions use disk space; Delete old versions frees it."
         )
         self.rollback_note.setObjectName("muted")
@@ -735,7 +739,7 @@ class UpdateWindow(QtWidgets.QMainWindow):
 
     def _after_apply(self, code):
         if code == 0:
-            self.append_log("Update installed. You can roll back from this window at any time.")
+            self.append_log("Update installed. You can uninstall it from this window at any time.")
         self.refresh_state()
 
     def rollback(self):
@@ -743,9 +747,11 @@ class UpdateWindow(QtWidgets.QMainWindow):
         if not target:
             return
         answer = QtWidgets.QMessageBox.question(
-            self, "Roll back sabyOS",
-            "Roll back to sabyOS %s?\n\n"
-            "The files changed by later updates are restored to their older versions." % target,
+            self, "Uninstall last update",
+            "Uninstall the last update and go back to sabyOS %s?\n\n"
+            "Files added by the update are removed. System files changed by the "
+            "update are put back to their older versions. Your personal files, "
+            "apps, settings and important system files are not removed." % target,
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.No)
         if answer != QtWidgets.QMessageBox.Yes:
@@ -757,7 +763,7 @@ class UpdateWindow(QtWidgets.QMainWindow):
 
     def _after_rollback(self, code):
         if code == 0:
-            self.append_log("Rollback finished. Reboot to be sure every change is reversed.")
+            self.append_log("Uninstall finished. Reboot to be sure every change is reversed.")
         self.refresh_state()
 
     def delete_old_versions(self):
