@@ -201,6 +201,49 @@ def bridge_pid(name):
     return 0
 
 
+def session_display_env(name, entry, runtime):
+    """Return (DISPLAY, XAUTHORITY, DBUS address) of the user's X11 session.
+
+    pkexec and sudo do not pass the XAUTHORITY file of the Plasma session
+    (SDDM uses /run/user/<uid>/xauth_*), so ask the user's systemd manager
+    for the graphical session variables and fall back to the usual files.
+    """
+    info = {}
+    systemctl = shutil.which("systemctl") or "/usr/bin/systemctl"
+    argv = None
+    if os.geteuid() == entry.pw_uid:
+        argv = [systemctl, "--user", "show-environment"]
+    elif os.geteuid() == 0:
+        runuser = shutil.which("runuser") or "/usr/sbin/runuser"
+        argv = [runuser, "-u", name, "--", systemctl, "--user", "show-environment"]
+    if argv:
+        try:
+            res = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True, timeout=8)
+            for line in (res.stdout or "").splitlines():
+                if "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+                    info[key] = value.strip()
+        except Exception:
+            pass
+    display = info.get("DISPLAY") or os.environ.get("DISPLAY") or ":0"
+    xauth = info.get("XAUTHORITY") or os.environ.get("XAUTHORITY") or ""
+    if not xauth or not os.path.isfile(xauth):
+        candidates = [os.path.join(entry.pw_dir, ".Xauthority")]
+        try:
+            for item in sorted(os.listdir(runtime)):
+                if item.startswith("xauth_"):
+                    candidates.append(os.path.join(runtime, item))
+        except OSError:
+            pass
+        candidates.append(os.path.join(runtime, "Xauthority"))
+        xauth = next((path for path in candidates if os.path.isfile(path)), "")
+    dbus = info.get("DBUS_SESSION_BUS_ADDRESS") or ("unix:path=%s/bus" % runtime)
+    return display, xauth, dbus
+
+
 def start_bridge(name):
     """Start the bridge in the user's graphical session (best effort)."""
     entry = user_entry(name)
@@ -211,17 +254,15 @@ def start_bridge(name):
     runtime = "/run/user/%d" % entry.pw_uid
     if not os.path.isdir(runtime):
         return False  # no active login session; the autostart entry starts it next time
-    display = os.environ.get("DISPLAY", "")
-    if not display:
-        display = ":0"
+    display, xauth, dbus = session_display_env(name, entry, runtime)
     env = {
         "HOME": entry.pw_dir,
         "USER": name,
         "LOGNAME": name,
         "DISPLAY": display,
-        "XAUTHORITY": os.environ.get("XAUTHORITY") or os.path.join(entry.pw_dir, ".Xauthority"),
+        "XAUTHORITY": xauth,
         "XDG_RUNTIME_DIR": runtime,
-        "DBUS_SESSION_BUS_ADDRESS": "unix:path=%s/bus" % runtime,
+        "DBUS_SESSION_BUS_ADDRESS": dbus,
         "PATH": "/usr/local/bin:/usr/bin:/bin",
     }
     if os.geteuid() == entry.pw_uid:

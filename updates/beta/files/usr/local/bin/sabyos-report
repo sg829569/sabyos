@@ -219,6 +219,39 @@ def plasma_login_section():
         lines.append("  /var/lib/sabyos/plasma-session.log (last lines):")
         lines.extend("    " + ln[:220] for ln in tail(plog, 8).splitlines())
     home = os.path.expanduser("~")
+    for name in ("kwinrc", "kwin_x11rc"):
+        path = os.path.join(home, ".config", name)
+        text = read_text(path)
+        if not text:
+            continue
+        values = []
+        section_name = ""
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                section_name = s
+            elif section_name == "[Compositing]" and "=" in s:
+                key, value = s.split("=", 1)
+                if key.strip() in ("Enabled", "OpenGLIsUnsafe", "Backend", "AllowTearing"):
+                    values.append("%s=%s" % (key.strip(), value.strip()))
+        if values:
+            lines.append("  %s [Compositing]: %s" % (name, ", ".join(values)))
+    sk = read_text(os.path.join(home, ".config", "startkderc"))
+    if sk:
+        vals = [ln.strip() for ln in sk.splitlines()
+                if ln.strip().lower().startswith("systemdboot")]
+        lines.append("  startkderc: %s" % (" | ".join(vals) or "(no systemdBoot key)"))
+    if which_cmd("pgrep"):
+        kpids = run(["pgrep", "-u", str(os.getuid()), "-x", "kwin_x11"], 6).split()
+        for pid in kpids[:2]:
+            flags = [item for item in read_text("/proc/%s/environ" % pid).split("\0")
+                     if item.startswith(("LIBGL_ALWAYS_SOFTWARE=", "KWIN_COMPOSE=",
+                                         "MESA_LOADER_DRIVER_OVERRIDE="))]
+            lines.append("  kwin_x11 (PID %s) environment flags: %s"
+                         % (pid, ", ".join(flags) or "none (hardware compositing)"))
+    cleanup = os.path.join(home, ".local", "state", "sabyos", "retry-settings-cleanup-v1")
+    if os.path.isfile(cleanup):
+        lines.append("  old retry settings cleanup: %s" % (read_text(cleanup)[:120] or "done"))
     runlog = read_text(os.path.join(home, ".local", "state", "sabyos",
                                     "plasma-session-run.log"))
     if runlog:
@@ -445,6 +478,37 @@ def audio_section():
                      % (mod, "loaded" if os.path.isdir("/sys/module/" + mod) else "not loaded"))
     ac = read_text("/etc/modprobe.d/sabyos-audio.conf")
     lines.append("  sabyos-audio.conf: %s" % (ac.replace("\n", " | ")[:200] or "missing"))
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
+    for path in (os.path.join(runtime, "pulse", "native"),
+                 "/etc/xdg/autostart/pulseaudio.desktop"):
+        lines.append("  %s: %s" % (path, "present" if os.path.exists(path) else "missing"))
+    if which_cmd("systemctl"):
+        states = []
+        for unit in ("pipewire.service", "pipewire.socket", "pipewire-pulse.service",
+                     "pipewire-pulse.socket", "wireplumber.service",
+                     "pulseaudio.service", "pulseaudio.socket"):
+            active = run(["systemctl", "--user", "is-active", unit], 6)
+            enabled = run(["systemctl", "--user", "is-enabled", unit], 6)
+            states.append("%s=%s/%s" % (unit,
+                                        active.splitlines()[0] if active else "?",
+                                        enabled.splitlines()[0] if enabled else "?"))
+        lines.append("  user units (active/enabled): %s" % " ".join(states))
+    if which_cmd("ps"):
+        procs = run(["ps", "-u", str(os.getuid()), "-o", "comm="], 6)
+        names = []
+        for ln in procs.splitlines():
+            name = ln.strip()
+            if name in ("pipewire", "pipewire-pulse", "wireplumber", "pulseaudio") and name not in names:
+                names.append(name)
+        lines.append("  audio processes: %s" % (", ".join(names) or "none"))
+    if which_cmd("dpkg-query"):
+        pkgs = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n",
+                    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio",
+                    "pulseaudio-utils", "plasma-pa"], 8)
+        lines.append("  audio packages:")
+        for ln in (pkgs.splitlines() or ["(no output)"]):
+            if ln.strip():
+                lines.append("    " + ln.strip()[:160])
     return "\n".join(lines)
 
 
@@ -786,6 +850,13 @@ def funkstrap_section():
         lines.append("  Sober (Flatpak): %s" % (sober[0] if sober else "not installed"))
     sober_dir = os.path.join(home, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
     lines.append("  Sober data dir: %s" % ("present" if os.path.isdir(sober_dir) else "missing"))
+    var_app = os.path.join(home, ".var", "app", "org.vinegarhq.Sober")
+    if os.path.islink(var_app):
+        lines.append("  Sober data symlink: %s -> %s" % (var_app, os.readlink(var_app)))
+    else:
+        lines.append("  Sober data symlink: no (normal Flatpak folder)")
+    lines.append("  Sober assets/content folder: %s"
+                 % ("present" if os.path.isdir(os.path.join(sober_dir, "assets", "content")) else "missing"))
     for rel in ("asset_overlay/content/bloxstrap", "assets/content/bloxstrap"):
         folder = os.path.join(sober_dir, rel)
         try:
@@ -811,6 +882,9 @@ def funkstrap_section():
         if enabled:
             lines.append("    enabled.png lookups in Sober log (last): %s"
                          % enabled[-1].strip()[:200])
+        folder = [ln for ln in all_lines if "setAssetFolder" in ln]
+        if folder:
+            lines.append("    asset folder in Sober log: %s" % folder[-1].strip()[:200])
     else:
         lines.append("  Sober latest.log: missing or empty (%s)" % logpath)
     blog = read_text(os.path.join(home, ".local", "state", "sabyos", "funkstrap-bridge.log"))

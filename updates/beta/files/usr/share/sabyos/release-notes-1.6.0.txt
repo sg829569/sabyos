@@ -1759,3 +1759,46 @@ Hotfix 52 (sabyOS 1.6.0.51).
     laptop after update 1.6.0.50, but no new report log was available.
     The wrapper tests ran on the build host. If Plasma still does not
     load, log in to LXDE, open sabyOS Report and send the report.
+
+Hotfix 53 (sabyOS 1.6.0.52).
+
+  * Graphics speed: Plasma ran slow with a low frame rate because the
+    retry settings of sabyOS 1.6.0.50 stayed on every login (classic boot
+    and KWin compositing off, written without a marker). The Plasma
+    wrapper now removes these old leftovers once (marker
+    retry-settings-cleanup-v1): KWin compositing is on again
+    ([Compositing] Enabled=true, OpenGLIsUnsafe=false) and the
+    classic-boot key is removed from ~/.config/startkderc.
+  * Sound in Plasma ("No output or input devices found"): PulseAudio 16.1
+    and PipeWire both own the PulseAudio socket. When PulseAudio wins,
+    PipeWire already holds the sound card and PulseAudio has no sinks or
+    sources. sabyOS now uses PipeWire only: sabyos-installed-fix installs
+    pipewire, pipewire-pulse, wireplumber and pulseaudio-utils and removes
+    pulseaudio; sabyos-audio-user stops and masks the PulseAudio user
+    units, starts pipewire.socket, pipewire-pulse.socket and wireplumber
+    at login, and the Plasma wrapper starts this before Plasma. The
+    unmute autostart entry also runs in LXDE. The Plasma package lists
+    and the Store Plasma extension include the PipeWire packages.
+  * Funkstrap: allowed games get their <universeId>.png permission file
+    before Sober starts (at bridge start, at login and with
+    --write-identity), so Sober reads it from asset_overlay when the app
+    starts. Allowed PNGs are kept when another game joins; PNGs of
+    blocked or removed games are deleted. After you allow a new game,
+    leave and rejoin the game if it does not use the permission yet (a
+    notification says so). The bridge reconnects X11 if the display was
+    not ready at start
+    and finds the session XAUTHORITY file; sabyos-funkstrap-setup asks
+    the user's systemd manager for DISPLAY and XAUTHORITY when it starts
+    the bridge from the Store.
+  * AMD graphics firmware: the pinned linux-firmware download URLs and
+    SHA-256 values of sabyos-amd-ip-firmware were checked again; they
+    match (no new driver file was needed).
+  * sabyOS Report: the audio section shows PipeWire/PulseAudio user unit
+    states, audio processes, the audio packages and the pulse socket;
+    the Plasma login section shows kwinrc/kwin_x11rc [Compositing],
+    startkderc systemdBoot, the kwin_x11 environment flags and the
+    cleanup marker; the Funkstrap section shows the Sober data symlink,
+    assets/content and the setAssetFolder log line.
+  * Not verified on the laptop hardware: the fixes ran in host tests
+    only; no 1.6.0.51 report was available. If a problem stays, log in
+    to LXDE or Plasma, open sabyOS Report and send the report.

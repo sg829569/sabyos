@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""sabyOS Funkstrap bridge for Froststrap and Sober (Hotfix 50).
+"""sabyOS Funkstrap bridge for Froststrap and Sober (Hotfix 50, 53).
 
 Funkstrap (Windows) integrates with Roblox games (for example Project:
 Afternight) through four things:
@@ -13,7 +13,10 @@ Froststrap on Linux reads the same log lines, but it does not write the
 identity PNGs, has no permission dialog and cannot control the Linux window.
 This bridge adds those parts for Sober (Flatpak org.vinegarhq.Sober):
   * writes enabled.png and <universeId>.png into Sober's asset overlay
-    (and into the merged assets folder while Sober is running),
+    (and into the merged assets folder while Sober is running). The
+    <universeId>.png files for all allowed games are written before Sober
+    starts (at bridge start, at login and with --write-identity), so Sober
+    has the files when it reads asset_overlay at app start,
   * follows ~/.var/app/org.vinegarhq.Sober/data/sober/sober_logs/latest.log,
   * shows a permission dialog on RequestWindowPermission,
   * controls the Sober X11 window with libX11 (move/resize, title,
@@ -120,6 +123,29 @@ def log(message):
         try:
             sys.stderr.write(line + "\n")
             sys.stderr.flush()
+        except OSError:
+            pass
+
+
+def notify(title, caption, duration=5):
+    """Show a desktop notification (best effort)."""
+    notify_cmd = shutil.which("notify-send")
+    if notify_cmd:
+        try:
+            subprocess.Popen([notify_cmd, "-a", "Funkstrap", "-i", "applications-games",
+                              "-t", str(duration * 1000), title, caption],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+        except OSError:
+            pass
+    kdialog = shutil.which("kdialog")
+    if kdialog:
+        try:
+            subprocess.Popen([kdialog, "--title", title, "--passivepopup", caption,
+                              str(duration)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             pass
 
@@ -282,16 +308,41 @@ def universe_allowed(cfg, universe):
     return bool(cfg["window_allow_all"] or universe in cfg["window_allowed_universes"])
 
 
-def update_exposed(cfg, universe):
-    """Write enabled.png and the current <universeId>.png like Funkstrap.
+def wanted_universes(cfg, universe, active):
+    """Universe IDs whose <id>.png files must exist right now."""
+    if not active:
+        return set()
+    wanted = set()
+    blocked = set(cfg.get("window_blocked_universes") or [])
+    for value in cfg.get("window_allowed_universes") or []:
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            continue
+        if value > 0 and value not in blocked:
+            wanted.add(value)
+    if universe > 0 and universe_allowed(cfg, universe):
+        wanted.add(int(universe))
+    return wanted
 
-    Other <universeId>.png files are removed, so one game cannot see the
-    permissions of another game.
+
+def update_exposed(cfg, universe):
+    """Write enabled.png and <universeId>.png for every allowed game.
+
+    Sober reads its asset_overlay/content folder when the app starts. A
+    game that is allowed must already have its <universeId>.png file before
+    Sober starts (Hotfix 53), so this writes the file for every universe in
+    window_allowed_universes at bridge start and when the settings change,
+    and keeps those files. Files for blocked, unknown and removed games are
+    deleted. With allow-all, the current game's file is written on game join
+    (the log line appears just after Sober starts).
     """
     active = bool(cfg["enabled"] and cfg["use_window_control"])
-    allowed = active and universe_allowed(cfg, universe)
+    wanted = wanted_universes(cfg, universe, active)
+    wanted_names = {"%d.png" % value for value in wanted}
     dirs = bloxstrap_dirs(create=active)
     if active:
+        png = permission_png(cfg)
         for folder in dirs:
             write_file_atomic(os.path.join(folder, "enabled.png"), ENABLED_PNG)
             try:
@@ -301,13 +352,17 @@ def update_exposed(cfg, universe):
             for name in names:
                 if not re.fullmatch(r"\d+\.png", name):
                     continue
-                # Clear the old game's file and also the current game's file
-                # when it is blocked or not allowed any more.
-                if name != "%d.png" % universe or not allowed:
+                if name not in wanted_names:
                     remove_quiet(os.path.join(folder, name))
-            if allowed:
-                write_file_atomic(os.path.join(folder, "%d.png" % universe),
-                                  permission_png(cfg))
+            for name in wanted_names:
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, "rb") as fh:
+                        if fh.read() == png:
+                            continue
+                except OSError:
+                    pass
+                write_file_atomic(path, png)
         return dirs
     for folder in dirs:
         try:
@@ -507,11 +562,49 @@ class X11:
         L.XSetErrorHandler(ctypes.cast(self._error_handler, ctypes.c_void_p))
         self.dpy = L.XOpenDisplay(None)
         if not self.dpy:
+            self.dpy = self._open_with_authority_file(L)
+        if not self.dpy:
             self.lib = None
             return
         self.screen = L.XDefaultScreen(self.dpy)
         self.root = L.XDefaultRootWindow(self.dpy)
         self._atoms = {}
+
+    def _open_with_authority_file(self, lib):
+        """Try the usual Xauthority files when XAUTHORITY is unset or wrong.
+
+        A bridge started by the Store (pkexec/root) may not have the
+        XAUTHORITY path of the Plasma session (/run/user/<uid>/xauth_*).
+        """
+        uid = os.getuid()
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % uid)
+        candidates = []
+        if os.environ.get("XAUTHORITY"):
+            candidates.append(os.environ["XAUTHORITY"])
+        candidates.append(os.path.join(os.path.expanduser("~"), ".Xauthority"))
+        try:
+            for name in sorted(os.listdir(runtime)):
+                if name.startswith("xauth_"):
+                    candidates.append(os.path.join(runtime, name))
+        except OSError:
+            pass
+        candidates.append(os.path.join(runtime, "Xauthority"))
+        seen = set()
+        old = os.environ.get("XAUTHORITY")
+        for path in candidates:
+            if not path or path in seen or not os.path.isfile(path):
+                continue
+            seen.add(path)
+            os.environ["XAUTHORITY"] = path
+            dpy = lib.XOpenDisplay(None)
+            if dpy:
+                log("X11 display opened with XAUTHORITY=%s" % path)
+                return dpy
+        if old is None:
+            os.environ.pop("XAUTHORITY", None)
+        else:
+            os.environ["XAUTHORITY"] = old
+        return None
 
     def ok(self):
         return bool(self.lib and self.dpy)
@@ -822,8 +915,25 @@ class WindowController:
         self.transparency = 1.0
         self.borderless = False
 
+    def reconnect_x11(self):
+        """Try again to open the X display when it was not available at start."""
+        if self.x11.ok():
+            return True
+        try:
+            x11 = X11()
+        except Exception as exc:
+            log("X11 reconnect failed: %s" % exc)
+            return False
+        if x11.ok():
+            self.x11 = x11
+            log("X11 window control connected")
+            return True
+        return False
+
     def handle(self, command, data, cfg, allowed):
         """Run one Funkstrap WindowController command. Return True if known."""
+        if not self.x11.ok():
+            self.reconnect_x11()
         if command == "SetWindowTitle":
             if not self.x11.ok():
                 return True
@@ -1046,7 +1156,7 @@ class Bridge:
         return True
 
     def apply_identity(self):
-        update_exposed(self.cfg, self.state["universe"])
+        return update_exposed(self.cfg, self.state["universe"])
 
     def handle_line(self, line):
         universe = log_universe(line)
@@ -1114,6 +1224,10 @@ class Bridge:
         self.cfg = save_config(cfg)
         self.stamp = config_stamp()
         update_exposed(self.cfg, universe)
+        if rc in (0, 20):
+            log("permission files updated for universe %d" % universe)
+            notify("Funkstrap", "Window control allowed. If the game does not "
+                   "use it, leave and rejoin the game.", 6)
 
     def run(self):
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -1129,8 +1243,12 @@ class Bridge:
             pass
         log("bridge started (pid=%d display=%s x11=%s config=%s)"
             % (os.getpid(), os.environ.get("DISPLAY") or "-", self.x11.ok(), CONFIG_PATH))
-        self.apply_identity()
+        next_x11_try = 0.0
         try:
+            dirs = self.apply_identity()
+            log("identity files written at startup (enabled=%s allowed=%s): %s"
+                % (self.cfg["enabled"], self.cfg["window_allowed_universes"],
+                   ", ".join(dirs or []) or "no Sober folder"))
             while not STOP:
                 self.refresh_config()
                 for line in self.tail.poll():
@@ -1138,6 +1256,9 @@ class Bridge:
                         self.handle_line(line)
                     except Exception as exc:
                         log("error handling log line: %s" % exc)
+                if not self.window.x11.ok() and time.time() >= next_x11_try:
+                    self.window.reconnect_x11()
+                    next_x11_try = time.time() + 5.0
                 time.sleep(0.3)
         finally:
             log("bridge stopped")

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52).
+"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53).
 
 SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
@@ -20,7 +20,12 @@ SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * retries with classic boot, then KWin compositing off, then software
     OpenGL when an attempt does not start Plasma or exits in under 30
     seconds. The user journal and unit states of the failed attempt are
-    copied to the log.
+    copied to the log,
+  * fixes the retry settings that sabyOS 1.6.0.50 left behind without a
+    marker (classic boot, KWin compositing off) once, so Plasma runs with
+    compositing (fast windows, normal frame rate) again,
+  * starts the PipeWire sound stack (sabyos-audio-user) before Plasma, so
+    the Plasma volume applet finds the sound server.
 Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
 """
 import os
@@ -49,6 +54,10 @@ CONFIG_DIR = os.path.join(HOME, ".config")
 BACKUP_STARTKDERC = os.path.join(STATE_DIR, "startkderc.before-retry")
 CLASSIC_MARKER = os.path.join(STATE_DIR, "classic-boot-retry")
 COMPOSITING_MARKER = os.path.join(STATE_DIR, "compositing-off-retry")
+# One-time cleanup of the retry settings that 1.6.0.50 wrote without a
+# marker (classic boot, KWin compositing off).
+LEGACY_CLEANUP_MARKER = os.path.join(STATE_DIR, "retry-settings-cleanup-v1")
+AUDIO_USER = "/usr/local/bin/sabyos-audio-user"
 
 # User units from an old or half-started Plasma session. Stopping the
 # targets also stops the services that are PartOf them.
@@ -163,6 +172,39 @@ def set_ini_key(text, group, key, value):
             out += ["", "[%s]" % group, "%s=%s" % (key, value)]
         else:
             out = ["[%s]" % group, "%s=%s" % (key, value), ""] + out
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def ini_value(text, group, key):
+    """Return the value of key inside [group] of a KConfig/INI text."""
+    section = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1]
+            continue
+        if section == group and "=" in line and not stripped.startswith("#"):
+            name, value = line.split("=", 1)
+            if name.strip() == key:
+                return value.strip()
+    return None
+
+
+def remove_ini_key(text, group, key):
+    """Remove key=... inside [group] from a KConfig/INI text."""
+    lines = text.splitlines()
+    out = []
+    section = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1]
+            out.append(line)
+            continue
+        if section == group and "=" in line and not stripped.startswith("#"):
+            if line.split("=", 1)[0].strip() == key:
+                continue
+        out.append(line)
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -305,10 +347,18 @@ def session_env():
     env.setdefault("XDG_SESSION_DESKTOP", "KDE")
     env.setdefault("KDE_FULL_SESSION", "true")
     env.setdefault("KDE_SESSION_VERSION", "5")
-    for key in ("XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    if not runtime:
+        candidate = "/run/user/%d" % os.getuid()
+        if os.path.isdir(candidate):
+            env["XDG_RUNTIME_DIR"] = candidate
+            runtime = candidate
+            log("set XDG_RUNTIME_DIR to %s" % candidate)
+        else:
+            log("warning: session variable XDG_RUNTIME_DIR is empty")
+    for key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
         if key not in env or not env[key]:
             log("warning: session variable %s is empty" % key)
-    runtime = env.get("XDG_RUNTIME_DIR", "")
     if (not env.get("DBUS_SESSION_BUS_ADDRESS") and runtime
             and os.path.exists(os.path.join(runtime, "bus"))):
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=%s/bus" % runtime
@@ -405,6 +455,8 @@ def restore_retry_settings():
                 path = os.path.join(CONFIG_DIR, name)
                 text = read_text(path)
                 new = set_ini_key(text, "Compositing", "Enabled", "true")
+                if ini_value(new, "Compositing", "OpenGLIsUnsafe") == "true":
+                    new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
                 if new != text:
                     write_text(path, new)
                     restored = True
@@ -413,6 +465,82 @@ def restore_retry_settings():
                 log("KWin compositing enabled again after the last retry login")
         except OSError:
             pass
+
+
+def cleanup_legacy_retry_settings():
+    """Undo the retry settings that sabyOS 1.6.0.50 left without a marker.
+
+    1.6.0.50 wrote [General] systemdBoot=false to startkderc and
+    [Compositing] Enabled=false to kwinrc/kwin_x11rc for its retry
+    attempts and wrote no marker. 1.6.0.51 restored only settings with a
+    marker, so classic boot and KWin compositing off stayed on every
+    login (slow Plasma, low frame rate). Undo these old leftovers once;
+    after the marker a later choice of the user is kept.
+    """
+    if os.path.exists(LEGACY_CLEANUP_MARKER):
+        return []
+    changed = []
+    cfg = os.path.join(CONFIG_DIR, "startkderc")
+    text = read_text(cfg)
+    if text and ini_value(text, "General", "systemdBoot") == "false":
+        new = remove_ini_key(text, "General", "systemdBoot")
+        keep = [ln for ln in new.splitlines()
+                if ln.strip() not in ("", "[General]")]
+        try:
+            if keep:
+                write_text(cfg, new)
+            else:
+                os.unlink(cfg)
+            changed.append("startkderc: classic boot")
+        except OSError:
+            pass
+    for name in ("kwinrc", "kwin_x11rc"):
+        path = os.path.join(CONFIG_DIR, name)
+        text = read_text(path)
+        if not text:
+            continue
+        if (ini_value(text, "Compositing", "Enabled") != "false"
+                and ini_value(text, "Compositing", "OpenGLIsUnsafe") != "true"):
+            continue
+        new = set_ini_key(text, "Compositing", "Enabled", "true")
+        if ini_value(new, "Compositing", "OpenGLIsUnsafe") == "true":
+            new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
+        if new != text and write_text(path, new):
+            changed.append("%s: KWin compositing on" % name)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(LEGACY_CLEANUP_MARKER, "w", encoding="utf-8") as fh:
+            fh.write("old retry settings cleaned: %s\n"
+                     % (", ".join(changed) or "nothing"))
+    except OSError:
+        pass
+    if changed:
+        log("old retry settings from 1.6.0.50 fixed: %s" % ", ".join(changed))
+    else:
+        log("no old 1.6.0.50 retry settings found")
+    return changed
+
+
+def start_audio(env):
+    """Start the PipeWire sound stack before Plasma (Hotfix 53).
+
+    sabyos-audio-user stops PulseAudio, masks its user units and starts
+    pipewire.socket, pipewire-pulse.socket and wireplumber. It runs in the
+    background so the desktop does not wait, and the Plasma volume applet
+    finds the PipeWire sound server when plasmashell starts.
+    """
+    helper = AUDIO_USER
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return False
+    try:
+        subprocess.Popen([helper], env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        log("started sabyos-audio-user for the PipeWire sound stack")
+        return True
+    except OSError as exc:
+        log("could not start sabyos-audio-user: %s" % exc)
+        return False
 
 
 def stop_attempt(proc, timeout=10):
@@ -576,6 +704,8 @@ def main():
            os.environ.get("XDG_SESSION_DESKTOP") or "?"))
     env = session_env()
     restore_retry_settings()
+    cleanup_legacy_retry_settings()
+    start_audio(env)
     ensure_ksplash_engine()
     diagnostics("before first start")
     stop_stale_plasma("before first start")

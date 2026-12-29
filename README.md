@@ -315,6 +315,54 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 53 (sabyOS 1.6.0.52):** **Plasma graphics speed fixed, Plasma
+sound fixed ("No output or input devices found"), Funkstrap core files
+load before Sober starts.**
+
+- **Slow Plasma graphics, low frame rate.** The retry attempts of sabyOS
+  1.6.0.50 wrote classic boot (`systemdBoot=false` in
+  `~/.config/startkderc`) and KWin compositing off (`Enabled=false` in
+  `kwinrc` and `kwin_x11rc`) without a marker. Hotfix 52 restored only
+  settings with a marker, so the old settings stayed on every login and
+  Plasma ran without the compositor. `sabyos-plasma-session` now removes
+  these old leftovers once (KWin compositing on, `OpenGLIsUnsafe=false`,
+  classic-boot key removed). After that one-time cleanup a later choice
+  of the user is kept. `sabyOS Report` shows `[Compositing]`, `startkderc`
+  and the `kwin_x11` environment flags.
+- **No output or input devices in Plasma.** PulseAudio 16.1 and
+  `pipewire-pulse` both own `$XDG_RUNTIME_DIR/pulse/native` and their
+  user sockets conflict. When PulseAudio wins, PipeWire already holds
+  the sound card and Plasma's volume applet finds no devices. sabyOS now
+  uses PipeWire only: `sabyos-installed-fix` (`ensure_pipewire_audio`)
+  installs `pipewire`, `pipewire-pulse`, `wireplumber` and
+  `pulseaudio-utils` and removes the `pulseaudio` package (with
+  `--no-remove`, in the background, marker `pipewire-audio-v1` and log
+  `/var/lib/sabyos/audio-fix.log`). `sabyos-audio-user` stops and masks
+  the PulseAudio user units, starts `pipewire.socket`,
+  `pipewire-pulse.socket` and `wireplumber`, then unmutes the default
+  sink. The Plasma wrapper fills `XDG_RUNTIME_DIR` and starts
+  `sabyos-audio-user` before Plasma; the unmute autostart entry runs in
+  LXDE too. The Plasma package lists and the Store Plasma extension
+  include the PipeWire packages.
+- **Funkstrap core files for window movement and transparency.** Sober
+  reads `asset_overlay/content` when the app starts. The bridge now
+  writes `<universeId>.png` for every allowed game before Sober starts
+  (at bridge start, at login and with `sabyos-funkstrap-launch`
+  `--write-identity`) and keeps the allowed PNGs when another game
+  joins; blocked and removed games lose their PNG. After a new
+  permission, a notification says to leave and rejoin the game if it
+  does not react. The bridge also retries X11 when the display was not
+  ready at start and finds the session `XAUTHORITY` file;
+  `sabyos-funkstrap-setup` reads `DISPLAY` and `XAUTHORITY` from the
+  user's systemd manager. `sabyOS Report` shows the Sober data symlink,
+  `assets/content` and the `setAssetFolder` log line.
+- **AMD graphics firmware:** the pinned linux-firmware URLs and SHA-256
+  values of `sabyos-amd-ip-firmware` were checked again and match; no
+  new driver file was needed.
+- Not verified on the laptop hardware: these fixes ran in host tests
+  only and no 1.6.0.51 report was available. If a problem stays, log in
+  to LXDE or Plasma, open `sabyOS Report` and send the report.
+
 **Hotfix 52 (sabyOS 1.6.0.51):** **KDE Plasma login loop fixed (splash screen
 showed again and again, Plasma did not load).**
 

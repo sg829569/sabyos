@@ -572,6 +572,29 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 53 (1.6.0.52) files for a rebuild:** no new files and no new
+binary packages. Changed files: `etc/xdg/autostart/sabyos-audio-unmute.desktop`
+(`OnlyShowIn=KDE;` removed, runs in LXDE too),
+`usr/local/bin/sabyos-audio-user` (stops/masks PulseAudio user units,
+starts `pipewire.socket`, `pipewire-pulse.socket` and `wireplumber`, waits
+for `pactl`, unmutes), `usr/local/bin/sabyos-plasma-session` (one-time
+cleanup of the 1.6.0.50 retry settings `retry-settings-cleanup-v1`,
+`OpenGLIsUnsafe=false` on restore, fills `XDG_RUNTIME_DIR`, starts
+`sabyos-audio-user` before Plasma), `usr/local/bin/sabyos-installed-fix`
+(`ensure_pipewire_audio`, `pipewire_audio_plan`, PipeWire packages in
+`PLASMA_PACKAGES`), `usr/local/bin/sabyos-plasma-fix` (PipeWire packages in
+`PLASMA_PACKAGES`), `usr/local/bin/sabyos-store-helper` (PipeWire packages
+in the `desktop-plasma` extension), `usr/local/bin/sabyos-funkstrap-bridge`
+(allowed `<universeId>.png` written before Sober starts and kept; X11
+reconnect; XAUTHORITY fallback; join/rejoin notification),
+`usr/local/bin/sabyos-funkstrap-setup` (`session_display_env`),
+`usr/local/bin/sabyos-funkstrap` (new permission texts),
+`usr/local/bin/sabyos-report` (audio units/processes/packages/socket,
+`[Compositing]`, `startkderc`, `kwin_x11` environment, cleanup marker,
+Sober symlink and `setAssetFolder`), the release notes, `README.md`,
+`BUILD.md` and `tools/build-update-feed.py`. The update feed keeps its
+file count (701).
+
 **Hotfix 52 (1.6.0.51) files for a rebuild:** no new files and no new
 packages. Changed files: `usr/local/bin/sabyos-plasma-session` (60 s
 startup wait for `ksmserver`, `kwin_x11` and `plasmashell`; start time of

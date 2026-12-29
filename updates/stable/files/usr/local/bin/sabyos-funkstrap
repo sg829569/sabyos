@@ -158,7 +158,9 @@ def main():
     games_layout.addWidget(allow_all_box)
     note = QtWidgets.QLabel(
         "The first time a game sends a window request, sabyOS asks you. "
-        "You can also add game universe IDs here, one per line:")
+        "You can also add game universe IDs here, one per line. "
+        "Allowed games get their permission file before Roblox starts. "
+        "If a game does not see a new permission, leave and rejoin the game.")
     note.setWordWrap(True)
     games_layout.addWidget(note)
     columns = QtWidgets.QHBoxLayout()
@@ -243,7 +245,8 @@ def main():
         except OSError as exc:
             message.setText("Could not save the settings: %s" % exc)
             return
-        message.setText("Saved. Froststrap and Roblox use the new settings at once.")
+        message.setText("Saved. New permissions are written for the next game start. "
+                        "If a game does not see a change, leave and rejoin the game.")
         refresh_status()
 
     def reload():

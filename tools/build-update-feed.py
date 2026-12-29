@@ -1214,6 +1214,40 @@ HOTFIX52 = (
     '/etc/sabyos-release are version 1.6.0.51.'
 )
 
+HOTFIX53 = (
+    'Hotfix 53 (sabyOS 1.6.0.52): Plasma graphics speed, sound in Plasma '
+    'and Funkstrap core files. Graphics: the retry settings that 1.6.0.50 '
+    'wrote without a marker (classic boot in ~/.config/startkderc and KWin '
+    'compositing off in kwinrc/kwin_x11rc) stayed on every login, so Plasma '
+    'ran without the compositor (slow, low frame rate). sabyos-plasma-session '
+    'now removes these old leftovers once (marker retry-settings-cleanup-v1; '
+    'KWin compositing on, OpenGLIsUnsafe=false, systemdBoot key removed); a '
+    'later user choice is kept. Sound: PulseAudio 16.1 and pipewire-pulse both own the '
+    'PulseAudio socket; when PulseAudio wins, PipeWire holds the sound card '
+    'and Plasma shows "No output or input devices found". sabyOS now uses '
+    'PipeWire only: sabyos-installed-fix (ensure_pipewire_audio) installs '
+    'pipewire, pipewire-pulse, wireplumber and pulseaudio-utils and purges '
+    'pulseaudio (--no-remove, background apt, marker pipewire-audio-v1, log '
+    '/var/lib/sabyos/audio-fix.log); sabyos-audio-user stops and masks the '
+    'PulseAudio user units, starts pipewire.socket, pipewire-pulse.socket and '
+    'wireplumber and then unmutes the default sink; the Plasma wrapper fills '
+    'XDG_RUNTIME_DIR and starts sabyos-audio-user before Plasma; the unmute '
+    'autostart entry runs in LXDE too; PLASMA_PACKAGES and the Store '
+    'desktop-plasma extension include the PipeWire packages. Funkstrap: the '
+    'bridge now writes <universeId>.png for every allowed game before Sober '
+    'starts (bridge start, login, sabyos-funkstrap-launch --write-identity) '
+    'and keeps allowed PNGs when another game joins (blocked and removed '
+    'games are deleted); after a new permission a notification says to leave '
+    'and rejoin the game if it does not react; the bridge retries X11 and finds '
+    'the session XAUTHORITY file, and sabyos-funkstrap-setup reads DISPLAY '
+    'and XAUTHORITY from the user systemd manager. sabyOS Report adds '
+    'PipeWire/PulseAudio unit, process and package lines together with the '
+    'pulse socket, kwinrc [Compositing]/startkderc/kwin_x11 environment '
+    'flags and the cleanup marker, and the Sober data symlink, '
+    'assets/content and setAssetFolder line. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.52.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1244,7 +1278,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1288,7 +1322,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.51"
+    version = "1.6.0.52"
     codename = "Green Bloom"
     released = "2026-12-29"
     if os.path.isdir(files_dir):

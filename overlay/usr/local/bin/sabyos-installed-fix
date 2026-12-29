@@ -15,6 +15,7 @@ import configparser
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1208,6 +1209,8 @@ PLASMA_PACKAGES = (
     "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
     "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
     "qml-module-org-kde-qqc2desktopstyle",
+    # Hotfix 53: PipeWire sound stack (no PulseAudio daemon).
+    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils",
 )
 
 
@@ -3035,6 +3038,116 @@ def ensure_audio_config(base=""):
             pass
 
 
+AUDIO_PIPEWIRE_INSTALL = ("pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils")
+AUDIO_PIPEWIRE_PURGE = ("pulseaudio", "pulseaudio-module-gsettings")
+AUDIO_PIPEWIRE_BINARIES = {
+    "pipewire": "/usr/bin/pipewire",
+    "pipewire-pulse": "/usr/bin/pipewire-pulse",
+    "wireplumber": "/usr/bin/wireplumber",
+    "pulseaudio-utils": "/usr/bin/pactl",
+}
+
+
+def pipewire_audio_plan(root=""):
+    """Return (install, purge) package lists for the PipeWire sound fix."""
+    root = root.rstrip("/")
+    install = []
+    for pkg in AUDIO_PIPEWIRE_INSTALL:
+        if (not _dpkg_installed(root, pkg)
+                and not os.path.isfile(root + AUDIO_PIPEWIRE_BINARIES[pkg])):
+            install.append(pkg)
+    purge = [pkg for pkg in AUDIO_PIPEWIRE_PURGE if _dpkg_installed(root, pkg)]
+    return install, purge
+
+
+def ensure_pipewire_audio():
+    """Use PipeWire for sound instead of PulseAudio (Hotfix 53).
+
+    Plasma showed "No output or input devices found": the PulseAudio 16.1
+    daemon and pipewire-pulse both own $XDG_RUNTIME_DIR/pulse/native (their
+    socket units conflict). When PulseAudio wins the socket, PipeWire
+    already holds the ALSA card and PulseAudio has no sinks or sources.
+    PipeWire is the sound server on sabyOS (LXDE already uses it). Install
+    the PipeWire stack, remove the PulseAudio daemon package and keep
+    pulseaudio-utils (pactl). The apt work runs in the background so boot
+    does not wait for it; a failed run is tried again on the next boot.
+    """
+    if os.environ.get("SABYOS_NO_SYSTEMCTL") == "1" and not os.environ.get("SABYOS_ROOT"):
+        return
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    if not root and not os.path.exists(INSTALLED_MARKER):
+        return
+    install, purge = pipewire_audio_plan(root)
+    marker = root + "/var/lib/sabyos/pipewire-audio-v1"
+    log_path = root + "/var/lib/sabyos/audio-fix.log"
+    if not install and not purge:
+        if not os.path.exists(marker):
+            _write_preserve(marker, "PipeWire sound is active\n", None, 0o644)
+        return
+    tried = root + "/var/lib/sabyos/pipewire-audio-tried"
+    try:
+        if os.path.exists(tried) and (time.time() - os.path.getmtime(tried)) < 600:
+            return
+    except OSError:
+        pass
+    apt = None
+    for cand in (root + "/usr/bin/apt-get", root + "/bin/apt-get"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            apt = cand
+            break
+    if not apt:
+        return
+    aptq = shlex.quote(apt)
+    logq = shlex.quote(log_path)
+    markerq = shlex.quote(marker)
+    opts = ("-o APT::Sandbox::User=root -o Acquire::Check-Date=false "
+            "-o DPkg::Lock::Timeout=120")
+    installq = " ".join(shlex.quote(p) for p in install)
+    purgeq = " ".join(shlex.quote(p) for p in purge)
+    script = []
+    clock = root + "/usr/local/bin/sabyos-clock"
+    if os.path.isfile(clock):
+        script.append("%s fix >/dev/null 2>&1" % shlex.quote(clock))
+    script.append("mkdir -p %s" % shlex.quote(os.path.dirname(log_path)))
+    script.append(
+        "printf '%%s Hotfix 53 PipeWire sound fix: install=[%s] purge=[%s]\\n' "
+        "\"$(date '+%%Y-%%m-%%d %%H:%%M:%%S')\" >> %s"
+        % (" ".join(install), " ".join(purge), logq))
+    if install:
+        script.append("%s %s update >>%s 2>&1" % (aptq, opts, logq))
+        script.append("rc=$?")
+        script.append("if [ $rc -eq 0 ]; then %s %s -y --no-install-recommends install %s >>%s 2>&1; rc=$?; fi"
+                      % (aptq, opts, installq, logq))
+        if purge:
+            # --no-remove: abort instead of removing Plasma when
+            # pipewire-pulse could not be installed.
+            script.append("if [ $rc -eq 0 ]; then %s %s -y --no-remove purge %s >>%s 2>&1; rc=$?; fi"
+                          % (aptq, opts, purgeq, logq))
+    else:
+        script.append("rc=0")
+        if purge:
+            script.append("%s %s -y --no-remove purge %s >>%s 2>&1; rc=$?"
+                          % (aptq, opts, purgeq, logq))
+    script.append("if [ $rc -eq 0 ]; then mkdir -p %s; echo 'PipeWire sound is active' > %s; fi"
+                  % (shlex.quote(os.path.dirname(marker)), markerq))
+    if not root:
+        script.append("systemctl --global enable pipewire.socket pipewire-pulse.socket >>%s 2>&1 || true" % logq)
+        script.append("systemctl --global mask pulseaudio.service pulseaudio.socket >>%s 2>&1 || true" % logq)
+    script.append("echo \"$(date '+%%Y-%%m-%%d %%H:%%M:%%S') finished rc=$rc\" >> %s" % logq)
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["LC_ALL"] = "C"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    env.pop("SABYOS_ROOT", None)
+    try:
+        _write_preserve(tried, "%s\ntried\n" % time.strftime("%Y-%m-%d %H:%M:%S"), None, 0o644)
+        subprocess.Popen(["/bin/sh", "-c", "\n".join(script)],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    except Exception:
+        pass
+
+
 def ensure_funkstrap_bridge():
     """Add the sabyOS Funkstrap layer when Froststrap is installed (Hotfix 50).
 
@@ -3152,6 +3265,7 @@ def main():
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs, ensure_audio_config,
+                 ensure_pipewire_audio,
                  ensure_firefox_video_extension, ensure_firefox_speed_prefs,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
                  ensure_gpu_driver_mode, ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,
