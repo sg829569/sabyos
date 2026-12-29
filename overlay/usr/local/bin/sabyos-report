@@ -223,7 +223,7 @@ def plasma_login_section():
                                     "plasma-session-run.log"))
     if runlog:
         lines.append("  plasma-session-run.log (last lines):")
-        lines.extend("    " + ln[:220] for ln in tail(runlog, 45).splitlines())
+        lines.extend("    " + ln[:220] for ln in tail(runlog, 120).splitlines())
     xerrors = read_text(os.path.join(home, ".xsession-errors"))
     if xerrors:
         xhits = [ln for ln in xerrors.splitlines()

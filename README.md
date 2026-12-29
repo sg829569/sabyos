@@ -315,6 +315,38 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 52 (sabyOS 1.6.0.51):** **KDE Plasma login loop fixed (splash screen
+showed again and again, Plasma did not load).**
+
+- **KDE Plasma login loop.** `sabyos-plasma-session` stopped an attempt
+  when `kwin_x11` or `plasmashell` was not running 8 seconds after the
+  start. systemd gives `plasma-plasmashell.service` 40 seconds to start,
+  and `kwin_x11` and `plasmashell` start after `kcminit`, `kded5` and
+  `ksmserver`. A Plasma session that was still starting was stopped
+  again and again (the splash screen came back on every attempt).
+- The wrapper now waits up to 60 seconds for all three core processes
+  (`ksmserver`, `kwin_x11`, `plasmashell`) to start and logs when each
+  one starts. It stops an attempt when only some Plasma processes run
+  and the rest do not start in 60 seconds (before, `kwin_x11` running
+  without `ksmserver` was never seen as broken).
+- When a Plasma session was fully up, a missing core process (for
+  example a crashed `plasmashell` that systemd starts again) has 30
+  seconds to come back. When `ksmserver` exits (logout), the wrapper no
+  longer treats the ending session as broken.
+- The wrapper writes the systemd unit states and the user journal of
+  every failed attempt to
+  `~/.local/state/sabyos/plasma-session-run.log`, including the last
+  attempt and a broken running session. `sabyOS Report` shows 120 lines
+  of this log.
+- The retry settings (classic boot, KWin compositing off) of a failed
+  login only last one login: the next login starts with the normal boot
+  mode and KWin compositing on again. This also removes the classic-boot
+  setting that 1.6.0.50 left in `~/.config/startkderc`.
+- Not verified on the laptop hardware: the loop was seen on the laptop
+  after update 1.6.0.50, but no new report log was available. If Plasma
+  still does not load, log in to LXDE, open `sabyOS Report` and send the
+  report.
+
 **Hotfix 51 (sabyOS 1.6.0.50):** **Firefox video downloader fixed for
 YouTube, Firefox speed improved.**
 

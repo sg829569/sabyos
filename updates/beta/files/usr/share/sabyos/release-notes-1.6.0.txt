@@ -1725,3 +1725,37 @@ Hotfix 51 (sabyOS 1.6.0.50).
     from the build network, so the YouTube extraction itself could not
     be tested there. The yt-dlp JavaScript runtime, the extension logic,
     the helper and a complete download through the helper were tested.
+
+Hotfix 52 (sabyOS 1.6.0.51).
+
+  * KDE Plasma login loop. On 1.6.0.50 the sabyOS splash screen showed, the
+    screen went away, showed the splash again and never loaded Plasma.
+    sabyos-plasma-session stopped an attempt when kwin_x11 or plasmashell
+    was not running 8 seconds after the start. systemd gives
+    plasma-plasmashell.service 40 seconds to start, and kwin_x11 and
+    plasmashell start after kcminit, kded5 and ksmserver. A Plasma session
+    that was still starting was stopped again and again.
+  * sabyos-plasma-session now waits up to 60 seconds for all three core
+    processes (ksmserver, kwin_x11, plasmashell) to start and logs the
+    start time of each one.
+  * The wrapper stops an attempt when only some Plasma processes run and
+    the rest do not start in 60 seconds. Before, a session with kwin_x11
+    running but no ksmserver was never seen as broken.
+  * When a Plasma session was fully up, a missing core process (for
+    example a crashed plasmashell that systemd starts again) has 30
+    seconds to come back before the wrapper stops the session. When
+    ksmserver exits (logout), the wrapper no longer treats the ending
+    session as broken.
+  * The wrapper writes the systemd unit states and the user journal of
+    every failed attempt to
+    ~/.local/state/sabyos/plasma-session-run.log, including the last
+    attempt and the user journal of a broken running session. sabyOS
+    Report shows 120 lines of this log.
+  * The retry settings (classic boot, KWin compositing off) of a failed
+    login only last one login: the next login starts with the normal boot
+    mode and KWin compositing on again. This also removes the
+    classic-boot setting that 1.6.0.50 left in ~/.config/startkderc.
+  * Not verified on the laptop hardware: the login loop was seen on the
+    laptop after update 1.6.0.50, but no new report log was available.
+    The wrapper tests ran on the build host. If Plasma still does not
+    load, log in to LXDE, open sabyOS Report and send the report.

@@ -572,6 +572,17 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 52 (1.6.0.51) files for a rebuild:** no new files and no new
+packages. Changed files: `usr/local/bin/sabyos-plasma-session` (60 s
+startup wait for `ksmserver`, `kwin_x11` and `plasmashell`; start time of
+each core process logged; partial startup without `ksmserver` is stopped
+after 60 s; a missing core process gets 30 s to come back; logout with
+`ksmserver` gone is not broken; unit states and user journal copied for
+every failed attempt), `usr/local/bin/sabyos-report` (120 lines of
+`plasma-session-run.log`), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed keeps its file count (701).
+
 **Hotfix 51 (1.6.0.50) files for a rebuild:** no new packages in the ISO and
 no live boot menu change. Copy the overlay as before. New files:
 `usr/local/bin/sabyos-ytdlp-update`, `usr/local/lib/sabyos/qjs` (QuickJS-ng

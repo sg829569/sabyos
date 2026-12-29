@@ -1189,6 +1189,31 @@ HOTFIX51 = (
     '/etc/sabyos-release are version 1.6.0.50.'
 )
 
+HOTFIX52 = (
+    'Hotfix 52 (sabyOS 1.6.0.51): KDE Plasma login loop. On 1.6.0.50 the '
+    'sabyOS splash screen showed, went away and showed again, and Plasma '
+    'never loaded: sabyos-plasma-session stopped an attempt when kwin_x11 '
+    'or plasmashell was not running 8 seconds after the start. systemd '
+    'gives plasma-plasmashell.service 40 seconds to start, so a Plasma '
+    'session that was still starting was stopped again and again. The '
+    'wrapper now waits up to 60 seconds for all three core processes '
+    '(ksmserver, kwin_x11, plasmashell) to start, logs when each one '
+    'starts, and stops an attempt when only some Plasma processes run and '
+    'the rest do not start in 60 seconds (before, kwin_x11 running '
+    'without ksmserver was never seen as broken). A core process that '
+    'was running and disappears (for example a crashed plasmashell that '
+    'systemd starts again) has 30 seconds to come back. When ksmserver '
+    'exits (logout), the ending session is no longer treated as broken. '
+    'The wrapper writes the systemd unit states and the user journal of '
+    'every failed attempt to ~/.local/state/sabyos/plasma-session-run.log '
+    'and sabyOS Report shows 120 lines of this log. The retry settings '
+    '(classic boot, KWin compositing off) of a failed login only last one '
+    'login: the next login starts with the normal boot mode and KWin '
+    'compositing on again, and the classic-boot setting that 1.6.0.50 left '
+    'in ~/.config/startkderc is removed. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.51.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1219,7 +1244,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1263,7 +1288,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.50"
+    version = "1.6.0.51"
     codename = "Green Bloom"
     released = "2026-12-29"
     if os.path.isdir(files_dir):
