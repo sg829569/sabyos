@@ -1324,6 +1324,30 @@ HOTFIX56 = (
     'update feeds and /etc/sabyos-release are version 1.6.0.55.'
 )
 
+HOTFIX57 = (
+    'Hotfix 57 (sabyOS 1.6.0.56): KDE Plasma sound and the Plug and Play '
+    'app. Plasma showed "No output or input devices found" because Chrome '
+    'Remote Desktop imports its audio variables (PULSE_RUNTIME_PATH='
+    '/run/user/1000/crd_audio, PULSE_SINK=chrome_remote_desktop_session, '
+    'PIPEWIRE_REMOTE, ...) into the systemd user manager at boot and Plasma '
+    'core processes are systemd user units. The Plasma volume applet '
+    'connected to the CRD audio server, which has no hardware devices. '
+    'sabyos-plasma-session and sabyos-audio-user --local now remove these '
+    'variables from the Plasma session and the systemd user manager and '
+    'set PULSE_SERVER to unix:$XDG_RUNTIME_DIR/pulse/native (the CRD LXDE '
+    'desktop keeps its audio variables for remote sound). PulseAudio '
+    'autospawn is off (system drop-in and user client.conf), PulseAudio '
+    'units stay masked and PipeWire starts before Plasma. sabyOS Report '
+    'shows session and systemd audio environment, the CRD audio folder, '
+    '~/.config/pulse/client.conf, local PipeWire checks and a new Plug and '
+    'Play section (files, state, logs, detect output). The Plug and Play '
+    'app checks hardware in a background thread (QtConcurrent::run), shows '
+    'apt-get output line by line, waits up to 120 seconds for the dpkg '
+    'lock (DPkg::Lock::Timeout=120) and logs to '
+    '~/.local/state/sabyos/pnp-gui.log. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.56.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1354,7 +1378,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1398,7 +1422,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.55"
+    version = "1.6.0.56"
     codename = "Green Bloom"
     released = "2026-12-29"
     if os.path.isdir(files_dir):

@@ -1899,3 +1899,39 @@ Hotfix 56 (sabyOS 1.6.0.55).
     Plasma session was found in the 1.6.0.52 report log; the fixes ran in
     host tests only. If Plasma still does not start, log in to LXDE, open
     sabyOS Report and send the report.
+
+Hotfix 57 (sabyOS 1.6.0.56).
+  * KDE Plasma showed "No output or input devices found" while the other
+    desktop found the sound card. The 1.6.0.55 report showed why: Chrome
+    Remote Desktop starts a private audio server at
+    /run/user/1000/crd_audio for remote sound and imports its audio
+    variables (PULSE_RUNTIME_PATH, PULSE_SINK=chrome_remote_desktop_session,
+    PIPEWIRE_REMOTE, ...) into the systemd user manager at boot. Plasma core
+    processes are systemd user units, so the Plasma volume applet connected
+    to the CRD audio server, which has no hardware devices.
+  * sabyos-plasma-session now removes these Chrome Remote Desktop audio
+    variables from the Plasma session and from the systemd user manager and
+    sets PULSE_SERVER to the local PipeWire socket
+    ($XDG_RUNTIME_DIR/pulse/native). sabyos-audio-user does the same with
+    --local or in a KDE session. The remote LXDE desktop keeps the CRD
+    audio variables, so remote sound still works.
+  * The PipeWire sound stack starts before Plasma with PulseAudio autospawn
+    off (also system-wide in /etc/pulse/client.conf.d and
+    ~/.config/pulse/client.conf). PulseAudio user units stay masked and
+    PipeWire starts first. Log: ~/.local/state/sabyos/audio-user.log.
+  * sabyOS Report Audio section now shows the audio variables of the
+    session and of the systemd user manager, the CRD audio folder,
+    ~/.config/pulse/client.conf, and (when the session uses CRD audio) the
+    state of the local PipeWire server. New "Plug and Play" section shows
+    the Plug and Play files, state, logs, "sabyos-pnp detect" output and
+    journal lines.
+  * Plug and Play app: the hardware and driver package check runs in a
+    background thread (QtConcurrent::run), so the window opens at once and
+    stays usable when dpkg is busy. "Install missing drivers" shows apt-get
+    output line by line, waits up to 120 seconds for the dpkg lock
+    (DPkg::Lock::Timeout=120), and logs start, output and errors. The app
+    writes ~/.local/state/sabyos/pnp-gui.log (also in the report).
+  * Not verified on the laptop hardware: the Chrome Remote Desktop audio
+    variables were found in the 1.6.0.55 report; the fixes ran in host
+    tests only. If the Plug and Play app still fails, run "sabyos-pnp gui"
+    in a terminal and send the text plus a new sabyOS Report.

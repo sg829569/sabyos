@@ -21,9 +21,11 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -38,6 +40,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtConcurrent/QtConcurrentRun>
 #include <unistd.h>
 
 static QString rootDir() {
@@ -77,6 +80,62 @@ static QString runCmd(const QStringList &args, int timeoutMs = 120000) {
     if (!p.waitForStarted(5000)) return QString();
     if (!p.waitForFinished(timeoutMs)) { p.kill(); p.waitForFinished(1000); }
     return QString::fromLocal8Bit(p.readAll()).trimmed();
+}
+
+// Hotfix 57: the GUI writes its own log. The app can run as the user, so
+// /var/log/sabyos-pnp.log (root) may not be writable. sabyOS Report copies
+// the last lines of this file into the Plug and Play section.
+static void appendGuiLog(const QString &msg) {
+    QString dir = QDir::homePath() + "/.local/state/sabyos";
+    QDir().mkpath(dir);
+    QString path = dir + "/pnp-gui.log";
+    QFileInfo fi(path);
+    if (fi.exists() && fi.size() > 65536) QFile::remove(path);
+    QFile f(path);
+    if (f.open(QIODevice::Append | QIODevice::Text)) {
+        QString line = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss ") + msg + "\n";
+        f.write(line.toLocal8Bit());
+    }
+}
+
+// Hotfix 57: run apt-get and show its output line by line at once (GUI: the
+// QProcess readyRead handler reads stdout; CLI fix mode: direct).
+static QString runCmdStream(const QStringList &args, int timeoutMs) {
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(args.first(), args.mid(1));
+    if (!p.waitForStarted(5000)) {
+        fprintf(stdout, "Could not start %s.\n", qPrintable(args.first()));
+        fflush(stdout);
+        return QString();
+    }
+    QByteArray all;
+    QElapsedTimer timer;
+    timer.start();
+    while (p.state() != QProcess::NotRunning) {
+        if (p.waitForReadyRead(200) || p.bytesAvailable() > 0) {
+            QByteArray chunk = p.readAll();
+            if (!chunk.isEmpty()) {
+                all += chunk;
+                fwrite(chunk.constData(), 1, size_t(chunk.size()), stdout);
+                fflush(stdout);
+            }
+        }
+        if (timer.elapsed() > timeoutMs) {
+            fprintf(stdout, "\nTimed out after %d seconds.\n", timeoutMs / 1000);
+            fflush(stdout);
+            p.kill();
+            p.waitForFinished(1000);
+            break;
+        }
+    }
+    QByteArray rest = p.readAll();
+    if (!rest.isEmpty()) {
+        all += rest;
+        fwrite(rest.constData(), 1, size_t(rest.size()), stdout);
+        fflush(stdout);
+    }
+    return QString::fromLocal8Bit(all).trimmed();
 }
 
 struct Rule {
@@ -302,18 +361,21 @@ static QStringList installMissing(const Info &info, QString *output) {
     const QString root = rootDir();
     const QStringList all = info.missing + info.reinstall;
     appendLog(root, "installing missing drivers: " + all.join(" "));
-    QString out = runCmd({"apt-get", "update"}, 300000);
+    fprintf(stdout, "Updating package lists...\n");
+    fflush(stdout);
+    QString out = runCmdStream({"apt-get", "-o", "DPkg::Lock::Timeout=120", "update"}, 300000);
     auto runApt = [&](const QStringList &pkgs, bool reinstall) {
         if (pkgs.isEmpty()) return;
-        QStringList args = {"-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root"};
+        fprintf(stdout, "%s: %s\n", reinstall ? "Reinstalling" : "Installing",
+                qPrintable(pkgs.join(" ")));
+        fflush(stdout);
+        QStringList args = {"-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root",
+                            "-o", "DPkg::Lock::Timeout=120"};
         if (reinstall) args << "--reinstall";
         args << "install" << pkgs;
-        QProcess p;
-        p.setProcessChannelMode(QProcess::MergedChannels);
-        p.start("apt-get", args);
-        if (!p.waitForStarted(5000)) return;
-        p.waitForFinished(900000);
-        out += "\n" + QString::fromLocal8Bit(p.readAll());
+        QStringList aptCmd = {"apt-get"};
+        aptCmd += args;
+        out += "\n" + runCmdStream(aptCmd, 900000);
     };
     runApt(info.missing, false);
     runApt(info.reinstall, true);
@@ -472,7 +534,7 @@ public:
         dl->addWidget(winNote);
         auto *btns = new QHBoxLayout();
         installBtn = new QPushButton("Install missing drivers (online)");
-        auto *rescanBtn = new QPushButton("Rescan");
+        rescanBtn = new QPushButton("Rescan");
         rescanBtn->setObjectName("ghost");
         btns->addWidget(installBtn);
         btns->addWidget(rescanBtn);
@@ -486,7 +548,7 @@ public:
 
         log = new QPlainTextEdit();
         log->setReadOnly(true);
-        log->setFixedHeight(105);
+        log->setFixedHeight(120);
         log->setPlainText("Plug and Play is ready.");
         lay->addWidget(log);
 
@@ -495,8 +557,36 @@ public:
         refresh();
     }
 
+    // Hotfix 57: the hardware and package check runs in a background thread.
+    // dpkg-query can wait (for example while another package tool holds the
+    // dpkg lock or the disk is busy). The window opens at once, shows
+    // "Checking..." and stays usable. The result comes back to the GUI thread.
     void refresh() {
-        Info i = detect(false, false);
+        if (scanning) return;
+        scanning = true;
+        rescanBtn->setEnabled(false);
+        installBtn->setEnabled(false);
+        status->setText("Checking hardware and driver packages...");
+        appendGuiLog(QString("scan started (display=%1 desktop=%2 platform=%3)")
+                     .arg(qEnvironmentVariable("DISPLAY", "-"))
+                     .arg(qEnvironmentVariable("XDG_CURRENT_DESKTOP", "-"))
+                     .arg(QGuiApplication::platformName()));
+        auto *watcher = new QFutureWatcher<Info>(this);
+        QObject::connect(watcher, &QFutureWatcher<Info>::finished, this, [this, watcher] {
+            Info i = watcher->result();
+            watcher->deleteLater();
+            scanning = false;
+            rescanBtn->setEnabled(true);
+            applyInfo(i);
+            appendGuiLog(QString("scan done: platform=%1 hardware=%2 packages=%3 missing=%4 reinstall=%5")
+                         .arg(i.platform).arg(i.hardware.size()).arg(i.packages.size())
+                         .arg(i.missing.isEmpty() ? "none" : i.missing.join(","))
+                         .arg(i.reinstall.isEmpty() ? "none" : i.reinstall.join(",")));
+        });
+        watcher->setFuture(QtConcurrent::run([] { return detect(false, false); }));
+    }
+
+    void applyInfo(const Info &i) {
         info = i;
         QString extra = i.vendor;
         if (!i.product.isEmpty()) extra += (extra.isEmpty() ? "" : " / ") + i.product;
@@ -550,39 +640,55 @@ public:
     }
 
     void installNow() {
+        if (scanning) return;
         QStringList all = info.missing + info.reinstall;
         if (all.isEmpty()) return;
         installBtn->setEnabled(false);
+        rescanBtn->setEnabled(false);
         log->appendPlainText("Downloading: " + all.join(", "));
+        appendGuiLog("install requested: " + all.join(" "));
         status->setText(QString("Installing %1 package(s) online. This can take a few minutes...").arg(all.size()));
         QStringList cmd;
         if (geteuid() == 0) cmd = QStringList{"/usr/local/bin/sabyos-pnp", "fix"};
-        else if (QFileInfo::exists("/usr/local/bin/sabyos-admin-run"))
+        else if (QFileInfo("/usr/local/bin/sabyos-admin-run").isExecutable())
             cmd = QStringList{"/usr/local/bin/sabyos-admin-run", "/usr/local/bin/sabyos-pnp", "fix"};
         else cmd = QStringList{"pkexec", "/usr/local/bin/sabyos-pnp", "fix"};
+        appendGuiLog("install command: " + cmd.join(" "));
         auto *proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
         QObject::connect(proc, &QProcess::readyRead, [this, proc] {
             QString s = QString::fromLocal8Bit(proc->readAll());
-            for (const QString &ln : s.split('\n'))
-                if (!ln.trimmed().isEmpty()) log->appendPlainText(ln);
+            for (const QString &ln : s.split('\n')) {
+                if (ln.trimmed().isEmpty()) continue;
+                log->appendPlainText(ln);
+                appendGuiLog("install: " + ln.trimmed().left(300));
+            }
+        });
+        QObject::connect(proc, &QProcess::errorOccurred, [this, proc](QProcess::ProcessError err) {
+            appendGuiLog(QString("install error %1: %2").arg(int(err)).arg(proc->errorString()));
+            log->appendPlainText("Install command error: " + proc->errorString());
         });
         QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                          [this, proc](int code, QProcess::ExitStatus) {
             if (code != 0)
                 log->appendPlainText("Install command ended with code " + QString::number(code) + ".");
-            refresh();
-            log->appendPlainText("Rescan finished.");
+            appendGuiLog(QString("install finished rc=%1").arg(code));
             proc->deleteLater();
+            rescanBtn->setEnabled(true);
+            refresh();
         });
         proc->start(cmd.first(), cmd.mid(1));
         if (!proc->waitForStarted(4000)) {
+            appendGuiLog("install command could not start: " + cmd.join(" "));
             log->appendPlainText("Could not start the install command.");
+            rescanBtn->setEnabled(true);
             refresh();
         }
     }
 
     QPushButton *installBtn = nullptr;
+    QPushButton *rescanBtn = nullptr;
+    bool scanning = false;
     QTableWidget *table = nullptr;
     QLabel *platformVal = nullptr, *cpuVal = nullptr, *ramVal = nullptr, *hwVal = nullptr;
     QLabel *badge = nullptr, *status = nullptr;
@@ -594,6 +700,10 @@ public:
 static int runGui(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("sabyOS Plug and Play");
+    appendGuiLog(QString("gui start: uid=%1 display=%2 desktop=%3 session=%4")
+                 .arg(geteuid()).arg(qEnvironmentVariable("DISPLAY", "-"))
+                 .arg(qEnvironmentVariable("XDG_CURRENT_DESKTOP", "-"))
+                 .arg(qEnvironmentVariable("XDG_SESSION_DESKTOP", "-")));
     const Theme th = loadTheme(rootDir());
     PnpWindow w(th);
     QString shot;
@@ -602,7 +712,7 @@ static int runGui(int argc, char **argv) {
     }
     if (!shot.isEmpty()) {
         w.show();
-        QTimer::singleShot(700, [&] {
+        QTimer::singleShot(900, [&] {
             w.grab().save(shot);
             app.quit();
         });
@@ -637,7 +747,7 @@ int main(int argc, char **argv) {
         QString out;
         QStringList failed = installMissing(i, &out);
         Info after = detect(false, true);
-        if (!out.isEmpty()) QTextStream(stdout) << out << "\n";
+        Q_UNUSED(out);
         QTextStream(stdout) << (failed.isEmpty() ? "Installed missing packages.\n" : "Could not install: " + failed.join(", ") + "\n");
         QTextStream(stdout) << (after.live ? "Live (temporary drivers): drivers are in RAM.\n" : "Installed system (permanent drivers): drivers stay on disk.\n");
         return failed.isEmpty() ? 0 : 1;

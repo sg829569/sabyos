@@ -572,6 +572,25 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 57 (1.6.0.56) files for a rebuild:** no new files and no new
+packages. Changed files: `usr/local/bin/sabyos-installed-fix`
+(`PULSE_NO_AUTOSPAWN`, `ensure_pulse_autospawn_off`,
+`_global_pipewire_units`), `usr/local/bin/sabyos-audio-user` (local Plasma
+mode `--local`, CRD audio variables removed from the session and systemd
+user manager, `PULSE_SERVER` local socket; autospawn=no, PipeWire and
+PulseAudio unit handling, log), `usr/local/bin/sabyos-plasma-session`
+(`CRD_AUDIO_VARS`, `clean_audio_env`, `start_audio` runs
+`sabyos-audio-user --local`), `usr/local/bin/sabyos-report`
+(`local_pipewire_env`, session and systemd audio environment, CRD audio
+folder, local PipeWire checks, `pnp_section` with `pnp-gui.log`),
+`usr/local/bin/sabyos-pnp` (rebuilt 273,256 B from
+`src/pnp/sabyos-pnp.cpp` with `src/pnp/build.sh` and `-lQt5Concurrent`:
+background scan with `QtConcurrent::run` and `QFutureWatcher`, streaming
+apt output `runCmdStream`, `DPkg::Lock::Timeout=120`, `appendGuiLog` to
+`~/.local/state/sabyos/pnp-gui.log`), the release notes, `README.md`,
+`BUILD.md` and `tools/build-update-feed.py`. The update feed keeps its
+file count (701).
+
 **Hotfix 56 (1.6.0.55) files for a rebuild:** no new files and no new
 packages. Changed files: `usr/local/bin/sabyos-installed-fix`
 (`ensure_chrome_remote_session`, `CHROME_REMOTE_PATHS`,

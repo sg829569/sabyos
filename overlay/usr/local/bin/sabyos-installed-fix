@@ -3192,6 +3192,35 @@ def disable_pulseaudio_autostart(root=""):
     return _write_preserve(path, PULSEAUDIO_AUTOSTART_OFF, None, 0o644)
 
 
+PULSE_NO_AUTOSPAWN = (
+    "# sabyOS uses PipeWire for sound (Hotfix 57).\n"
+    "# Do not let PulseAudio start itself when a sound client connects.\n"
+    "autospawn = no\n"
+    "daemon-binary = /bin/true\n"
+)
+
+
+def ensure_pulse_autospawn_off(base=""):
+    """Turn off PulseAudio autospawn system-wide (Hotfix 57).
+
+    Plasma's volume applet can connect to $XDG_RUNTIME_DIR/pulse/native
+    before PipeWire is ready. The PulseAudio client library then starts the
+    PulseAudio daemon itself (autospawn); it takes the socket and PipeWire
+    holds the ALSA card, so Plasma shows "No output or input devices
+    found". Keep PulseAudio off; sabyos-audio-user also writes autospawn=no
+    in the user's ~/.config/pulse/client.conf before Plasma starts.
+    """
+    root = base.rstrip("/")
+    path = root + "/etc/pulse/client.conf.d/99-sabyos-no-autospawn.conf"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            if "autospawn = no" in fh.read():
+                return False
+    except OSError:
+        pass
+    return _write_preserve(path, PULSE_NO_AUTOSPAWN, None, 0o644)
+
+
 def pipewire_audio_plan(root=""):
     """Return (install, purge) package lists for the PipeWire sound fix."""
     root = root.rstrip("/")
@@ -3208,6 +3237,20 @@ def pipewire_audio_plan(root=""):
     else:
         purge = [pkg for pkg in AUDIO_PIPEWIRE_PURGE if _dpkg_installed(root, pkg)]
     return install, purge
+
+
+def _global_pipewire_units():
+    """Enable the PipeWire user sockets and mask PulseAudio globally."""
+    if os.geteuid() != 0:
+        return
+    for args in (["enable", "pipewire.socket", "pipewire-pulse.socket"],
+                 ["mask", "pulseaudio.service", "pulseaudio.socket"]):
+        try:
+            subprocess.run(["systemctl", "--global"] + args,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+        except Exception:
+            pass
 
 
 def ensure_pipewire_audio():
@@ -3233,6 +3276,8 @@ def ensure_pipewire_audio():
     # The pulseaudio package stays when plasma-pa needs it, but its daemon
     # must never start at login.
     disable_pulseaudio_autostart(root)
+    if not root:
+        _global_pipewire_units()
     if not install and not purge:
         if not os.path.exists(marker):
             _write_preserve(marker, "PipeWire sound is active\n", None, 0o644)
@@ -3419,7 +3464,7 @@ def main():
                  ensure_browser_alternatives,
                  ensure_sudo_mode, ensure_wget, ensure_time_sync,
                  ensure_archives, ensure_hardware_configs, ensure_audio_config,
-                 ensure_pipewire_audio,
+                 ensure_pulse_autospawn_off, ensure_pipewire_audio,
                  ensure_firefox_video_extension, ensure_firefox_speed_prefs,
                  ensure_fingerprint_support, ensure_fingerprint_spi,
                  ensure_gpu_driver_mode, ensure_gpu_vulkan_fix, ensure_lockdown_vulkan,

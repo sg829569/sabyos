@@ -25,11 +25,11 @@ import time
 TITLE = "sabyOS Report"
 
 
-def run_full(cmd, timeout=15):
+def run_full(cmd, timeout=15, env=None):
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, errors="replace",
-                           timeout=timeout)
+                           timeout=timeout, env=env)
         return p.returncode, (p.stdout or "").strip()
     except Exception as exc:
         return 127, "(could not run %s: %s)" % (" ".join(cmd), exc)
@@ -452,9 +452,49 @@ def firefox_section():
     return "\n".join(lines)
 
 
+AUDIO_ENV_KEYS = ("PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_SINK",
+                  "PULSE_CONFIG_PATH", "PULSE_STATE_PATH", "PULSE_CLIENTCONFIG",
+                  "PIPEWIRE_REMOTE", "CHROME_REMOTE_DESKTOP_AUDIO_PIPE")
+
+
+def local_pipewire_env(runtime=None):
+    """Environment that talks to the local PipeWire-Pulse server.
+
+    Chrome Remote Desktop sets PULSE_RUNTIME_PATH=/run/user/UID/crd_audio
+    and PULSE_SINK=chrome_remote_desktop_session in the systemd user manager
+    (Hotfix 57). Remove these variables and point PULSE_SERVER at the local
+    socket, so the report shows the real local sound server even when the
+    desktop session inherited the CRD audio variables.
+    """
+    env = dict(os.environ)
+    for key in AUDIO_ENV_KEYS:
+        env.pop(key, None)
+    if not runtime:
+        runtime = env.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
+    env["XDG_RUNTIME_DIR"] = runtime
+    env["PULSE_SERVER"] = "unix:%s/pulse/native" % runtime
+    return env
+
+
 def audio_section():
     """Audio devices, default sink, mute state, mixer and kernel modules."""
     lines = []
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
+    present = ["%s=%s" % (key, os.environ[key]) for key in AUDIO_ENV_KEYS
+               if os.environ.get(key)]
+    lines.append("  session audio env: %s" % (" | ".join(v[:180] for v in present) or "none"))
+    sys_env_lines = []
+    if which_cmd("systemctl"):
+        _rc, sout = run_full(["systemctl", "--user", "show-environment"], 8)
+        sys_env_lines = [ln.strip() for ln in sout.splitlines()
+                         if re.match(r"^(PULSE_|PIPEWIRE_|CHROME_REMOTE_DESKTOP_AUDIO_PIPE|LD_LIBRARY_PATH)", ln)]
+    lines.append("  systemd user audio env: %s"
+                 % (" | ".join(v[:180] for v in sys_env_lines[:12]) or "none"))
+    crd_dir = os.path.join(runtime, "crd_audio")
+    lines.append("  Chrome Remote Desktop audio folder (%s): %s"
+                 % (crd_dir, "present" if os.path.exists(crd_dir) else "missing"))
+    redirected = any(key != "PULSE_SERVER" for key in AUDIO_ENV_KEYS
+                     if os.environ.get(key) or any(v.startswith(key + "=") for v in sys_env_lines))
     if which_cmd("pactl"):
         _rc, out = run_full(["pactl", "info"], 10)
         keep = [ln.strip() for ln in out.splitlines()
@@ -464,12 +504,31 @@ def audio_section():
         lines.append("  sinks:")
         for ln in (out.splitlines() or ["(no output)"])[:8]:
             lines.append("    " + ln[:200])
+        _rc, out = run_full(["pactl", "list", "short", "sources"], 10)
+        lines.append("  sources:")
+        for ln in (out.splitlines() or ["(no output)"])[:8]:
+            lines.append("    " + ln[:200])
         _rc, out = run_full(["pactl", "list", "short", "sink-inputs"], 10)
         lines.append("  sink inputs: %s" % (len(out.splitlines()) if out else 0))
         for label, args in (("default sink mute", ["get-sink-mute", "@DEFAULT_SINK@"]),
                             ("default sink volume", ["get-sink-volume", "@DEFAULT_SINK@"])):
             _rc, out = run_full(["pactl"] + args, 8)
             lines.append("  %s: %s" % (label, out.splitlines()[0][:160] if out else "(no output)"))
+        if redirected:
+            local_env = local_pipewire_env(runtime)
+            _rc, out = run_full(["pactl", "info"], 10, env=local_env)
+            keep = [ln.strip() for ln in out.splitlines()
+                    if re.search(r"Server Name|Server Version|Default Sink|Server String|Connection failure|error", ln, re.I)]
+            lines.append("  local PipeWire pactl info: %s"
+                         % (" | ".join(keep[:5]) or (out.splitlines()[0][:160] if out else "no output")))
+            _rc, out = run_full(["pactl", "list", "short", "sinks"], 10, env=local_env)
+            lines.append("  local PipeWire sinks:")
+            for ln in (out.splitlines() or ["(no output)"])[:8]:
+                lines.append("    " + ln[:200])
+            for label, args in (("local default sink mute", ["get-sink-mute", "@DEFAULT_SINK@"]),
+                                ("local default sink volume", ["get-sink-volume", "@DEFAULT_SINK@"])):
+                _rc, out = run_full(["pactl"] + args, 8, env=local_env)
+                lines.append("  %s: %s" % (label, out.splitlines()[0][:160] if out else "(no output)"))
     else:
         lines.append("  pactl: not installed")
     if which_cmd("aplay"):
@@ -494,7 +553,6 @@ def audio_section():
                      % (mod, "loaded" if os.path.isdir("/sys/module/" + mod) else "not loaded"))
     ac = read_text("/etc/modprobe.d/sabyos-audio.conf")
     lines.append("  sabyos-audio.conf: %s" % (ac.replace("\n", " | ")[:200] or "missing"))
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
     for path in (os.path.join(runtime, "pulse", "native"),
                  "/etc/xdg/autostart/pulseaudio.desktop"):
         if os.path.exists(path):
@@ -506,6 +564,25 @@ def audio_section():
             lines.append("  %s: present%s" % (path, extra))
         else:
             lines.append("  %s: missing" % path)
+    uclient = os.path.join(os.path.expanduser("~"), ".config", "pulse", "client.conf")
+    uctext = read_text(uclient)
+    autospawn = "missing"
+    if uctext:
+        autospawn = "set"
+        for ln in uctext.splitlines():
+            if re.match(r"^\s*autospawn\s*=", ln):
+                autospawn = ln.strip()
+    lines.append("  ~/.config/pulse/client.conf: %s"
+                 % (("%s (autospawn: %s)" % (uctext.replace("\n", " | ")[:240], autospawn))
+                    if uctext else "missing"))
+    sysdrop = "/etc/pulse/client.conf.d/99-sabyos-no-autospawn.conf"
+    lines.append("  PulseAudio autospawn drop-in: %s"
+                 % ("present" if os.path.exists(sysdrop) else "missing"))
+    ulog = read_text(os.path.join(os.path.expanduser("~"), ".local", "state",
+                                  "sabyos", "audio-user.log"))
+    if ulog:
+        lines.append("  audio-user.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(ulog, 12).splitlines())
     amarker = "/var/lib/sabyos/pipewire-audio-v1"
     if os.path.isfile(amarker):
         lines.append("  PipeWire audio marker: present (%s)"
@@ -544,6 +621,61 @@ def audio_section():
         for ln in (pkgs.splitlines() or ["(no output)"]):
             if ln.strip():
                 lines.append("    " + ln.strip()[:160])
+    return "\n".join(lines)
+
+
+def pnp_section():
+    """Plug and Play app files, state, log, detect output and journal lines."""
+    lines = []
+    for rel in ("usr/local/bin/sabyos-pnp", "usr/local/bin/sabyos-admin-run",
+                "usr/share/applications/sabyos-pnp.desktop",
+                "etc/xdg/autostart/sabyos-pnp.desktop"):
+        path = "/" + rel
+        try:
+            st = os.stat(path)
+            lines.append("  %s: present mode=%s size=%d"
+                         % (rel, oct(stat.S_IMODE(st.st_mode)), st.st_size))
+        except OSError:
+            lines.append("  %s: missing" % rel)
+    for name in ("/run/sabyos/pnp.json", "/var/lib/sabyos/pnp.json"):
+        text = read_text(name)
+        lines.append("  %s: %s" % (name, text[:300] if text else "missing"))
+    plog = read_text("/var/log/sabyos-pnp.log")
+    if plog:
+        lines.append("  /var/log/sabyos-pnp.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(plog, 12).splitlines())
+    else:
+        lines.append("  /var/log/sabyos-pnp.log: missing")
+    glog_path = os.path.join(os.path.expanduser("~"), ".local", "state", "sabyos", "pnp-gui.log")
+    glog = read_text(glog_path)
+    if glog:
+        lines.append("  ~/.local/state/sabyos/pnp-gui.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(glog, 15).splitlines())
+    else:
+        lines.append("  ~/.local/state/sabyos/pnp-gui.log: missing")
+    lines.append("  pkexec: %s" % (which_cmd("pkexec") or "missing"))
+    exe = which_cmd("sabyos-pnp")
+    if not exe and os.access("/usr/local/bin/sabyos-pnp", os.X_OK):
+        exe = "/usr/local/bin/sabyos-pnp"
+    if exe:
+        rc, out = run_full([exe, "detect"], 15)
+        lines.append("  sabyos-pnp detect (rc=%s):" % rc)
+        lines.extend("    " + ln[:220] for ln in (out.splitlines()[:18] or ["(no output)"]))
+    else:
+        lines.append("  sabyos-pnp detect: command not found")
+    journal = which_cmd("journalctl")
+    if journal:
+        rc, out = run_full([journal, "-b", "--no-pager", "-n", "3000"], 15)
+        if rc == 0:
+            hits = [ln for ln in out.splitlines()
+                    if re.search(r"sabyos-pnp|polkit.*agent|pkexec", ln, re.I)]
+            lines.append("  journal (Plug and Play lines, last lines):")
+            if hits:
+                lines.extend("    " + ln[:220] for ln in hits[-15:])
+            else:
+                lines.append("    (no Plug and Play messages since boot)")
+        else:
+            lines.append("  journal: not available")
     return "\n".join(lines)
 
 
@@ -1103,6 +1235,8 @@ def build_report():
     section(out, "GPU and Vulkan driver", "\n".join(gpu))
 
     section(out, "Audio", audio_section())
+
+    section(out, "Plug and Play", pnp_section())
 
     section(out, "Ollama and task manager", ollama_section())
 

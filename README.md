@@ -315,6 +315,37 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 57 (sabyOS 1.6.0.56):** **KDE Plasma sound; Plug and Play app
+progress and logging.**
+
+- **KDE Plasma sound ("No output or input devices found").** The 1.6.0.55
+  report showed that the Plasma sound tools connected to the Chrome Remote
+  Desktop audio server (`/run/user/1000/crd_audio/native`) instead of the
+  local PipeWire server. Chrome Remote Desktop imports its audio variables
+  (`PULSE_RUNTIME_PATH`, `PULSE_SINK=chrome_remote_desktop_session`,
+  `PIPEWIRE_REMOTE`, ...) into the systemd user manager at boot. Plasma
+  core processes are systemd user units and inherited them, so the volume
+  applet saw only the CRD screen-sharing sink and no sound card.
+  `sabyos-plasma-session` removes these variables from the Plasma session
+  and the systemd user manager and sets `PULSE_SERVER` to the local socket
+  (`$XDG_RUNTIME_DIR/pulse/native`). `sabyos-audio-user --local` does the
+  same; the remote LXDE desktop keeps its CRD variables (remote sound still
+  works). PulseAudio autospawn is off and PulseAudio user units stay masked.
+- **sabyOS Report** Audio section shows the session and systemd user audio
+  environment, the CRD audio folder, `~/.config/pulse/client.conf` and the
+  local PipeWire state. New "Plug and Play" section shows files, state,
+  `/var/log/sabyos-pnp.log`, `~/.local/state/sabyos/pnp-gui.log`,
+  `sabyos-pnp detect` and journal lines.
+- **Plug and Play app.** The hardware and package check runs in a
+  background thread (`QtConcurrent::run` + `QFutureWatcher`), so the window
+  opens at once and stays usable when dpkg is busy. Install shows apt-get
+  output line by line, waits up to 120 seconds for the dpkg lock
+  (`DPkg::Lock::Timeout=120`), and writes `pnp-gui.log`.
+- Not verified on the laptop hardware: the audio problem was found in the
+  1.6.0.55 report; the fixes ran in host tests only. If Plug and Play still
+  fails, run `sabyos-pnp gui` in a terminal and send the text plus a new
+  sabyOS Report.
+
 **Hotfix 56 (sabyOS 1.6.0.55):** **KDE Plasma login and KWin speed (hidden
 Chrome Remote Desktop session).**
 

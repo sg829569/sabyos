@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53, 56).
+"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53, 56, 57).
 
 SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
@@ -24,8 +24,13 @@ SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
   * fixes the retry settings that sabyOS 1.6.0.50 left behind without a
     marker (classic boot, KWin compositing off) once, so Plasma runs with
     compositing (fast windows, normal frame rate) again,
-  * starts the PipeWire sound stack (sabyos-audio-user) before Plasma, so
-    the Plasma volume applet finds the sound server,
+  * starts the PipeWire sound stack (sabyos-audio-user --local) and waits
+    for it before Plasma, and removes the Chrome Remote Desktop audio
+    variables (PULSE_RUNTIME_PATH=/run/user/UID/crd_audio, PULSE_SINK,
+    PIPEWIRE_REMOTE, ...) from the Plasma session and the systemd user
+    manager, so the Plasma volume applet uses the local PipeWire server
+    (Hotfix 57: Plasma connected to the CRD audio server, which has no
+    hardware devices, and showed no sound devices),
   * counts only Plasma processes on this login's X display (a hidden
     Chrome Remote Desktop session on display :20 must not look like a
     running Plasma session) and gives the systemd user manager this
@@ -69,6 +74,16 @@ LEGACY_XRENDER_MARKER = os.path.join(STATE_DIR, "xrender-settings-cleanup-v1")
 GLCORE_CLEANUP_MARKER = os.path.join(STATE_DIR, "glcore-settings-cleanup-v2")
 PROC_ROOT = "/proc"
 AUDIO_USER = "/usr/local/bin/sabyos-audio-user"
+# Chrome Remote Desktop starts its own audio server at
+# /run/user/UID/crd_audio (null sink chrome_remote_desktop_session, no
+# hardware devices) and imports these variables into the systemd user
+# manager at boot. Plasma core processes are systemd user units and inherit
+# them. Remove them for Plasma (Hotfix 57).
+CRD_AUDIO_VARS = (
+    "PULSE_RUNTIME_PATH", "PULSE_SINK", "PULSE_CONFIG_PATH",
+    "PULSE_STATE_PATH", "PULSE_CLIENTCONFIG", "PULSE_SERVER",
+    "PIPEWIRE_REMOTE", "CHROME_REMOTE_DESKTOP_AUDIO_PIPE",
+)
 
 # User units from an old or half-started Plasma session. Stopping the
 # targets also stops the services that are PartOf them.
@@ -411,6 +426,39 @@ def sync_systemd_env(env):
     return False
 
 
+def clean_audio_env(env):
+    """Make Plasma use the local PipeWire server, not CRD's audio server (Hotfix 57).
+
+    Chrome Remote Desktop sets PULSE_RUNTIME_PATH=/run/user/UID/crd_audio,
+    PULSE_SINK=chrome_remote_desktop_session, PIPEWIRE_REMOTE and more in
+    the systemd user manager (systemctl --user import-environment). Plasma
+    core processes run as systemd user units, so plasma-pa connected to the
+    CRD server (hardware.audio disabled) and showed "No output or input
+    devices found". Remove the CRD variables from this session and from the
+    systemd user manager, and point PULSE_SERVER at the local socket.
+    """
+    for key in CRD_AUDIO_VARS:
+        env.pop(key, None)
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    if not runtime:
+        return False
+    local = "unix:%s/pulse/native" % runtime
+    env["PULSE_SERVER"] = local
+    tool = shutil.which("systemctl")
+    if not tool:
+        return False
+    names = [key for key in CRD_AUDIO_VARS if key != "PULSE_SERVER"]
+    rc1, out1 = run_cmd([tool, "--user", "unset-environment"] + names, 10)
+    rc2, out2 = run_cmd([tool, "--user", "set-environment",
+                         "PULSE_SERVER=" + local, "XDG_RUNTIME_DIR=" + runtime], 10)
+    if rc1 == 0 and rc2 == 0:
+        log("systemd user manager: Plasma uses the local PipeWire server (%s)" % local)
+        return True
+    log("systemctl --user audio env cleanup rc=%s/%s: %s"
+        % (rc1, rc2, short((out1 + " " + out2).strip(), 120)))
+    return False
+
+
 def session_env():
     env = os.environ.copy()
     env.setdefault("XDG_CURRENT_DESKTOP", "KDE")
@@ -426,6 +474,7 @@ def session_env():
             log("set XDG_RUNTIME_DIR to %s" % candidate)
         else:
             log("warning: session variable XDG_RUNTIME_DIR is empty")
+    clean_audio_env(env)
     for key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
         if key not in env or not env[key]:
             log("warning: session variable %s is empty" % key)
@@ -682,22 +731,29 @@ def cleanup_glcore_settings():
 
 
 def start_audio(env):
-    """Start the PipeWire sound stack before Plasma (Hotfix 53).
+    """Start the PipeWire sound stack before Plasma (Hotfix 53/57).
 
-    sabyos-audio-user stops PulseAudio, masks its user units and starts
-    pipewire.socket, pipewire-pulse.socket and wireplumber. It runs in the
-    background so the desktop does not wait, and the Plasma volume applet
-    finds the PipeWire sound server when plasmashell starts.
+    sabyos-audio-user --local stops PulseAudio, masks its user units, turns
+    off PulseAudio autospawn, removes the Chrome Remote Desktop audio
+    variables from the session and the systemd user manager, and starts
+    PipeWire. Wait for it to finish before startplasma-x11 runs: when it
+    ran in the background, plasma-pa could connect first and start the
+    PulseAudio daemon itself. Then Plasma showed "No output or input
+    devices found". The helper waits at most about 12 seconds for PipeWire;
+    stop it after 25 seconds.
     """
     helper = AUDIO_USER
     if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
         return False
     try:
-        subprocess.Popen([helper], env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-        log("started sabyos-audio-user for the PipeWire sound stack")
-        return True
+        res = subprocess.run([helper, "--local"], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             timeout=25)
+        log("sabyos-audio-user finished before Plasma (rc=%s)" % res.returncode)
+        return res.returncode == 0
+    except subprocess.TimeoutExpired:
+        log("sabyos-audio-user is still running after 25 seconds; starting Plasma")
+        return False
     except OSError as exc:
         log("could not start sabyos-audio-user: %s" % exc)
         return False
