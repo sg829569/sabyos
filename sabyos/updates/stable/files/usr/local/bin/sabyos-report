@@ -1,0 +1,1120 @@
+#!/usr/bin/python3
+"""sabyOS Report: save a support report without using a terminal.
+
+Usage:
+  sabyos-report            Open the report window (Start menu > sabyOS Report).
+  sabyos-report --text     Print the report.
+  sabyos-report --save     Save the report to ~/sabyos-report.txt and print the path.
+
+The report shows KDE Plasma repair status and Plasma login checks, the
+terminal check, touchpad devices and modules, GPU/Vulkan driver mode and
+log, Ollama processes, the Windows layer (Wine profiles and WPF font
+replacements), Firefox downloads, audio, app stores/locale and recent
+graphics/kernel log lines. Hotfix 43/44/46/47/48.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+TITLE = "sabyOS Report"
+
+
+def run_full(cmd, timeout=15):
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           timeout=timeout)
+        return p.returncode, (p.stdout or "").strip()
+    except Exception as exc:
+        return 127, "(could not run %s: %s)" % (" ".join(cmd), exc)
+
+
+def run(cmd, timeout=15):
+    return run_full(cmd, timeout)[1]
+
+
+def read_text(path, limit=200000):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit).strip()
+    except OSError:
+        return ""
+
+
+def tail(text, lines=15):
+    if not text:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def which_cmd(name):
+    for folder in ("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        p = os.path.join(folder, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which(name) or ""
+
+
+LIBEXEC_DIRS = ("/usr/lib/*/libexec/", "/usr/libexec/", "/usr/lib/")
+
+
+def program_path(name):
+    """Find a program in PATH or a libexec folder (kactivitymanagerd)."""
+    p = which_cmd(name)
+    if p:
+        return p
+    for folder in LIBEXEC_DIRS:
+        for cand in sorted(glob.glob(folder + name)):
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+    return ""
+
+
+def section(out, title, body):
+    out.append("")
+    out.append("== %s ==" % title)
+    out.append(body.strip() if body and body.strip() else "(no data)")
+
+
+def terminal_section():
+    lines = []
+    for name in ("lxterminal", "konsole", "xterm", "qterminal", "xfce4-terminal"):
+        p = which_cmd(name)
+        lines.append("  %-16s %s" % (name + ":", p or "not installed"))
+    link = "/usr/bin/x-terminal-emulator"
+    if os.path.lexists(link):
+        target = os.path.realpath(link)
+        ok = os.path.isfile(target) and os.access(target, os.X_OK)
+        lines.append("  x-terminal-emulator -> %s (%s)" % (target, "working" if ok else "BROKEN"))
+    else:
+        lines.append("  x-terminal-emulator: missing")
+    wrapper = "/usr/local/bin/sabyos-terminal"
+    lines.append("  sabyos-terminal wrapper: %s" % ("yes" if os.access(wrapper, os.X_OK) else "no"))
+    log = "/var/lib/sabyos/terminal-fix.log"
+    text = read_text(log)
+    if text:
+        lines.append("  /var/lib/sabyos/terminal-fix.log:")
+        lines.extend("    " + ln for ln in text.splitlines()[-8:])
+    ulog = "/tmp/sabyos-terminal-%d.log" % os.getuid()
+    utext = read_text(ulog)
+    if utext:
+        lines.append("  %s:" % ulog)
+        lines.extend("    " + ln for ln in utext.splitlines()[-8:])
+    return "\n".join(lines)
+
+
+def plasma_login_section():
+    """Checks for a Plasma session that returns to the login screen."""
+    lines = []
+    dm = "/etc/systemd/system/display-manager.service"
+    if os.path.islink(dm):
+        lines.append("  display-manager.service -> %s" % os.readlink(dm))
+    elif os.path.exists(dm):
+        lines.append("  display-manager.service: present")
+    else:
+        lines.append("  display-manager.service: missing")
+    sddm = which_cmd("sddm")
+    lines.append("  sddm: %s" % (sddm or "not installed"))
+    if sddm and which_cmd("systemctl"):
+        lines.append("  sddm.service: %s" % (run(["systemctl", "is-active", "sddm.service"], 8) or "unknown"))
+    for folder in ("/usr/share/xsessions", "/usr/share/wayland-sessions"):
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".desktop"))
+        except OSError:
+            names = []
+        lines.append("  %s: %s" % (folder, ", ".join(names) or "none"))
+    programs = ("startplasma-x11", "ksmserver", "kwin_x11", "plasmashell",
+                "kded5", "kglobalaccel5", "kactivitymanagerd", "ksplashqml")
+    found = [name for name in programs if program_path(name)]
+    missing = [name for name in programs if not program_path(name)]
+    lines.append("  Plasma session programs: %s" % (", ".join(found) or "none"))
+    if missing:
+        lines.append("  Plasma session programs missing: %s" % ", ".join(missing))
+    autologin = []
+    autologin_user = ""
+    autologin_files = []
+    conf_files = ["/etc/sddm.conf"]
+    try:
+        conf_files += sorted("/etc/sddm.conf.d/" + n for n in os.listdir("/etc/sddm.conf.d")
+                             if n.endswith(".conf"))
+    except OSError:
+        pass
+    theme_value = ""
+    theme_files = []
+    for path in conf_files:
+        section_name = ""
+        found_here = False
+        found_theme = False
+        for line in read_text(path).splitlines():
+            s = line.strip()
+            if s.startswith("[") and s.endswith("]"):
+                section_name = s
+            elif section_name == "[Autologin]" and "=" in s:
+                autologin.append(s)
+                found_here = True
+                if s.startswith("User="):
+                    autologin_user = s.split("=", 1)[1].strip()
+            elif section_name == "[Theme]" and s.startswith("Current="):
+                theme_value = s.split("=", 1)[1].strip()
+                found_theme = True
+        if found_here:
+            autologin_files.append(path)
+        if found_theme:
+            theme_files.append(path)
+    auto_text = "; ".join(autologin) or "none"
+    if autologin:
+        if autologin_user:
+            auto_text += " (autologin is on for user %s)" % autologin_user
+        else:
+            auto_text += " (autologin is off: no User=)"
+        if autologin_files:
+            auto_text += " [%s]" % ", ".join(autologin_files)
+    lines.append("  SDDM autologin settings: %s" % auto_text)
+    theme_name = theme_value or "sabyos"
+    theme_qml = "/usr/share/sddm/themes/%s/Main.qml" % theme_name
+    if theme_value:
+        theme_line = "  SDDM theme: Current=%s [%s]" % (theme_value, ", ".join(theme_files))
+    else:
+        theme_line = "  SDDM theme: not set (default %s)" % theme_name
+    if os.path.isfile(theme_qml):
+        theme_line += " | %s present" % theme_qml
+        if "preferredSessionIndex" in read_text(theme_qml):
+            theme_line += " | KDE Plasma default: yes (Hotfix 47)"
+        else:
+            theme_line += " | KDE Plasma default: no"
+    else:
+        theme_line += " | %s missing" % theme_qml
+    lines.append(theme_line)
+    state = read_text("/var/lib/sddm/state.conf")
+    if state:
+        lines.append("  SDDM last state: %s" % state.replace("\n", " | ")[:240])
+    markers = []
+    for name in ("plasma-default-session-v1", "plasma-default-session-v2",
+                 "plasma-default-session-v3"):
+        if os.path.isfile("/var/lib/sabyos/" + name):
+            markers.append(name.rsplit("-", 1)[-1])
+    lines.append("  Plasma default session markers: %s" % (", ".join(markers) or "none"))
+    xsfile = "/usr/share/xsessions/plasma.desktop"
+    xstext = read_text(xsfile)
+    exelines = [ln.strip() for ln in xstext.splitlines()
+                if ln.startswith(("Exec=", "TryExec="))]
+    lines.append("  plasma.desktop: %s" % (" | ".join(exelines) or "missing"))
+    wrapper = "/usr/local/bin/sabyos-plasma-session"
+    lines.append("  sabyos-plasma-session wrapper: %s"
+                 % ("yes" if os.access(wrapper, os.X_OK) else "no"))
+    pkgs = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n",
+                "libpam-systemd", "dbus-user-session", "dbus-x11",
+                "xdg-user-dirs", "locales"], 10)
+    if pkgs and not pkgs.startswith("(could not"):
+        lines.append("  login packages:")
+        lines.extend("    " + ln for ln in pkgs.splitlines())
+    plog = read_text("/var/lib/sabyos/plasma-session.log")
+    if plog:
+        lines.append("  /var/lib/sabyos/plasma-session.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(plog, 8).splitlines())
+    home = os.path.expanduser("~")
+    runlog = read_text(os.path.join(home, ".local", "state", "sabyos",
+                                    "plasma-session-run.log"))
+    if runlog:
+        lines.append("  plasma-session-run.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(runlog, 120).splitlines())
+    xerrors = read_text(os.path.join(home, ".xsession-errors"))
+    if xerrors:
+        xhits = [ln for ln in xerrors.splitlines()
+                 if re.search(r"plasma|kwin|ksmserver|startkde|startplasma|ksplash|kdeinit|Could not start|locale not supported", ln, re.I)]
+        if xhits:
+            lines.append("  ~/.xsession-errors (Plasma and locale lines, last lines):")
+            lines.extend("    " + ln[:220] for ln in xhits[-12:])
+        lines.append("  ~/.xsession-errors (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(xerrors, 8).splitlines())
+    for rel in (".local/share/sddm/xorg-session.log", ".local/share/sddm/wayland-session.log"):
+        text = read_text(os.path.join(home, rel))
+        if text:
+            lines.append("  ~/%s (last lines):" % rel)
+            lines.extend("    " + ln[:220] for ln in tail(text, 10).splitlines())
+    if which_cmd("systemctl"):
+        lines.append("  user systemd: %s"
+                     % (run(["systemctl", "--user", "is-system-running"], 8) or "unknown"))
+    journal = which_cmd("journalctl")
+    if journal:
+        rc, out = run_full([journal, "--user", "-b", "--no-pager", "-n", "3000"], 15)
+        pattern = re.compile(r"plasma|kwin|ksmserver|ksplash|kded|kactivitymanagerd|startkde|startplasma|kglobalaccel|drkonqi|segfault", re.I)
+        if rc == 0:
+            hits = [ln for ln in out.splitlines() if pattern.search(ln)]
+            lines.append("  user journal (Plasma/KWin, last lines):")
+            if hits:
+                lines.extend("    " + ln[:220] for ln in hits[-15:])
+            else:
+                lines.append("    (no Plasma or KWin messages since boot)")
+        else:
+            lines.append("  user journal: not available")
+        rc, out = run_full([journal, "-b", "--no-pager", "-u", "sddm.service", "-n", "150"], 12)
+        if rc == 0 and out:
+            match = re.compile(r"Starting:|Starting up|Session|sddm-helper|Failed|error|exited|Authentication", re.I)
+            hits = [ln for ln in out.splitlines() if match.search(ln)]
+            lines.append("  sddm journal (last session lines):")
+            lines.extend("    " + ln[:220] for ln in (hits[-14:] or out.splitlines()[-8:]))
+        else:
+            lines.append("  sddm journal: not readable by this user")
+    helpers = []
+    for rel in ("usr/bin/sudo", "usr/bin/pkexec", "usr/lib/polkit-1/polkit-agent-helper-1",
+                "usr/lib/dbus-1.0/dbus-daemon-launch-helper", "usr/sbin/unix_chkpwd"):
+        path = "/" + rel
+        try:
+            st = os.stat(path)
+        except OSError:
+            helpers.append("%s missing" % rel)
+            continue
+        bits = ""
+        if st.st_mode & 0o4000:
+            bits += " setuid"
+        if st.st_mode & 0o2000:
+            bits += " setgid"
+        helpers.append("%s mode=%s uid=%s%s"
+                       % (rel, oct(stat.S_IMODE(st.st_mode)), st.st_uid,
+                          bits or " NO-SETUID"))
+    lines.append("  admin helper permissions: %s" % " | ".join(helpers))
+    alog = read_text("/var/lib/sabyos/admin-helpers.log")
+    if alog:
+        lines.append("  admin-helpers.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(alog, 3).splitlines())
+    for path in ("/etc/xdg/ksplashrc", os.path.join(home, ".config", "ksplashrc")):
+        text = read_text(path)
+        eng = [ln.strip() for ln in text.splitlines()
+               if ln.strip().lower().startswith("engine")]
+        if eng:
+            note = "" if any("KSplashQML" in e for e in eng) else " (WRONG: Plasma needs KSplashQML)"
+            lines.append("  %s: %s%s" % (path, " | ".join(eng), note))
+        else:
+            lines.append("  %s: missing" % path)
+    return "\n".join(lines)
+
+
+def firefox_section():
+    """Firefox download settings, profile prefs and the XDG folders."""
+    lines = []
+    home = os.path.expanduser("~")
+    ff = which_cmd("firefox") or which_cmd("firefox-developer-edition")
+    lines.append("  firefox: %s" % (ff or "not found"))
+    if ff:
+        _rc, out = run_full([ff, "--version"], 12)
+        lines.append("  version: %s" % (out.splitlines()[0][:120] if out else "(no output)"))
+    for folder in ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"):
+        path = os.path.join(home, folder)
+        if os.path.isdir(path):
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            lines.append("  ~/%s: present, uid=%s, mode=%s, writable=%s"
+                         % (folder, st.st_uid, oct(st.st_mode & 0o777),
+                            "yes" if os.access(path, os.W_OK) else "no"))
+        else:
+            lines.append("  ~/%s: MISSING" % folder)
+    ud = read_text(os.path.join(home, ".config", "user-dirs.dirs"))
+    lines.append("  ~/.config/user-dirs.dirs: %s" % ("present" if ud else "MISSING"))
+    xdg = which_cmd("xdg-user-dir")
+    if xdg:
+        lines.append("  xdg-user-dir DOWNLOAD: %s" % (run([xdg, "DOWNLOAD"], 8) or "?"))
+    cfg = read_text("/opt/firefox-developer-edition/sabyos.cfg")
+    dl = [ln.strip() for ln in cfg.splitlines() if "browser.download" in ln]
+    lines.append("  sabyos.cfg download prefs: %s" % ("; ".join(dl) or "missing"))
+    speed_keys = ("fission.autostart", "browser.tabs.remote.autostart",
+                  "dom.ipc.processCount", "dom.ipc.processCount.webIsolated",
+                  "media.ffmpeg.vaapi.enabled", "browser.cache.disk.capacity")
+    speed = [ln.strip() for ln in cfg.splitlines()
+             if ln.strip().startswith(("lockPref(", "defaultPref("))
+             and any(('"%s"' % k) in ln for k in speed_keys)]
+    lines.append("  sabyos.cfg speed prefs: %s" % ("; ".join(speed) or "missing"))
+    for pol in ("/opt/firefox-developer-edition/distribution/policies.json",
+                "/etc/firefox/policies/policies.json"):
+        try:
+            pdata = json.loads(read_text(pol, 500000) or "{}")
+            prefs = (pdata.get("policies") or {}).get("Preferences") or {}
+        except Exception:
+            prefs = {}
+        locked = sorted(k for k, v in prefs.items()
+                        if isinstance(v, dict) and v.get("Status") == "locked")
+        lines.append("  %s locked prefs: %s"
+                     % (pol, "; ".join("%s=%s" % (k, prefs[k].get("Value")) for k in locked) or "none"))
+    prof_root = os.path.join(home, ".mozilla", "firefox")
+    try:
+        entries = sorted(os.listdir(prof_root))
+    except OSError:
+        entries = []
+    lines.append("  ~/.mozilla/firefox: %s" % (", ".join(entries) or "missing"))
+    for name in entries:
+        prefs = os.path.join(prof_root, name, "prefs.js")
+        if not os.path.isfile(prefs):
+            continue
+        try:
+            st = os.stat(prefs)
+        except OSError:
+            continue
+        text = read_text(prefs, 2000000)
+        dlprefs = [ln.strip()[:160] for ln in text.splitlines()
+                   if "browser.download" in ln][:8]
+        lines.append("  %s/prefs.js: uid=%s mode=%s | %s"
+                     % (name, st.st_uid, oct(st.st_mode & 0o777),
+                        " ; ".join(dlprefs) or "(no browser.download prefs)"))
+    lines.append("  extension files: %s"
+                 % (" | ".join("%s=%s" % (os.path.basename(p), os.path.getsize(p))
+                               for p in sorted(glob.glob("/usr/share/sabyos/firefox-extension/*.xpi")
+                                               + glob.glob("/opt/firefox-developer-edition/distribution/extensions/*.xpi")))
+                    or "none"))
+    host = "/usr/local/bin/sabyos-video-downloader-host"
+    lines.append("  sabyos-video-downloader-host: %s"
+                 % ("yes" if os.access(host, os.X_OK) else "missing"))
+    vlog = read_text(os.path.join(home, ".cache", "sabyos-video-downloader.log"), 1000000)
+    if vlog:
+        lines.append("  video downloader log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(vlog, 10).splitlines())
+    if which_cmd("yt-dlp"):
+        lines.append("  yt-dlp: %s" % (run(["yt-dlp", "--version"], 30) or "?"))
+    data = os.environ.get("SABYOS_YTDLP_DATA") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"),
+        "sabyos", "yt-dlp")
+    local = []
+    for name in ("yt-dlp", "qjs"):
+        path = os.path.join(data, name)
+        if os.path.isfile(path):
+            local.append("%s=%d bytes" % (name, os.path.getsize(path)))
+    try:
+        st = json.loads(read_text(os.path.join(data, "state.json"), 20000) or "{}")
+    except Exception:
+        st = {}
+    checked = st.get("checked")
+    lines.append("  local yt-dlp update: files=%s versions=%s checked=%s"
+                 % (", ".join(local) or "none",
+                    "yt-dlp %s, qjs %s" % (st.get("ytdlp_version") or "?",
+                                           st.get("qjs_version") or "?"),
+                    time.strftime("%Y-%m-%d %H:%M", time.localtime(checked)) if checked else "never"))
+    ejs = "/opt/sabyos/yt-dlp/yt_dlp_ejs/yt/solver/core.min.js"
+    qjs = "/usr/local/lib/sabyos/qjs"
+    lines.append("  yt-dlp-ejs: %s | QuickJS runtime: %s"
+                 % ("present" if os.path.isfile(ejs) else "MISSING",
+                    "present" if os.access(qjs, os.X_OK) else "MISSING"))
+    return "\n".join(lines)
+
+
+def audio_section():
+    """Audio devices, default sink, mute state, mixer and kernel modules."""
+    lines = []
+    if which_cmd("pactl"):
+        _rc, out = run_full(["pactl", "info"], 10)
+        keep = [ln.strip() for ln in out.splitlines()
+                if re.search(r"Server Name|Server Version|Default Sink|Default Source|Server String|Connection failure|error", ln, re.I)]
+        lines.append("  pactl info: %s" % (" | ".join(keep[:5]) or (out.splitlines()[0][:160] if out else "no output")))
+        _rc, out = run_full(["pactl", "list", "short", "sinks"], 10)
+        lines.append("  sinks:")
+        for ln in (out.splitlines() or ["(no output)"])[:8]:
+            lines.append("    " + ln[:200])
+        _rc, out = run_full(["pactl", "list", "short", "sink-inputs"], 10)
+        lines.append("  sink inputs: %s" % (len(out.splitlines()) if out else 0))
+        for label, args in (("default sink mute", ["get-sink-mute", "@DEFAULT_SINK@"]),
+                            ("default sink volume", ["get-sink-volume", "@DEFAULT_SINK@"])):
+            _rc, out = run_full(["pactl"] + args, 8)
+            lines.append("  %s: %s" % (label, out.splitlines()[0][:160] if out else "(no output)"))
+    else:
+        lines.append("  pactl: not installed")
+    if which_cmd("aplay"):
+        _rc, out = run_full(["aplay", "-l"], 10)
+        lines.append("  aplay -l:")
+        for ln in (out.splitlines() or ["(no output)"])[:8]:
+            lines.append("    " + ln[:200])
+    else:
+        lines.append("  aplay: not installed")
+    if which_cmd("amixer"):
+        for ctl in ("Master", "Speaker", "Headphone"):
+            rc, out = run_full(["amixer", "-c", "0", "sget", ctl], 8)
+            if rc == 0 and out:
+                keep = [ln.strip() for ln in out.splitlines()
+                        if re.search(r"Playback|Mono|Front Left|Front Right|dB", ln)][:5]
+                lines.append("  amixer %s: %s" % (ctl, " | ".join(keep) or "ok"))
+                break
+    cards = " | ".join(ln.strip() for ln in read_text("/proc/asound/cards").splitlines() if ln.strip())
+    lines.append("  /proc/asound/cards: %s" % (cards[:300] or "none"))
+    for mod in ("snd_hda_intel", "snd_hda_codec_conexant", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"):
+        lines.append("  module %s: %s"
+                     % (mod, "loaded" if os.path.isdir("/sys/module/" + mod) else "not loaded"))
+    ac = read_text("/etc/modprobe.d/sabyos-audio.conf")
+    lines.append("  sabyos-audio.conf: %s" % (ac.replace("\n", " | ")[:200] or "missing"))
+    return "\n".join(lines)
+
+
+WINE_PREFIX_NAMES = (".wine", ".wine32", ".wine-sabyos", ".wine-sabyos32",
+                     ".wine-sabywine", ".wine-sabywine32", ".wine-proton")
+
+
+def wine_font_replacements(prefix):
+    """Font family names in user.reg Software\\Wine\\Fonts\\Replacements."""
+    names = []
+    try:
+        with open(os.path.join(prefix, "user.reg"), encoding="utf-8", errors="replace") as fh:
+            inside = False
+            for line in fh:
+                if line.startswith("["):
+                    inside = line.startswith("[Software\\\\Wine\\\\Fonts\\\\Replacements]")
+                    continue
+                if inside and line.startswith('"'):
+                    m = re.match(r'"((?:[^"\\]|\\.)*)"=', line)
+                    if m:
+                        names.append(m.group(1))
+    except OSError:
+        pass
+    return names
+
+
+def wine_powershell_state(prefix):
+    """Return (PowerShell installed, marker, arch) for a Wine prefix."""
+    drive = os.path.join(prefix, "drive_c")
+    prog = os.path.join(drive, "Program Files", "PowerShell", "7")
+    s32 = os.path.join(drive, "windows", "system32", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    s64 = os.path.join(drive, "windows", "syswow64", "WindowsPowerShell", "v1.0",
+                       "powershell.exe")
+    arch = ""
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            head = fh.read(4096)
+        m = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
+        if m:
+            arch = m.group(1).decode("ascii")
+    except OSError:
+        pass
+    ok = (os.path.isfile(os.path.join(prog, "pwsh.exe")) and os.path.isfile(s32)
+          and (arch == "win32" or os.path.isfile(s64)))
+    marker = os.path.isfile(os.path.join(prefix, ".sabyos-powershell-v1"))
+    return ok, marker, arch
+
+
+def wine_webview2_state(prefix):
+    """Return (version, registry key present, marker) for WebView2."""
+    version = ""
+    for root in (os.path.join(prefix, "drive_c", "Program Files (x86)", "Microsoft",
+                              "EdgeWebView", "Application"),
+                 os.path.join(prefix, "drive_c", "Program Files", "Microsoft",
+                              "EdgeWebView", "Application")):
+        for path in glob.glob(os.path.join(root, "*", "msedgewebview2.exe")):
+            version = os.path.basename(os.path.dirname(path))
+    reg = False
+    try:
+        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
+            data = fh.read().lower()
+        reg = b"f3017226-fe2a-4295-8bdf-00c3a9a7e4c5" in data
+    except OSError:
+        pass
+    marker = os.path.isfile(os.path.join(prefix, ".sabyos-webview2-v1"))
+    return version, reg, marker
+
+
+def wine_section():
+    """Windows layer: Wine install, profiles, WPF fonts, PowerShell and WebView2."""
+    lines = []
+    wine = ""
+    for path in ("/opt/sabyos-wine/bin/wine", "/opt/wine-stable/bin/wine",
+                 "/opt/wine-devel/bin/wine"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            wine = path
+            break
+    lines.append("  Wine: %s" % (wine or "not found"))
+    home = os.path.expanduser("~")
+    for name in WINE_PREFIX_NAMES:
+        prefix = os.path.join(home, name)
+        if not os.path.isfile(os.path.join(prefix, "system.reg")):
+            if name in (".wine", ".wine-sabyos", ".wine-sabywine"):
+                lines.append("  %s: missing" % name)
+            continue
+        names = wine_font_replacements(prefix)
+        marker = os.path.isfile(os.path.join(prefix, ".sabyos-wpf-fonts-v1"))
+        dn = os.path.join(prefix, "drive_c", "Program Files", "dotnet", "dotnet.exe")
+        desktop = os.path.join(prefix, "drive_c", "Program Files", "dotnet",
+                               "shared", "Microsoft.WindowsDesktop.App")
+        dotnet6 = False
+        if os.path.isfile(dn) and os.path.isdir(desktop):
+            try:
+                dotnet6 = any(e.startswith("6.") for e in os.listdir(desktop))
+            except OSError:
+                pass
+        ps_ok, ps_marker, ps_arch = wine_powershell_state(prefix)
+        info = "present"
+        if ps_arch:
+            info += " (%s)" % ps_arch
+        info += " | WPF font replacements: %d" % len(names)
+        if names:
+            info += " (%s)" % ", ".join(names[:12])
+        info += " | WPF font marker: %s" % ("yes" if marker else "no")
+        if ps_ok:
+            info += " | PowerShell: yes"
+        elif ps_marker:
+            info += " | PowerShell: broken (marker only)"
+        else:
+            info += " | PowerShell: no"
+        if dotnet6:
+            info += " | .NET 6 runtime: yes"
+        wv_version, wv_reg, wv_marker = wine_webview2_state(prefix)
+        if wv_version and wv_reg:
+            info += " | WebView2: yes (%s)" % wv_version
+        elif wv_version or wv_marker:
+            info += " | WebView2: broken (version=%s, registry=%s, marker=%s)" % (
+                wv_version or "no", "yes" if wv_reg else "no", "yes" if wv_marker else "no")
+        else:
+            info += " | WebView2: no"
+        lines.append("  %s: %s" % (name, info))
+    wlog = read_text(os.path.join(home, ".local", "state", "sabyos", "wine.log"))
+    if wlog:
+        hits = [ln for ln in wlog.splitlines()
+                if "=== sabyOS Windows layer:" in ln or "FailFast" in ln
+                or "Unrecoverable" in ln or "app exit code" in ln
+                or "WPF font" in ln or "PowerShell" in ln or "WebView2" in ln]
+        if hits:
+            lines.append("  wine.log (last matching lines):")
+            lines.extend("    " + ln[:200] for ln in hits[-6:])
+    return "\n".join(lines)
+
+
+def ollama_section():
+    lines = []
+    found = []
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            comm = read_text("/proc/%s/comm" % name).strip()
+            if "ollama" in comm.lower():
+                cmd = read_text("/proc/%s/cmdline" % name).replace("\0", " ").strip()
+                uid = ""
+                for ln in read_text("/proc/%s/status" % name).splitlines():
+                    if ln.startswith("Uid:"):
+                        uid = ln.split()[1]
+                        break
+                cg = read_text("/proc/%s/cgroup" % name)
+                unit = ""
+                m = re.search(r"/([^/]+\.service)\s*$", cg.strip().splitlines()[-1] if cg.strip() else "")
+                if m:
+                    unit = m.group(1)
+                found.append("  PID %s uid=%s comm=%s unit=%s cmd=%s"
+                             % (name, uid, comm, unit or "-", cmd[:120]))
+    except OSError:
+        pass
+    if found:
+        lines.append("Ollama processes found (%d):" % len(found))
+        lines.extend(found[:12])
+    else:
+        lines.append("Ollama processes: none found")
+    if which_cmd("systemctl"):
+        lines.append("  ollama.service: %s" % (run(["systemctl", "is-active", "ollama.service"], 8) or "unknown"))
+        lines.append("  user ollama.service: %s" % (run(["systemctl", "--user", "is-active", "ollama.service"], 8) or "unknown"))
+    return "\n".join(lines)
+
+
+def sessions_recovery_section():
+    """Sessions, desktop start sources and Recovery boot state (Hotfix 49)."""
+    lines = []
+    cmdline = read_text("/proc/cmdline").strip() or "?"
+    lines.append("  kernel cmdline: %s" % cmdline[:320])
+    rec_now = ("sabyos.recovery=1" in cmdline.split()
+               or os.path.exists("/run/sabyos/recovery"))
+    lines.append("  recovery mode now: %s" % ("yes" if rec_now else "no"))
+    loginctl = which_cmd("loginctl")
+    if loginctl:
+        out = run([loginctl, "list-sessions", "--no-legend"], 10)
+        rows = [ln.strip()[:220] for ln in out.splitlines()[:8]] if out and not out.startswith("(could not") else []
+        lines.append("  loginctl sessions:")
+        lines.extend("    " + ln for ln in (rows or ["(none)"]))
+        user = os.environ.get("USER") or ""
+        if user:
+            out = run([loginctl, "show-user", user, "-p", "Linger", "-p", "State", "-p", "Sessions"], 10)
+            lines.append("  loginctl user %s: %s"
+                         % (user, " | ".join(out.splitlines()[:4])[:240] or "?"))
+    ps = which_cmd("ps")
+    if ps:
+        out = run([ps, "-eo", "pid,ppid,user,stat,etimes,args"], 10)
+        keep = []
+        for ln in out.splitlines():
+            if "sabyos-report" in ln or "journalctl" in ln or "ps -eo" in ln:
+                continue
+            if re.search(r"(Xorg|Xwayland|sddm|startplasma|plasma[-_]session|plasma_waitforname|"
+                         r"ksplashqml|plasmashell|ksmserver|kwin_x11|lxsession|startlxde|openbox)", ln):
+                keep.append(ln.strip()[:200])
+        lines.append("  desktop processes (%d):" % len(keep))
+        lines.extend("    " + ln for ln in keep[:16])
+    sources = []
+    getty_dir = "/etc/systemd/system/getty@tty1.service.d"
+    try:
+        for name in sorted(os.listdir(getty_dir)):
+            body = read_text(os.path.join(getty_dir, name)).strip().replace("\n", " | ")
+            sources.append("%s/%s [%s]" % (getty_dir, name, body[:180]))
+    except OSError:
+        pass
+    home = os.path.expanduser("~")
+    for name in (".bash_profile", ".profile", ".xinitrc", ".xprofile", ".xsessionrc", ".xsession"):
+        path = os.path.join(home, name)
+        if os.path.exists(path):
+            sources.append(path)
+    for folder in ("/etc/systemd/user", os.path.join(home, ".config", "systemd", "user")):
+        try:
+            entries = sorted(n for n in os.listdir(folder) if not n.startswith("."))
+        except OSError:
+            entries = []
+        if entries:
+            sources.append(folder + ": " + ", ".join(entries[:14]))
+    lines.append("  desktop start sources: %s" % ("; ".join(sources)[:500] or "none found"))
+    journal = which_cmd("journalctl")
+    if journal:
+        rc, out = run_full([journal, "-b", "--no-pager", "-o", "short-monotonic"], 20)
+        if rc == 0:
+            pattern = re.compile(r"(sddm|loginctl|New session|session [0-9]+|startplasma|plasma-session|"
+                                 r"plasma_waitforname|org\.kde\.KSplash|ksplash|startlxde|Xorg|getty|"
+                                 r"autologin|Created session|startkde)", re.I)
+            hits = [ln for ln in out.splitlines() if pattern.search(ln)][:30]
+            lines.append("  boot session lines (first 30 matches):")
+            lines.extend("    " + ln[:220] for ln in (hits or ["(none)"]))
+        else:
+            lines.append("  boot session journal: not readable by this user")
+    hook = "/etc/grub.d/41_sabyos_recovery"
+    try:
+        st = os.stat(hook)
+        lines.append("  recovery GRUB hook: present, mode=%s" % oct(stat.S_IMODE(st.st_mode)))
+    except OSError:
+        lines.append("  recovery GRUB hook: missing")
+    cfg = read_text("/boot/grub/grub.cfg")
+    rec_lines = [ln.strip() for ln in cfg.splitlines()
+                 if re.search(r"sabyos-recovery|sabyOS Recovery|sabyos\.recovery=1", ln)]
+    lines.append("  recovery GRUB lines: %s"
+                 % (" | ".join(x[:180] for x in rec_lines[:6]) or "none (entry missing)"))
+    rlog = read_text("/var/lib/sabyos/recovery-grub.log")
+    if rlog:
+        lines.append("  recovery-grub.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(rlog, 4).splitlines())
+    conf = read_text("/etc/sddm.conf.d/99-sabyos-recovery.conf").strip()
+    lines.append("  99-sabyos-recovery.conf: %s" % (conf.replace("\n", " | ")[:220] or "missing"))
+    blog = read_text("/var/lib/sabyos/recovery-boot.log")
+    if blog:
+        lines.append("  recovery-boot.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(blog, 4).splitlines())
+    try:
+        tmp_logs = sorted(n for n in os.listdir("/tmp") if n.startswith("sabyos-recovery-session-"))
+    except OSError:
+        tmp_logs = []
+    for name in tmp_logs[:2]:
+        text = read_text("/tmp/" + name)
+        if text:
+            lines.append("  /tmp/%s (last lines):" % name)
+            lines.extend("    " + ln[:200] for ln in tail(text, 4).splitlines())
+    return "\n".join(lines)
+
+
+def funkstrap_section():
+    """Funkstrap bridge state (Hotfix 50): identity PNGs, log, permissions."""
+    lines = []
+    home = os.path.expanduser("~")
+    pkg = ""
+    if which_cmd("dpkg-query"):
+        pkg = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\\n", "froststrap"], 8)
+    if pkg and "install ok installed" in pkg:
+        lines.append("  Froststrap package: %s" % pkg.strip())
+    else:
+        lines.append("  Froststrap package: not installed")
+    for path in ("/usr/bin/froststrap", "/usr/local/bin/froststrap",
+                 "/usr/local/bin/sabyos-funkstrap-launch",
+                 "/usr/local/bin/sabyos-funkstrap-bridge",
+                 "/usr/local/bin/sabyos-funkstrap",
+                 "/usr/local/bin/sabyos-funkstrap-setup",
+                 "/usr/local/bin/sabyos-funkstrap-ask"):
+        lines.append("  %s: %s" % (path, "yes" if os.path.isfile(path) else "missing"))
+    auto = "/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop"
+    try:
+        mode = oct(stat.S_IMODE(os.stat(auto).st_mode))
+        lines.append("  bridge autostart: present (%s mode=%s)" % (auto, mode))
+    except OSError:
+        lines.append("  bridge autostart: missing")
+    override = "/usr/local/share/applications/froststrap.desktop"
+    lines.append("  Froststrap menu launcher override: %s"
+                 % ("present" if os.path.isfile(override) else "missing"))
+    lines.append("  Funkstrap settings menu entry: %s"
+                 % ("present" if os.path.isfile("/usr/share/applications/sabyos-funkstrap.desktop") else "missing"))
+    pids = ""
+    if which_cmd("pgrep"):
+        pids = run(["pgrep", "-u", str(os.getuid()), "-f", "sabyos-funkstrap-bridge --daemon"], 6)
+    lines.append("  bridge process: %s"
+                 % (("running (PID %s)" % ", ".join(pids.split())) if pids else "not running"))
+    bridge = "/usr/local/bin/sabyos-funkstrap-bridge"
+    info = {}
+    if os.path.isfile(bridge) and os.access(bridge, os.X_OK):
+        rc, out = run_full([bridge, "--status"], 12)
+        try:
+            info = json.loads(out) if rc == 0 else {}
+        except ValueError:
+            info = {}
+    if info:
+        cfg = info.get("settings") or {}
+        lines.append("  bridge status: running=%s pid=%s x11=%s display=%s"
+                     % (info.get("running"), info.get("pid") or "-",
+                        info.get("x11"), info.get("display") or "-"))
+        lines.append("  settings: enabled=%s use_window_control=%s move=%s title=%s "
+                     "transparency=%s allow_all=%s color=%s wallpaper=%s desktop=%s"
+                     % (cfg.get("enabled"), cfg.get("use_window_control"),
+                        cfg.get("move_window_allowed"), cfg.get("title_control_allowed"),
+                        cfg.get("window_transparency_allowed"), cfg.get("window_allow_all"),
+                        cfg.get("can_game_change_color"), cfg.get("wallpaper_control"),
+                        cfg.get("desktop_control")))
+        lines.append("  allowed game IDs: %s | blocked: %s"
+                     % (cfg.get("window_allowed_universes") or "none",
+                        cfg.get("window_blocked_universes") or "none"))
+        lines.append("  Sober log: %s (%s)"
+                     % ("found" if info.get("sober_log_exists") else "not found",
+                        info.get("sober_log") or "?"))
+        files = info.get("bloxstrap_files") or {}
+        if files:
+            for folder, names in files.items():
+                lines.append("    %s: %s" % (folder, ", ".join(names) or "(empty)"))
+        else:
+            lines.append("    no Sober asset_overlay/content/bloxstrap folder yet")
+    elif os.path.isfile(bridge):
+        lines.append("  bridge status: could not read")
+    flatpak = which_cmd("flatpak")
+    if flatpak:
+        fl = run([flatpak, "list", "--app", "--columns=application,version"], 12)
+        sober = [ln for ln in fl.splitlines() if "vinegarhq.Sober" in ln]
+        lines.append("  Sober (Flatpak): %s" % (sober[0] if sober else "not installed"))
+    sober_dir = os.path.join(home, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
+    lines.append("  Sober data dir: %s" % ("present" if os.path.isdir(sober_dir) else "missing"))
+    for rel in ("asset_overlay/content/bloxstrap", "assets/content/bloxstrap"):
+        folder = os.path.join(sober_dir, rel)
+        try:
+            names = sorted(os.listdir(folder))
+            lines.append("  %s: %s" % (rel, ", ".join(names[:12]) or "(empty)"))
+        except OSError:
+            lines.append("  %s: missing" % rel)
+    logpath = os.path.join(sober_dir, "sober_logs", "latest.log")
+    logtext = read_text(logpath, 4000000)
+    if logtext:
+        all_lines = logtext.splitlines()
+        rpc = [ln for ln in all_lines if "[BloxstrapRPC]" in ln]
+        joins = [ln for ln in all_lines if "Report game_join_loadtime:" in ln]
+        creator = sum(1 for ln in all_lines if "FLog::CreatorOutput" in ln)
+        lines.append("  Sober latest.log: %d bytes, %d CreatorOutput lines, %d BloxstrapRPC lines"
+                     % (len(logtext), creator, len(rpc)))
+        if joins:
+            lines.append("    last join: %s" % joins[-1].strip()[:200])
+        if rpc:
+            lines.append("    RPC lines (last):")
+            lines.extend("      " + ln.strip()[:220] for ln in rpc[-3:])
+        enabled = [ln for ln in all_lines if "bloxstrap/enabled.png" in ln]
+        if enabled:
+            lines.append("    enabled.png lookups in Sober log (last): %s"
+                         % enabled[-1].strip()[:200])
+    else:
+        lines.append("  Sober latest.log: missing or empty (%s)" % logpath)
+    blog = read_text(os.path.join(home, ".local", "state", "sabyos", "funkstrap-bridge.log"))
+    if blog:
+        lines.append("  funkstrap-bridge.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(blog, 10).splitlines())
+    return "\n".join(lines)
+
+
+def build_report():
+    out = []
+    out.append("sabyOS support report")
+    out.append("date: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    release = read_text("/etc/sabyos-release") or "unknown"
+    out.append("sabyOS release: %s" % release.splitlines()[0])
+    out.append("host: %s   user: %s   kernel: %s" % (
+        os.uname().nodename, os.environ.get("USER") or os.getuid(), os.uname().release))
+    out.append("session: desktop=%s session=%s" % (
+        os.environ.get("XDG_CURRENT_DESKTOP", "?"), os.environ.get("XDG_SESSION_DESKTOP", "?")))
+
+    # Plasma repair helper (read only).
+    helper = which_cmd("sabyos-plasma-fix")
+    if helper:
+        section(out, "KDE Plasma", run([helper, "report"], 20))
+    else:
+        section(out, "KDE Plasma", "sabyos-plasma-fix is not installed (update is old).\n" + run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n", "plasma-desktop", "plasma-workspace", "kwin-x11"], 10))
+
+    section(out, "Plasma login", plasma_login_section())
+
+    section(out, "Sessions and recovery boot", sessions_recovery_section())
+
+    section(out, "Funkstrap bridge (Froststrap)", funkstrap_section())
+
+    section(out, "Firefox and downloads", firefox_section())
+
+    section(out, "Terminal", terminal_section())
+
+    helper = which_cmd("sabyos-touchpad")
+    if helper:
+        section(out, "Touchpad", run([helper, "report"], 30))
+    else:
+        section(out, "Touchpad", "sabyos-touchpad is not installed (update is old).")
+
+    gpu = []
+    helper = which_cmd("sabyos-gpu-fix")
+    if helper:
+        gpu.append(run([helper, "report"], 20))
+    else:
+        gpu.append("sabyos-gpu-fix is not installed (update is old).")
+    gpu.append("  /etc/sabyos/gpu-driver.conf: %s"
+               % (read_text("/etc/sabyos/gpu-driver.conf").replace("\n", " | ") or "missing (stable default)"))
+    gpu.append("  gpu-vulkan-ok: %s" % (read_text("/var/lib/sabyos/gpu-vulkan-ok").replace("\n", " | ") or "missing"))
+    glog = read_text("/var/log/sabyos-gpu-fix.log")
+    if glog:
+        gpu.append("  /var/log/sabyos-gpu-fix.log (last lines):")
+        gpu.extend("    " + ln for ln in tail(glog, 12).splitlines())
+    glxinfo = which_cmd("glxinfo")
+    if glxinfo:
+        _rc, gout = run_full([glxinfo, "-B"], 12)
+        keep = [ln.strip() for ln in gout.splitlines()
+                if re.search(r"OpenGL renderer|OpenGL version|OpenGL core|direct rendering|Error|failed", ln, re.I)][:6]
+        gpu.append("  glxinfo -B: %s" % (" | ".join(keep) or (gout.splitlines()[0][:160] if gout else "no output")))
+    vkinfo = which_cmd("vulkaninfo")
+    if vkinfo:
+        _rc, vout = run_full([vkinfo, "--summary"], 15)
+        keep = [ln.strip() for ln in vout.splitlines()
+                if re.search(r"deviceName|driverName|deviceType|apiVersion|ERROR", ln)][:8]
+        gpu.append("  vulkaninfo summary: %s" % (" | ".join(keep) or "no output"))
+    xrandr = which_cmd("xrandr")
+    if xrandr:
+        _rc, xout = run_full([xrandr, "--query"], 10)
+        keep = [ln.strip() for ln in xout.splitlines()
+                if re.search(r" connected| current |Screen \d", ln)][:8]
+        gpu.append("  xrandr: %s" % (" | ".join(keep) or "no output"))
+    hlog = read_text("/var/log/sabyos-hdmi.log")
+    if hlog:
+        gpu.append("  /var/log/sabyos-hdmi.log (last lines):")
+        gpu.extend("    " + ln[:200] for ln in tail(hlog, 10).splitlines())
+    fwmarker = read_text("/var/lib/sabyos/amd-firmware-v1")
+    gpu.append("  amd-firmware marker: %s" % (fwmarker.replace("\n", " | ") or "missing"))
+    ipmarker = read_text("/var/lib/sabyos/amd-ip-firmware-v1")
+    gpu.append("  amd-ip-firmware marker: %s" % (ipmarker.replace("\n", " | ") or "missing"))
+    ipnames = ("picasso_ip_discovery.bin", "raven_ip_discovery.bin",
+               "raven2_ip_discovery.bin")
+    have = [n for n in ipnames if os.path.isfile("/lib/firmware/amdgpu/" + n)]
+    gpu.append("  AMD IP discovery firmware: %s"
+               % (", ".join(have) if have else "missing (picasso/raven/raven2)"))
+    regulatory = ("/lib/firmware/regulatory.db", "/usr/lib/firmware/regulatory.db")
+    gpu.append("  wireless regulatory.db: %s"
+               % ("present" if any(os.path.isfile(p) and os.path.getsize(p) > 0
+                                   for p in regulatory)
+                  else "missing (install wireless-regdb)"))
+    iplog = read_text("/var/lib/sabyos/amd-ip-firmware.log")
+    if iplog:
+        gpu.append("  amd-ip-firmware.log (last lines):")
+        gpu.extend("    " + ln[:200] for ln in tail(iplog, 4).splitlines())
+    section(out, "GPU and Vulkan driver", "\n".join(gpu))
+
+    section(out, "Audio", audio_section())
+
+    section(out, "Ollama and task manager", ollama_section())
+
+    section(out, "Windows layer (Wine)", wine_section())
+
+    # Graphics/hardware summary.
+    info = []
+    lspci = which_cmd("lspci")
+    if lspci:
+        text = run([lspci, "-nnk"], 15)
+        blocks = text.split("\n\n")
+        for block in blocks:
+            if re.search(r"VGA compatible|Display controller|3D controller|Audio device", block):
+                info.append("\n".join("  " + ln for ln in block.splitlines()[:5]))
+    mem = read_text("/proc/meminfo")
+    for key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+        m = re.search(r"^%s:\s*(.+)$" % key, mem, re.M)
+        if m:
+            info.append("  %s: %s" % (key, m.group(1).strip()))
+    info.append("  df /: " + " | ".join(run(["df", "-h", "/"], 8).splitlines()[-1:]))
+    pkgs = run(["dpkg-query", "-W", "-f=${Package} ${Version} ${Status}\n",
+                "mesa-vulkan-drivers", "libgl1-mesa-dri", "libdrm2",
+                "firmware-amd-graphics",
+                "plasma-desktop", "plasma-workspace", "kwin-x11",
+                "libpam-systemd", "dbus-user-session", "xdg-user-dirs", "locales",
+                "lxterminal", "konsole", "xserver-xorg-input-libinput",
+                "gnome-software", "gnome-software-plugin-flatpak", "flatpak", "packagekit",
+                "pipewire", "pulseaudio", "wireplumber", "firefox-esr"], 10)
+    if pkgs and not pkgs.startswith("(could not"):
+        info.append("  packages:")
+        info.extend("    " + ln for ln in pkgs.splitlines())
+    audit = run(["dpkg", "--audit"], 15) if which_cmd("dpkg") else ""
+    info.append("  dpkg --audit: %s" % (audit if audit else "clean"))
+    if which_cmd("systemctl"):
+        failed = run(["systemctl", "--failed", "--no-legend", "--plain"], 10)
+        info.append("  failed systemd units: %s" % (failed.replace("\n", " | ")[:300] or "none"))
+    section(out, "System", "\n".join(info))
+
+    store = []
+    if which_cmd("systemctl"):
+        store.append("  packagekit.service: %s"
+                     % (run(["systemctl", "is-active", "packagekit.service"], 8) or "unknown"))
+    if which_cmd("flatpak"):
+        fr = run(["flatpak", "remotes"], 10)
+        store.append("  flatpak remotes: %s"
+                     % (" | ".join(fr.splitlines()[:6]) if fr and not fr.startswith("(could not") else fr or "none"))
+    else:
+        store.append("  flatpak: not installed")
+    tmps = []
+    try:
+        tmps = [n for n in sorted(os.listdir("/etc/apt/apt.conf.d"))
+                if n.endswith(".sabyos-tmp")]
+    except OSError:
+        pass
+    store.append("  stale apt temp files: %s" % (", ".join(tmps) or "none"))
+    if which_cmd("locale"):
+        locout = run(["locale"], 8)
+        store.append("  locale: %s"
+                     % (" | ".join(re.sub(r"\s+", " ", ln.strip())
+                                   for ln in locout.splitlines()[:5])
+                        if locout and not locout.startswith("(could not") else locout or "?"))
+    store.append("  /etc/default/locale: %s"
+                 % (read_text("/etc/default/locale").replace("\n", " | ") or "missing"))
+    section(out, "App stores, updates and locale", "\n".join(store))
+
+    kernel_log = ""
+    kernel_source = ""
+    if which_cmd("dmesg"):
+        rc, text = run_full(["dmesg"], 10)
+        if rc == 0 and text:
+            kernel_log, kernel_source = text, "dmesg"
+    if not kernel_log and which_cmd("journalctl"):
+        rc, text = run_full(["journalctl", "-k", "-b", "--no-pager", "-n", "3000"], 15)
+        if rc == 0 and text:
+            kernel_log, kernel_source = text, "journalctl -k"
+    if not kernel_log:
+        text = read_text("/var/log/kern.log", 400000)
+        if text:
+            kernel_log, kernel_source = text, "/var/log/kern.log"
+    if kernel_log:
+        hits = [ln for ln in kernel_log.splitlines()
+                if re.search(r"amdgpu|gpu reset|ring |vulkan|snd_hda|snd_|hdaudio|firmware|segfault|startplasma|kwin|i2c|hid|touchpad|elan|rtw88|oom|killed process", ln, re.I)]
+        section(out, "Kernel log (graphics, audio, touchpad, network)",
+                "source: %s\n%s" % (kernel_source, "\n".join(hits[-30:]) or "(no matching lines)"))
+    else:
+        section(out, "Kernel log (graphics, audio, touchpad, network)",
+                "The kernel log is not readable by this user.")
+
+    out.append("")
+    out.append("End of report.")
+    return "\n".join(out)
+
+
+def save_report(text, path=None):
+    if path is None:
+        path = os.path.join(os.path.expanduser("~"), "sabyos-report.txt")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        os.chmod(path, 0o644)
+        return path
+    except OSError as exc:
+        sys.stderr.write("Could not save %s: %s\n" % (path, exc))
+        return ""
+
+
+def run_gui():
+    from PyQt5 import QtCore, QtGui, QtWidgets
+
+    style = """
+    QWidget { background: #17191f; color: #f2f4f8; font-size: 14px; }
+    QLabel#title { font-size: 22px; font-weight: 600; }
+    QLabel#sub { color: #aeb6c4; }
+    QTextEdit { background: #101217; border: 1px solid #2d3340; border-radius: 8px;
+                font-family: "DejaVu Sans Mono", monospace; font-size: 11px; }
+    QPushButton { background: #2f6fde; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+    QPushButton:hover { background: #3e7ff0; }
+    """
+    app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName(TITLE)
+    win = QtWidgets.QWidget()
+    win.setWindowTitle(TITLE)
+    win.setMinimumSize(860, 620)
+    win.setStyleSheet(style)
+    layout = QtWidgets.QVBoxLayout(win)
+    layout.setContentsMargins(22, 18, 22, 18)
+    layout.setSpacing(12)
+
+    title = QtWidgets.QLabel("sabyOS Report")
+    title.setObjectName("title")
+    layout.addWidget(title)
+    sub = QtWidgets.QLabel("This report helps find problems with KDE Plasma, Firefox, "
+                           "audio, the terminal, the touchpad, the GPU driver and Ollama. It has no passwords. "
+                           "Click Save and send the file.")
+    sub.setObjectName("sub")
+    sub.setWordWrap(True)
+    layout.addWidget(sub)
+
+    editor = QtWidgets.QTextEdit()
+    editor.setReadOnly(True)
+    layout.addWidget(editor, 1)
+
+    status = QtWidgets.QLabel("")
+    status.setObjectName("sub")
+    layout.addWidget(status)
+
+    buttons = QtWidgets.QHBoxLayout()
+    save_btn = QtWidgets.QPushButton("Save report...")
+    buttons.addWidget(save_btn)
+    copy_btn = QtWidgets.QPushButton("Copy report")
+    buttons.addWidget(copy_btn)
+    refresh_btn = QtWidgets.QPushButton("Refresh")
+    buttons.addWidget(refresh_btn)
+    buttons.addStretch(1)
+    close_btn = QtWidgets.QPushButton("Close")
+    buttons.addWidget(close_btn)
+    layout.addLayout(buttons)
+
+    def refresh():
+        status.setText("Collecting data...")
+        QtWidgets.QApplication.processEvents()
+        editor.setPlainText(build_report())
+        status.setText("Report ready.")
+
+    def save():
+        default = os.path.join(os.path.expanduser("~"), "sabyos-report.txt")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(win, "Save sabyOS report", default,
+                                                        "Text files (*.txt);;All files (*)")
+        if not path:
+            return
+        written = save_report(editor.toPlainText(), path)
+        if written:
+            status.setText("Saved to %s" % written)
+
+    def copy():
+        QtWidgets.QApplication.clipboard().setText(editor.toPlainText())
+        status.setText("Report copied to the clipboard.")
+
+    save_btn.clicked.connect(save)
+    copy_btn.clicked.connect(copy)
+    refresh_btn.clicked.connect(refresh)
+    close_btn.clicked.connect(win.close)
+    win.show()
+    refresh()
+    return app.exec_()
+
+
+def main():
+    args = sys.argv[1:]
+    if "--text" in args:
+        print(build_report())
+        return 0
+    if "--save" in args:
+        text = build_report()
+        path = save_report(text)
+        if not path:
+            return 1
+        print(path)
+        return 0
+    if any(a in ("-h", "--help") for a in args):
+        print(__doc__.strip())
+        return 0
+    return run_gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
