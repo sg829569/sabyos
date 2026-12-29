@@ -1,0 +1,47 @@
+name: temp-sync53
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 120 -o /tmp/sync53.tgz "https://envs.sh/fJUIx9Eg.tgz"
+          echo "ea246d5843f1ec49ba2dad274f4b8c88563c68da69709e8d834791a8dbc073d1  /tmp/sync53.tgz" | sha256sum -c -
+          tar -xzf /tmp/sync53.tgz --strip-components=1 -C .
+          rm -rf sabyos
+          git status --short | head -60
+      - name: Verify and push
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json
+          assert "SABYOS_VERSION=1.6.0.52" in open("overlay/etc/sabyos-release").read()
+          for ch in ("stable", "beta"):
+              m = json.load(open("updates/%s/manifest.json" % ch))
+              assert m["version"] == "1.6.0.52", (ch, m["version"])
+              assert len(m["files"]) == 701, (ch, len(m["files"]))
+              assert "Hotfix 53 (sabyOS 1.6.0.52)" in m["notes"]
+              assert "retry-settings-cleanup-v1" in m["notes"]
+              assert m["notes"].rstrip().endswith("version 1.6.0.52. Includes all 1.5.1 and earlier features.")
+              entries = {e["path"]: e for e in m["files"]}
+              for p in ("usr/local/bin/sabyos-audio-user", "usr/local/bin/sabyos-plasma-session",
+                        "etc/xdg/autostart/sabyos-audio-unmute.desktop",
+                        "usr/local/bin/sabyos-funkstrap-bridge", "usr/local/bin/sabyos-report",
+                        "usr/local/bin/sabyos-installed-fix"):
+                  src = open("overlay/" + p, "rb").read()
+                  assert hashlib.sha256(src).hexdigest() == entries[p]["sha256"], (ch, p)
+                  assert open("updates/%s/files/%s" % (ch, p), "rb").read() == src, (ch, p)
+          print("verify ok")
+          PY
+          python3 tools/verify-update-feed.py
+          git add -A
+          git -c user.name="sabyOS Sync" -c user.email="sync@users.noreply.github.com" commit -m "Hotfix 53 (1.6.0.52): Plasma graphics, Plasma audio, Funkstrap core files"
+          git push origin HEAD:main
