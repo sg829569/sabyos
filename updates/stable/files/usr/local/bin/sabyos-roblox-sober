@@ -1,0 +1,322 @@
+#!/usr/bin/python3
+"""sabyOS Roblox on Wine through Sober (Hotfix 60).
+
+Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe in
+<prefix>/drive_c/users/<user>/AppData/Local/Roblox/Versions/<version>/ and
+waits 15 seconds for a new *.log file in .../Roblox/logs. Roblox Player
+cannot run under Wine (Roblox Hyperion anti-cheat stops it), so Funkstrap
+showed "Roblox failed to launch.".
+
+This helper puts a small Windows shim (roblox-sober-shim.exe) in place of
+RobloxPlayerBeta.exe in every Wine profile. The real file is kept as
+RobloxPlayerBeta.exe.sabyos-orig. The shim writes
+...\\Roblox\\logs\\sabyos-sober.log and starts "sabyos-roblox-sober launch"
+with Wine's start.exe /unix. launch starts Sober (Flatpak
+org.vinegarhq.Sober), the Linux Roblox runtime, so the Funkstrap Play button
+starts real Roblox. sabyos-funkstrap-bridge still controls the Roblox window.
+
+Usage:
+  sabyos-roblox-sober ensure [--quiet]   replace real RobloxPlayerBeta.exe
+  sabyos-roblox-sober watch              repeat it (autostart, after updates)
+  sabyos-roblox-sober launch             start Sober (called by the shim)
+  sabyos-roblox-sober status             show the shim state
+"""
+import fcntl
+import glob
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+SHIM_DEFAULT = "/usr/share/sabyos/roblox-sober-shim.exe"
+BRIDGE = "/usr/local/bin/sabyos-funkstrap-bridge"
+SOBER_ID = "org.vinegarhq.Sober"
+
+
+def home_dir():
+    return os.environ.get("SABYOS_ROBLOX_SOBER_HOME") or os.path.expanduser("~")
+
+
+def shim_path():
+    return os.environ.get("SABYOS_ROBLOX_SOBER_SHIM") or SHIM_DEFAULT
+
+
+def cache_dir():
+    return os.path.join(home_dir(), ".cache", "sabyos")
+
+
+def log_path():
+    return os.path.join(cache_dir(), "roblox-sober.log")
+
+
+def lock_path():
+    return os.path.join(cache_dir(), "roblox-sober.lock")
+
+
+def log(message):
+    try:
+        os.makedirs(cache_dir(), exist_ok=True)
+        try:
+            if os.path.getsize(log_path()) > 131072:
+                os.replace(log_path(), log_path() + ".1")
+        except OSError:
+            pass
+        with open(log_path(), "a", encoding="utf-8") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+    except OSError:
+        pass
+
+
+def wine_prefixes():
+    home = home_dir()
+    found = []
+    for pattern in (os.path.join(home, ".wine"),
+                    os.path.join(home, ".wine*")):
+        for path in sorted(glob.glob(pattern)):
+            if path not in found and os.path.isdir(path):
+                found.append(path)
+    return found
+
+
+def roblox_targets():
+    """Return every RobloxPlayerBeta.exe inside the user's Wine profiles."""
+    targets = []
+    for prefix in wine_prefixes():
+        for path in sorted(glob.glob(os.path.join(
+                prefix, "drive_c", "users", "*", "AppData", "Local", "Roblox",
+                "Versions", "*", "RobloxPlayerBeta.exe"))):
+            if os.path.isfile(path) and path not in targets:
+                targets.append(path)
+    return targets
+
+
+def read_bytes(path, limit=8 * 1024 * 1024):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(limit)
+    except OSError:
+        return b""
+
+
+def ensure(quiet=False):
+    """Replace every real RobloxPlayerBeta.exe with the Sober shim.
+
+    Returns (replaced_now, total_roblox_exes)."""
+    shim = read_bytes(shim_path())
+    if not shim or not shim.startswith(b"MZ"):
+        if not quiet:
+            print("The Roblox shim is missing: %s" % shim_path(), file=sys.stderr)
+        return 0, 0
+    replaced = 0
+    targets = roblox_targets()
+    for target in targets:
+        if os.path.getsize(target) == len(shim) and read_bytes(target) == shim:
+            continue
+        orig = target + ".sabyos-orig"
+        try:
+            # Keep a copy of the real Roblox program before replacing it.
+            shutil.copy2(target, orig)
+        except OSError:
+            pass
+        backup = target + ".sabyos-tmp"
+        try:
+            with open(backup, "wb") as fh:
+                fh.write(shim)
+            os.chmod(backup, 0o644)
+            os.replace(backup, target)
+        except OSError as exc:
+            try:
+                os.unlink(backup)
+            except OSError:
+                pass
+            if not quiet:
+                print("Could not replace %s: %s" % (target, exc), file=sys.stderr)
+            continue
+        # Funkstrap looks for a new *.log file here after it starts Roblox.
+        logs = os.path.normpath(os.path.join(os.path.dirname(target),
+                                             "..", "..", "logs"))
+        try:
+            os.makedirs(logs, exist_ok=True)
+        except OSError:
+            pass
+        replaced += 1
+        log("shim installed: %s" % target)
+    return replaced, len(targets)
+
+
+def _bridge_running():
+    try:
+        res = subprocess.run(["pgrep", "-u", str(os.getuid()), "-f",
+                              "sabyos-funkstrap-bridge --daemon"],
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=5)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def start_bridge():
+    """Write the Funkstrap identity files and keep the bridge running."""
+    if not (os.path.isfile(BRIDGE) and os.access(BRIDGE, os.X_OK)):
+        return
+    try:
+        subprocess.run([BRIDGE, "--write-identity", "--quiet"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15)
+    except Exception:
+        pass
+    if not _bridge_running():
+        try:
+            subprocess.Popen([BRIDGE, "--daemon", "--background"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except Exception:
+            pass
+
+
+def sober_command():
+    """Return the argv that starts Sober, or None when it is not installed."""
+    override = os.environ.get("SABYOS_ROBLOX_SOBER_CMD")
+    if override:
+        return shlex.split(override)
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return None
+    try:
+        res = subprocess.run([flatpak, "info", SOBER_ID],
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=15)
+    except Exception:
+        return None
+    if res.returncode != 0:
+        return None
+    return [flatpak, "run", SOBER_ID]
+
+
+def _show_error(message):
+    """Show a small desktop message when kdialog is available."""
+    kdialog = shutil.which("kdialog")
+    if not kdialog:
+        return
+    try:
+        subprocess.Popen([kdialog, "--title", "Roblox", "--error", message],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def launch():
+    """Start Sober for Funkstrap (called by the shim through start.exe)."""
+    ensure(quiet=True)
+    start_bridge()
+    cmd = sober_command()
+    if not cmd:
+        msg = ("Roblox needs Sober (the Linux Roblox runtime).\n\n"
+               "Open sabyOS Store > Community and install "
+               "\"Roblox (Sober, Linux runtime)\", then try again.")
+        log("launch: Sober (Flatpak %s) is not installed" % SOBER_ID)
+        _show_error(msg)
+        return 1
+    try:
+        os.makedirs(cache_dir(), exist_ok=True)
+        out = open(log_path(), "ab")
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=out, start_new_session=True,
+                             cwd=home_dir())
+        finally:
+            out.close()
+    except Exception as exc:
+        log("launch failed: %s" % exc)
+        return 1
+    log("launch: started %s" % " ".join(cmd))
+    return 0
+
+
+def watch():
+    try:
+        os.makedirs(cache_dir(), exist_ok=True)
+        lock = open(lock_path(), "w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+    while True:
+        try:
+            ensure(quiet=True)
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+
+def status():
+    shim = shim_path()
+    shim_ok = os.path.isfile(shim)
+    targets = roblox_targets()
+    shim_bytes = read_bytes(shim) if shim_ok else b""
+    shimmed = 0
+    backups = 0
+    for target in targets:
+        if shim_bytes and read_bytes(target) == shim_bytes:
+            shimmed += 1
+        if os.path.isfile(target + ".sabyos-orig"):
+            backups += 1
+    prefixes = wine_prefixes()
+    flatpak = shutil.which("flatpak")
+    sober = "flatpak is missing"
+    if flatpak:
+        try:
+            res = subprocess.run([flatpak, "info", SOBER_ID],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=10)
+            sober = "installed" if res.returncode == 0 else "not installed"
+        except Exception:
+            sober = "unknown"
+    running = _bridge_running()
+    lines = [
+        "Roblox on Wine through Sober",
+        "  shim: %s (%s)" % (shim, ("%d bytes, present" % len(shim_bytes))
+                             if shim_ok else "missing"),
+        "  Wine profiles: %d | RobloxPlayerBeta.exe: %d | replaced by shim: %d | real backups: %d"
+        % (len(prefixes), len(targets), shimmed, backups),
+        "  Sober (Flatpak %s): %s" % (SOBER_ID, sober),
+        "  watcher: %s" % ("running" if running else "not running"),
+    ]
+    try:
+        with open(log_path(), encoding="utf-8", errors="replace") as fh:
+            tail = fh.read()[-2000:].splitlines()[-6:]
+    except OSError:
+        tail = []
+    if tail:
+        lines.append("  roblox-sober.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail)
+    return "\n".join(lines)
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd = argv[0]
+    if cmd == "ensure":
+        replaced, total = ensure(quiet="--quiet" in argv)
+        if "--quiet" not in argv:
+            print("Roblox shim: replaced %d of %d RobloxPlayerBeta.exe" %
+                  (replaced, total))
+        return 0
+    if cmd == "watch":
+        return watch()
+    if cmd == "launch":
+        return launch()
+    if cmd == "status":
+        print(status())
+        return 0
+    print("Usage: sabyos-roblox-sober ensure|watch|launch|status", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

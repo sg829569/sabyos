@@ -1,0 +1,18 @@
+#!/bin/sh
+# sabyOS LXTerminal wrapper (Hotfix 60).
+# Simple mode (Expert Linux is off) has no terminal: any program that starts
+# "lxterminal" gets the friendly sabyOS Terminal message instead. With Expert
+# Linux on in sabyOS Settings > System, the real LXTerminal starts.
+HELPER="${SABYOS_EXPERT_LINUX_BIN:-/usr/local/bin/sabyos-expert-linux}"
+REAL="${SABYOS_LXTERMINAL_REAL:-/usr/bin/lxterminal}"
+if [ ! -x "$REAL" ] && [ -x /usr/bin/lxterminal.real ]; then
+    REAL=/usr/bin/lxterminal.real
+fi
+if [ -x "$HELPER" ] && ! "$HELPER" check >/dev/null 2>&1; then
+    exec "${SABYOS_TERMINAL_BIN:-/usr/local/bin/sabyos-terminal}" "$@"
+fi
+if [ -x "$REAL" ]; then
+    exec "$REAL" "$@"
+fi
+echo "lxterminal is not installed." >&2
+exit 127

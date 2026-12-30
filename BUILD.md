@@ -572,6 +572,36 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 60 (1.6.0.59) files for a rebuild:** nine new files and no new
+packages (9 files in the update feed). New files:
+`usr/local/bin/sabyos-roblox-sober` (0755),
+`usr/local/bin/sabyos-expert-linux` (0755),
+`usr/local/bin/sabyos-steam-free` (0755),
+`usr/local/bin/konsole` (0755), `usr/local/bin/lxterminal` (0755),
+`usr/share/sabyos/roblox-sober-shim.exe` (0644, 3072 B; rebuilt with
+`python3 tools/make-roblox-shim.py`),
+`etc/xdg/autostart/sabyos-roblox-sober.desktop` (0644),
+`etc/xdg/autostart/sabyos-expert-linux.desktop` (0644) and
+`usr/share/applications/sabyos-steam-free.desktop` (0644). Changed files:
+`usr/local/bin/sabyos-swap` (4 GB default, resize, dd retry, log,
+diagnostics, installed detection), `usr/local/bin/sabyos-lowram`
+(installed marker detection, swappiness 60 with swap file),
+`usr/local/bin/sabyos-installed-fix` (4 GB default,
+`ensure_roblox_sober`, `ensure_expert_linux`),
+`usr/local/bin/sabyos-terminal` (Expert Linux guard),
+`usr/local/bin/sabyos-admin-run` (no terminal fallback in simple mode),
+`usr/local/bin/sabyos-gaming-setup` (runs without a terminal),
+`usr/local/bin/sabyos-store` (refuses terminal programs in simple mode),
+`usr/local/bin/sabyos-win-runner` (Funkstrap hook),
+`usr/local/bin/sabyos-report` (swap, Roblox/Sober, Expert Linux and Steam
+sections), `usr/local/bin/sabyos-check-deps`,
+`usr/local/bin/sabyos-magnify` (rebuilt 215,904 B: Windows 11 style edge
+pan in Full mode), `usr/local/bin/sabyos-settings` (rebuilt 420,992 B:
+Expert Linux card, hidden terminal hints, 4 GB swap text),
+`src/magnify/main.cpp`, `src/settings/sabyos-settings.cpp`,
+`etc/sabyos-release`, release notes, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed gains 9 files.
+
 **Hotfix 59 (1.6.0.58) files for a rebuild:** four new files and no new
 packages (4 files in the update feed). New files:
 `usr/local/bin/sabyos-wine-uxtheme-fix` (0755),

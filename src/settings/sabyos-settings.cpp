@@ -538,6 +538,7 @@ private:
         refreshSudo();
         refreshTheme();
         refreshRunner();
+        refreshExpert();
         refreshSwap();
         refreshClickMode();
         refreshTouchpad();
@@ -860,22 +861,41 @@ private:
         refreshRunner();
     }
 
-    // ---- System: swap memory ----
+    // ---- System: Expert Linux and swap memory ----
     QWidget *buildSystemPage() {
         QVBoxLayout *body = nullptr;
-        QWidget *page = makePage("System", "Swap memory (8 GB PCs and games)", body);
+        QWidget *page = makePage("System", "Expert Linux, swap memory (8 GB PCs and games)", body);
+        // Hotfix 60: simple mode (the default) has no terminal. Expert Linux
+        // turns the terminal and the Linux tools on for this user.
+        QVBoxLayout *el = nullptr;
+        QFrame *expertCard = makeCard("Expert Linux (terminal)", el);
+        mExpertStatus = statusLabel("Checking Expert Linux...");
+        el->addWidget(mExpertStatus);
+        mExpertCheck = new QCheckBox("Show the terminal and Linux tools (Expert Linux)");
+        mExpertCheck->setToolTip("Off (simple mode): no terminal. Terminal programs show a friendly message. "
+                                 "On: sabyOS Terminal, Konsole, LXTerminal and the Linux tools are back.");
+        el->addWidget(mExpertCheck);
+        el->addWidget(hintLabel(
+            "sabyOS is simple by default: there is no terminal and no terminal commands. "
+            "Turn on Expert Linux if you want the terminal, Konsole, LXTerminal and the other Linux tools."));
+        el->addSpacing(4);
+        mExpertApply = new QPushButton("Apply");
+        mExpertApply->setObjectName("primary");
+        mExpertApply->setEnabled(false);
+        el->addLayout(applyRow(mExpertApply));
+        body->addWidget(expertCard);
         QVBoxLayout *cl = nullptr;
         QFrame *card = makeCard("Swap memory (8 GB PCs and games)", cl);
         mSwapStatus = statusLabel("Current setting: No swap");
         cl->addWidget(mSwapStatus);
         mSwapNone = new QRadioButton("No swap (uses no RAM and no disk)");
-        mSwapFile = new QRadioButton("Swap file on disk (2 GB; uses storage only, not RAM)");
+        mSwapFile = new QRadioButton("Swap file on disk (4 GB; uses storage only, not RAM)");
         mSwapNone->setToolTip("No zram and no swap file. RAM stays free for Windows apps, games and Firefox.");
         mSwapFile->setToolTip("Creates /swapfile on the installed disk. It uses disk space, not RAM swap.");
         cl->addWidget(mSwapNone);
         cl->addWidget(mSwapFile);
         cl->addWidget(hintLabel(
-            "sabyOS does not use zram swap in RAM. Installed PCs with 8 GB RAM or less use a 2 GB disk swap file "
+            "sabyOS does not use zram swap in RAM. Installed PCs with 8 GB RAM or less use a 4 GB disk swap file "
             "by default so games have a safety buffer. It needs free disk space. The live USB runs from RAM, so "
             "disk swap is only available after sabyOS is installed."));
         cl->addSpacing(4);
@@ -884,10 +904,59 @@ private:
         cl->addLayout(applyRow(mSwapApply));
         body->addWidget(card);
         body->addStretch(1);
+        connect(mExpertCheck, &QCheckBox::toggled, this, [this](bool) { expertSelectionChanged(); });
+        connect(mExpertApply, &QPushButton::clicked, this, [this] { applyExpert(); });
         connect(mSwapNone, &QRadioButton::toggled, this, [this](bool) { swapSelectionChanged(); });
         connect(mSwapFile, &QRadioButton::toggled, this, [this](bool) { swapSelectionChanged(); });
         connect(mSwapApply, &QPushButton::clicked, this, [this] { applySwap(); });
         return page;
+    }
+
+    void refreshExpert() {
+        bool on = true;
+        QString out = runSync({helperPath("sabyos-expert-linux"), "status"}, 8000);
+        QStringList lines;
+        for (const QString &raw : out.split('\n')) {
+            QString line = raw.trimmed();
+            if (!line.isEmpty()) lines.append(line);
+        }
+        if (!lines.isEmpty()) {
+            QString last = lines.last().toLower();
+            if (last == "on" || last == "off") {
+                on = (last == "on");
+                mExpertStatus->setText(lines.first());
+            }
+        }
+        mExpertOn = on;
+        {
+            QSignalBlocker b(mExpertCheck);
+            mExpertCheck->setChecked(on);
+        }
+        mExpertApply->setEnabled(false);
+        // Terminal command hints are for Expert Linux only.
+        for (QWidget *w : mExpertOnlyHints) {
+            if (w) w->setVisible(on);
+        }
+    }
+
+    void expertSelectionChanged() {
+        mExpertApply->setEnabled(mExpertCheck->isChecked() != mExpertOn);
+    }
+
+    void applyExpert() {
+        const bool want = mExpertCheck->isChecked();
+        mExpertApply->setEnabled(false);
+        mExpertStatus->setText("Applying...");
+        QString helper = helperPath("sabyos-expert-linux");
+        QProcess proc;
+        proc.start(helper, {"set", want ? "on" : "off"});
+        if (!proc.waitForFinished(8000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            proc.kill();
+            refreshExpert();
+            mExpertStatus->setText("Could not change the Expert Linux setting.");
+            return;
+        }
+        refreshExpert();
     }
 
     void refreshSwap() {
@@ -927,7 +996,7 @@ private:
         if (mBusy) return;
         QString want = selectedSwap();
         if (want == mSwapMode) return;
-        QString label = want == "file" ? "Swap file on disk (2 GB)" : "No swap";
+        QString label = want == "file" ? "Swap file on disk (4 GB)" : "No swap";
         if (QMessageBox::question(this, "Change swap setting",
                                   QString("Change the swap setting to \"%1\"?\n\n"
                                           "Disk swap needs free disk space and only works on an installed system. "
@@ -1221,9 +1290,10 @@ private:
         supportRow->addWidget(mNetSupportBtn);
         sl->addLayout(supportRow);
         body->addWidget(supportCard);
-        body->addWidget(hintLabel("Terminal commands: sabyos-network-setup status, nmcli device wifi list, "
-                                  "sudo sabyos-network-setup install-support, sabyos-wifi-qr, "
-                                  "sabyos-network-setup random-mac status."));
+        mExpertOnlyHints.append(hintLabel("Terminal commands: sabyos-network-setup status, nmcli device wifi list, "
+                                          "sudo sabyos-network-setup install-support, sabyos-wifi-qr, "
+                                          "sabyos-network-setup random-mac status."));
+        body->addWidget(mExpertOnlyHints.last());
         body->addStretch(1);
 
         connect(mWifiEnable, &QCheckBox::toggled, this, [this](bool on) {
@@ -1704,9 +1774,10 @@ private:
         mFingerLoginApply->setEnabled(false);
         ll->addLayout(applyRow(mFingerLoginApply));
         body->addWidget(loginCard);
-        body->addWidget(hintLabel("Terminal commands: sabyos-fingerprint status, sabyos-fingerprint detect, "
-                                  "sudo sabyos-fingerprint prepare, sudo sabyos-fingerprint login on|off, "
-                                  "sudo sabyos-fingerprint install-support."));
+        mExpertOnlyHints.append(hintLabel("Terminal commands: sabyos-fingerprint status, sabyos-fingerprint detect, "
+                                          "sudo sabyos-fingerprint prepare, sudo sabyos-fingerprint login on|off, "
+                                          "sudo sabyos-fingerprint install-support."));
+        body->addWidget(mExpertOnlyHints.last());
         body->addStretch(1);
 
         connect(mFingerAdd, &QPushButton::clicked, this, [this] { addFingerprint(); });
@@ -2588,6 +2659,11 @@ private:
     QRadioButton *mProtonRadio = nullptr;
     QPushButton *mRunnerApply = nullptr;
 
+    bool mExpertOn = false;
+    QLabel *mExpertStatus = nullptr;
+    QCheckBox *mExpertCheck = nullptr;
+    QPushButton *mExpertApply = nullptr;
+    QList<QWidget *> mExpertOnlyHints;
     QString mSwapMode = "none";
     QLabel *mSwapStatus = nullptr;
     QRadioButton *mSwapNone = nullptr;

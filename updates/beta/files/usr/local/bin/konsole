@@ -1,0 +1,18 @@
+#!/bin/sh
+# sabyOS Konsole wrapper (Hotfix 60).
+# Simple mode (Expert Linux is off) has no terminal: any program that starts
+# "konsole" gets the friendly sabyOS Terminal message instead. With Expert
+# Linux on in sabyOS Settings > System, the real Konsole starts.
+HELPER="${SABYOS_EXPERT_LINUX_BIN:-/usr/local/bin/sabyos-expert-linux}"
+REAL="${SABYOS_KONSOLE_REAL:-/usr/bin/konsole}"
+if [ ! -x "$REAL" ] && [ -x /usr/bin/konsole.real ]; then
+    REAL=/usr/bin/konsole.real
+fi
+if [ -x "$HELPER" ] && ! "$HELPER" check >/dev/null 2>&1; then
+    exec "${SABYOS_TERMINAL_BIN:-/usr/local/bin/sabyos-terminal}" "$@"
+fi
+if [ -x "$REAL" ]; then
+    exec "$REAL" "$@"
+fi
+echo "konsole is not installed." >&2
+exit 127

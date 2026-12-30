@@ -1,0 +1,840 @@
+#!/usr/bin/python3
+"""sabyOS Steam Games (no Steam needed) - Hotfix 60.
+
+Play the games in your Steam library on sabyOS without starting the Steam
+app. sabyOS reads the Steam library folders and starts each game directly:
+
+  * Windows games: with Proton (GE-Proton, Proton Experimental, Proton 9...)
+    in a per-game prefix, or with Wine when no Proton is installed.
+  * Linux games: directly, with SteamAppId set.
+
+How to use:
+  Start menu > Steam Games (no Steam needed), or:
+    sabyos-steam-free                 open the game window
+    sabyos-steam-free list            list the games that were found
+    sabyos-steam-free launch <appid>  start a game
+    sabyos-steam-free launch <appid> --dry-run   show the command only
+    sabyos-steam-free --status        show libraries, Proton and Wine
+    sabyos-steam-free --screenshot FILE          save a picture of the window
+
+Good to know:
+  * The first start of a Windows game prepares its Proton prefix; this can
+    take a minute.
+  * A game that is not installed yet has no files: install it once with
+    Steam, or copy its steamapps folder from another PC.
+  * Games that use Steam DRM or Steam networking (most online multiplayer
+    games) still need Steam. Single-player games with no Steam DRM start
+    without it.
+"""
+import glob
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+APP_TITLE = "Steam Games (no Steam needed)"
+VERSION = "1.6.0.59"
+LOCKDOWN_FIX = "/usr/local/bin/sabyos-lockdown-fix"
+
+SKIP_DIR_WORDS = (
+    "redist", "support", "_commonredist", "easyanticheat", "battleye",
+    "directx", "dotnet", "vcredist", "steamworks", "prerequisites",
+    "installers", "installer", "tools",
+)
+SKIP_EXE_PREFIXES = (
+    "vcredist", "dxsetup", "dxwebsetup", "dotnetfx", "oalinst",
+    "ue4prereqsetup", "ueprereqsetup", "easyanticheat", "beservice",
+    "unins", "crashreport", "crashhandler", "unitycrashhandler",
+    "steamerrorreporter", "touchup", "wow_helper", "installscript",
+    "vc_redist", "gameoverlayui", "ndp", "msvcr", "msvcp", "python",
+)
+SKIP_EXE_NAMES = ("setup.exe", "install.exe", "launcher.exe", "reporter.exe")
+
+
+# ---------------------------------------------------------------------------
+# Small Valve data format (VDF) reader for appmanifest, libraryfolders, config
+# ---------------------------------------------------------------------------
+def _vdf_tokens(text):
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in " \t\r\n\ufeff":
+            i += 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+        elif c in "{}":
+            yield c
+            i += 1
+        elif c == '"':
+            j = i + 1
+            buf = []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    buf.append(text[j + 1])
+                    j += 2
+                else:
+                    buf.append(text[j])
+                    j += 1
+            yield "".join(buf)
+            i = j + 1
+        else:
+            j = i
+            while j < n and text[j] not in ' \t\r\n{}"':
+                j += 1
+            yield text[i:j]
+            i = j
+
+
+def vdf_parse(text):
+    tokens = list(_vdf_tokens(text))
+    pos = 0
+
+    def parse_block():
+        nonlocal pos
+        d = {}
+        while pos < len(tokens):
+            key = tokens[pos]
+            pos += 1
+            if key == "}":
+                return d
+            if pos < len(tokens) and tokens[pos] == "{":
+                pos += 1
+                d[key] = parse_block()
+            elif pos < len(tokens):
+                d[key] = tokens[pos]
+                pos += 1
+        return d
+
+    root = {}
+    while pos < len(tokens):
+        key = tokens[pos]
+        pos += 1
+        if key == "}":
+            continue
+        if pos < len(tokens) and tokens[pos] == "{":
+            pos += 1
+            root[key] = parse_block()
+        elif pos < len(tokens):
+            root[key] = tokens[pos]
+            pos += 1
+        else:
+            break
+    return root
+
+
+def get_ci(d, key, default=""):
+    """Case-insensitive dict lookup (VDF key case changes between apps)."""
+    if not isinstance(d, dict):
+        return default
+    if key in d:
+        return d[key]
+    low = key.lower()
+    for k, v in d.items():
+        if isinstance(k, str) and k.lower() == low:
+            return v
+    return default
+
+
+def find_key_ci(d, key):
+    """Find the first value with this key anywhere in a parsed VDF tree."""
+    if not isinstance(d, dict):
+        return None
+    low = key.lower()
+    for k, v in d.items():
+        if isinstance(k, str) and k.lower() == low:
+            return v
+    for v in d.values():
+        if isinstance(v, dict):
+            found = find_key_ci(v, key)
+            if found is not None:
+                return found
+    return None
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def read_vdf(path):
+    text = read_text(path)
+    if not text:
+        return {}
+    try:
+        return vdf_parse(text)
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# Steam library discovery
+# ---------------------------------------------------------------------------
+def home_dir():
+    return os.environ.get("SABYOS_STEAM_FREE_HOME") or os.path.expanduser("~")
+
+
+def _norm_root(path):
+    path = path.replace("\\\\", "\\")
+    if os.path.exists(path):
+        return os.path.realpath(path)
+    return os.path.normpath(path)
+
+
+def steam_roots():
+    """Every Steam library folder that has a steamapps directory."""
+    home = home_dir()
+    cands = []
+    extra = os.environ.get("SABYOS_STEAM_FREE_ROOTS", "")
+    for p in extra.split(":"):
+        if p.strip():
+            cands.append(p.strip())
+    for p in (os.path.join(home, ".steam", "steam"),
+              os.path.join(home, ".steam", "root"),
+              os.path.join(home, ".local", "share", "Steam"),
+              os.path.join(home, ".var", "app", "com.valvesoftware.Steam",
+                           ".local", "share", "Steam")):
+        cands.append(p)
+    for pat in ("/media/*/SteamLibrary", "/media/*/*/SteamLibrary",
+                "/run/media/*/*/SteamLibrary", "/mnt/*/SteamLibrary",
+                "/mnt/*/*/SteamLibrary"):
+        cands.extend(sorted(glob.glob(pat)))
+    roots = []
+    seen = set()
+    for c in cands:
+        r = _norm_root(c)
+        if r in seen or not os.path.isdir(os.path.join(r, "steamapps")):
+            continue
+        seen.add(r)
+        roots.append(r)
+    # Steam keeps extra library folders in libraryfolders.vdf.
+    for r in list(roots):
+        text = read_text(os.path.join(r, "steamapps", "libraryfolders.vdf"))
+        for line in re.findall(r'"path"\s+"([^"]+)"', text, re.I):
+            p = _norm_root(line)
+            if p not in seen and os.path.isdir(os.path.join(p, "steamapps")):
+                seen.add(p)
+                roots.append(p)
+    return roots
+
+
+# ---------------------------------------------------------------------------
+# Game list and program picker
+# ---------------------------------------------------------------------------
+def _walk_files(directory, max_depth=3):
+    base_depth = directory.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, filenames in os.walk(directory):
+        if dirpath.count(os.sep) - base_depth >= max_depth:
+            dirnames[:] = []
+        dirnames[:] = sorted(d for d in dirnames
+                             if not d.startswith(".")
+                             and not any(w in d.lower() for w in SKIP_DIR_WORDS))
+        for fn in sorted(filenames):
+            yield os.path.join(dirpath, fn)
+
+
+def _name_tokens(name):
+    stop = {"the", "and", "for", "with", "demo", "edition", "game", "pack"}
+    return [t for t in re.split(r"[^a-z0-9]+", name.lower())
+            if len(t) >= 3 and t not in stop]
+
+
+def _score(path, rel, game_name, size, native=False):
+    low = os.path.basename(path).lower()
+    rel_low = rel.lower()
+    score = 0.0
+    if any(t in low for t in _name_tokens(game_name)):
+        score += 60
+    if "shipping" in low or "win64" in rel_low:
+        score += 25
+    if "binaries" in rel_low:
+        score += 10
+    if "launcher" in low:
+        score -= 15
+    if rel.count(os.sep) <= 1:
+        score += 8
+    if native:
+        if "linux" in rel_low or "x86_64" in low:
+            score += 20
+        if "binaries" in rel_low:
+            score += 10
+    score += min(size / (50.0 * 1024 * 1024), 20.0)
+    return score
+
+
+def pick_program(game):
+    """Return (path, kind): kind is 'windows', 'linux' or 'missing'."""
+    directory = game["dir"]
+    if not os.path.isdir(directory):
+        return None, "missing"
+    exes = []
+    elfs = []
+    for path in _walk_files(directory):
+        name = os.path.basename(path)
+        low = name.lower()
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        rel = os.path.relpath(path, directory)
+        if low.endswith(".exe"):
+            if low in SKIP_EXE_NAMES or any(low.startswith(w) for w in SKIP_EXE_PREFIXES):
+                continue
+            exes.append((_score(path, rel, game["name"], st.st_size), path))
+        elif st.st_size >= 4 and (st.st_mode & 0o111):
+            try:
+                with open(path, "rb") as fh:
+                    magic = fh.read(4)
+            except OSError:
+                continue
+            if magic != b"\x7fELF":
+                continue
+            if any(low.startswith(w) for w in ("unitycrashhandler", "crash",
+                                               "unins", "steamerrorreporter")):
+                continue
+            elfs.append((_score(path, rel, game["name"], st.st_size, True), path))
+    if elfs:
+        return max(elfs)[1], "linux"
+    if exes:
+        return max(exes)[1], "windows"
+    return None, "missing"
+
+
+def find_games(roots=None):
+    roots = steam_roots() if roots is None else roots
+    games = []
+    seen = set()
+    for root in roots:
+        steamapps = os.path.join(root, "steamapps")
+        for manifest in sorted(glob.glob(os.path.join(steamapps, "appmanifest_*.acf"))):
+            data = read_vdf(manifest)
+            state = get_ci(data, "AppState", {})
+            if not isinstance(state, dict):
+                continue
+            appid = str(get_ci(state, "appid", "")).strip()
+            name = str(get_ci(state, "name", "")).strip() or ("App " + appid)
+            installdir = str(get_ci(state, "installdir", "")).strip()
+            if not appid.isdigit() or not installdir or appid in seen:
+                continue
+            if appid == "228980":  # Steamworks Common Redistributables
+                continue
+            if "proton" in name.lower():
+                continue
+            seen.add(appid)
+            directory = os.path.join(steamapps, "common", installdir)
+            game = {
+                "appid": appid,
+                "name": name,
+                "root": root,
+                "dir": directory,
+                "installdir": installdir,
+                "installed": os.path.isdir(directory),
+            }
+            game["exe"], game["kind"] = pick_program(game)
+            games.append(game)
+    games.sort(key=lambda g: g["name"].lower())
+    return games
+
+
+def game_by_appid(appid, roots=None):
+    for game in find_games(roots):
+        if game["appid"] == str(appid):
+            return game
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Proton and Wine
+# ---------------------------------------------------------------------------
+def proton_script(tool_dir):
+    for rel in ("proton", "files/bin/proton"):
+        p = os.path.join(tool_dir, rel)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def find_protons(roots=None):
+    roots = steam_roots() if roots is None else roots
+    dirs = []
+
+    def add(d):
+        if d not in dirs and os.path.isdir(d) and proton_script(d):
+            dirs.append(d)
+
+    for extra in os.environ.get("SABYOS_STEAM_FREE_PROTON_DIRS", "").split(":"):
+        if extra.strip():
+            add(extra.strip())
+    for root in roots:
+        for base in (os.path.join(root, "steamapps", "common"),
+                     os.path.join(root, "compatibilitytools.d")):
+            for d in sorted(glob.glob(os.path.join(base, "*"))):
+                if "proton" in os.path.basename(d).lower():
+                    add(d)
+    compat = os.path.join(home_dir(), ".local", "share", "Steam",
+                          "compatibilitytools.d")
+    for d in sorted(glob.glob(os.path.join(compat, "*"))):
+        add(d)
+    for d in sorted(glob.glob("/opt/sabyos-proton/*")) + sorted(glob.glob("/opt/proton*")):
+        add(d)
+    return dirs
+
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def _tool_match_score(tool_name, want_norm):
+    """How well a Proton folder name matches a Steam CompatTool name.
+
+    Steam saves names such as "proton_9", "proton_experimental" or
+    "GE-Proton9-20"; the folder is "Proton 9.0", "Proton - Experimental" or
+    "GE-Proton9-20". A prefix match (proton9 -> proton90) must win over a
+    plain substring match (proton9 inside geproton920)."""
+    dn = _norm(tool_name)
+    if not want_norm or not dn:
+        return 0
+    if dn == want_norm:
+        return 100
+    if dn.startswith(want_norm) or want_norm.startswith(dn):
+        return 80
+    if want_norm in dn:
+        return 50
+    if dn in want_norm:
+        return 40
+    return 0
+
+
+def preferred_tool_name(roots, appid):
+    for root in roots:
+        cfg = read_vdf(os.path.join(root, "config", "config.vdf"))
+        mapping = find_key_ci(cfg, "CompatToolMapping")
+        if isinstance(mapping, dict):
+            entry = get_ci(mapping, str(appid))
+            if isinstance(entry, dict):
+                name = str(get_ci(entry, "name", "")).strip()
+                if name:
+                    return name
+    return ""
+
+
+def choose_proton(roots, appid):
+    forced = os.environ.get("SABYOS_STEAM_FREE_PROTON", "").strip()
+    if forced:
+        if os.path.isfile(forced) and os.access(forced, os.X_OK):
+            return os.path.dirname(forced), forced
+        if os.path.isdir(forced) and proton_script(forced):
+            return forced, proton_script(forced)
+    protons = find_protons(roots)
+    if not protons:
+        return None, None
+    want = preferred_tool_name(roots, appid)
+    if want:
+        wn = _norm(want)
+        scored = sorted(protons, key=lambda d: _tool_match_score(os.path.basename(d), wn),
+                        reverse=True)
+        if scored and _tool_match_score(os.path.basename(scored[0]), wn) > 0:
+            return scored[0], proton_script(scored[0])
+    best = max(protons, key=lambda d: (
+        1 if "ge-proton" in os.path.basename(d).lower() else 0,
+        [int(x) for x in re.findall(r"\d+", os.path.basename(d))],
+        os.path.basename(d).lower() != "proton - experimental"))
+    return best, proton_script(best)
+
+
+def find_wine():
+    forced = os.environ.get("SABYOS_STEAM_FREE_WINE", "").strip()
+    if forced:
+        return forced
+    for p in ("/opt/wine-stable/bin/wine", "/opt/wine-stable/bin/wine64"):
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which("wine") or ""
+
+
+# ---------------------------------------------------------------------------
+# Launch
+# ---------------------------------------------------------------------------
+def build_launch(game, args=None, roots=None):
+    """Return (argv, env, kind, detail) for a game. argv is None on error."""
+    args = list(args or [])
+    roots = steam_roots() if roots is None else roots
+    exe = game.get("exe")
+    if not exe or not os.path.isfile(exe):
+        return None, {}, "missing", (
+            "The game files were not found. The game is not installed, or "
+            "its drive is not connected. Use Steam once to install it.")
+    root = game["root"]
+    env = {"SteamAppId": game["appid"], "SteamGameId": game["appid"]}
+    if game.get("kind") == "linux":
+        return [exe] + args, env, "linux", os.path.basename(exe)
+    compat = os.path.join(root, "steamapps", "compatdata", game["appid"])
+    env.update({
+        "STEAM_COMPAT_DATA_PATH": compat,
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": root,
+    })
+    tool, script = choose_proton(roots, game["appid"])
+    if script:
+        return [script, "run", exe] + args, env, "proton", os.path.basename(tool)
+    wine = find_wine()
+    if wine:
+        env["WINEPREFIX"] = os.path.join(compat, "pfx")
+        return [wine, exe] + args, env, "wine", os.path.basename(wine)
+    return None, {}, "missing", (
+        "No Proton or Wine was found. Run Steam and Proton Setup from the "
+        "Start menu, or install a Proton version in Steam.")
+
+
+def launch_log_path():
+    return os.path.join(home_dir(), ".cache", "sabyos", "steam-free.log")
+
+
+def launch_game(game, args=None, dry_run=False, roots=None):
+    """Start a game. Returns (ok, message, info)."""
+    argv, env, kind, detail = build_launch(game, args, roots)
+    if not argv:
+        return False, detail, {"kind": kind}
+    info = {"argv": argv, "env": env, "kind": kind, "detail": detail}
+    if dry_run:
+        return True, "dry run", info
+    lockdown = os.environ.get("SABYOS_STEAM_FREE_LOCKDOWN_FIX") or LOCKDOWN_FIX
+    if (os.path.isfile(lockdown) and os.access(lockdown, os.X_OK)):
+        try:
+            subprocess.run([lockdown, "--auto"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=120)
+        except Exception:
+            pass
+    full_env = dict(os.environ)
+    full_env.update(env)
+    if kind in ("proton", "wine"):
+        try:
+            os.makedirs(env["STEAM_COMPAT_DATA_PATH"], exist_ok=True)
+        except OSError:
+            pass
+    log = launch_log_path()
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+    except OSError:
+        pass
+    try:
+        out = open(log, "ab")
+        try:
+            out.write(("\n=== %s launch %s (%s: %s) ===\n%s\n" % (
+                time.strftime("%Y-%m-%d %H:%M:%S"), game["name"], kind, detail,
+                " ".join(shlex.quote(a) for a in argv))).encode("utf-8"))
+            out.flush()
+            subprocess.Popen(argv, env=full_env, stdin=subprocess.DEVNULL,
+                             stdout=out, stderr=out, start_new_session=True,
+                             cwd=os.path.dirname(argv[2] if kind == "proton" else argv[1]))
+        finally:
+            out.close()
+    except Exception as exc:
+        return False, "Could not start the game: %s" % exc, info
+    if kind == "proton":
+        how = "Proton (%s)" % detail
+    elif kind == "wine":
+        how = "Wine (%s)" % detail
+    else:
+        how = "the Linux program"
+    return True, "Started %s with %s." % (game["name"], how), info
+
+
+def dry_run_text(game, info):
+    lines = [
+        "dry-run: appid=%s kind=%s tool=%s" % (game["appid"], info["kind"],
+                                               info.get("detail", "")),
+    ]
+    for key in sorted(info["env"]):
+        lines.append("  env %s=%s" % (key, info["env"][key]))
+    lines.append("  exec " + " ".join(shlex.quote(a) for a in info["argv"]))
+    return "\n".join(lines)
+
+
+def describe_game(game, roots=None):
+    if game.get("kind") == "linux":
+        return "Linux game: %s" % os.path.basename(game["exe"])
+    if game.get("kind") == "windows":
+        tool, script = choose_proton(roots if roots is not None else steam_roots(),
+                                     game["appid"])
+        if script:
+            return "Windows game: Proton %s" % os.path.basename(tool)
+        wine = find_wine()
+        if wine:
+            return "Windows game: Wine fallback (no Proton found)"
+        return "Windows game: needs Proton or Wine"
+    return "Not installed (no game files found)"
+
+
+def status_text():
+    roots = steam_roots()
+    games = find_games(roots)
+    protons = find_protons(roots)
+    wine = find_wine()
+    installed = [g for g in games if g.get("kind") != "missing"]
+    lines = [
+        "%s %s" % (APP_TITLE, VERSION),
+        "  Steam libraries: %d" % len(roots),
+    ]
+    for r in roots:
+        lines.append("    %s" % r)
+    lines.append("  Games in the library: %d (%d ready to start)" %
+                 (len(games), len(installed)))
+    for g in games:
+        lines.append("    %s  [%s]  %s" % (g["name"], g["appid"],
+                                           describe_game(g, roots)))
+    lines.append("  Proton tools: %d" % len(protons))
+    for p in sorted(protons, key=lambda d: os.path.basename(d).lower()):
+        lines.append("    %s" % os.path.basename(p))
+    lines.append("  Wine fallback: %s" % (wine or "not found"))
+    lines.append("  Lockdown fix helper: %s" % (
+        "present" if os.path.isfile(LOCKDOWN_FIX) else "not present"))
+    lines.append("  Note: Steam DRM and online multiplayer games still need Steam.")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Window
+# ---------------------------------------------------------------------------
+STYLE = """
+QWidget { background: #0e1a12; color: #e8f5e9; font-size: 14px; }
+QLabel#title { font-size: 24px; font-weight: 600; color: #b9f6ca; }
+QLabel#sub, QLabel#note { color: #9ccc9c; font-size: 12px; }
+QListWidget { background: #12241a; border: 1px solid #1f4d2e; border-radius: 10px;
+              padding: 6px; }
+QListWidget::item { padding: 10px 8px; border-radius: 8px; }
+QListWidget::item:selected { background: #1f6f3a; color: #ffffff; }
+QListWidget::item:disabled { color: #6b8f75; }
+QPushButton { background: #1f6f3a; border: none; border-radius: 8px;
+              padding: 9px 20px; font-weight: 600; }
+QPushButton:hover { background: #2a8a4a; }
+QPushButton:disabled { background: #24382b; color: #6b8f75; }
+QPushButton#secondary { background: #22382b; }
+QPushButton#secondary:hover { background: #2f4d3a; }
+"""
+
+
+def run_gui(screenshot=None):
+    try:
+        from PyQt5 import QtCore, QtGui, QtWidgets
+    except Exception as exc:
+        print("The game window needs PyQt5: %s" % exc, file=sys.stderr)
+        return 1
+
+    class Window(QtWidgets.QWidget):
+        def __init__(self):
+            super().__init__()
+            self.roots = []
+            self.games = []
+            self.setWindowTitle(APP_TITLE)
+            self.resize(780, 560)
+            layout = QtWidgets.QVBoxLayout(self)
+            layout.setContentsMargins(22, 20, 22, 18)
+            layout.setSpacing(10)
+            title = QtWidgets.QLabel("Steam Games")
+            title.setObjectName("title")
+            layout.addWidget(title)
+            sub = QtWidgets.QLabel(
+                "Play games from your Steam library. sabyOS starts them with "
+                "Proton; the Steam app stays closed.")
+            sub.setObjectName("sub")
+            sub.setWordWrap(True)
+            layout.addWidget(sub)
+            self.list = QtWidgets.QListWidget()
+            self.list.setIconSize(QtCore.QSize(0, 0))
+            self.list.itemSelectionChanged.connect(self._selection_changed)
+            self.list.itemDoubleClicked.connect(lambda _i: self.play())
+            layout.addWidget(self.list, 1)
+            row = QtWidgets.QHBoxLayout()
+            self.play_btn = QtWidgets.QPushButton("Play")
+            self.play_btn.setEnabled(False)
+            self.play_btn.clicked.connect(self.play)
+            refresh = QtWidgets.QPushButton("Refresh")
+            refresh.setObjectName("secondary")
+            refresh.clicked.connect(self.refresh)
+            row.addWidget(self.play_btn)
+            row.addWidget(refresh)
+            row.addStretch(1)
+            layout.addLayout(row)
+            self.status = QtWidgets.QLabel("")
+            self.status.setObjectName("sub")
+            self.status.setWordWrap(True)
+            layout.addWidget(self.status)
+            note = QtWidgets.QLabel(
+                "Note: games that use Steam DRM or online multiplayer still "
+                "need Steam. The first start of a Windows game can take a minute.")
+            note.setObjectName("note")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            self.refresh()
+
+        def refresh(self):
+            self.roots = steam_roots()
+            self.games = find_games(self.roots)
+            self.list.clear()
+            played_any = False
+            first_playable = None
+            for i, game in enumerate(self.games):
+                text = "%s    [%s]\n%s" % (game["name"], game["appid"],
+                                           describe_game(game, self.roots))
+                item = QtWidgets.QListWidgetItem(text)
+                item.setData(QtCore.Qt.UserRole, i)
+                if game.get("kind") == "missing":
+                    item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEnabled)
+                else:
+                    played_any = True
+                    if first_playable is None:
+                        first_playable = i
+                self.list.addItem(item)
+            self.play_btn.setEnabled(False)
+            if first_playable is not None:
+                # Select the first game that can start, so Play works at once.
+                self.list.setCurrentRow(first_playable)
+            if not self.games:
+                item = QtWidgets.QListWidgetItem(
+                    "No Steam games were found.\n\nInstall a game with Steam once, "
+                    "or connect the drive that holds your Steam library, then "
+                    "press Refresh.")
+                item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEnabled)
+                self.list.addItem(item)
+                self.status.setText("No Steam libraries with games were found.")
+            elif played_any:
+                self.status.setText("%d games found. Select a game and press Play." %
+                                    len(self.games))
+            else:
+                self.status.setText("Games were found, but their files are not installed.")
+
+        def _selection_changed(self):
+            item = self.list.currentItem()
+            ok = False
+            if item is not None:
+                idx = item.data(QtCore.Qt.UserRole)
+                if isinstance(idx, int) and 0 <= idx < len(self.games):
+                    ok = self.games[idx].get("kind") != "missing"
+            self.play_btn.setEnabled(ok)
+
+        def play(self):
+            item = self.list.currentItem()
+            if item is None:
+                return
+            idx = item.data(QtCore.Qt.UserRole)
+            if not isinstance(idx, int) or not (0 <= idx < len(self.games)):
+                return
+            game = self.games[idx]
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+            try:
+                ok, message, info = launch_game(game, roots=self.roots)
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+            if ok:
+                self.status.setText(message)
+            else:
+                QtWidgets.QMessageBox.warning(self, APP_TITLE, message)
+
+    app = QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName(APP_TITLE)
+    try:
+        app.setStyleSheet(STYLE)
+    except Exception:
+        pass
+    win = Window()
+    win.show()
+    if screenshot:
+        def snap():
+            try:
+                win.grab().save(screenshot)
+            except Exception:
+                pass
+            app.quit()
+        QtCore.QTimer.singleShot(700, snap)
+    return app.exec_()
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+def cmd_list():
+    roots = steam_roots()
+    games = find_games(roots)
+    if not games:
+        print("No Steam games were found in: %s" %
+              (", ".join(roots) if roots else "no Steam library"))
+        return 0
+    for g in games:
+        print("%s  %s  [%s]" % (g["appid"], g["name"], describe_game(g, roots)))
+    return 0
+
+
+def cmd_launch(argv):
+    if not argv:
+        print("Usage: sabyos-steam-free launch <appid> [--dry-run] [-- game args]",
+              file=sys.stderr)
+        return 2
+    appid = argv[0]
+    rest = argv[1:]
+    dry_run = "--dry-run" in rest
+    if "--" in rest:
+        extra = rest[rest.index("--") + 1:]
+    else:
+        extra = [a for a in rest if not a.startswith("--")]
+    game = game_by_appid(appid)
+    if not game:
+        print("Game %s was not found in the Steam libraries (try: sabyos-steam-free list)."
+              % appid, file=sys.stderr)
+        return 1
+    ok, message, info = launch_game(game, extra, dry_run=dry_run)
+    if dry_run:
+        if ok:
+            print(dry_run_text(game, info))
+            return 0
+        print("dry-run error: %s" % message, file=sys.stderr)
+        return 1
+    if ok:
+        print(message)
+        return 0
+    print(message, file=sys.stderr)
+    return 1
+
+
+def main(argv):
+    if not argv:
+        if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+            return run_gui()
+        argv = ["list"]
+    cmd = argv[0]
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    if cmd in ("--version", "-V"):
+        print("%s %s" % (APP_TITLE, VERSION))
+        return 0
+    if cmd == "--status":
+        print(status_text())
+        return 0
+    if cmd == "--gui":
+        return run_gui()
+    if cmd == "--screenshot":
+        if len(argv) < 2:
+            print("Usage: sabyos-steam-free --screenshot FILE", file=sys.stderr)
+            return 2
+        return run_gui(screenshot=argv[1])
+    if cmd == "list":
+        return cmd_list()
+    if cmd == "launch":
+        return cmd_launch(argv[1:])
+    print("Usage: sabyos-steam-free [list | launch <appid> [--dry-run] | --status]",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

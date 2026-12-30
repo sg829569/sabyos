@@ -3,12 +3,15 @@
 
 Modes:
   none   no swap at all. No zram and no swap file.
-  file   a 2 GB /swapfile on the installed disk (storage only, not RAM).
+  file   a 4 GB /swapfile on the installed disk (storage only, not RAM).
          Not available on the live USB because the live overlay is in RAM.
 
-On installed systems with 8 GB RAM or less, the default is "file" (a 2 GB
+On installed systems with 8 GB RAM or less, the default is "file" (a 4 GB
 disk swap file created at boot). On larger systems the default is "none".
 The setting is saved in /etc/sabyos/swap.conf and changed in sabyOS Settings.
+Hotfix 60: the default file grew from 2 GB to 4 GB so big games such as
+LOCKDOWN Protocol do not hit the out-of-memory killer, and an installed
+system without /etc/sabyos/installed is detected from its root disk.
 
 Usage: sabyos-swap status
        sabyos-swap set none|file
@@ -19,6 +22,7 @@ import stat
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = os.environ.get("SABYOS_ROOT", "").rstrip("/")
 DRY_RUN = os.environ.get("SABYOS_SWAP_DRY_RUN") == "1"
@@ -26,10 +30,11 @@ CONF = ROOT + "/etc/sabyos/swap.conf"
 SWAPFILE = ROOT + "/swapfile"
 FSTAB = ROOT + "/etc/fstab"
 INSTALLED_MARKER = ROOT + "/etc/sabyos/installed"
+LOG = ROOT + "/var/lib/sabyos/swap-apply.log"
 ZRAM_DROPIN = ROOT + "/etc/systemd/system/zramswap.service.d/disable.conf"
 ZRAM_WANT = ROOT + "/etc/systemd/system/multi-user.target.wants/zramswap.service"
 FSTAB_LINE = "/swapfile none swap sw 0 0"
-DEFAULT_SIZE_MB = 2048
+DEFAULT_SIZE_MB = 4096
 LOW_RAM_KB = 8388608
 ZRAM_RULE = """# sabyOS: zram uses RAM for swap. This build uses disk swap or no swap.
 # The condition is false, so zramswap.service never starts.
@@ -55,9 +60,50 @@ def total_ram_kb():
     return 0
 
 
+def log(message):
+    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
+def is_installed():
+    """True on an installed disk system (also without the old marker file).
+
+    Older sabyOS installs have no /etc/sabyos/installed file (the installer
+    only started to write it later). A live USB has boot=live on the kernel
+    command line or /run/live, and its root is tmpfs/overlay; an installed
+    system has a real /dev/... root filesystem."""
+    if os.path.exists(INSTALLED_MARKER):
+        return True
+    if ROOT:
+        return False
+    try:
+        with open("/proc/cmdline", encoding="utf-8", errors="replace") as fh:
+            if "boot=live" in fh.read():
+                return False
+    except OSError:
+        pass
+    for path in ("/run/live/medium", "/run/live/overlay", "/lib/live/mount/medium"):
+        if os.path.isdir(path):
+            return False
+    try:
+        with open("/proc/mounts", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == "/":
+                    return parts[0].startswith("/dev/")
+    except OSError:
+        pass
+    return False
+
+
 def default_mode():
     """Disk swap file is the default on installed systems with <= 8 GB RAM."""
-    if not os.path.exists(INSTALLED_MARKER):
+    if not is_installed():
         return "none"
     mem_kb = total_ram_kb()
     if 0 < mem_kb <= LOW_RAM_KB:
@@ -81,15 +127,28 @@ def read_conf():
 
 
 def read_mode():
-    key = "SABYOS_SWAP_MODE"
-    if key in read_conf():
-        mode = read_conf().get(key, "none").strip().lower()
-        return mode if mode in ("none", "file") else "none"
-    return default_mode()
+    conf = read_conf()
+    choice = conf.get("SABYOS_SWAP_CHOICE", "default").strip().lower()
+    if choice != "user":
+        # Hotfix 60: an old default (2 GB, or "none" from before the swap
+        # file became the default) follows the current default. Only a choice
+        # the user saved in sabyOS Settings (CHOICE=user) overrides it.
+        return default_mode()
+    mode = conf.get("SABYOS_SWAP_MODE", "none").strip().lower()
+    return mode if mode in ("none", "file") else "none"
 
 
 def read_size_mb():
-    raw = os.environ.get("SABYOS_SWAP_SIZE_MB") or read_conf().get("SABYOS_SWAP_SIZE_MB")
+    env_size = os.environ.get("SABYOS_SWAP_SIZE_MB")
+    conf = read_conf()
+    if env_size:
+        raw = env_size
+    elif conf.get("SABYOS_SWAP_CHOICE", "default").strip().lower() != "user":
+        # Hotfix 60: a saved default size (2048 from older versions) follows
+        # the current default of 4 GB. Only a user choice keeps its size.
+        raw = None
+    else:
+        raw = conf.get("SABYOS_SWAP_SIZE_MB")
     try:
         size = int(raw)
     except (TypeError, ValueError):
@@ -143,7 +202,8 @@ def is_live():
             return True
     except OSError:
         pass
-    return any(os.path.isdir(p) for p in ("/run/live/medium", "/lib/live/mount/medium"))
+    return any(os.path.isdir(p) for p in ("/run/live/medium", "/run/live/overlay",
+                                           "/lib/live/mount/medium"))
 
 
 def run(cmd):
@@ -261,7 +321,26 @@ def apply_mode(mode, quiet=False, user_choice=None):
                       "Free some space or choose No swap." % size_label(size_mb),
                       file=sys.stderr)
                 return 1
+        log("apply start: mode=file size=%s installed=%s active=%s" % (
+            size_label(size_mb), "yes" if is_installed() else "no",
+            "/swapfile" in swaps))
         created = False
+        active = "/swapfile" in swaps
+        if active and os.path.exists(SWAPFILE):
+            try:
+                cur_size = os.path.getsize(SWAPFILE)
+            except OSError:
+                cur_size = 0
+            if cur_size != size_bytes:
+                log("resize: swapoff /swapfile (old %d bytes, new %d bytes)" %
+                    (cur_size, size_bytes))
+                if not DRY_RUN:
+                    run(["swapoff", SWAPFILE])
+                active = False
+                try:
+                    os.unlink(SWAPFILE)
+                except OSError:
+                    pass
         if not os.path.exists(SWAPFILE):
             if DRY_RUN:
                 with open(SWAPFILE, "wb") as fh:
@@ -269,19 +348,44 @@ def apply_mode(mode, quiet=False, user_choice=None):
             else:
                 rc = run(["fallocate", "-l", "%dM" % size_mb, SWAPFILE])
                 if rc != 0 or not os.path.exists(SWAPFILE):
+                    log("fallocate rc=%s; writing the file with dd" % rc)
+                    try:
+                        os.unlink(SWAPFILE)
+                    except OSError:
+                        pass
                     run(["dd", "if=/dev/zero", "of=" + SWAPFILE, "bs=1M",
                          "count=%d" % size_mb, "status=none"])
             if not os.path.exists(SWAPFILE):
+                log("apply failed: could not create /swapfile")
                 print("Could not create the swap file at /swapfile.", file=sys.stderr)
                 return 1
             os.chmod(SWAPFILE, stat.S_IRUSR | stat.S_IWUSR)
             created = True
-        active = "/swapfile" in swaps
         if not active:
             rc = run(["mkswap", SWAPFILE])
+            log("mkswap rc=%s" % rc)
             if rc == 0:
                 rc = run(["swapon", SWAPFILE])
+                log("swapon rc=%s" % rc)
+            if rc != 0 and not DRY_RUN:
+                # Some filesystems refuse a fallocate swap file. Write real
+                # zero blocks once and try again before giving up.
+                log("swapon rc=%s; rewriting the file with dd and retrying" % rc)
+                run(["swapoff", SWAPFILE])
+                try:
+                    os.unlink(SWAPFILE)
+                except OSError:
+                    pass
+                run(["dd", "if=/dev/zero", "of=" + SWAPFILE, "bs=1M",
+                     "count=%d" % size_mb, "status=none"])
+                os.chmod(SWAPFILE, stat.S_IRUSR | stat.S_IWUSR)
+                created = True
+                rc = run(["mkswap", SWAPFILE])
+                if rc == 0:
+                    rc = run(["swapon", SWAPFILE])
+                log("retry with dd: mkswap/swapon rc=%s" % rc)
             if rc != 0:
+                log("apply failed: swapon rc=%s" % rc)
                 print("Could not turn on the swap file at /swapfile.", file=sys.stderr)
                 if created:
                     try:
@@ -290,16 +394,19 @@ def apply_mode(mode, quiet=False, user_choice=None):
                         pass
                 return 1
         if not write_fstab(True):
+            log("apply failed: could not update /etc/fstab")
             return 1
         disable_zram()
         write_conf("file", user_choice=user_choice)
         tune_swappiness()
+        log("apply done: mode=file size=%s active=yes" % size_label(size_mb))
         if not quiet:
             print("Swap is now a %s file on disk: /swapfile. "
                   "No RAM is used for swap." % size_label(size_mb))
         return 0
 
     # No swap: switch off and remove our /swapfile and block zram.
+    log("apply start: mode=none")
     if "/swapfile" in swaps:
         run(["swapoff", SWAPFILE])
     try:
@@ -336,6 +443,19 @@ def status():
         print("Swap: No swap (no zram in RAM, no swap file)")
     if live:
         print("Live USB: disk swap is not available.")
+    conf = read_conf()
+    choice = conf.get("SABYOS_SWAP_CHOICE", "missing").strip().lower() or "missing"
+    print("Swap config: choice=%s | installed system=%s | active swaps=%s" % (
+        choice, "yes" if is_installed() else "no",
+        ", ".join(sorted(swaps)) or "none"))
+    if not live and mode == "file" and "/swapfile" not in swaps and os.path.isfile(LOG):
+        try:
+            with open(LOG, encoding="utf-8", errors="replace") as fh:
+                tail = fh.read()[-800:].strip().splitlines()
+            if tail:
+                print("Last swap log: %s" % tail[-1][:200])
+        except OSError:
+            pass
     print(mode)
     return 0
 

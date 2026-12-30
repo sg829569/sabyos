@@ -157,6 +157,21 @@ vroid_prepare() {
         SABYOS_VROID_LOG="$LOG" /usr/local/bin/sabyos-vroid-prep --prefix "$WINEPREFIX" >/dev/null 2>&1 || true
     fi
 }
+# Hotfix 60: Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe, which
+# cannot run under Wine. sabyos-roblox-sober puts a small shim in its place
+# that starts Sober (the Linux Roblox runtime) and writes the log file that
+# Funkstrap waits for. Keep the shim in place before Funkstrap starts.
+FUNKSTRAP_APP=0
+if [ -n "$_overlay_target" ]; then
+    case "$(basename "$_overlay_target" 2>/dev/null | tr 'A-Z' 'a-z')" in
+        funkstrap.exe) FUNKSTRAP_APP=1 ;;
+    esac
+fi
+funkstrap_prepare() {
+    if [ "$FUNKSTRAP_APP" = "1" ] && [ -x /usr/local/bin/sabyos-roblox-sober ]; then
+        /usr/local/bin/sabyos-roblox-sober ensure --quiet >/dev/null 2>&1 || true
+    fi
+}
 
 # Normalize the engine name and pick the default engine for the runner.
 case "$ENGINE" in
@@ -709,6 +724,8 @@ fi
 
 # Hotfix 58: VRoid Studio first-run preferences (after the prefix exists).
 vroid_prepare
+# Hotfix 60: keep Funkstrap's Roblox launch going to Sober.
+funkstrap_prepare
 
 # Existing prefixes from older sabyOS builds get Wine Mono one time when the
 # MSI is already in the cache (the boot service normally does this).

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Roblox shim watch
+Comment=Keeps Funkstrap's Roblox launch going to Sober (the Linux Roblox runtime)
+Exec=/usr/local/bin/sabyos-roblox-sober watch
+Icon=applications-games
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;

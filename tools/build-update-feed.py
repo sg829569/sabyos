@@ -1415,6 +1415,48 @@ HOTFIX59 = (
     'feeds and /etc/sabyos-release are version 1.6.0.58.'
 )
 
+HOTFIX60 = (
+    'Hotfix 60 (sabyOS 1.6.0.59): LOCKDOWN Protocol no longer crashes after a '
+    'long black-screen pause, Funkstrap opens Roblox through Sober, Full '
+    'screen Magnifier pans at the screen edges like Windows 11, sabyOS is '
+    'simple without a terminal until Expert Linux is on, and Steam games '
+    'start without Steam. LOCKDOWN Protocol was stopped by the Linux '
+    'out-of-memory killer: the sabyOS Report showed 7.5 GB RAM with no swap, '
+    'because older installs have no /etc/sabyos/installed marker and the '
+    'swap file was never set up. sabyos-lowram now detects an installed '
+    'disk system from its root filesystem (no boot=live, no live mounts) and '
+    'writes /etc/sabyos/installed before sabyos-installed-fix runs. '
+    'sabyos-swap follows the default 4 GB swap file when the user did not '
+    'choose a setting, grows an old 2 GB /swapfile to 4 GB, retries with dd '
+    'when fallocate/swapon fails, logs to /var/lib/sabyos/swap-apply.log and '
+    'prints swap diagnostics; sabyos-installed-fix sets 4 GB, sabyos-lowram '
+    'raises vm.swappiness to 60 when the swap file is active, and sabyOS '
+    'Settings and Report show the 4 GB file and the swap state. Funkstrap '
+    'showed "Roblox failed to launch." because RobloxPlayerBeta.exe cannot '
+    'run under Wine. New sabyos-roblox-sober replaces RobloxPlayerBeta.exe in '
+    'every Wine profile with a small Windows shim (roblox-sober-shim.exe, '
+    'real file kept as .sabyos-orig); the shim writes '
+    'Roblox\\logs\\sabyos-sober.log and starts Sober (Flatpak '
+    'org.vinegarhq.Sober), the Linux Roblox runtime, so the Funkstrap Play '
+    'button opens Roblox. A watcher keeps the shim in place after updates. '
+    'sabyOS Magnifier Full screen mode now works like Windows 11: the view '
+    'starts centered on the cursor and stays still while the cursor is in '
+    'the middle of the screen; it pans only when the cursor comes near a '
+    'screen edge, toward that edge, faster near the edge. Zoom changes keep '
+    'the view center. New Expert Linux switch in sabyOS Settings > System '
+    '(off by default): there is no terminal in simple mode; the terminal '
+    'entries are hidden from menus and the taskbar, sabyos-terminal, konsole '
+    'and lxterminal show a friendly message, sabyos-admin-run does not open '
+    'a terminal and sabyOS Store refuses terminal programs. sabyOS Gaming '
+    'Setup also runs without a terminal. New sabyos-steam-free "Steam Games '
+    '(no Steam needed)" app starts installed Steam games without the Steam '
+    'app: Windows games with Proton (GE-Proton, Proton Experimental, Proton '
+    '9...) or Wine fallback, Linux games directly, with SteamAppId and a '
+    'per-game compatdata prefix. Games that use Steam DRM or online '
+    'multiplayer still need Steam. Stable and beta update feeds and '
+    '/etc/sabyos-release are version 1.6.0.59.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1445,7 +1487,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1489,7 +1531,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.58"
+    version = "1.6.0.59"
     codename = "Green Bloom"
     released = "2026-12-30"
     if os.path.isdir(files_dir):

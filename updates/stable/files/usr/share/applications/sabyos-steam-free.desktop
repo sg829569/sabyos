@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Steam Games (no Steam needed)
+Comment=Play games from your Steam library with Proton, without starting Steam
+Exec=/usr/local/bin/sabyos-steam-free
+Icon=applications-games
+Terminal=false
+Categories=Game;ActionGame;
+StartupNotify=false

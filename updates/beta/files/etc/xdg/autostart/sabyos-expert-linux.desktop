@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Expert Linux setting
+Comment=Hides the terminal entries in simple mode (Expert Linux is off)
+Exec=/usr/local/bin/sabyos-expert-linux apply
+Icon=utilities-terminal
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=KDE;LXDE;

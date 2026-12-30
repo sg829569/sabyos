@@ -11,6 +11,25 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null || true
 }
 
+# Hotfix 60: simple mode (the default) has no terminal. Expert Linux in sabyOS
+# Settings > System shows the terminal and the Linux tools again.
+show_expert_message() {
+    local msg="The terminal is off to keep sabyOS simple.
+
+To use the terminal, open sabyOS Settings > System and turn on Expert Linux."
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "sabyOS Terminal" --msgbox "$msg" >/dev/null 2>&1 &
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --info --title="sabyOS Terminal" --no-wrap "$msg" >/dev/null 2>&1 &
+    fi
+}
+EXPERT_HELPER="${SABYOS_EXPERT_LINUX_BIN:-/usr/local/bin/sabyos-expert-linux}"
+if [ -x "$EXPERT_HELPER" ] && ! "$EXPERT_HELPER" check >/dev/null 2>&1; then
+    log "blocked: Expert Linux is off"
+    show_expert_message
+    exit 1
+fi
+
 TERMS=()
 if [ $# -eq 0 ]; then
     TERMS=(/usr/bin/lxterminal /usr/bin/konsole /usr/bin/qterminal

@@ -25,6 +25,18 @@ for p in /usr/bin/pkexec /bin/pkexec /usr/local/bin/pkexec; do
     fi
 done
 
+# Hotfix 60: simple mode has no terminal. Do not open one to ask for the
+# password; tell the user where the admin options are instead.
+EXPERT_HELPER="${SABYOS_EXPERT_LINUX_BIN:-/usr/local/bin/sabyos-expert-linux}"
+if [ -x "$EXPERT_HELPER" ] && ! "$EXPERT_HELPER" check >/dev/null 2>&1; then
+    msg="pkexec is missing, so sabyOS cannot ask for administrator rights.\n\nOpen sabyOS Settings and use the admin options there, or turn on Expert Linux in Settings > System."
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "sabyOS" --error "$msg" >/dev/null 2>&1 &
+    fi
+    echo "pkexec is missing. Open sabyOS Settings for admin options." >&2
+    exit 127
+fi
+
 for t in /usr/bin/konsole /usr/bin/qterminal /usr/bin/xfce4-terminal /usr/bin/x-terminal-emulator; do
     if [ -x "$t" ]; then
         echo "pkexec is missing. Opening a terminal to ask for your password..." >&2

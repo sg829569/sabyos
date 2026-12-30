@@ -1,0 +1,205 @@
+#!/usr/bin/python3
+"""sabyOS Expert Linux switch (Hotfix 60).
+
+Simple mode (the default) keeps sabyOS easy: there is no terminal. The
+terminal programs are hidden from the menus and pinned icons, and
+sabyos-terminal shows a friendly message instead of a shell.
+
+Turn on Expert Linux in sabyOS Settings > System to get the terminal,
+Konsole, LXTerminal and the Linux tools back.
+
+Usage:
+  sabyos-expert-linux status       show the state (last line: on or off)
+  sabyos-expert-linux set on|off   save the setting for this user and apply
+  sabyos-expert-linux apply        hide or show the terminal entries
+  sabyos-expert-linux check        exit 0 when Expert Linux is on, else 1
+"""
+import os
+import sys
+
+MARKER = "# sabyOS Expert Linux"
+CONFIG_REL = os.path.join(".config", "sabyos", "expert-linux")
+APPLETS_REL = os.path.join(".config", "plasma-org.kde.plasma.desktop-appletsrc")
+TERMINAL_IDS = (
+    ("sabyos-terminal.desktop", "Terminal"),
+    ("lxterminal.desktop", "LXTerminal"),
+    ("org.kde.konsole.desktop", "Konsole"),
+    ("konsole.desktop", "Konsole"),
+    ("qterminal.desktop", "QTerminal"),
+    ("xfce4-terminal.desktop", "Xfce Terminal"),
+    ("xterm.desktop", "XTerm"),
+    # These Linux tools run inside a terminal window.
+    ("sabyos-live-persist.desktop", "Live USB persistence"),
+    ("sabyos-debian13.desktop", "Debian 13 tools"),
+    ("sabyos-chromebook.desktop", "Chromebook install check"),
+)
+KONSOLE_ENTRY = "applications:org.kde.konsole.desktop"
+TERMINAL_ENTRY = "applications:sabyos-terminal.desktop"
+DOLPHIN_ENTRY = "applications:org.kde.dolphin.desktop"
+
+
+def home_dir():
+    return os.environ.get("SABYOS_EXPERT_LINUX_HOME") or os.path.expanduser("~")
+
+
+def config_path():
+    return os.path.join(home_dir(), CONFIG_REL)
+
+
+def read_state():
+    try:
+        with open(config_path(), encoding="utf-8", errors="replace") as fh:
+            text = fh.read().strip().lower()
+    except OSError:
+        return "off"
+    return "on" if text in ("on", "1", "true", "yes", "expert") else "off"
+
+
+def write_state(state):
+    path = config_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("on\n" if state == "on" else "off\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def override_text(name):
+    return ("[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=%s\n"
+            "Exec=/usr/local/bin/sabyos-terminal\n"
+            "NoDisplay=true\n"
+            "Hidden=true\n"
+            "%s\n" % (name, MARKER))
+
+
+def _update_appletsrc(home, on):
+    """Keep the Plasma taskbar launcher icons in line with the setting."""
+    path = os.path.join(home, APPLETS_REL)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return False
+    changed = False
+    out = []
+    for line in lines:
+        if line.startswith(("launchers=", "favorites=")) and "applications:" in line:
+            key, value = line.split("=", 1)
+            items = [item for item in value.split(",") if item]
+            if on:
+                if (key == "launchers" and KONSOLE_ENTRY not in items
+                        and TERMINAL_ENTRY not in items):
+                    if DOLPHIN_ENTRY in items:
+                        items.insert(items.index(DOLPHIN_ENTRY) + 1, KONSOLE_ENTRY)
+                    else:
+                        items.append(KONSOLE_ENTRY)
+            else:
+                items = [item for item in items
+                         if item not in (KONSOLE_ENTRY, TERMINAL_ENTRY)]
+            new_line = key + "=" + ",".join(items)
+            if new_line != line:
+                changed = True
+            line = new_line
+        out.append(line)
+    if changed:
+        try:
+            tmp = path + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(out) + "\n")
+            os.replace(tmp, path)
+        except OSError:
+            return False
+    return changed
+
+
+def apply_state(home=None, on=None):
+    home = home or home_dir()
+    if on is None:
+        on = read_state() == "on"
+    overrides = os.path.join(home, ".local", "share", "applications")
+    hidden = 0
+    for desktop_id, name in TERMINAL_IDS:
+        path = os.path.join(overrides, desktop_id)
+        if on:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    ours = MARKER in fh.read()
+                if ours:
+                    os.unlink(path)
+            except OSError:
+                pass
+        else:
+            try:
+                os.makedirs(overrides, exist_ok=True)
+                tmp = path + ".sabyos-tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(override_text(name))
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, path)
+                hidden += 1
+            except OSError:
+                pass
+    _update_appletsrc(home, on)
+    return hidden
+
+
+def hidden_count(home=None):
+    home = home or home_dir()
+    overrides = os.path.join(home, ".local", "share", "applications")
+    count = 0
+    for desktop_id, _name in TERMINAL_IDS:
+        path = os.path.join(overrides, desktop_id)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                if MARKER in fh.read():
+                    count += 1
+        except OSError:
+            pass
+    return count
+
+
+def status_text():
+    state = read_state()
+    hidden = hidden_count()
+    if state == "on":
+        head = "Expert Linux: On - the terminal and Linux tools are shown"
+    else:
+        head = "Expert Linux: Off - the terminal is hidden (simple mode)"
+    return "\n".join([
+        head,
+        "Terminal entries hidden: %s (%d)" % ("yes" if hidden else "no", hidden),
+        state,
+    ])
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    if cmd == "check":
+        return 0 if read_state() == "on" else 1
+    if cmd == "status":
+        print(status_text())
+        return 0
+    if cmd == "apply":
+        apply_state()
+        return 0
+    if cmd == "set":
+        if len(argv) < 2 or argv[1] not in ("on", "off"):
+            print("Usage: sabyos-expert-linux set on|off", file=sys.stderr)
+            return 2
+        write_state(argv[1])
+        apply_state()
+        print(status_text())
+        return 0
+    print("Usage: sabyos-expert-linux status | set on|off | apply | check",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

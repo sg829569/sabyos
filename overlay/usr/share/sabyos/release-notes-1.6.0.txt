@@ -2017,3 +2017,53 @@ Hotfix 59 (sabyOS 1.6.0.58).
     Funkstrap on Wine 11 under Xvfb; LOCKDOWN Protocol and PnP were checked
     with host tests only. If the errors remain, run sabyOS Report and send
     it.
+
+Hotfix 60 (sabyOS 1.6.0.59).
+
+  * LOCKDOWN Protocol ran, then paused on a black screen and crashed.
+    The sabyOS Report showed why: the Linux out-of-memory killer stopped
+    GameThread. The PC has 7.5 GB RAM and no swap (SwapTotal: 0). Older
+    installs have no /etc/sabyos/installed file, so the swap setup never
+    ran there. sabyos-lowram now finds an installed disk system from its
+    root filesystem (no boot=live, no /live mounts) and writes the marker
+    before sabyos-installed-fix runs. The default disk swap file is now
+    4 GB (was 2 GB): sabyos-swap resizes an old 2 GB /swapfile, retries
+    with dd if fallocate or swapon fails, logs to
+    /var/lib/sabyos/swap-apply.log and shows swap diagnostics in status.
+    sabyos-lowram sets vm.swappiness=60 when the swap file is active.
+    sabyOS Settings and sabyOS Report show the 4 GB file and the swap
+    state. An old default setting follows the new default; a choice you
+    saved in Settings is kept.
+  * Funkstrap error "Roblox failed to launch." RobloxPlayerBeta.exe cannot
+    run under Wine. New sabyos-roblox-sober replaces RobloxPlayerBeta.exe
+    in every Wine profile with a small Windows shim (roblox-sober-shim.exe;
+    the real program is kept as RobloxPlayerBeta.exe.sabyos-orig). The shim
+    writes Roblox\logs\sabyos-sober.log, the log file Funkstrap waits for,
+    and starts Sober (Flatpak org.vinegarhq.Sober), the Linux Roblox
+    runtime. The Funkstrap Play button and the Froststrap launcher now open
+    Roblox through Sober. A watcher in autostart keeps the shim in place
+    after Funkstrap updates.
+  * sabyOS Magnifier Full screen mode now works like Windows 11. The view
+    starts centered on the cursor. It stays still while the cursor is in
+    the middle of the screen and pans only when the cursor comes near a
+    screen edge, toward that edge. The speed grows as the cursor gets
+    closer to the edge. Zoom changes keep the same view center.
+  * Expert Linux. sabyOS is simple by default: there is no terminal.
+    sabyOS Settings > System has a new Expert Linux switch (off by
+    default). In simple mode the terminal entries are hidden from the
+    menus and the taskbar, sabyos-terminal, konsole and lxterminal show a
+    friendly message, sabyos-admin-run does not open a terminal and sabyOS
+    Store refuses terminal programs. sabyOS Gaming Setup runs without a
+    terminal too. Turn Expert Linux on to get the terminal and Linux tools
+    back.
+  * Steam Games (no Steam needed). New app sabyos-steam-free in the Start
+    menu starts the games in your Steam library without the Steam app.
+    Windows games run with Proton (GE-Proton, Proton Experimental, Proton
+    9...) or with Wine when no Proton is installed; Linux games run
+    directly. Every game gets SteamAppId and its own compatdata prefix.
+    Command line: sabyos-steam-free list, launch <appid> [--dry-run],
+    --status. Games that use Steam DRM or online multiplayer still need
+    Steam.
+  * Not verified on the laptop hardware. The swap fix, Expert Linux and
+    the Steam launcher were checked with host tests; the Roblox shim was
+    checked with Wine 11; Magnifier Full mode was checked under Xvfb.

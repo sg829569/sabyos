@@ -1,9 +1,11 @@
 // sabyOS Magnifier - C++17 / Qt5 Widgets + X11
 //
 // A screen magnifier with four view modes:
-//   Full   - zooms the whole desktop in a full-screen layer.  The view moves
-//            with the mouse and keeps the desktop point under the cursor
-//            under the cursor, so clicks still land on the magnified target.
+//   Full   - zooms the whole desktop in a full-screen layer.  Like Windows 11,
+//            the view stays still while the cursor is in the middle of the
+//            screen.  It pans only when the cursor comes near a screen edge,
+//            toward that edge, and the speed grows as the cursor gets closer
+//            to the edge (Hotfix 60).  Zoom changes keep the view center.
 //            Only the small top-center control bar takes mouse input; the rest
 //            of the screen passes clicks and keys through to the apps below.
 //   Pane   - floating 560x360 window with a title bar; drag it by the bar.
@@ -977,8 +979,18 @@ private:
     }
 
     void setZoom(double z) {
+        const double old = zoom_;
         zoom_ = qBound(kZoomMin, z, kZoomMax);
         if (zoom_ > kZoomMin + 1e-6) lastZoom_ = zoom_;
+        // Full mode: keep the same desktop point at the view center when the
+        // zoom changes, so the picture does not jump.
+        if (mode_ == MagMode::Full && fullInit_ && std::fabs(zoom_ - old) > 1e-9) {
+            const double vw = qMax(1, width()), vh = qMax(1, height());
+            const double cx = fullSrcX_ + (vw / old) / 2.0;
+            const double cy = fullSrcY_ + (vh / old) / 2.0;
+            fullSrcX_ = cx - (vw / zoom_) / 2.0;
+            fullSrcY_ = cy - (vh / zoom_) / 2.0;
+        }
     }
 
     void zoomBy(double delta) {
@@ -998,7 +1010,9 @@ private:
 
     void setMode(MagMode m) {
         if (mode_ == MagMode::Pane && isVisible()) paneGeo_ = geometry();
+        const bool enteringFull = (m == MagMode::Full && mode_ != MagMode::Full);
         mode_ = m;
+        if (enteringFull) fullInit_ = false;  // start centered on the cursor
         applyMode();
         if (started_) tick();
     }
@@ -1033,24 +1047,51 @@ private:
             const int sw = qMax(1, static_cast<int>(std::lround(vw / zoom_)));
             const int sh = qMax(1, static_cast<int>(std::lround(vh / zoom_)));
             const QRect barScreen(bar_->mapToGlobal(QPoint(0, 0)), bar_->size());
-            QPoint fp = pos;
-            if (barScreen.contains(pos)) {
-                // Keep the view steady while the user clicks the bar.
-                if (hasFollow_ && !barScreen.contains(lastFollowPos_)) fp = lastFollowPos_;
-                else fp = sg.center();
-            } else {
-                lastFollowPos_ = pos;
-                hasFollow_ = true;
+            const double minX = sg.x();
+            const double minY = sg.y();
+            const double maxX = qMax(minX, static_cast<double>(sg.x() + sg.width() - sw));
+            const double maxY = qMax(minY, static_cast<double>(sg.y() + sg.height() - sh));
+            if (!fullInit_) {
+                // Hotfix 60: Full mode starts with the cursor at the center of
+                // the view (like Windows 11). After that the view stays still
+                // while the cursor is in the middle of the screen.
+                fullSrcX_ = pos.x() - sw / 2.0;
+                fullSrcY_ = pos.y() - sh / 2.0;
+                fullInit_ = true;
             }
-            // Keep the desktop point under the cursor under the cursor.
-            const double fx = 1.0 - 1.0 / zoom_;
-            int sx = sg.x() + static_cast<int>(std::lround((fp.x() - sg.x()) * fx));
-            int sy = sg.y() + static_cast<int>(std::lround((fp.y() - sg.y()) * fx));
-            sx = qBound(sg.x(), sx, sg.x() + sg.width() - sw);
-            sy = qBound(sg.y(), sy, sg.y() + sg.height() - sh);
+            // Windows 11 style edge pan: only when the cursor comes into the
+            // border zone does the view move, and then toward that border.
+            // The speed grows with how far the cursor is inside the zone (up
+            // to maxStep screen pixels per tick). The toolbar does not pan.
+            const int margin = qBound(24, qMin(sg.width(), sg.height()) / 24, 48);
+            const double maxStep = 20.0;
+            if (!barScreen.contains(pos)) {
+                auto panAxis = [&](double &src, int cursor, double low, double high,
+                                   double loEdge, double hiEdge) {
+                    double dir = 0.0, depth = 0.0;
+                    if (cursor < loEdge + margin) {
+                        dir = -1.0;
+                        depth = (loEdge + margin) - cursor;
+                    } else if (cursor > hiEdge - margin) {
+                        dir = 1.0;
+                        depth = cursor - (hiEdge - margin);
+                    }
+                    if (dir != 0.0 && depth > 0.0) {
+                        const double pen = qMin(1.0, depth / margin);
+                        src += dir * (maxStep * pen / zoom_);
+                    }
+                    src = qBound(low, src, high);
+                };
+                panAxis(fullSrcX_, pos.x(), minX, maxX, sg.x(), sg.x() + sg.width() - 1);
+                panAxis(fullSrcY_, pos.y(), minY, maxY, sg.y(), sg.y() + sg.height() - 1);
+            }
+            fullSrcX_ = qBound(minX, fullSrcX_, maxX);
+            fullSrcY_ = qBound(minY, fullSrcY_, maxY);
+            const int sx = static_cast<int>(std::lround(fullSrcX_));
+            const int sy = static_cast<int>(std::lround(fullSrcY_));
             if (qEnvironmentVariableIsSet("SABYOS_MAGNIFY_DEBUG")) {
-                std::fprintf(stderr, "magnify: tick full pos=%d,%d fp=%d,%d src=%d,%d %dx%d z=%.1f\n",
-                             pos.x(), pos.y(), fp.x(), fp.y(), sx, sy, sw, sh, zoom_);
+                std::fprintf(stderr, "magnify: tick full pos=%d,%d src=%.2f,%.2f (%d,%d) %dx%d z=%.1f\n",
+                             pos.x(), pos.y(), fullSrcX_, fullSrcY_, sx, sy, sw, sh, zoom_);
             }
             captureInto(QRect(sx, sy, sw, sh), scr);
             return;
@@ -1122,6 +1163,9 @@ private:
     MagMode mode_ = MagMode::Full;
     double zoom_ = kZoomDefault;
     double lastZoom_ = kZoomDefault;
+    double fullSrcX_ = 0.0;
+    double fullSrcY_ = 0.0;
+    bool fullInit_ = false;
     bool invert_ = false;
     bool isX11_ = false;
     bool started_ = false;
@@ -1188,7 +1232,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (first == QLatin1String("--version") || first == QLatin1String("-v")) {
-        std::printf("sabyOS Magnifier 1.6.0.58 (C++17 / Qt5)\n");
+        std::printf("sabyOS Magnifier 1.6.0.59 (C++17 / Qt5)\n");
         return 0;
     }
 

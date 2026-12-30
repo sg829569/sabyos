@@ -1924,12 +1924,14 @@ def ensure_browser_alternatives():
 
 
 def ensure_low_ram_swap():
-    """On installed 8 GB or smaller PCs, default to a 2 GB disk swap file.
+    """On installed 8 GB or smaller PCs, default to a 4 GB disk swap file.
 
     A user choice saved by the new Settings app has SABYOS_SWAP_CHOICE="user"
-    and is never changed here. Old default "none" configs are migrated once,
-    so an 8 GB gaming PC has a safety buffer before the OOM killer.
-    (Hotfix 32: the limit was 4 GB before.)
+    and is never changed here. Old default configs ("none" or a 2 GB file)
+    are migrated once, so an 8 GB gaming PC has a safety buffer before the OOM
+    killer. Hotfix 60: grew the default file from 2 GB to 4 GB because
+    LOCKDOWN Protocol was killed by the out-of-memory killer on an 8 GB PC
+    with no swap.
     """
     if not os.path.exists(INSTALLED_MARKER):
         return
@@ -1953,16 +1955,18 @@ def ensure_low_ram_swap():
         pass
     if 'SABYOS_SWAP_CHOICE="user"' in text:
         return
-    if 'SABYOS_SWAP_MODE="file"' in text and 'SABYOS_SWAP_CHOICE="default"' in text:
+    if ('SABYOS_SWAP_MODE="file"' in text
+            and 'SABYOS_SWAP_CHOICE="default"' in text
+            and 'SABYOS_SWAP_SIZE_MB="4096"' in text):
         mode_ok = True
     else:
         mode_ok = False
     if not mode_ok:
         new_text = (
             "# sabyOS swap settings. Change in sabyOS Settings > Swap memory.\n"
-            "# 8 GB PCs and smaller get a 2 GB disk swap file by default so games have a safety buffer.\n"
+            "# 8 GB PCs and smaller get a 4 GB disk swap file by default so games have a safety buffer.\n"
             'SABYOS_SWAP_MODE="file"\n'
-            'SABYOS_SWAP_SIZE_MB="2048"\n'
+            'SABYOS_SWAP_SIZE_MB="4096"\n'
             'SABYOS_SWAP_CHOICE="default"\n'
         )
         try:
@@ -3387,6 +3391,67 @@ def ensure_funkstrap_bridge():
         pass
 
 
+def _installed_user_homes(root):
+    homes = []
+    try:
+        for name in sorted(os.listdir(root + "/home")):
+            path = os.path.join(root + "/home", name)
+            if os.path.isdir(path):
+                homes.append(path)
+    except OSError:
+        pass
+    return homes
+
+
+def ensure_roblox_sober():
+    """Hotfix 60: keep a working Roblox launch for Funkstrap through Sober.
+
+    Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe, which cannot run
+    under Wine, so it showed "Roblox failed to launch.". sabyos-roblox-sober
+    replaces RobloxPlayerBeta.exe in every Wine profile with a small shim
+    that writes the log file Funkstrap waits for and starts Sober (Flatpak
+    org.vinegarhq.Sober), the Linux Roblox runtime. The real program is kept
+    as RobloxPlayerBeta.exe.sabyos-orig. The autostart entry watches for
+    Funkstrap/Roblox updates.
+    """
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    helper = root + "/usr/local/bin/sabyos-roblox-sober"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    for home in _installed_user_homes(root):
+        env = dict(os.environ)
+        env["SABYOS_ROBLOX_SOBER_HOME"] = home
+        try:
+            subprocess.run([helper, "ensure", "--quiet"], env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        except Exception:
+            pass
+
+
+def ensure_expert_linux():
+    """Hotfix 60: apply the Expert Linux switch for every user at boot.
+
+    Simple mode (Expert Linux off, the default) hides the terminal entries
+    and the terminal programs show a friendly message. Turning on Expert
+    Linux in sabyOS Settings > System brings the terminal and Linux tools
+    back. The autostart entry also applies the setting at login.
+    """
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    helper = root + "/usr/local/bin/sabyos-expert-linux"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    for home in _installed_user_homes(root):
+        env = dict(os.environ)
+        env["SABYOS_EXPERT_LINUX_HOME"] = home
+        try:
+            subprocess.run([helper, "apply"], env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+        except Exception:
+            pass
+
+
 def ensure_amd_firmware_upgrade():
     """Start the driver helper once to install newer AMD firmware (Hotfix 48).
 
@@ -3537,7 +3602,7 @@ def main():
                  ensure_wifi_stable_mac,
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
                  ensure_wine_uxtheme, ensure_lockdown_watch,
-                 ensure_low_ram_swap):
+                 ensure_low_ram_swap, ensure_roblox_sober, ensure_expert_linux):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

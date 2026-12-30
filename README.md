@@ -315,6 +315,68 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 60 (sabyOS 1.6.0.59):** **LOCKDOWN Protocol crash, Funkstrap Roblox,
+Magnify Full screen, Expert Linux and Steam games without Steam.**
+
+- **LOCKDOWN Protocol black-screen pause and crash.** The report showed
+  the Linux out-of-memory killer stopping `GameThread`: 7.5 GB RAM and no
+  swap (`SwapTotal: 0`). Older installs have no `/etc/sabyos/installed`
+  marker, so the swap setup never ran. `sabyos-lowram` now detects an
+  installed disk system (no `boot=live`, no live mounts, `/dev/...` root)
+  and writes the marker before `sabyos-installed-fix` runs. `sabyos-swap`
+  uses a 4 GB `/swapfile` default (was 2 GB), grows an old 2 GB file,
+  follows the new default unless the user chose a setting, retries with
+  `dd` when `fallocate`/`swapon` fails, logs to
+  `/var/lib/sabyos/swap-apply.log` and prints swap diagnostics. The log
+  also shows if the marker was written (`/var/lib/sabyos/install-marker.log`).
+  `sabyos-lowram` sets `vm.swappiness=60` when the swap file is active.
+  Settings and Report show the 4 GB file and the swap state.
+- **Funkstrap "Roblox failed to launch."** Roblox Player cannot run under
+  Wine. New `/usr/local/bin/sabyos-roblox-sober` replaces
+  `RobloxPlayerBeta.exe` in every `~/.wine*` profile with a 3072-byte
+  Windows shim (`/usr/share/sabyos/roblox-sober-shim.exe`, built by
+  `tools/make-roblox-shim.py`; the real program is kept as
+  `RobloxPlayerBeta.exe.sabyos-orig`). The shim writes
+  `...\Roblox\logs\sabyos-sober.log` (the log file Funkstrap waits for)
+  and starts `sabyos-roblox-sober launch` through Wine's `start.exe
+  /unix`. That helper starts Sober (`flatpak run org.vinegarhq.Sober`),
+  the Linux Roblox runtime, and keeps the Funkstrap bridge running.
+  `sabyos-win-runner` runs `ensure` before Funkstrap starts and the
+  autostart watcher `/etc/xdg/autostart/sabyos-roblox-sober.desktop`
+  repeats it after Funkstrap/Roblox updates.
+- **sabyOS Magnifier Full screen mode.** Works like Windows 11: the view
+  starts centered on the cursor and stays still while the cursor is in the
+  middle of the screen. It pans only when the cursor comes near a screen
+  edge, toward that edge, at a speed that grows near the edge (up to 20
+  screen pixels per tick). The toolbar does not pan. Zoom changes keep
+  the view center. The binary is rebuilt from `src/magnify/main.cpp`
+  (215,904 B, version 1.6.0.59).
+- **Expert Linux.** sabyOS is simple by default: no terminal. New
+  `/usr/local/bin/sabyos-expert-linux` stores the per-user setting
+  `~/.config/sabyos/expert-linux` (`on`/`off`, default `off`). In simple
+  mode it hides the terminal desktop entries (sabyos-terminal, lxterminal,
+  konsole, qterminal, xfce4-terminal, xterm and the Linux tools that run
+  in a terminal) and removes konsole from the Plasma launcher list.
+  `sabyos-terminal`, the new `/usr/local/bin/konsole` and
+  `/usr/local/bin/lxterminal` wrappers show a friendly message;
+  `sabyos-admin-run` does not open a terminal; `sabyos-store` refuses
+  terminal programs; `sabyos-gaming-setup` runs the Steam installer in the
+  background and shows the result in a dialog. Settings > System has an
+  "Expert Linux (terminal)" card with an Apply button (no root needed)
+  and hides the "Terminal commands:" hints while it is off. The autostart
+  entry `/etc/xdg/autostart/sabyos-expert-linux.desktop` applies the
+  setting at login; `sabyos-installed-fix` applies it at boot.
+- **Steam games without Steam.** New `/usr/local/bin/sabyos-steam-free`
+  and menu entry "Steam Games (no Steam needed)": reads the Steam
+  libraries (`libraryfolders.vdf`, `/media/*/SteamLibrary`), lists the
+  games and starts them directly. Windows games run with Proton
+  (GE-Proton, Proton Experimental, Proton 9..., or the per-game
+  `CompatToolMapping`) or with `/opt/wine-stable` when no Proton is
+  installed; Linux games run directly. Each game gets `SteamAppId` and its
+  own `compatdata/<appid>` prefix. CLI: `list`, `launch <appid>
+  [--dry-run]`, `--status`. Games with Steam DRM or online multiplayer
+  still need Steam. `sabyos-check-deps` and sabyOS Report include it.
+
 **Hotfix 59 (sabyOS 1.6.0.58):** **Funkstrap exception, Wine fixes for every
 engine, LOCKDOWN Protocol, Magnify Lens Exit and Linux drivers.**
 

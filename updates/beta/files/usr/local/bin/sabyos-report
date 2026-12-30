@@ -84,6 +84,11 @@ def section(out, title, body):
 
 def terminal_section():
     lines = []
+    expert = which_cmd("sabyos-expert-linux")
+    if expert:
+        lines.append("  Expert Linux: %s" % " / ".join(run([expert, "status"], 8).splitlines()[:2]))
+    else:
+        lines.append("  Expert Linux: helper missing (update is old)")
     for name in ("lxterminal", "konsole", "xterm", "qterminal", "xfce4-terminal"):
         p = which_cmd(name)
         lines.append("  %-16s %s" % (name + ":", p or "not installed"))
@@ -1190,7 +1195,63 @@ def funkstrap_section():
         if hits:
             lines.append("  funkstrap-bridge.log (game, RPC and permission lines, last 25):")
             lines.extend("    " + ln[:220] for ln in hits[-25:])
+    sober = "/usr/local/bin/sabyos-roblox-sober"
+    if os.path.isfile(sober) and os.access(sober, os.X_OK):
+        lines.append("  Roblox on Wine through Sober (Hotfix 60):")
+        lines.extend("    " + ln[:220] for ln in run([sober, "status"], 15).splitlines())
+    else:
+        lines.append("  Roblox on Wine through Sober: helper missing (update is old)")
     return "\n".join(lines)
+
+
+def swap_section():
+    """Memory and swap state (Hotfix 60): why LOCKDOWN Protocol was killed.
+
+    The game was stopped by the out-of-memory killer on an 8 GB PC with no
+    swap. This section shows the swap setting, the swap file and the logs
+    that show whether the 4 GB swap file is on.
+    """
+    lines = []
+    helper = which_cmd("sabyos-swap")
+    if helper:
+        lines.extend(run([helper, "status"], 15).splitlines())
+    else:
+        lines.append("  sabyos-swap: not installed (update is old)")
+    lines.append("  /etc/sabyos/installed: %s" % (
+        "present" if os.path.exists("/etc/sabyos/installed") else
+        "MISSING (old install; sabyos-lowram writes the marker now)"))
+    marker = read_text("/var/lib/sabyos/install-marker.log")
+    if marker:
+        lines.append("  /var/lib/sabyos/install-marker.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(marker, 5).splitlines())
+    log = read_text("/var/lib/sabyos/swap-apply.log")
+    if log:
+        lines.append("  /var/lib/sabyos/swap-apply.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(log, 12).splitlines())
+    swaps = read_text("/proc/swaps").strip().splitlines()[1:]
+    lines.append("  /proc/swaps: %s" % (" | ".join(s.strip() for s in swaps) or "empty (no active swap)"))
+    root_line = next((ln for ln in read_text("/proc/mounts").splitlines()
+                      if len(ln.split()) >= 2 and ln.split()[1] == "/"), "?")
+    lines.append("  /proc/mounts root: %s" % root_line[:200])
+    lines.append("  /proc/cmdline: %s" % read_text("/proc/cmdline").strip()[:220])
+    dmesg = which_cmd("dmesg")
+    if dmesg:
+        _rc, dout = run_full([dmesg, "-T"], 10)
+        hits = [ln.strip() for ln in dout.splitlines()
+                if "Out of memory" in ln or "oom-kill" in ln]
+        if hits:
+            lines.append("  OOM killer events in dmesg: %d (last: %s)" % (len(hits), hits[-1][:200]))
+        else:
+            lines.append("  OOM killer events in dmesg: none visible")
+    return "\n".join(lines)
+
+
+def steam_free_section():
+    """Steam Games (no Steam needed) state (Hotfix 60)."""
+    helper = which_cmd("sabyos-steam-free")
+    if not helper:
+        return "sabyos-steam-free is not installed (update is old)."
+    return run([helper, "--status"], 20)
 
 
 def lockdown_section():
@@ -1336,9 +1397,13 @@ def build_report():
 
     section(out, "Ollama and task manager", ollama_section())
 
+    section(out, "Memory and swap", swap_section())
+
     section(out, "Windows layer (Wine)", wine_section())
 
     section(out, "LOCKDOWN Protocol", lockdown_section())
+
+    section(out, "Steam games without Steam", steam_free_section())
 
     # Graphics/hardware summary.
     info = []
