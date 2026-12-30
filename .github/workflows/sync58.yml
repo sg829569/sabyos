@@ -1,0 +1,63 @@
+name: Sync main 58 (temp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: tarball url
+        required: true
+      sha:
+        description: tarball sha256
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "${{ inputs.url }}"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "${{ inputs.sha }}"
+          tar -xzf /tmp/sync.tgz -C .
+          python3 tools/verify-update-feed.py
+          python3 -c '
+import json, os, hashlib
+m = json.load(open("updates/stable/manifest.json"))
+assert m.get("version") == "1.6.0.57", m.get("version")
+b = json.load(open("updates/beta/manifest.json"))
+assert b.get("version") == "1.6.0.57", b.get("version")
+n = sum(len(fs) for _, _, fs in os.walk("updates/stable/files"))
+assert n == 702, n
+assert os.access("overlay/usr/local/bin/sabyos-vroid-prep", os.X_OK), "vroid-prep mode"
+assert os.access("overlay/usr/local/bin/sabyos-magnify", os.X_OK), "magnify mode"
+h = hashlib.sha256(open("overlay/usr/local/bin/sabyos-magnify", "rb").read()).hexdigest()
+assert h == "b3a5b4bb3011919f1519142b15c3e11049432d36c760ca0b6bc32d6c812ad4b9", h
+print("remote verify ok", n, h[:12])
+'
+          bash -n overlay/usr/local/bin/sabyos-installed-fix
+          bash -n overlay/usr/local/bin/sabyos-win-runner
+          bash -n overlay/usr/local/bin/sabyos-wine-exec
+          bash -n overlay/usr/local/bin/sabyos-lockdown-fix
+          bash -n overlay/usr/local/bin/sabyos-funkstrap-bridge
+          python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' overlay/usr/local/bin/sabyos-vroid-prep overlay/usr/local/bin/sabyos-check-deps overlay/usr/local/bin/sabyos-report
+          if find overlay updates tools src -name '__pycache__' -o -name '*.pyc' | grep -q .; then echo 'pycache found'; exit 1; fi
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 58 (1.6.0.57): Magnify softlock, LOCKDOWN renderer, VRoid first run, Funkstrap permission and Firefox downloads"
+          git push origin HEAD:main
