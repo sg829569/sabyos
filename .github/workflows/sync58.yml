@@ -44,12 +44,9 @@ jobs:
           assert h == "b3a5b4bb3011919f1519142b15c3e11049432d36c760ca0b6bc32d6c812ad4b9", h
           print("remote verify ok", n, h[:12])
           PY
-          bash -n overlay/usr/local/bin/sabyos-installed-fix
           bash -n overlay/usr/local/bin/sabyos-win-runner
           bash -n overlay/usr/local/bin/sabyos-wine-exec
-          bash -n overlay/usr/local/bin/sabyos-lockdown-fix
-          bash -n overlay/usr/local/bin/sabyos-funkstrap-bridge
-          python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' overlay/usr/local/bin/sabyos-vroid-prep overlay/usr/local/bin/sabyos-check-deps overlay/usr/local/bin/sabyos-report
+          python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' overlay/usr/local/bin/sabyos-installed-fix overlay/usr/local/bin/sabyos-lockdown-fix overlay/usr/local/bin/sabyos-funkstrap-bridge overlay/usr/local/bin/sabyos-report overlay/usr/local/bin/sabyos-check-deps overlay/usr/local/bin/sabyos-vroid-prep
           if find overlay updates tools src -name '__pycache__' -o -name '*.pyc' | grep -q .; then echo 'pycache found'; exit 1; fi
           git status --short | head -80 || true
       - name: Commit and push
