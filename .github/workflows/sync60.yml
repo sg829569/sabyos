@@ -1,0 +1,43 @@
+name: Sync main (temp)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync60.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "https://envs.sh/kmy2Vj1U.tgz"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "b95454fbba5a94a86dcaf003fa6974d7cdb67a7b702d2b8958441e0172367456"
+          tar -xzf /tmp/sync.tgz -C .
+          mkdir -p ../.debug
+          curl -fsSL -o ../.debug/check60.py "https://envs.sh/W2395FB9.py"
+          test "$(sha256sum ../.debug/check60.py | cut -d' ' -f1)" = "4408ac7412d158a53293b2f08d8df8e52114b1456e46ae23d4109f165cc56d92"
+          python3 tools/verify-update-feed.py
+          python3 ../.debug/check60.py
+          test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 60 (1.6.0.59): LOCKDOWN OOM swap fix, Roblox via Sober for Funkstrap, Magnify Full edge pan, Expert Linux, Steam games without Steam"
+          git push origin HEAD:main
