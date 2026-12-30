@@ -315,6 +315,57 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 62 (sabyOS 1.6.0.61):** **Firefox downloads work again and LOCKDOWN
+Protocol uses much less memory.**
+
+- **Firefox downloads (still failing after Hotfix 48 and Hotfix 58).**
+  Firefox now saves every download directly to `~/Downloads` without a save
+  dialog: `browser.download.useDownloadDir` is locked `true` in
+  `sabyos.cfg` and both `policies.json` files. Partial files stay in the
+  temporary folder (`browser.download.start_downloads_in_tmp_dir=true`),
+  the downloads panel still opens, and `always_ask_before_handling_new_types`
+  is `false`. The XDG desktop portal file picker is off
+  (`widget.use-xdg-desktop-portal.file-picker=0` and
+  `widget.use-xdg-desktop-portal.open-uri=0`), so file pickers use GTK
+  directly. `sabyos-installed-fix` repairs every Firefox profile at boot:
+  `useDownloadDir=false` becomes `true`, a missing or not writable custom
+  download folder (`folderList=2`) and any `folderList` value other than 1
+  or a valid 2 becomes 1, and `always_ask_before_handling_new_types=true`
+  becomes `false`. It also gives a root-owned or wrong-owner `~/Downloads`
+  back to the user, adds the owner read/write/enter mode when it is missing,
+  replaces a regular file named `Downloads` with a folder
+  (`Downloads.sabyos-old` keeps the old file), writes missing entries in
+  `user-dirs.dirs`, and resets `XDG_DOWNLOAD_DIR` when it points to a
+  missing or not writable folder.
+- **LOCKDOWN Protocol low memory (no swap needed).** `sabyos-lockdown-fix`
+  now adds a marked low-memory `[SystemSettings]` block to the end of every
+  LOCKDOWN Protocol `Engine.ini` (saved profiles, candidate files and the
+  install-level `Config/DefaultEngine.ini`), also when the Vulkan renderer is
+  already set. Values: `r.Streaming.PoolSize=512`,
+  `r.Streaming.MaxTempMemoryAllowed=32`, `r.Streaming.HLODStrategy=0`,
+  `r.Shadow.Virtual.Enable=0`, `r.Shadow.MaxResolution=1024`,
+  `r.Shadow.MaxCSMResolution=1024`, `r.Shadow.CSM.MaxCascades=2`,
+  `r.Shadow.DistanceScale=0.7`, `r.DynamicGlobalIlluminationMethod=0`,
+  `r.ReflectionMethod=0`, `r.Lumen.HardwareRayTracing=0`,
+  `r.ScreenPercentage=67`, `r.AntiAliasingMethod=1`, `r.VolumetricFog=0`,
+  `r.SSR.Quality=0`, `r.MotionBlurQuality=0`, `r.BloomQuality=0`,
+  `r.DepthOfFieldQuality=0`, `r.SceneColorFringeQuality=0`,
+  `r.LensFlareQuality=0` and `t.MaxFPS=60`. The texture pool, Lumen, virtual
+  shadow maps, FXAA and 67% render scale cut RAM and video memory use a
+  lot on integrated graphics. `Engine.ini.sabyos-backup` keeps the old file;
+  `sabyos-lockdown-fix undo` restores it without the block. The
+  low-memory block stays when the game or Steam Cloud writes the renderer
+  back; `sabyos-lockdown-fix status` shows `low_memory` for each Engine.ini
+  and `sabyOS Report` prints `low_memory=yes/no`. `sabyos-lockdown-watch`
+  checks every 15 seconds while Steam or the game runs and writes a log line
+  only when something changed. `sabyos-steam-free` starts LOCKDOWN Protocol
+  with `WINEDEBUG=-all`, `PROTON_LOG=0`, `DXVK_LOG_LEVEL=none`,
+  `VKD3D_DEBUG=none` and `MALLOC_ARENA_MAX=2`. The 4 GB disk swap file stays
+  as a safety buffer, but the game should need little or no swap.
+- Not verified on the laptop hardware. The Firefox pref repair and the
+  LOCKDOWN Protocol Engine.ini memory block were checked with host tests
+  only; Firefox and the game were not started in this session.
+
 **Hotfix 61 (sabyOS 1.6.0.60):** **Funkstrap starts Roblox, Steam games
 run, no-password sudo works in remote sessions and Bluetooth works.**
 

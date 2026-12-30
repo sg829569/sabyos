@@ -2110,3 +2110,26 @@ Hotfix 61 (sabyOS 1.6.0.60).
     is called and the log says "Got log file as"); Steam, sudo and
     Bluetooth were checked with host tests; the Settings window was
     checked offscreen.
+
+Hotfix 62 (sabyOS 1.6.0.61).
+
+  * Firefox downloads work again. Firefox saves every download directly to
+    ~/Downloads without the save dialog (browser.download.useDownloadDir is
+    locked true). Partial files stay in the temporary folder, and the XDG
+    portal file picker is off, so file pickers use GTK directly.
+    sabyos-installed-fix fixes old Firefox profiles (save dialog pref, a
+    broken custom folder, "always ask" pref), root-owned or read-only
+    ~/Downloads folders and user-dirs.dirs at boot.
+  * LOCKDOWN Protocol uses much less memory. sabyos-lockdown-fix adds a
+    low-memory [SystemSettings] block to every Engine.ini: 512 MB texture
+    pool, no Lumen GI or reflections, conventional 1024 px shadow maps, no
+    volumetric fog or SSR, FXAA, 67% screen scale and a 60 FPS cap. A backup
+    is kept and sabyos-lockdown-fix undo restores the old file. The watcher
+    runs every 15 seconds and logs only changes. Steam Games (no Steam
+    needed) also turns Wine debug logging off and limits glibc memory pools
+    for the game. The 4 GB disk swap file stays as a safety buffer, but the
+    game should need little or no swap. sabyOS Report shows low_memory for
+    each Engine.ini.
+  * Not verified on the laptop hardware. The Firefox pref repair and the
+    LOCKDOWN Protocol Engine.ini memory block were checked with host tests
+    only; the game and Firefox were not started in this session.

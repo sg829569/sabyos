@@ -39,7 +39,7 @@ import sys
 import time
 
 APP_TITLE = "Steam Games (no Steam needed)"
-VERSION = "1.6.0.60"
+VERSION = "1.6.0.61"
 LOCKDOWN_FIX = "/usr/local/bin/sabyos-lockdown-fix"
 
 # Steam runtime and compatibility tools are in steamapps like games, but
@@ -516,6 +516,14 @@ def build_launch(game, args=None, roots=None):
             "its drive is not connected. Use Steam once to install it.")
     root = game["root"]
     env = {"SteamAppId": game["appid"], "SteamGameId": game["appid"]}
+    if game.get("appid") == "2780980":
+        # LOCKDOWN Protocol: less RAM and log overhead (Hotfix 62). The game
+        # also gets a low-memory Engine.ini from sabyos-lockdown-fix --auto.
+        env["WINEDEBUG"] = "-all"
+        env["PROTON_LOG"] = "0"
+        env["DXVK_LOG_LEVEL"] = "none"
+        env["VKD3D_DEBUG"] = "none"
+        env["MALLOC_ARENA_MAX"] = "2"
     if game.get("kind") == "linux":
         # Linux games keep their private libraries next to the program
         # (Portal: bin/libmimalloc.so). Add these folders to LD_LIBRARY_PATH,

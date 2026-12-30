@@ -572,6 +572,28 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 62 (1.6.0.61) files for a rebuild:** no new files and no new
+packages (0 new files in the update feed; 717 total). Changed files:
+`opt/firefox-developer-edition/sabyos.cfg` and `firefox/sabyos.cfg`
+(identical: `lockPref("browser.download.useDownloadDir", true)`, partial
+downloads in tmp, XDG portal file picker off),
+`opt/firefox-developer-edition/distribution/policies.json` and
+`etc/firefox/policies/policies.json` (identical: locked useDownloadDir,
+alwaysOpenPanel, always_ask false, portal prefs 0),
+`usr/local/bin/sabyos-installed-fix` (Firefox profile prefs repair, XDG
+Downloads owner/mode/user-dirs repair; Hotfix 62 download block in
+sabyos.cfg), `usr/local/bin/sabyos-lockdown-fix` (low-memory
+`[SystemSettings]` block with 512 MB texture pool, Lumen and virtual shadow maps off, FXAA,
+67% screen scale, 60 FPS; `low_memory` in status; undo strips the block;
+logs changes only), `usr/local/bin/sabyos-lockdown-watch` (15 s poll),
+`usr/local/bin/sabyos-steam-free` (1.6.0.61: LOCKDOWN Protocol env
+`WINEDEBUG=-all`, `PROTON_LOG=0`, `DXVK_LOG_LEVEL=none`, `VKD3D_DEBUG=none`,
+`MALLOC_ARENA_MAX=2`), `usr/local/bin/sabyos-report` (`low_memory=yes/no`),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`tools/build-update-feed.py` (HOTFIX62, version 1.6.0.61), README.md and
+BUILD.md. No C++ binary rebuild is needed. Feeds rebuilt stable/beta
+1.6.0.61 with 717 files.
+
 **Hotfix 61 (1.6.0.60) files for a rebuild:** two new files and no new
 packages (2 files in the update feed). New files:
 `usr/local/bin/sabyos-bluetooth` (0755) and

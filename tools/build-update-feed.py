@@ -1493,6 +1493,36 @@ HOTFIX61 = (
     '1.6.0.60.'
 )
 
+HOTFIX62 = (
+    "Hotfix 62 (sabyOS 1.6.0.61): Firefox downloads work again and LOCKDOWN "
+    "Protocol uses much less memory. Firefox now saves every download directly "
+    "to ~/Downloads without the save dialog: browser.download.useDownloadDir "
+    "is locked true, partial files stay in the temporary folder "
+    "(browser.download.start_downloads_in_tmp_dir=true), and the XDG desktop "
+    "portal file picker is off, so file pickers use GTK directly. "
+    "sabyos-installed-fix repairs old Firefox download prefs in every profile "
+    "(useDownloadDir=false, folderList values 0/3 or a broken custom folder, "
+    "always_ask_before_handling_new_types=true), gives root-owned or "
+    "non-writable ~/Downloads folders back to the user, fixes user-dirs.dirs "
+    "when XDG_DOWNLOAD_DIR points to a missing folder and replaces a regular "
+    "file named Downloads with a folder. sabyos-lockdown-fix now adds a "
+    "low-memory [SystemSettings] block to every LOCKDOWN Protocol Engine.ini: "
+    "r.Streaming.PoolSize=512, r.Streaming.MaxTempMemoryAllowed=32, "
+    "r.Shadow.Virtual.Enable=0, 1024 px shadow maps, no Lumen GI or "
+    "reflections (r.DynamicGlobalIlluminationMethod=0, r.ReflectionMethod=0), "
+    "no volumetric fog or SSR, FXAA (r.AntiAliasingMethod=1), "
+    "r.ScreenPercentage=67 and t.MaxFPS=60. The block is also added when the "
+    "Vulkan renderer is already set; Engine.ini.sabyos-backup and "
+    "sabyos-lockdown-fix undo restore the old file. The watcher runs every "
+    "15 seconds while Steam or the game runs and logs only real changes. "
+    "Steam Games (no Steam needed) starts LOCKDOWN Protocol with WINEDEBUG=-all, "
+    "PROTON_LOG=0, DXVK_LOG_LEVEL=none, VKD3D_DEBUG=none and MALLOC_ARENA_MAX=2. "
+    "sabyOS Report shows low_memory=yes/no for each Engine.ini. The 4 GB disk "
+    "swap file stays as a safety buffer, but the game should need little or no "
+    "swap. Stable and beta update feeds and /etc/sabyos-release are version "
+    "1.6.0.61."
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1523,7 +1553,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1567,7 +1597,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.60"
+    version = "1.6.0.61"
     codename = "Green Bloom"
     released = "2026-12-30"
     if os.path.isdir(files_dir):

@@ -14,6 +14,13 @@ directly and does not use DXVK or vkd3d-proton) into every LOCKDOWN Protocol
 Steam/Proton profile it finds. Before the first change it keeps a copy of the
 old file as Engine.ini.sabyos-backup.
 
+Hotfix 62: the helper also adds a low-memory [SystemSettings] block to every
+Engine.ini: a 512 MB texture pool, no Lumen GI or reflections, conventional
+shadow maps, no volumetric fog or SSR, FXAA, 67% render scale and a 60 FPS
+cap. This lowers RAM and video memory use, so the game fits in 8 GB RAM with
+little or no swap. On a profile with undo/backup, sabyos-lockdown-fix undo
+restores the old file without this block.
+
 Usage:
   sabyos-lockdown-fix            Set the Vulkan renderer (default)
   sabyos-lockdown-fix dx12       Try DirectX 12 (vkd3d-proton) instead
@@ -62,6 +69,31 @@ GPU_CONF = "/etc/sabyos/gpu-driver.conf"
 LAUNCH_FLAG_RE = re.compile(
     r"(?<!\S)(-dx11|-d3d11|-dx12|-d3d12|-vulkan-1|-vulkan|LP_DX11=1|LP_DX12=1)(?=\s|$)",
     re.IGNORECASE)
+LOW_MEM_SECTION = "SystemSettings"
+LOW_MEM_MARKER = "; sabyOS low-memory settings (Hotfix 62)"
+LOW_MEM_KEYS = (
+    ("r.Streaming.PoolSize", "512"),
+    ("r.Streaming.MaxTempMemoryAllowed", "32"),
+    ("r.Streaming.HLODStrategy", "0"),
+    ("r.Shadow.Virtual.Enable", "0"),
+    ("r.Shadow.MaxResolution", "1024"),
+    ("r.Shadow.MaxCSMResolution", "1024"),
+    ("r.Shadow.CSM.MaxCascades", "2"),
+    ("r.Shadow.DistanceScale", "0.7"),
+    ("r.DynamicGlobalIlluminationMethod", "0"),
+    ("r.ReflectionMethod", "0"),
+    ("r.Lumen.HardwareRayTracing", "0"),
+    ("r.ScreenPercentage", "67"),
+    ("r.AntiAliasingMethod", "1"),
+    ("r.VolumetricFog", "0"),
+    ("r.SSR.Quality", "0"),
+    ("r.MotionBlurQuality", "0"),
+    ("r.BloomQuality", "0"),
+    ("r.DepthOfFieldQuality", "0"),
+    ("r.SceneColorFringeQuality", "0"),
+    ("r.LensFlareQuality", "0"),
+    ("t.MaxFPS", "60"),
+)
 
 
 def root_path(path):
@@ -251,6 +283,49 @@ def remove_rhi_text(text):
             result.append(raw)
         i += 1
     return nl.join(result) + nl if result else ""
+
+
+
+def strip_low_memory_text(text):
+    """Remove the sabyOS low-memory block from Engine.ini text (Hotfix 62)."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    out = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == LOW_MEM_MARKER:
+            i += 1
+            if i < len(lines) and lines[i].strip() == "[" + LOW_MEM_SECTION + "]":
+                i += 1
+                while i < len(lines):
+                    s = lines[i].strip()
+                    if s.startswith("[") and s.endswith("]"):
+                        break
+                    i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    res = nl.join(out)
+    if res:
+        res = res.rstrip("\r\n") + nl
+    return res
+
+
+def set_low_memory_text(text):
+    """Add or refresh the low-memory [SystemSettings] block (Hotfix 62).
+
+    The block is appended at the end of Engine.ini in its own [SystemSettings]
+    section, after the renderer settings. Later values win in Unreal Engine
+    config files, so the low-memory values override the game's own defaults.
+    Existing sections and keys stay unchanged.
+    """
+    nl = "\r\n" if "\r\n" in text else "\n"
+    base = strip_low_memory_text(text).rstrip("\r\n")
+    block = nl.join([LOW_MEM_MARKER, "[" + LOW_MEM_SECTION + "]"] +
+                    ["%s=%s" % pair for pair in LOW_MEM_KEYS]) + nl
+    if not base:
+        return block
+    return base + nl + nl + block
 
 
 def _home_dirs():
@@ -596,9 +671,12 @@ def _status():
         path = target["path"]
         exists = os.path.isfile(path)
         rhi = None
+        low_memory = False
         if exists:
             try:
-                rhi = current_rhi(_read_text(path))
+                text = _read_text(path)
+                rhi = current_rhi(text)
+                low_memory = LOW_MEM_MARKER in text
             except OSError:
                 rhi = None
         configs.append({
@@ -606,6 +684,7 @@ def _status():
             "kind": target.get("kind", "saved"),
             "exists": exists,
             "rhi": rhi,
+            "low_memory": low_memory,
             "backup": os.path.isfile(path + BACKUP_SUFFIX),
             "auto_off": os.path.isfile(path + OFF_SUFFIX),
         })
@@ -643,7 +722,7 @@ def _apply(value, auto=False):
         if auto and os.path.isfile(path + OFF_SUFFIX):
             continue
         if not os.path.isfile(path):
-            text = "[%s]\n%s=%s\n" % (SECTION, RHI_OPTION, value)
+            text = set_low_memory_text("[%s]\n%s=%s\n" % (SECTION, RHI_OPTION, value))
             try:
                 _write_file(path, text, owner, 0o644)
             except OSError:
@@ -656,14 +735,14 @@ def _apply(value, auto=False):
         except OSError:
             continue
         before = current_rhi(old)
-        if auto and before in keep:
-            results.append({"path": path, "action": "kept",
-                            "before": before, "after": before})
-            continue
+        # Hotfix 62: always add or refresh the low-memory [SystemSettings]
+        # block too, also when the Vulkan renderer is already set.
         new = set_rhi_text(old, value)
+        new = set_low_memory_text(new)
         after = current_rhi(new)
         if new == old and after == value:
-            results.append({"path": path, "action": "unchanged",
+            action = "kept" if (auto and before in keep) else "unchanged"
+            results.append({"path": path, "action": action,
                             "before": before, "after": after})
             continue
         bpath = path + BACKUP_SUFFIX
@@ -706,7 +785,7 @@ def _undo():
         if os.path.isfile(path):
             try:
                 text = _read_text(path)
-                new = remove_rhi_text(text)
+                new = remove_rhi_text(strip_low_memory_text(text))
                 if new != text:
                     st = os.stat(path)
                     _write_file(path, new, (st.st_uid, st.st_gid),
@@ -765,21 +844,20 @@ def main():
     if auto:
         coll, results = _apply(RHI_VULKAN, auto=True)
         launch_fixes = _fix_launch_options(coll, auto=True)
-        if results or launch_fixes:
+        # Hotfix 62: log only real changes. The watcher runs --auto every few
+        # seconds while Steam or the game runs; unchanged profiles no longer
+        # write a new log line each time.
+        changed = [r for r in results if r["action"] in ("created", "updated")]
+        if changed or launch_fixes:
             parts = []
-            if results:
+            if changed:
                 parts.append(", ".join("%s (%s)" % (r["action"], r["path"])
-                                       for r in results))
+                                       for r in changed))
             if launch_fixes:
                 parts.append("; ".join("launch options: removed %s (%s)"
                                        % (" ".join(f["removed"]), f["path"])
                                        for f in launch_fixes))
             _log("auto (gpu mode %s): %s" % (gpu_mode(), "; ".join(parts)))
-        elif coll["targets"]:
-            _log("auto (gpu mode %s): every LOCKDOWN Protocol profile is already set or off"
-                 % gpu_mode())
-        else:
-            _log("auto: no LOCKDOWN Protocol Steam/Proton profile found")
         return 0
 
     if mode == "undo":

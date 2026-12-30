@@ -1295,9 +1295,10 @@ def lockdown_section():
         if not cfgs:
             lines.append("  Engine.ini: no LOCKDOWN Protocol profile found")
         for c in cfgs[:12]:
-            lines.append("  %s [%s]: exists=%s rhi=%s backup=%s auto_off=%s" % (
+            lines.append("  %s [%s]: exists=%s rhi=%s low_memory=%s backup=%s auto_off=%s" % (
                 c.get("path"), c.get("kind", "saved"),
                 "yes" if c.get("exists") else "no", c.get("rhi") or "not set",
+                "yes" if c.get("low_memory") else "no",
                 "yes" if c.get("backup") else "no",
                 "yes" if c.get("auto_off") else "no"))
         flags = info.get("launch_option_flags") or []

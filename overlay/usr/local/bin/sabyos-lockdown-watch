@@ -8,8 +8,8 @@ DirectX 11 or DirectX 12.  The game then stops with "A D3D11-compatible GPU
 This small user service starts at login (sabyos-lockdown-watch.desktop), does
 nothing while Steam and LOCKDOWN Protocol are not running, and calls
 `sabyos-lockdown-fix --auto` when Steam starts, when the game starts and
-every few seconds while they run.  The saved Engine.ini gets the native
-Vulkan renderer again.
+every 15 seconds while they run.  The saved Engine.ini gets the native
+Vulkan renderer and the low-memory settings again (Hotfix 62).
 
 Usage:
   sabyos-lockdown-watch          run in the background (autostart)
@@ -100,7 +100,7 @@ def main(argv):
             # The game just started: put Vulkan back before it reads the file.
             run_auto()
             last_run = now
-        elif active and (last_run == 0.0 or now - last_run >= 8.0):
+        elif active and (last_run == 0.0 or now - last_run >= 15.0):
             run_auto()
             last_run = now
         if not active:

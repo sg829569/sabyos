@@ -2318,8 +2318,12 @@ def ensure_firefox_video_extension(base=""):
         pr["network.protocol-handler.external.sabyos"] = {"Value": True, "Status": "default"}
         pr["network.protocol-handler.warn-external.sabyos"] = {"Value": False, "Status": "default"}
         pr["browser.download.folderList"] = {"Value": 1, "Status": "default"}
-        pr["browser.download.useDownloadDir"] = {"Value": False, "Status": "default"}
+        pr["browser.download.useDownloadDir"] = {"Value": True, "Status": "locked"}
         pr["browser.download.start_downloads_in_tmp_dir"] = {"Value": True, "Status": "default"}
+        pr["browser.download.alwaysOpenPanel"] = {"Value": True, "Status": "default"}
+        pr["browser.download.always_ask_before_handling_new_types"] = {"Value": False, "Status": "default"}
+        pr["widget.use-xdg-desktop-portal.file-picker"] = {"Value": 0, "Status": "default"}
+        pr["widget.use-xdg-desktop-portal.open-uri"] = {"Value": 0, "Status": "default"}
         new = json.dumps(data, indent=2) + "\n"
         try:
             old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
@@ -2359,26 +2363,34 @@ def ensure_firefox_video_extension(base=""):
                 _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
     except OSError:
         pass
-    # Hotfix 58: Firefox asks where to save each download. Hotfix 48 saved
-    # every download in ~/Downloads without asking, and partial .part files
-    # stayed there when a download stopped. Replace the old download prefs
-    # in sabyos.cfg on every boot.
+    # Hotfix 62: Firefox saves downloads directly to ~/Downloads without the
+    # save dialog (useDownloadDir is locked true). Hotfix 58 asked where to
+    # save each file and Hotfix 48 saved automatically; old profiles may still
+    # have a broken folder or a save dialog pref. Replace the download prefs
+    # in sabyos.cfg on every boot and keep the XDG portal file picker off.
     try:
         if os.path.isfile(cfg):
             text = open(cfg, encoding="utf-8").read()
-            comment = "// Ask where to save downloads; keep partial files out of ~/Downloads (Hotfix 58)."
-            wanted = ('defaultPref("browser.download.folderList", 1);',
-                      'defaultPref("browser.download.useDownloadDir", false);',
+            comment = ("// Save downloads directly to ~/Downloads with no save dialog; "
+                       "partial files stay in the temp folder; XDG portal file picker off (Hotfix 62).")
+            wanted = ('lockPref("browser.download.useDownloadDir", true);',
+                      'defaultPref("browser.download.folderList", 1);',
                       'defaultPref("browser.download.start_downloads_in_tmp_dir", true);',
-                      'defaultPref("browser.download.alwaysOpenPanel", true);')
+                      'defaultPref("browser.download.alwaysOpenPanel", true);',
+                      'defaultPref("browser.download.always_ask_before_handling_new_types", false);',
+                      'defaultPref("widget.use-xdg-desktop-portal.file-picker", 0);',
+                      'defaultPref("widget.use-xdg-desktop-portal.open-uri", 0);')
             lines = []
             for line in text.splitlines():
                 s = line.strip()
-                if s.startswith(("defaultPref(\"browser.download.", "lockPref(\"browser.download.")):
+                if s.startswith(("defaultPref(\"browser.download.",
+                                 "lockPref(\"browser.download.",
+                                 "defaultPref(\"widget.use-xdg-desktop-portal.",
+                                 "lockPref(\"widget.use-xdg-desktop-portal.")):
                     continue
                 low = s.lower()
-                if s.startswith("//") and "download" in low and (
-                        "hotfix 48" in low or "hotfix 58" in low):
+                if s.startswith("//") and (
+                        "hotfix 48" in low or "hotfix 58" in low or "hotfix 62" in low):
                     continue
                 lines.append(line)
             at = 1 if lines and lines[0].startswith("//") else 0
@@ -3073,8 +3085,20 @@ def ensure_locale(base=""):
 
 
 def fix_firefox_download_prefs(home):
-    """Reset a broken download folder (folderList=2 with a missing folder)."""
+    """Repair Firefox download prefs in every profile (Hotfix 48/62).
+
+    Hotfix 62: Firefox saves every download directly to the chosen folder
+    without a save dialog (useDownloadDir is locked true). Reset a custom
+    folder (folderList=2) that is missing, not a directory or not owned and
+    writable by the user, and any other folderList value to 1 (Downloads).
+    Turn old save dialog and "always ask" prefs off so existing profiles
+    download files again.
+    """
     base = os.path.join(home, ".mozilla", "firefox")
+    try:
+        uid = os.stat(home).st_uid
+    except OSError:
+        return
     for dirpath, _dirs, files in os.walk(base):
         if "prefs.js" not in files:
             continue
@@ -3085,27 +3109,41 @@ def fix_firefox_download_prefs(home):
                 text = fh.read()
         except OSError:
             continue
-        m_list = re.search(r'user_pref\("browser\.download\.folderList",\s*(\d+)\);', text)
-        m_dir = re.search(r'user_pref\("browser\.download\.dir",\s*"((?:[^"\\]|\\.)*)"\);', text)
-        if not m_list or m_list.group(1) != "2" or not m_dir:
-            continue
-        raw = m_dir.group(1).replace("\\\\", "\\")
-        target = raw
-        if target.startswith("~/"):
-            target = os.path.join(home, target[2:])
-        broken = not target
-        if target:
-            try:
-                dst = os.stat(target)
-                broken = not os.path.isdir(target) or dst.st_uid == 0
-            except OSError:
-                broken = True
-        if not broken:
-            continue
-        new_text = re.sub(r'user_pref\("browser\.download\.folderList",\s*2\);',
-                          'user_pref("browser.download.folderList", 1);', text, count=1)
+        new_text = text
+        m_list = re.search(r'user_pref\("browser\.download\.folderList",\s*(\d+)\);', new_text)
+        m_dir = re.search(r'user_pref\("browser\.download\.dir",\s*"((?:[^"\\]|\\.)*)"\);', new_text)
+        if m_list:
+            value = m_list.group(1)
+            want_one = value not in ("1", "2")
+            if value == "2":
+                want_one = True
+                if m_dir:
+                    raw = m_dir.group(1).replace("\\\\", "\\")
+                    target = raw
+                    if target.startswith("~/"):
+                        target = os.path.join(home, target[2:])
+                    if target:
+                        try:
+                            dst = os.stat(target)
+                            if (stat.S_ISDIR(dst.st_mode) and dst.st_uid == uid
+                                    and (dst.st_mode & stat.S_IWUSR)):
+                                want_one = False
+                        except OSError:
+                            pass
+            if want_one:
+                new_text = re.sub(
+                    r'user_pref\("browser\.download\.folderList",\s*\d+\);',
+                    'user_pref("browser.download.folderList", 1);',
+                    new_text, count=1)
+        new_text = re.sub(r'user_pref\("browser\.download\.useDownloadDir",\s*false\);',
+                          'user_pref("browser.download.useDownloadDir", true);', new_text)
+        new_text = re.sub(
+            r'user_pref\("browser\.download\.always_ask_before_handling_new_types",\s*true\);',
+            'user_pref("browser.download.always_ask_before_handling_new_types", false);',
+            new_text)
         if new_text != text:
-            _write_preserve(path, new_text, (st.st_uid, st.st_gid), stat.S_IMODE(st.st_mode))
+            _write_preserve(path, new_text, (st.st_uid, st.st_gid),
+                            stat.S_IMODE(st.st_mode))
 
 
 def ensure_user_folders(base=""):
@@ -3134,11 +3172,21 @@ def ensure_user_folders(base=""):
             path = os.path.join(home, folder)
             try:
                 if not os.path.isdir(path):
+                    if os.path.lexists(path):
+                        old = path + ".sabyos-old"
+                        if os.path.lexists(old):
+                            continue
+                        os.rename(path, old)
                     os.makedirs(path, exist_ok=True)
                     os.chmod(path, 0o755)
                     os.lchown(path, uid, gid)
-                elif os.stat(path).st_uid == 0:
+                    continue
+                st = os.stat(path)
+                if st.st_uid != uid or st.st_gid != gid:
                     os.lchown(path, uid, gid)
+                mode = stat.S_IMODE(st.st_mode)
+                if (mode & 0o700) != 0o700:
+                    os.chmod(path, mode | 0o700)
             except OSError:
                 pass
         cfg = os.path.join(home, ".config")
@@ -3149,11 +3197,43 @@ def ensure_user_folders(base=""):
         except OSError:
             pass
         ud = os.path.join(cfg, "user-dirs.dirs")
-        if not os.path.exists(ud):
+        lines = []
+        if os.path.isfile(ud):
+            try:
+                with open(ud, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().splitlines()
+            except OSError:
+                lines = []
+        if not lines:
             lines = ["# This file is written by xdg-user-dirs-update",
                      "# If you change this file, run xdg-user-dirs-update."]
-            for folder, key in USER_FOLDERS:
-                lines.append('XDG_%s_DIR="$HOME/%s"' % (key, folder))
+        changed_ud = not os.path.isfile(ud)
+        for folder, key in USER_FOLDERS:
+            want = 'XDG_%s_DIR="$HOME/%s"' % (key, folder)
+            idx = None
+            for i, line in enumerate(lines):
+                if line.strip().startswith("XDG_%s_DIR=" % key):
+                    idx = i
+                    break
+            if idx is None:
+                lines.append(want)
+                changed_ud = True
+                continue
+            if key == "DOWNLOAD":
+                cur = lines[idx].split("=", 1)[1].strip().strip('"')
+                target = cur.replace("$HOME", home) if cur else ""
+                ok = False
+                if target:
+                    try:
+                        dst = os.stat(target)
+                        ok = (stat.S_ISDIR(dst.st_mode) and dst.st_uid == uid
+                              and (dst.st_mode & stat.S_IWUSR) != 0)
+                    except OSError:
+                        ok = False
+                if not ok:
+                    lines[idx] = want
+                    changed_ud = True
+        if changed_ud:
             try:
                 _write_preserve(ud, "\n".join(lines) + "\n", (uid, gid), 0o644)
             except OSError:
