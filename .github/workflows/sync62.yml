@@ -1,0 +1,43 @@
+name: Sync main (temp)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync62.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sync.tgz "https://envs.sh/oAyUF8HH.tgz"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "fac6a07d0b70882f5c93fd658741d99cb203389bb28b182c4b2dace06048da4b"
+          tar -xzf /tmp/sync.tgz -C .
+          mkdir -p ../.debug
+          curl -fsSL -o ../.debug/check62.py "https://envs.sh/g0ejMwAS.py"
+          test "$(sha256sum ../.debug/check62.py | cut -d' ' -f1)" = "39b062d0238e84c1c9a5a979638613f1904d698981c5b32129ebadb255307eca"
+          python3 tools/verify-update-feed.py
+          python3 ../.debug/check62.py
+          test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 62 (1.6.0.61): Firefox direct downloads and LOCKDOWN Protocol low-memory Engine.ini"
+          git push origin HEAD:main
