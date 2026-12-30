@@ -1,4 +1,4 @@
-# sync61 run 2
+# sync61 run 3
 name: Sync main (temp)
 
 on:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   sync:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
