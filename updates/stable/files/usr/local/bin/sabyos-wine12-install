@@ -117,6 +117,13 @@ rm -rf "$DEST"
 mv "$DEST.new" "$DEST" || exit 1
 chmod 755 "$DEST" "$DEST/bin" 2>/dev/null || true
 
+# Hotfix 59: apply the uxtheme fix (WPF UI apps call
+# SetWindowThemeAttribute; Wine's stub returns E_NOTIMPL).
+if [ -x /usr/local/bin/sabyos-wine-uxtheme-fix ]; then
+    /usr/local/bin/sabyos-wine-uxtheme-fix "$DEST" || \
+        echo "Warning: the uxtheme fix could not be applied to $DEST. Run: sudo sabyos-installed-fix" >&2
+fi
+
 # Make the installed program visible to scripts and menus.
 mkdir -p /usr/local/bin
 /usr/local/bin/sabyos-wine-version use 12 || exit 1

@@ -471,6 +471,14 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         vroid_prepare
         # Hotfix 38: fewer glibc memory pools for Wine and its helper processes.
         export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+        # Hotfix 59: apply the same sabyOS Wine profile fixes (Windows 10
+        # mode, WPF fonts, DXC shader DLLs) to Proton/umu profiles too.
+        if [ -x /usr/local/bin/sabyos-wine-profilefix ] && \
+           [ -x "$PROTON_PATH/files/bin/wine" ]; then
+            /usr/local/bin/sabyos-wine-profilefix \
+                --prefix "$WINEPREFIX" --wine "$PROTON_PATH/files/bin/wine" \
+                --log "$LOG" --light >>"$LOG" 2>&1 || true
+        fi
         if [ "$OVERLAY" = "1" ]; then
             if [ "${SABYOS_OVERLAY_MODE:-alpha}" = "shape" ]; then
                 # XShape fallback: harder edges, but it also works without a
@@ -746,12 +754,22 @@ if [ ! -f "$WINEPREFIX/.sabyos-win10" ]; then
     touch "$WINEPREFIX/.sabyos-win10" 2>/dev/null || true
 fi
 
-# Hotfix 42: framework-dependent .NET 6 apps (for example Funkstrap) need
+# Hotfix 42/59: framework-dependent .NET 6 apps (for example Funkstrap) need
 # the Microsoft .NET 6 Desktop Runtime (x64). Wine Mono only runs .NET
-# Framework apps. A marker file next to the program asks for the runtime;
+# Framework apps. A marker file next to the program asks for the runtime, and
+# Hotfix 59 also reads <app>.runtimeconfig.json of any .NET 6 desktop app;
 # sabyos-wine-dotnet6 installs it into this profile once on the first start.
-if [ -n "${_overlay_target:-}" ] && [ "$WINEARCH" != "win32" ] && \
-   [ -f "$(dirname "$_overlay_target")/.sabyos-needs-dotnet6-desktop" ]; then
+NEEDS_DOTNET6=0
+if [ -n "${_overlay_target:-}" ]; then
+    if [ -f "$(dirname "$_overlay_target")/.sabyos-needs-dotnet6-desktop" ]; then
+        NEEDS_DOTNET6=1
+    elif [ -f "${_overlay_target%.*}.runtimeconfig.json" ] && \
+         grep -q '"Microsoft.WindowsDesktop.App"' "${_overlay_target%.*}.runtimeconfig.json" 2>/dev/null && \
+         grep -Eq '"tfm"[[:space:]]*:[[:space:]]*"net6\.0"' "${_overlay_target%.*}.runtimeconfig.json" 2>/dev/null; then
+        NEEDS_DOTNET6=1
+    fi
+fi
+if [ "$NEEDS_DOTNET6" = "1" ] && [ "$WINEARCH" != "win32" ]; then
     if [ ! -x /usr/local/bin/sabyos-wine-dotnet6 ]; then
         echo "sabyos-wine-dotnet6 is missing; cannot install the .NET 6 Desktop Runtime." >>"$LOG" 2>&1 || true
         show_error "Windows app needs .NET 6" "This app needs the Microsoft .NET 6 Desktop Runtime, but /usr/local/bin/sabyos-wine-dotnet6 is missing. Update sabyOS and try again."

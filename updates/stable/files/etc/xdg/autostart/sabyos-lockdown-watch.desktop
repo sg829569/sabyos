@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS LOCKDOWN Protocol watch
+Comment=Keeps the LOCKDOWN Protocol Vulkan renderer setting
+Exec=/usr/local/bin/sabyos-lockdown-watch
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

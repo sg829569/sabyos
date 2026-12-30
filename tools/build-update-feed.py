@@ -1376,6 +1376,45 @@ HOTFIX58 = (
     '1.6.0.57.'
 )
 
+HOTFIX59 = (
+    'Hotfix 59 (sabyOS 1.6.0.58): every Wine version gets the Wine fixes and '
+    'the Funkstrap NotImplementedException is fixed. New helper '
+    'sabyos-wine-uxtheme-fix rewrites Wine\'s builtin '
+    'uxtheme.SetWindowThemeAttribute (a stub that returns E_NOTIMPL) to '
+    'return S_OK in every installed Wine and Proton tree: Wine 11, Wine 12, '
+    'sabyWine, the Wine version list and GE-Proton/UMU-Proton. WPF UI apps '
+    'such as Funkstrap no longer stop with "(0x80004001) '
+    'System.NotImplementedException: The method or operation is not '
+    'implemented." when they call Wpf.Ui.Interop.RemoveWindowCaption on '
+    'Windows 11 mode; the fix was checked with Funkstrap on Wine 11 before '
+    'and after the patch. New helper sabyos-wine-profilefix applies the '
+    'Windows 10 mode, WPF font fallbacks, Microsoft DXC shader DLLs and '
+    'PowerShell setup to Proton/umu profiles (sabyos-win-runner) and to '
+    'direct wine/wineboot calls (sabyos-wine-exec), so every engine and '
+    'profile uses the same fixes. sabyos-win-runner also reads '
+    '<app>.runtimeconfig.json and installs the .NET 6 Desktop Runtime for '
+    'any .NET 6 desktop app, not only Funkstrap. LOCKDOWN Protocol: '
+    'sabyos-lockdown-fix --auto now always writes the native Vulkan '
+    'renderer (DX12 is no longer kept), scans every *lockdown*protocol* '
+    'project folder with the Windows, WindowsClient and WindowsNoEditor '
+    'config folders and every .wine* profile, and also fixes the install '
+    'level Config/DefaultEngine.ini. New sabyos-lockdown-watch autostart '
+    'runs sabyos-lockdown-fix --auto when Steam or the game starts and '
+    'while they run, so a saved Engine.ini written back by Steam Cloud gets '
+    'Vulkan again. sabyOS Report has a LOCKDOWN Protocol section and the '
+    'uxtheme fix state. sabyOS Magnifier Lens mode has a visible Exit '
+    'button in the top-right corner that takes mouse input (the rest of the '
+    'lens stays click-through) and the lens holds still while the cursor is '
+    'inside it. Plug and Play matches more Linux drivers: Bluetooth, SD '
+    'card readers, cameras, USB/Thunderbolt controllers, fingerprint '
+    'readers, more Wi-Fi modules and Intel graphics firmware (Windows '
+    '.sys/.inf drivers cannot run in the Linux kernel; the same hardware '
+    'gets its matching Linux driver instead). The fixes did not use leaked '
+    'source code; only public open-source Wine and Linux driver code was '
+    'changed. Not verified on the laptop hardware. Stable and beta update '
+    'feeds and /etc/sabyos-release are version 1.6.0.58.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1406,7 +1445,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1450,7 +1489,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.57"
+    version = "1.6.0.58"
     codename = "Green Bloom"
     released = "2026-12-30"
     if os.path.isdir(files_dir):

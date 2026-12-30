@@ -572,6 +572,27 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 59 (1.6.0.58) files for a rebuild:** four new files and no new
+packages (4 files in the update feed). New files:
+`usr/local/bin/sabyos-wine-uxtheme-fix` (0755),
+`usr/local/bin/sabyos-wine-profilefix` (0755),
+`usr/local/bin/sabyos-lockdown-watch` (0755) and
+`etc/xdg/autostart/sabyos-lockdown-watch.desktop` (0644). Changed files:
+`usr/local/bin/sabyos-win-runner` (Proton profile fixes, .NET 6
+`runtimeconfig.json` detection), `usr/local/bin/sabyos-wine-exec` (profile
+fixes for wine/wineboot), `usr/local/bin/sabyos-wine-install-version`,
+`usr/local/bin/sabyos-wine12-install` and `usr/local/bin/sabyos-win-layer`
+(uxtheme fix after install), `usr/local/bin/sabyos-installed-fix`
+(`ensure_wine_uxtheme`, `ensure_lockdown_watch`),
+`usr/local/bin/sabyos-lockdown-fix` (always Vulkan in `--auto`, all project
+and config folders, install `DefaultEngine.ini`, `.wine*` profiles),
+`usr/local/bin/sabyos-magnify` (rebuilt 211,808 B: Lens Exit button and
+lens hold), `usr/local/bin/sabyos-pnp` (rebuilt 285,544 B: new Linux
+driver rules), `src/pnp/sabyos-pnp.cpp`, `usr/local/bin/sabyos-report`
+(LOCKDOWN section, uxtheme fix state), `usr/local/bin/sabyos-check-deps`,
+`etc/sabyos-release`, release notes, `README.md`, `BUILD.md` and
+`tools/build-update-feed.py`. The update feed gains 4 files.
+
 **Hotfix 58 (1.6.0.57) files for a rebuild:** one new file and no new
 packages. New file: `usr/local/bin/sabyos-vroid-prep` (0755). Changed
 files: `usr/local/bin/sabyos-magnify` (rebuilt 211,808 B from

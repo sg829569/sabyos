@@ -582,6 +582,31 @@ protected:
         }
         p.setPen(QPen(QColor(pal_.accent), 2));
         p.drawRect(rect().adjusted(1, 1, -1, -1));
+        if (mode_ == MagMode::Lens) {
+            // Hotfix 59: Lens has no toolbar, so draw its own Exit button in
+            // the top-right corner.  Only this small rectangle takes mouse
+            // input (see applyInputShape); the rest of the lens lets clicks
+            // pass through to the window below.
+            const QRect er = exitRect();
+            const bool hot = er.contains(mapFromGlobal(QCursor::pos()));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(QColor(pal_.accent), 1));
+            p.setBrush(QColor(hot ? pal_.accent : pal_.bar));
+            p.drawRoundedRect(QRectF(er).adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+            p.setPen(QColor(hot ? pal_.bg : pal_.text));
+            QFont f = p.font();
+            f.setPixelSize(12);
+            f.setBold(true);
+            p.setFont(f);
+            p.drawText(er, Qt::AlignCenter, QStringLiteral("Exit"));
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
+    }
+
+    // The Exit button of Lens mode (inside the lens window, top-right).
+    QRect exitRect() const {
+        const int w = 66, h = 26;
+        return QRect(qMax(4, width() - w - 8), 8, w, h);
     }
 
     void resizeEvent(QResizeEvent *e) override {
@@ -598,6 +623,13 @@ protected:
     }
 
     void mousePressEvent(QMouseEvent *e) override {
+        // Hotfix 59: the Lens Exit button is the only part of the lens that
+        // takes mouse input.
+        if (mode_ == MagMode::Lens && e->button() == Qt::LeftButton &&
+            exitRect().contains(e->pos())) {
+            e->accept();
+            return;
+        }
         if (e->button() == Qt::LeftButton && mode_ == MagMode::Pane && e->pos().y() <= kBarH) {
             dragging_ = true;
             dragOffset_ = e->globalPos() - frameGeometry().topLeft();
@@ -618,6 +650,11 @@ protected:
     }
 
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if (mode_ == MagMode::Lens && e->button() == Qt::LeftButton) {
+            if (exitRect().contains(e->pos())) quitApp();
+            e->accept();
+            return;
+        }
         if (e->button() == Qt::LeftButton && dragging_) {
             dragging_ = false;
             paneGeo_ = geometry();
@@ -773,7 +810,8 @@ private:
         frameValid_ = false;
         dragging_ = false;
         Qt::WindowFlags flags = Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool;
-        if (mode_ == MagMode::Lens) flags |= Qt::WindowTransparentForInput;
+        // Hotfix 59: Lens no longer uses Qt::WindowTransparentForInput.  Its
+        // input shape is empty except for the Exit button (applyInputShape).
         // Full is an override-redirect layer (Hotfix 58).  With a window
         // manager, changing modes remaps the window and the manager restores
         // its old maximized geometry (for example 1280x800 on a 1280x800
@@ -885,10 +923,17 @@ private:
             r.height = static_cast<unsigned short>(qMax(0, br.height()));
             XShapeCombineRectangles(cap_.dpy, w, ShapeInput, 0, 0, &r, 1, ShapeSet, Unsorted);
         } else if (mode_ == MagMode::Lens) {
-            // Lens takes no mouse input: set an empty input shape
-            // explicitly so it stays click-through after a mode switch.
-            XShapeCombineRectangles(cap_.dpy, w, ShapeInput, 0, 0,
-                                    nullptr, 0, ShapeSet, Unsorted);
+            // Lens passes mouse input through, except for the Exit button in
+            // the top-right corner (Hotfix 59).  Only that rectangle takes
+            // input, so the user can close the lens with the mouse.
+            const QRect er = exitRect();
+            XRectangle r;
+            r.x = static_cast<short>(qMax(0, er.x()));
+            r.y = static_cast<short>(qMax(0, er.y()));
+            r.width = static_cast<unsigned short>(qMax(0, er.width()));
+            r.height = static_cast<unsigned short>(qMax(0, er.height()));
+            XShapeCombineRectangles(cap_.dpy, w, ShapeInput, 0, 0, &r, 1,
+                                    ShapeSet, Unsorted);
         } else {
             // Pane and Docked take all mouse input.  Passing None removes
             // any old input shape, so the window rectangle applies again.
@@ -1041,14 +1086,22 @@ private:
             return;
         }
 
-        // Lens: follow the cursor, input passes through.
+        // Lens: the lens stays under the cursor, but does not move while
+        // the cursor is inside the lens window.  That lets the cursor reach
+        // the Exit button in the corner (Hotfix 59); moving the cursor out
+        // of the lens makes the lens follow it again.  Other clicks pass
+        // through to the window below (applyInputShape).
         QScreen *scr = screenFor(pos);
         if (!scr) return;
         const QRect sg = scr->geometry();
         const int w = width(), h = height();
-        const int nx = qBound(sg.x(), pos.x() - w / 2, sg.x() + sg.width() - w);
-        const int ny = qBound(sg.y(), pos.y() - h / 2, sg.y() + sg.height() - h);
-        if (x() != nx || y() != ny) move(nx, ny);
+        if (!geometry().contains(pos)) {
+            const int nx = qBound(sg.x(), pos.x() - w / 2, sg.x() + sg.width() - w);
+            const int ny = qBound(sg.y(), pos.y() - h / 2, sg.y() + sg.height() - h);
+            if (x() != nx || y() != ny) move(nx, ny);
+        }
+        setCursor(exitRect().contains(mapFromGlobal(pos)) ? Qt::PointingHandCursor
+                                                           : Qt::ArrowCursor);
         const int sw = qMax(1, static_cast<int>(std::lround(w / zoom_)));
         const int sh = qMax(1, static_cast<int>(std::lround(h / zoom_)));
         const int sx = qBound(sg.x(), pos.x() - sw / 2, sg.x() + sg.width() - sw);
@@ -1135,7 +1188,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (first == QLatin1String("--version") || first == QLatin1String("-v")) {
-        std::printf("sabyOS Magnifier 1.6.0.57 (C++17 / Qt5)\n");
+        std::printf("sabyOS Magnifier 1.6.0.58 (C++17 / Qt5)\n");
         return 0;
     }
 

@@ -3428,6 +3428,54 @@ def ensure_amd_firmware_upgrade():
         pass
 
 
+def ensure_wine_uxtheme():
+    """Apply the uxtheme fix to every installed Wine/Proton (Hotfix 59).
+
+    Wine's builtin uxtheme.SetWindowThemeAttribute returns E_NOTIMPL.
+    WPF UI apps (Funkstrap, Bloxstrap forks) call it and stop with
+    System.NotImplementedException: The method or operation is not
+    implemented. sabyos-wine-uxtheme-fix patches only the Wine DLLs (all
+    Wine versions and GE-Proton/UMU-Proton); already fixed files are left.
+    """
+    helper = "/usr/local/bin/sabyos-wine-uxtheme-fix"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    try:
+        subprocess.run([helper, "--quiet"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        pass
+
+
+def ensure_lockdown_watch():
+    """Install the LOCKDOWN renderer watcher autostart file (Hotfix 59).
+
+    The update feed cannot add a new /etc/xdg/autostart file to existing
+    drives reliably when the desktop was already set up; write it here.
+    sabyos-lockdown-watch calls sabyos-lockdown-fix --auto while Steam or
+    LOCKDOWN Protocol runs, so a saved Engine.ini written back by Steam
+    Cloud gets the Vulkan renderer again.
+    """
+    helper = "/usr/local/bin/sabyos-lockdown-watch"
+    desktop = "/etc/xdg/autostart/sabyos-lockdown-watch.desktop"
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        return
+    if os.path.isfile(desktop):
+        return
+    try:
+        os.makedirs(os.path.dirname(desktop), exist_ok=True)
+        with open(desktop, "w", encoding="utf-8") as fh:
+            fh.write("[Desktop Entry]\nType=Application\n"
+                     "Name=sabyOS LOCKDOWN Protocol watch\n"
+                     "Comment=Keeps the LOCKDOWN Protocol Vulkan renderer setting\n"
+                     "Exec=/usr/local/bin/sabyos-lockdown-watch\n"
+                     "Terminal=false\nNoDisplay=true\n"
+                     "X-GNOME-Autostart-enabled=true\n")
+        os.chmod(desktop, 0o644)
+    except OSError:
+        pass
+
+
 def ensure_community_windows_runtimes(root="/"):
     """Mark installed Funkstrap for .NET 6 and WebView2 (Hotfix 42/48).
 
@@ -3488,6 +3536,7 @@ def main():
                  ensure_funkstrap_bridge,
                  ensure_wifi_stable_mac,
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
+                 ensure_wine_uxtheme, ensure_lockdown_watch,
                  ensure_low_ram_swap):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.

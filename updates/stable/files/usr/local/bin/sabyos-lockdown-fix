@@ -20,13 +20,15 @@ Usage:
   sabyos-lockdown-fix dx11       Back to DirectX 11 (the old, crashing mode)
   sabyos-lockdown-fix undo       Restore the backup and stay off at boot
   sabyos-lockdown-fix status     JSON report
-  sabyos-lockdown-fix --auto     Boot/update mode: set Vulkan when unset,
-                                 DX11 or default; keep Vulkan; keep DX12
-                                 only on the new Mesa 25 driver (on the
-                                 stable Mesa driver DX12 fails too); skip
-                                 profiles marked with Engine.ini.sabyos-off.
-                                 Also removes renderer flags from the Steam
-                                 Launch Options of LOCKDOWN Protocol.
+  sabyos-lockdown-fix --auto     Boot/update/watch mode (Hotfix 59): always
+                                 set Vulkan in every LOCKDOWN Protocol
+                                 Engine.ini (saved and install-level), even
+                                 when Steam Cloud or the game wrote DX11 or
+                                 DX12 back. Skips profiles marked with
+                                 Engine.ini.sabyos-off. Also removes renderer
+                                 flags from the Steam Launch Options of
+                                 LOCKDOWN Protocol. sabyos-lockdown-watch
+                                 runs it while Steam or the game runs.
 Close LOCKDOWN Protocol before you change the renderer.
 SABYOS_ROOT is used by host tests only.
 """
@@ -53,6 +55,7 @@ BACKUP_SUFFIX = ".sabyos-backup"
 OFF_SUFFIX = ".sabyos-off"
 LOG = "/var/log/sabyos-lockdown-fix.log"
 WINE_PREFIXES = (".wine-proton", ".wine-sabyos", ".wine-sabywine")
+SAVED_PROJECT_NAMES = ("LockdownProtocol", "UE-LockdownProtocol")
 STEAM_RELS = (".steam/steam", ".local/share/Steam", ".steam/root",
               ".var/app/com.valvesoftware.Steam/.local/share/Steam")
 GPU_CONF = "/etc/sabyos/gpu-driver.conf"
@@ -435,6 +438,8 @@ def _fix_launch_options(coll, auto=False):
     2780980 is changed; the rest of localconfig.vdf stays as it is.
     """
     if auto:
+        if not coll["targets"]:
+            return []
         managed = [t for t in coll["targets"]
                    if not os.path.isfile(t["path"] + OFF_SUFFIX)]
         if not managed:
@@ -467,6 +472,22 @@ def _fix_launch_options(coll, auto=False):
     return results
 
 
+def _lockdown_dirs(parent):
+    """Return existing folders under parent whose name has lockdown+protocol."""
+    out = []
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return out
+    for name in names:
+        low = name.lower()
+        if "lockdown" in low and "protocol" in low:
+            path = os.path.join(parent, name)
+            if os.path.isdir(path):
+                out.append(path)
+    return out
+
+
 def _collect_targets():
     targets = {}
     order = []
@@ -474,14 +495,54 @@ def _collect_targets():
     installed = False
     homes = _home_dirs()
 
-    def add(path, exists, owner):
+    def add(path, exists, owner, kind="saved"):
         path = os.path.normpath(path)
         if path in targets:
             if exists:
                 targets[path]["exists"] = True
             return
-        targets[path] = {"path": path, "exists": exists, "owner": owner}
+        targets[path] = {"path": path, "exists": exists, "owner": owner,
+                          "kind": kind}
         order.append(path)
+
+    def add_user_targets(user_dir, owner, create_missing=False):
+        """Add saved Engine.ini targets of one Wine user folder.
+
+        Hotfix 59: the game can save its config under any project folder
+        name with lockdown and protocol in it (for example LockdownProtocol
+        or UE-LockdownProtocol) and in the Windows, WindowsClient or
+        WindowsNoEditor config folder.  All existing files are added; if a
+        project folder exists without Engine.ini, the matching targets are
+        added so the file gets created.  With create_missing, the two
+        default project names are added for a game that has not run yet.
+        """
+        local = os.path.join(user_dir, "AppData", "Local")
+        projects = _lockdown_dirs(local)
+        if not projects and create_missing:
+            projects = [os.path.join(local, name)
+                        for name in SAVED_PROJECT_NAMES]
+        for proj in projects:
+            config = os.path.join(proj, "Saved", "Config")
+            found = sorted(glob.glob(os.path.join(config, "*", "Engine.ini")))
+            if found:
+                for path in found:
+                    add(path, True, owner)
+                continue
+            try:
+                subdirs = sorted(
+                    name for name in os.listdir(config)
+                    if os.path.isdir(os.path.join(config, name)))
+            except OSError:
+                subdirs = []
+            for name in (subdirs or ["Windows"]):
+                add(os.path.join(config, name, "Engine.ini"), False, owner)
+
+    def add_default_targets(game_dir, owner):
+        """Add the install-level Config/DefaultEngine.ini of the game."""
+        for pat in ("Config/DefaultEngine.ini", "*/Config/DefaultEngine.ini"):
+            for path in sorted(glob.glob(os.path.join(game_dir, pat))):
+                if os.path.isfile(path):
+                    add(path, True, owner, kind="default")
 
     for home in homes:
         try:
@@ -495,35 +556,30 @@ def _collect_targets():
             game = _game_installed(library)
             installed = installed or game
             prefix = os.path.join(library, "compatdata", APPID, "pfx")
-            pattern = os.path.join(prefix, "drive_c", "users", "*",
-                                   SAVED_TAIL)
-            found = sorted(glob.glob(pattern))
-            if found:
-                for path in found:
-                    add(path, True, owner)
-                continue
-            compat = os.path.join(library, "compatdata", APPID)
-            if not (os.path.isdir(compat) or game):
-                continue
-            user = "steamuser"
             users = os.path.join(prefix, "drive_c", "users")
-            try:
-                candidates = sorted(
-                    name for name in os.listdir(users)
-                    if os.path.isdir(os.path.join(users, name)))
-            except OSError:
-                candidates = []
-            if "steamuser" in candidates:
+            before = len(order)
+            for user_dir in sorted(glob.glob(os.path.join(users, "*"))):
+                if os.path.isdir(user_dir):
+                    add_user_targets(user_dir, owner)
+            compat = os.path.join(library, "compatdata", APPID)
+            if len(order) == before and (os.path.isdir(compat) or game):
                 user = "steamuser"
-            elif candidates:
-                user = candidates[0]
-            add(os.path.join(prefix, "drive_c", "users", user, SAVED_TAIL),
-                False, owner)
-        for prefix_name in WINE_PREFIXES:
-            pattern = os.path.join(home, prefix_name, "drive_c", "users", "*",
-                                   SAVED_TAIL)
-            for path in sorted(glob.glob(pattern)):
-                add(path, True, owner)
+                candidates = [os.path.basename(d) for d in sorted(glob.glob(
+                    os.path.join(users, "*"))) if os.path.isdir(d)]
+                if "steamuser" in candidates:
+                    user = "steamuser"
+                elif candidates:
+                    user = candidates[0]
+                add_user_targets(os.path.join(users, user), owner, create_missing=True)
+            for game_dir in _lockdown_dirs(os.path.join(library, "common")):
+                add_default_targets(game_dir, owner)
+        for prefix in sorted(glob.glob(os.path.join(home, ".wine*"))):
+            users = os.path.join(prefix, "drive_c", "users")
+            if not os.path.isdir(users):
+                continue
+            for user_dir in sorted(glob.glob(os.path.join(users, "*"))):
+                if os.path.isdir(user_dir):
+                    add_user_targets(user_dir, owner)
     return {
         "homes": homes,
         "libraries": libraries,
@@ -547,6 +603,7 @@ def _status():
                 rhi = None
         configs.append({
             "path": path,
+            "kind": target.get("kind", "saved"),
             "exists": exists,
             "rhi": rhi,
             "backup": os.path.isfile(path + BACKUP_SUFFIX),
@@ -572,11 +629,17 @@ def _status():
 
 def _apply(value, auto=False):
     coll = _collect_targets()
-    keep = (RHI_VULKAN,) if gpu_mode() == "stable" else (RHI_VULKAN, RHI_DX12)
+    # Hotfix 59: --auto always writes the native Vulkan renderer.  DirectX 12
+    # falls back to the Direct3D 11 path on many systems and stops with the
+    # same "A D3D11-compatible GPU ... is required" message, so DX12 is not
+    # kept any more, also on the Mesa 25 driver.
+    keep = (RHI_VULKAN,)
     results = []
     for target in coll["targets"]:
         path = target["path"]
         owner = target["owner"]
+        if target.get("kind") == "default" and not os.path.isfile(path):
+            continue
         if auto and os.path.isfile(path + OFF_SUFFIX):
             continue
         if not os.path.isfile(path):

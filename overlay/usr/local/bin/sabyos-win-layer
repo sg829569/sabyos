@@ -319,6 +319,10 @@ install_component() {
             rm -rf "$C_DEST"
             mv "$C_DEST.new" "$C_DEST" || return 1
             chmod 755 "$C_DEST" 2>/dev/null || true
+            # Hotfix 59: GE-Proton and Proton have their own Wine DLLs; apply
+            # the uxtheme fix (SetWindowThemeAttribute returns S_OK).
+            [ -x /usr/local/bin/sabyos-wine-uxtheme-fix ] && \
+                /usr/local/bin/sabyos-wine-uxtheme-fix "$C_DEST" || true
             msg "$C_NAME is installed in $C_DEST."
             ;;
         libernt)

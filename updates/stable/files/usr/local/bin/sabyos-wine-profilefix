@@ -1,0 +1,103 @@
+#!/bin/bash
+# sabyOS Wine profile fixes, used for every Wine engine and profile.
+# Usage: sabyos-wine-profilefix --prefix DIR --wine BIN [--log FILE] [--light]
+#
+# Applies the sabyOS Wine fixes to one existing Wine prefix:
+#   - Windows 10 mode (.sabyos-win10): newer apps check the Windows version.
+#   - WPF UI font fallbacks (.sabyos-wpf-fonts-v1): fixes WPF crash (Wine bug
+#     60172) in .NET 6 / WPF apps such as Funkstrap.
+#   - Microsoft DXC shader DLLs (dxcompiler.dll, dxil.dll) when the sabyWine
+#     layer is installed (Direct3D 12 programs need them).
+#   - PowerShell 7 and the powershell.exe wrapper (.sabyos-powershell-v1),
+#     unless --light is given (for Proton and direct wine/winecfg calls).
+#
+# Safe to call on every start: after the markers exist it only checks files.
+# This is the same setup that sabyos-win-runner does for the standard,
+# compat and sabyWine runners. It lets the Proton/umu engine and direct
+# wine/wineboot calls (sabyos-wine-exec) use the same fixes.
+set -u
+
+PREFIX=""
+WINE=""
+LOG="/dev/null"
+LIGHT=0
+while [ "$#" -ge 1 ]; do
+    case "$1" in
+        --prefix) PREFIX="${2:-}"; shift 2 ;;
+        --wine) WINE="${2:-}"; shift 2 ;;
+        --log) LOG="${2:-}"; shift 2 ;;
+        --light) LIGHT=1; shift ;;
+        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "sabyos-wine-profilefix: unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+if [ -z "$PREFIX" ] || [ -z "$WINE" ] || [ ! -x "$WINE" ]; then
+    echo "Usage: sabyos-wine-profilefix --prefix DIR --wine BIN [--log FILE] [--light]" >&2
+    exit 2
+fi
+# No profile yet (Proton creates it on its first run). Nothing to do now.
+[ -f "$PREFIX/system.reg" ] || exit 0
+[ -f "$PREFIX/user.reg" ] || exit 0
+
+_is32=0
+case "$(basename "$PREFIX")" in
+    *.wine32|*.wine-sabyos32|*.wine-sabywine32) _is32=1 ;;
+esac
+
+# Windows 10 mode.
+if [ ! -f "$PREFIX/.sabyos-win10" ]; then
+    if "$WINE" reg add 'HKCU\Software\Wine' /v Version /d win10 /f >>"$LOG" 2>&1; then
+        touch "$PREFIX/.sabyos-win10" 2>/dev/null || true
+    fi
+fi
+
+# WPF UI font fallbacks.
+if [ ! -f "$PREFIX/.sabyos-wpf-fonts-v1" ]; then
+    echo "=== sabyOS WPF font fallback setup (profilefix): $(date) ===" >>"$LOG" 2>&1 || true
+    _fonts_failed=0
+    for _font in "Segoe UI" "Segoe UI Variable" "Segoe UI Variable Text" \
+                 "Segoe UI Variable Display" "Segoe UI Variable Small" \
+                 "Segoe UI Symbol" "Ebrima" "Microsoft Sans Serif" \
+                 "Lucida Sans Unicode" "Segoe Fluent Icons" "Segoe MDL2 Assets"; do
+        if ! "$WINE" reg add 'HKCU\Software\Wine\Fonts\Replacements' \
+            /v "$_font" /t REG_MULTI_SZ \
+            /d 'Ubuntu\0DejaVu Sans\0Liberation Sans\0Arial\0Tahoma' /f \
+            >>"$LOG" 2>&1; then
+            _fonts_failed=1
+        fi
+    done
+    if [ "$_fonts_failed" = "0" ]; then
+        touch "$PREFIX/.sabyos-wpf-fonts-v1" 2>/dev/null || true
+    fi
+fi
+
+# Microsoft DXC shader DLLs from the sabyWine layer (Direct3D 12).
+if [ ! -f "$PREFIX/.sabyos-dxc-ready" ] && [ -d /opt/sabyos-wine/share/sabyos/ms-oss/dxc ]; then
+    _dxc="$(find /opt/sabyos-wine/share/sabyos/ms-oss/dxc -type f -name dxcompiler.dll 2>/dev/null | head -n 1)"
+    _dxil="$(find /opt/sabyos-wine/share/sabyos/ms-oss/dxc -type f -name dxil.dll 2>/dev/null | head -n 1)"
+    if [ -n "$_dxc" ] && [ -n "$_dxil" ]; then
+        mkdir -p "$PREFIX/drive_c/windows/system32"
+        cp -f "$_dxc" "$PREFIX/drive_c/windows/system32/dxcompiler.dll" 2>/dev/null || true
+        cp -f "$_dxil" "$PREFIX/drive_c/windows/system32/dxil.dll" 2>/dev/null || true
+        if [ "$_is32" != "1" ]; then
+            mkdir -p "$PREFIX/drive_c/windows/syswow64"
+            cp -f "$_dxc" "$PREFIX/drive_c/windows/syswow64/dxcompiler.dll" 2>/dev/null || true
+            cp -f "$_dxil" "$PREFIX/drive_c/windows/syswow64/dxil.dll" 2>/dev/null || true
+        fi
+        if [ -f "$PREFIX/drive_c/windows/system32/dxcompiler.dll" ]; then
+            touch "$PREFIX/.sabyos-dxc-ready" 2>/dev/null || true
+        fi
+    fi
+fi
+
+# PowerShell 7 and powershell.exe wrapper (not for Proton: its prefix must
+# not be touched by a second Wine process while umu-run starts the app).
+if [ "$LIGHT" != "1" ] && [ ! -f "$PREFIX/.sabyos-powershell-v1" ] && \
+   [ -x /usr/local/bin/sabyos-wine-powershell ]; then
+    echo "=== sabyOS Windows PowerShell setup (profilefix): $(date) ===" >>"$LOG" 2>&1 || true
+    if /usr/local/bin/sabyos-wine-powershell ensure --prefix "$PREFIX" \
+        --wine "$WINE" --log "$LOG" --quiet >>"$LOG" 2>&1; then
+        echo "=== Windows PowerShell ready ===" >>"$LOG" 2>&1 || true
+    fi
+fi
+exit 0

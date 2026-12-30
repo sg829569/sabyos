@@ -755,6 +755,17 @@ def wine_section():
             wine = path
             break
     lines.append("  Wine: %s" % (wine or "not found"))
+    # Hotfix 59: uxtheme fix state for every installed Wine/Proton tree.
+    ux = which_cmd("sabyos-wine-uxtheme-fix")
+    if ux:
+        urc, uout = run_full([ux, "--check"], 20)
+        ulines = [ln for ln in uout.splitlines()
+                  if ln.startswith(("ok:", "missing:", "error:"))]
+        lines.append("  uxtheme fix: %s" % (ulines[-1] if ulines else
+                     ("check failed" if urc else "no Wine uxtheme.dll found")))
+        lines.extend("    " + ln[:200] for ln in ulines[:12])
+    else:
+        lines.append("  uxtheme fix: sabyos-wine-uxtheme-fix is not installed (update is old)")
     home = os.path.expanduser("~")
     for name in WINE_PREFIX_NAMES:
         prefix = os.path.join(home, name)
@@ -1182,6 +1193,52 @@ def funkstrap_section():
     return "\n".join(lines)
 
 
+def lockdown_section():
+    """LOCKDOWN Protocol renderer fix state (Hotfix 59)."""
+    lines = []
+    helper = which_cmd("sabyos-lockdown-fix")
+    if not helper:
+        return "  sabyos-lockdown-fix is not installed (update is old)."
+    rc, out = run_full([helper, "status"], 20)
+    info = {}
+    try:
+        info = json.loads(out) if rc == 0 else {}
+    except ValueError:
+        info = {}
+    if not info:
+        lines.append("  status: could not read (%s)" % (out.strip()[:200] or "no output"))
+    else:
+        lines.append("  game: %s (app %s) installed=%s gpu_mode=%s target_rhi=%s" % (
+            info.get("game"), info.get("appid"), info.get("installed"),
+            info.get("gpu_mode"), info.get("target_rhi")))
+        cfgs = info.get("configs") or []
+        if not cfgs:
+            lines.append("  Engine.ini: no LOCKDOWN Protocol profile found")
+        for c in cfgs[:12]:
+            lines.append("  %s [%s]: exists=%s rhi=%s backup=%s auto_off=%s" % (
+                c.get("path"), c.get("kind", "saved"),
+                "yes" if c.get("exists") else "no", c.get("rhi") or "not set",
+                "yes" if c.get("backup") else "no",
+                "yes" if c.get("auto_off") else "no"))
+        flags = info.get("launch_option_flags") or []
+        lines.append("  Steam Launch Options: %s%s" % (
+            info.get("launch_options") or "(empty)",
+            ("  [renderer flags: %s]" % " ".join(flags)) if flags else ""))
+    ltxt = read_text("/var/log/sabyos-lockdown-fix.log")
+    if ltxt:
+        lines.append("  /var/log/sabyos-lockdown-fix.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(ltxt, 8).splitlines())
+    wtext = read_text(os.path.join(os.path.expanduser("~"), ".cache", "sabyos",
+                                   "lockdown-watch.log"))
+    if wtext:
+        lines.append("  lockdown-watch.log (last lines):")
+        lines.extend("    " + ln[:200] for ln in tail(wtext, 4).splitlines())
+    auto = "/etc/xdg/autostart/sabyos-lockdown-watch.desktop"
+    lines.append("  watcher autostart: %s" % ("present" if os.path.isfile(auto) else "missing"))
+    lines.append("  watcher: %s" % ("present" if os.path.isfile("/usr/local/bin/sabyos-lockdown-watch") else "missing"))
+    return "\n".join(lines)
+
+
 def build_report():
     out = []
     out.append("sabyOS support report")
@@ -1280,6 +1337,8 @@ def build_report():
     section(out, "Ollama and task manager", ollama_section())
 
     section(out, "Windows layer (Wine)", wine_section())
+
+    section(out, "LOCKDOWN Protocol", lockdown_section())
 
     # Graphics/hardware summary.
     info = []

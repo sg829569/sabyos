@@ -173,27 +173,44 @@ static bool firmwareFilesComplete(const QString &root, const QString &pkg) {
     return checked > 0;
 }
 
+// Hotfix 59: rules use "*" as a wildcard for the vendor or the class.  The
+// table covers more common laptop parts: Bluetooth (class 0x0d), SD card
+// readers (0x08), cameras (0x0e), USB/Thunderbolt controllers (0x0c) and
+// fingerprint readers.  Linux drivers only; Windows .sys/.inf files cannot
+// load in the Linux kernel.
 static QList<Rule> pciRules() {
     return {
         {"0x1002", "0x03", "AMD Radeon graphics", {"amdgpu", "snd_hda_intel"},
          {"firmware-amd-graphics", "xserver-xorg-video-amdgpu", "mesa-vulkan-drivers", "mesa-va-drivers"}},
-        {"0x8086", "0x03", "Intel graphics", {"i915"}, {"xserver-xorg-video-intel"}},
+        {"0x8086", "0x03", "Intel graphics", {"i915"}, {"xserver-xorg-video-intel", "firmware-misc-nonfree"}},
         {"0x10de", "0x03", "NVIDIA graphics", {"nouveau"}, {"firmware-misc-nonfree"}},
         {"0x15ad", "0x03", "VMware SVGA graphics", {"vmwgfx"}, {"xserver-xorg-video-vmware", "open-vm-tools-desktop"}},
         {"0x1234", "0x03", "QEMU graphics", {"bochs_drm", "virtio_gpu", "qxl"}, {}},
         {"0x1b36", "0x03", "QEMU graphics", {"qxl", "virtio_gpu"}, {}},
         {"0x1af4", "0x03", "VirtIO graphics", {"virtio_gpu"}, {}},
         {"0x80ee", "0x03", "VirtualBox graphics", {"vboxvideo"}, {"virtualbox-guest-utils"}},
-        {"0x8086", "0x02", "Intel network", {"e1000e", "igb", "igc", "iwlwifi"}, {"firmware-iwlwifi", "wpasupplicant"}},
-        {"0x10ec", "0x02", "Realtek network", {"r8169", "rtw88_8822be", "rtw89_8852ae", "rtw89_8852be"}, {"firmware-realtek", "wpasupplicant"}},
+        {"0x8086", "0x02", "Intel network", {"e1000e", "igb", "igc", "iwlwifi", "iwlmvm"}, {"firmware-iwlwifi", "wpasupplicant"}},
+        {"0x10ec", "0x02", "Realtek network", {"r8169", "rtw88_8822be", "rtw88_8821ce", "rtw89_8852ae", "rtw89_8852be", "rtw89_8852ce"}, {"firmware-realtek", "wpasupplicant"}},
         {"0x168c", "0x02", "Atheros network", {"ath9k", "ath10k_pci", "ath11k_pci"}, {"firmware-atheros", "wpasupplicant"}},
         {"0x14e4", "0x02", "Broadcom network", {"brcmfmac", "bnx2", "tg3"}, {"firmware-brcm80211", "wpasupplicant"}},
-        {"0x14c3", "0x02", "MediaTek network", {"mt7921e", "mt7615e", "mt76x2e"}, {"firmware-misc-nonfree", "wpasupplicant"}},
+        {"0x14c3", "0x02", "MediaTek network", {"mt7921e", "mt7925e", "mt7615e", "mt76x2e"}, {"firmware-misc-nonfree", "wpasupplicant"}},
         {"0x1af4", "0x02", "VirtIO network", {"virtio_net"}, {}},
         {"0x15ad", "0x02", "VMware network", {"vmxnet3"}, {"open-vm-tools"}},
         {"0x1002", "0x04", "AMD HDMI audio", {"snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"}, {"firmware-amd-graphics"}},
         {"0x1022", "0x04", "AMD audio", {"snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"}, {}},
         {"0x8086", "0x04", "Intel audio", {"snd_hda_intel", "snd_hda_codec_hdmi", "snd_hda_codec_realtek"}, {"firmware-intel-sound", "firmware-sof-signed"}},
+        // Hotfix 59: fingerprint vendors come before the wildcard class rules
+        // (a fingerprint reader on a USB controller class must not be taken
+        // for a USB controller).
+        {"0x06cb", "*", "Synaptics fingerprint reader", {}, {"libfprint-2-2", "fprintd"}},
+        {"0x04f3", "*", "Elan fingerprint reader", {}, {"libfprint-2-2", "fprintd"}},
+        {"0x27c6", "*", "Goodix fingerprint reader", {}, {"libfprint-2-2", "fprintd"}},
+        {"0x10ec", "0x0d", "Realtek Bluetooth", {"btusb", "bluetooth"}, {"bluez", "firmware-realtek"}},
+        {"0x8086", "0x0d", "Intel Bluetooth", {"btusb", "bluetooth"}, {"bluez"}},
+        {"*", "0x0d", "Bluetooth controller", {"btusb", "bluetooth"}, {"bluez"}},
+        {"*", "0x08", "SD card reader", {"sdhci_pci", "rtsx_pci", "rtsx_pci_sdmmc"}, {}},
+        {"*", "0x0e", "Camera", {"uvcvideo"}, {}},
+        {"*", "0x0c", "USB / serial bus controller", {"xhci_pci", "ehci_pci", "thunderbolt", "i2c_i801"}, {}},
     };
 }
 
@@ -288,9 +305,15 @@ static Info detect(bool loadModules, bool doLog) {
                 }
             }
         }
-        if (!(cls.startsWith("0x03") || cls.startsWith("0x02") || cls.startsWith("0x04"))) continue;
+        // Hotfix 59: also match Bluetooth, card readers, cameras and USB.
+        // A rule with cls "*" (fingerprint readers) can match any class.
+        const bool knownClass = cls.startsWith("0x03") || cls.startsWith("0x02")
+            || cls.startsWith("0x04") || cls.startsWith("0x08") || cls.startsWith("0x0c")
+            || cls.startsWith("0x0d") || cls.startsWith("0x0e");
         for (const Rule &r : rules) {
-            if (r.vendor != ven || !cls.startsWith(r.cls)) continue;
+            if ((r.vendor != "*" && r.vendor != ven)
+                || (r.cls != "*" && !cls.startsWith(r.cls))) continue;
+            if (!knownClass && r.cls != "*") continue;
             bool dup = false;
             for (const HwItem &h : info.hardware) if (h.name == r.name) { dup = true; break; }
             if (!dup) {

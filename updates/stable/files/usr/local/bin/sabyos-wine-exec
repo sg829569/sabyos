@@ -39,4 +39,15 @@ case "$(printf '%s' "$*" | tr 'A-Z' 'a-z')" in
         fi
         ;;
 esac
+# Hotfix 59: apply the sabyOS Wine profile fixes (Windows 10 mode, WPF fonts,
+# DXC shader DLLs) to the profile for direct wine/wineboot calls too.
+case "$NAME" in
+    wine|wine64|wineboot)
+        if [ -x /usr/local/bin/sabyos-wine-profilefix ] && \
+           [ "${SABYOS_WINE_EXEC_NO_FIXES:-0}" != "1" ]; then
+            /usr/local/bin/sabyos-wine-profilefix --prefix "$WINEPREFIX" \
+                --wine "$BINDIR/wine" --light >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
 exec "$BINDIR/$NAME" "$@"

@@ -315,6 +315,50 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 59 (sabyOS 1.6.0.58):** **Funkstrap exception, Wine fixes for every
+engine, LOCKDOWN Protocol, Magnify Lens Exit and Linux drivers.**
+
+- **Funkstrap `System.NotImplementedException`.** Wine's builtin
+  `uxtheme.SetWindowThemeAttribute` is a stub that returns `E_NOTIMPL`;
+  WPF UI apps call it from `RemoveWindowCaption` and stop with
+  `(0x80004001) System.NotImplementedException: The method or operation
+  is not implemented.` New helper `/usr/local/bin/sabyos-wine-uxtheme-fix`
+  rewrites only the first bytes of that Wine DLL function to return `S_OK`
+  in every installed Wine and Proton tree (Wine 11, Wine 12, sabyWine,
+  `/opt/wine-versions/*`, GE-Proton and UMU-Proton). It runs after every
+  Wine/Proton install (`sabyos-wine-install-version`, `sabyos-wine12-install`,
+  `sabyos-win-layer`) and at boot/update (`sabyos-installed-fix`). It also
+  has `--check` and `--restore`.
+- **Every Wine engine and profile gets the same Wine fixes.** New helper
+  `/usr/local/bin/sabyos-wine-profilefix` applies Windows 10 mode, the WPF
+  font fallbacks, the Microsoft DXC shader DLLs and the PowerShell setup to
+  Proton/umu profiles (`sabyos-win-runner`) and direct `wine`/`wineboot`
+  calls (`sabyos-wine-exec`). `sabyos-win-runner` also reads
+  `<app>.runtimeconfig.json` and installs the .NET 6 Desktop Runtime for
+  any .NET 6 desktop app.
+- **LOCKDOWN Protocol (D3D11 error).** `sabyos-lockdown-fix --auto` now
+  always writes `DefaultGraphicsRHI_Vulkan` (DX12 is not kept). It scans
+  every project folder with `lockdown` and `protocol` in its name, the
+  `Windows`, `WindowsClient` and `WindowsNoEditor` config folders, every
+  `.wine*` profile and the install-level `Config/DefaultEngine.ini`. New
+  `/usr/local/bin/sabyos-lockdown-watch` autostart
+  (`/etc/xdg/autostart/sabyos-lockdown-watch.desktop`) runs the fix when
+  Steam or the game starts and every 8 seconds while they run, so a saved
+  `Engine.ini` written back by Steam Cloud gets Vulkan again. `sabyOS
+  Report` has a LOCKDOWN Protocol section and shows the uxtheme fix state.
+- **sabyOS Magnifier Lens mode.** Lens now draws an **Exit** button in the
+  top-right corner that takes mouse input, while the rest of the lens stays
+  click-through. The lens holds still while the cursor is inside it so the
+  cursor can reach Exit. The binary is rebuilt from `src/magnify/main.cpp`
+  (211,808 B, version 1.6.0.58).
+- **Plug and Play drivers.** More Linux driver rules in `sabyos-pnp`:
+  Bluetooth (0x0d), SD card readers (0x08), cameras (0x0e),
+  USB/Thunderbolt controllers (0x0c), Synaptics/Elan/Goodix fingerprint
+  readers, more Realtek, MediaTek and Intel Wi-Fi modules and Intel graphics
+  firmware (`firmware-misc-nonfree`). Windows `.sys`/`.inf` drivers cannot
+  run in the Linux kernel; the same hardware gets its matching Linux
+  driver instead. The binary is rebuilt (285,544 B).
+
 **Hotfix 58 (sabyOS 1.6.0.57):** **Magnify, LOCKDOWN Protocol, VRoid Studio,
 Funkstrap and Firefox downloads.**
 

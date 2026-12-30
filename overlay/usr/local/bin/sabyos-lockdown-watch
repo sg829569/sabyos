@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+"""sabyOS LOCKDOWN Protocol renderer watcher (Hotfix 59).
+
+Steam Cloud, the game or a launcher can write back a saved Engine.ini with
+DirectX 11 or DirectX 12.  The game then stops with "A D3D11-compatible GPU
+(Feature Level 11.0, Shader Model 5.0) is required to run the engine."
+
+This small user service starts at login (sabyos-lockdown-watch.desktop), does
+nothing while Steam and LOCKDOWN Protocol are not running, and calls
+`sabyos-lockdown-fix --auto` when Steam starts, when the game starts and
+every few seconds while they run.  The saved Engine.ini gets the native
+Vulkan renderer again.
+
+Usage:
+  sabyos-lockdown-watch          run in the background (autostart)
+  sabyos-lockdown-watch --once   run the auto fix one time and exit
+"""
+import fcntl
+import os
+import subprocess
+import sys
+import time
+
+HELPER = "/usr/local/bin/sabyos-lockdown-fix"
+CACHE = os.path.join(os.path.expanduser("~"), ".cache")
+LOCK = os.path.join(CACHE, "sabyos-lockdown-watch.lock")
+LOG = os.path.join(CACHE, "sabyos", "lockdown-watch.log")
+
+
+def run_auto():
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "ab") as log:
+            subprocess.run([HELPER, "--auto"], stdin=subprocess.DEVNULL,
+                           stdout=log, stderr=log, timeout=60)
+    except Exception:
+        pass
+
+
+def _interest():
+    """Return (steam_running, game_running) from /proc."""
+    steam = False
+    game = False
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return False, False
+    for name in pids:
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/%s/comm" % name, "rb") as fh:
+                comm = fh.read(64).decode("utf-8", "replace").strip().lower()
+        except OSError:
+            continue
+        low = comm
+        if comm == "steam" or comm.startswith("steamwebhelper"):
+            steam = True
+        if "lockdown" in low:
+            game = True
+        if steam and game:
+            break
+        try:
+            with open("/proc/%s/cmdline" % name, "rb") as fh:
+                cmd = fh.read(4096).replace(b"\0", b" ").decode(
+                    "utf-8", "replace").lower()
+        except OSError:
+            continue
+        if "/steam" in cmd or "steam.sh" in cmd or "steamwebhelper" in cmd:
+            if "steamapps" in cmd or "steam.sh" in cmd or "/steam " in cmd or cmd.endswith("/steam"):
+                steam = True
+        if ("lockdown" in cmd and ("protocol" in cmd or "steamapps" in cmd)) \
+                or "appid=2780980" in cmd:
+            game = True
+        if steam and game:
+            break
+    return steam, game
+
+
+def main(argv):
+    if "--help" in argv or "-h" in argv:
+        print(__doc__.strip())
+        return 0
+    if "--once" in argv:
+        run_auto()
+        return 0
+    try:
+        os.makedirs(CACHE, exist_ok=True)
+        lock = open(LOCK, "w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+    last_run = 0.0
+    prev_game = False
+    while True:
+        steam, game = _interest()
+        now = time.monotonic()
+        active = steam or game
+        if game and not prev_game:
+            # The game just started: put Vulkan back before it reads the file.
+            run_auto()
+            last_run = now
+        elif active and (last_run == 0.0 or now - last_run >= 8.0):
+            run_auto()
+            last_run = now
+        if not active:
+            last_run = 0.0
+        prev_game = game
+        time.sleep(1.0 if active else 4.0)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

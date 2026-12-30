@@ -155,6 +155,14 @@ rm -rf "$M_DEST"
 mv "$M_DEST.new" "$M_DEST" || exit 1
 chmod 755 "$M_DEST" "$M_DEST/bin" 2>/dev/null || true
 
+# Hotfix 59: every installed Wine version gets the uxtheme fix (Wine's
+# SetWindowThemeAttribute stub returns E_NOTIMPL; WPF UI apps then stop with
+# System.NotImplementedException).
+if [ -x /usr/local/bin/sabyos-wine-uxtheme-fix ]; then
+    /usr/local/bin/sabyos-wine-uxtheme-fix "$M_DEST" || \
+        echo "Warning: the uxtheme fix could not be applied to $M_DEST. Run: sudo sabyos-installed-fix" >&2
+fi
+
 # sabyWine: add the sabyOS Wine layer files and the Microsoft open-source
 # DirectX tools on top of the Wine 11.0 base.
 if [ "${M_KIND:-}" = "sabywine" ] || [ "$M_ID" = "sabywine" ]; then

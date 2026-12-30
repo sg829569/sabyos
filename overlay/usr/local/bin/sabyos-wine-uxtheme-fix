@@ -1,0 +1,283 @@
+#!/usr/bin/python3
+"""sabyOS Wine uxtheme fix for every installed Wine and Proton version.
+
+Wine's builtin uxtheme.SetWindowThemeAttribute() is a stub that returns
+E_NOTIMPL (0x80004001). Apps that use WPF UI (Funkstrap, Bloxstrap forks,
+some .NET 6 desktop apps) call it when they apply a window backdrop and then
+stop with:
+
+    System.NotImplementedException: The method or operation is not implemented.
+
+This helper rewrites only the first bytes of the Wine builtin function in
+uxtheme.dll so that it returns S_OK (0): on x86_64 `xor eax,eax; ret`, on
+i386 `xor eax,eax; ret 16` (stdcall, 4 arguments). Wine's own uxtheme code
+(LGPL) is changed; Microsoft DLLs are not touched. The original file is
+saved once as uxtheme.dll.sabyos-orig.
+
+Usage:
+  sabyos-wine-uxtheme-fix [--quiet] [--restore] [--check] [WINE_DIR...]
+
+With --check nothing is written; the exit code is 1 when a Wine uxtheme.dll
+with the E_NOTIMPL stub was found.
+
+Without WINE_DIR, every Wine tree sabyOS can install is checked:
+  /opt/wine-stable, /opt/wine-devel, /opt/sabyos-wine, /opt/wine-versions/*,
+  /opt/sabyos-proton/* (GE-Proton, UMU-Proton).
+
+Exit code 0 when every found uxtheme.dll is fixed or already fixed, 1 when a
+patch failed.
+"""
+import glob
+import os
+import shutil
+import stat
+import struct
+import sys
+
+FUNC = "SetWindowThemeAttribute"
+ORIG_SUFFIX = ".sabyos-orig"
+PATCH_X64 = b"\x31\xc0\xc3"            # xor eax,eax ; ret
+PATCH_X86 = b"\x31\xc0\xc2\x10\x00"    # xor eax,eax ; ret 16
+E_NOTIMPL_BYTES = b"\xb8\x01\x40\x00\x80"  # mov eax, 0x80004001
+DEFAULT_ROOTS = (
+    "/opt/wine-stable",
+    "/opt/wine-devel",
+    "/opt/sabyos-wine",
+    "/opt/wine-versions/*",
+    "/opt/sabyos-proton/*",
+)
+
+
+def pe_export_offset(data, name):
+    """Return the file offset of an exported function, or None."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return None
+    e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    if e_lfanew + 24 > len(data) or data[e_lfanew:e_lfanew + 4] != b"PE\0\0":
+        return None
+    coff = e_lfanew + 4
+    machine, nsec, _ts, _sym, _nsym, optsize, _chars = struct.unpack_from(
+        "<HHIIIHH", data, coff)
+    if machine not in (0x14C, 0x8664) or nsec < 1 or nsec > 96:
+        return None
+    opt = coff + 20
+    if opt + 4 > len(data):
+        return None
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic == 0x20B:
+        dd = opt + 112
+    elif magic == 0x10B:
+        dd = opt + 96
+    else:
+        return None
+    if dd + 8 > len(data):
+        return None
+    exp_rva, exp_size = struct.unpack_from("<II", data, dd)
+    if exp_rva == 0 or exp_size == 0:
+        return None
+    secs = []
+    so = opt + optsize
+    for i in range(nsec):
+        s = so + i * 40
+        if s + 40 > len(data):
+            return None
+        vsize, va, rsize, rptr = struct.unpack_from("<IIII", data, s + 8)
+        secs.append((va, max(vsize, rsize), rptr, rsize))
+
+    def off(rva):
+        for va, vsz, rptr, rsz in secs:
+            if va <= rva < va + vsz and (rva - va) < rsz:
+                return rptr + (rva - va)
+        return None
+
+    eo = off(exp_rva)
+    if eo is None or eo + 40 > len(data):
+        return None
+    nfun, nnames, afun, anames, aord = struct.unpack_from("<IIIII", data, eo + 20)
+    if not (0 < nnames <= 65536 and 0 < nfun <= 65536):
+        return None
+    a_names = off(anames)
+    a_ords = off(aord)
+    a_funs = off(afun)
+    if a_names is None or a_ords is None or a_funs is None:
+        return None
+    for i in range(nnames):
+        p = a_names + 4 * i
+        if p + 4 > len(data):
+            return None
+        nrva = struct.unpack_from("<I", data, p)[0]
+        no = off(nrva)
+        if no is None:
+            continue
+        end = data.find(b"\0", no, min(no + 256, len(data)))
+        if end < 0:
+            continue
+        if data[no:end].decode("ascii", "replace") != name:
+            continue
+        po = a_ords + 2 * i
+        if po + 2 > len(data):
+            return None
+        ordi = struct.unpack_from("<H", data, po)[0]
+        if ordi >= nfun:
+            return None
+        p = a_funs + 4 * ordi
+        if p + 4 > len(data):
+            return None
+        frva = struct.unpack_from("<I", data, p)[0]
+        return off(frva)
+    return None
+
+
+def patch_dll(path, restore=False, quiet=False, check=False):
+    """Patch (or with check=True only inspect) one uxtheme.dll."""
+    try:
+        st = os.stat(path)
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        return ("error", str(exc))
+    if restore:
+        orig = path + ORIG_SUFFIX
+        if not os.path.isfile(orig):
+            return ("skip", "no backup")
+        try:
+            with open(orig, "rb") as fh:
+                back = fh.read()
+            tmp = path + ".sabyos-new"
+            with open(tmp, "wb") as fh:
+                fh.write(back)
+            os.chmod(tmp, st.st_mode & 0o7777)
+            os.replace(tmp, path)
+        except OSError as exc:
+            return ("error", str(exc))
+        return ("restored", "ok")
+    if data[:2] != b"MZ":
+        return ("skip", "not a PE file")
+    try:
+        e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+        machine = struct.unpack_from("<H", data, e_lfanew + 4)[0]
+    except struct.error:
+        return ("skip", "short PE header")
+    if machine == 0x8664:
+        patch = PATCH_X64
+    elif machine == 0x14C:
+        patch = PATCH_X86
+    else:
+        return ("skip", "unsupported machine %#x" % machine)
+    fo = pe_export_offset(data, FUNC)
+    if fo is None:
+        return ("skip", "no %s export" % FUNC)
+    if fo + 32 > len(data):
+        return ("skip", "export outside the file")
+    if data[fo:fo + len(patch)] == patch:
+        return ("ok", "already fixed")
+    # Only change the Wine stub that returns E_NOTIMPL. A Microsoft uxtheme.dll
+    # or a different implementation is left alone.
+    if E_NOTIMPL_BYTES not in data[fo:fo + 32]:
+        return ("skip", "not the Wine E_NOTIMPL stub")
+    if check:
+        return ("missing", "Wine E_NOTIMPL stub (not fixed)")
+    orig = path + ORIG_SUFFIX
+    if not os.path.exists(orig):
+        try:
+            shutil.copy2(path, orig)
+        except OSError:
+            pass
+    new = bytearray(data)
+    new[fo:fo + len(patch)] = patch
+    tmp = path + ".sabyos-new"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(new)
+        os.chmod(tmp, st.st_mode & 0o7777)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return ("error", str(exc))
+    return ("patched", "ok")
+
+
+def roots_from_args(args):
+    if args:
+        return args
+    env = os.environ.get("SABYOS_WINE_UXTHEME_ROOTS", "")
+    roots = []
+    if env:
+        roots.extend(p for p in env.split(":") if p)
+    else:
+        for pat in DEFAULT_ROOTS:
+            hits = sorted(glob.glob(pat)) if any(c in pat for c in "*?[") else [pat]
+            roots.extend(hits)
+    return roots
+
+
+def dll_paths_for_root(root):
+    paths = []
+    for base in (root, os.path.join(root, "files")):
+        for pat in ("lib/wine/*-windows/uxtheme.dll",
+                    "lib64/wine/*-windows/uxtheme.dll",
+                    "share/default_pfx/drive_c/windows/system32/uxtheme.dll",
+                    "share/default_pfx/drive_c/windows/syswow64/uxtheme.dll"):
+            paths.extend(glob.glob(os.path.join(base, pat)))
+    return paths
+
+
+def main(argv):
+    quiet = False
+    restore = False
+    check = False
+    roots = []
+    for arg in argv:
+        if arg in ("-q", "--quiet"):
+            quiet = True
+        elif arg == "--restore":
+            restore = True
+        elif arg == "--check":
+            check = True
+        elif arg in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        elif arg.startswith("-"):
+            sys.stderr.write("sabyos-wine-uxtheme-fix: unknown option: %s\n" % arg)
+            return 2
+        else:
+            roots.append(arg)
+    if not roots:
+        roots = roots_from_args([])
+    seen = set()
+    counts = {"patched": 0, "ok": 0, "skip": 0, "error": 0, "restored": 0,
+              "missing": 0}
+    for root in roots:
+        if not os.path.exists(root):
+            continue
+        for path in dll_paths_for_root(root):
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            status, msg = patch_dll(real, restore=restore, quiet=quiet, check=check)
+            counts[status] = counts.get(status, 0) + 1
+            if status in ("patched", "restored", "error", "missing") or \
+               (not quiet and status == "skip" and not check):
+                print("%s: %s (%s)" % (status, real, msg))
+    if not quiet:
+        if check:
+            print("sabyos-wine-uxtheme-fix check: %d fixed, %d not fixed, %d skipped, "
+                  "%d errors" % (counts["ok"], counts["missing"], counts["skip"],
+                                 counts["error"]))
+        else:
+            print("sabyos-wine-uxtheme-fix: %d patched, %d already fixed, %d skipped, "
+                  "%d errors" % (counts["patched"], counts["ok"], counts["skip"],
+                                 counts["error"]))
+    return 1 if (counts["error"] or counts["missing"]) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
