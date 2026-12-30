@@ -30,20 +30,20 @@ jobs:
           test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "${{ inputs.sha }}"
           tar -xzf /tmp/sync.tgz -C .
           python3 tools/verify-update-feed.py
-          python3 -c '
-import json, os, hashlib
-m = json.load(open("updates/stable/manifest.json"))
-assert m.get("version") == "1.6.0.57", m.get("version")
-b = json.load(open("updates/beta/manifest.json"))
-assert b.get("version") == "1.6.0.57", b.get("version")
-n = sum(len(fs) for _, _, fs in os.walk("updates/stable/files"))
-assert n == 702, n
-assert os.access("overlay/usr/local/bin/sabyos-vroid-prep", os.X_OK), "vroid-prep mode"
-assert os.access("overlay/usr/local/bin/sabyos-magnify", os.X_OK), "magnify mode"
-h = hashlib.sha256(open("overlay/usr/local/bin/sabyos-magnify", "rb").read()).hexdigest()
-assert h == "b3a5b4bb3011919f1519142b15c3e11049432d36c760ca0b6bc32d6c812ad4b9", h
-print("remote verify ok", n, h[:12])
-'
+          python3 - <<'PY'
+          import json, os, hashlib
+          m = json.load(open("updates/stable/manifest.json"))
+          assert m.get("version") == "1.6.0.57", m.get("version")
+          b = json.load(open("updates/beta/manifest.json"))
+          assert b.get("version") == "1.6.0.57", b.get("version")
+          n = sum(len(fs) for _, _, fs in os.walk("updates/stable/files"))
+          assert n == 702, n
+          assert os.access("overlay/usr/local/bin/sabyos-vroid-prep", os.X_OK), "vroid-prep mode"
+          assert os.access("overlay/usr/local/bin/sabyos-magnify", os.X_OK), "magnify mode"
+          h = hashlib.sha256(open("overlay/usr/local/bin/sabyos-magnify", "rb").read()).hexdigest()
+          assert h == "b3a5b4bb3011919f1519142b15c3e11049432d36c760ca0b6bc32d6c812ad4b9", h
+          print("remote verify ok", n, h[:12])
+          PY
           bash -n overlay/usr/local/bin/sabyos-installed-fix
           bash -n overlay/usr/local/bin/sabyos-win-runner
           bash -n overlay/usr/local/bin/sabyos-wine-exec
