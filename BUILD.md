@@ -572,6 +572,27 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 58 (1.6.0.57) files for a rebuild:** one new file and no new
+packages. New file: `usr/local/bin/sabyos-vroid-prep` (0755). Changed
+files: `usr/local/bin/sabyos-magnify` (rebuilt 211,808 B from
+`src/magnify/main.cpp`: override-redirect Full window, fresh native
+window on mode switches, `raiseFull`, input shapes for Lens/Pane/Docked),
+`usr/local/bin/sabyos-lockdown-fix` (`GPU_CONF`, `gpu_mode`,
+`LAUNCH_FLAG_RE` with `-vulkan-1` and IGNORECASE, `_launch_config_files`,
+`_vdf_value_span`, `_fix_launch_options`; `--auto` replaces DX12 on the
+stable driver, manual apply removes Launch Options flags, `status` adds
+`gpu_mode`), `usr/local/bin/sabyos-funkstrap-bridge`
+(`PERMISSION_COMMANDS`, auto permission request for SetWindowTitle and
+window commands), `usr/local/bin/sabyos-win-runner` (`VROID_APP`,
+`vroid_prepare`), `usr/local/bin/sabyos-wine-exec` (VRoid prefs hook),
+`usr/local/bin/sabyos-report` (VRoid prefs and Player.log lines),
+`usr/local/bin/sabyos-installed-fix` (Hotfix 58 Firefox download prefs),
+`usr/local/bin/sabyos-check-deps` (requires `sabyos-vroid-prep`),
+`opt/firefox-developer-edition/sabyos.cfg` (and `firefox/sabyos.cfg`),
+both `policies.json` files, `etc/sabyos-release`, release notes,
+`README.md`, `BUILD.md` and `tools/build-update-feed.py`. The update
+feed gains 1 file (702).
+
 **Hotfix 57 (1.6.0.56) files for a rebuild:** no new files and no new
 packages. Changed files: `usr/local/bin/sabyos-installed-fix`
 (`PULSE_NO_AUTOSPAWN`, `ensure_pulse_autospawn_off`,

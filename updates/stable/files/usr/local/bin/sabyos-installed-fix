@@ -2314,7 +2314,8 @@ def ensure_firefox_video_extension(base=""):
         pr["network.protocol-handler.external.sabyos"] = {"Value": True, "Status": "default"}
         pr["network.protocol-handler.warn-external.sabyos"] = {"Value": False, "Status": "default"}
         pr["browser.download.folderList"] = {"Value": 1, "Status": "default"}
-        pr["browser.download.useDownloadDir"] = {"Value": True, "Status": "default"}
+        pr["browser.download.useDownloadDir"] = {"Value": False, "Status": "default"}
+        pr["browser.download.start_downloads_in_tmp_dir"] = {"Value": True, "Status": "default"}
         new = json.dumps(data, indent=2) + "\n"
         try:
             old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
@@ -2354,20 +2355,34 @@ def ensure_firefox_video_extension(base=""):
                 _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
     except OSError:
         pass
-    # Hotfix 48: Firefox saves downloads in ~/Downloads by default.
+    # Hotfix 58: Firefox asks where to save each download. Hotfix 48 saved
+    # every download in ~/Downloads without asking, and partial .part files
+    # stayed there when a download stopped. Replace the old download prefs
+    # in sabyos.cfg on every boot.
     try:
         if os.path.isfile(cfg):
             text = open(cfg, encoding="utf-8").read()
+            comment = "// Ask where to save downloads; keep partial files out of ~/Downloads (Hotfix 58)."
             wanted = ('defaultPref("browser.download.folderList", 1);',
-                      'defaultPref("browser.download.useDownloadDir", true);',
+                      'defaultPref("browser.download.useDownloadDir", false);',
+                      'defaultPref("browser.download.start_downloads_in_tmp_dir", true);',
                       'defaultPref("browser.download.alwaysOpenPanel", true);')
-            add = [line for line in wanted if line not in text]
-            if add:
-                lines = text.splitlines()
-                at = 1 if lines and lines[0].startswith("//") else 0
-                lines[at:at] = add
+            lines = []
+            for line in text.splitlines():
+                s = line.strip()
+                if s.startswith(("defaultPref(\"browser.download.", "lockPref(\"browser.download.")):
+                    continue
+                low = s.lower()
+                if s.startswith("//") and "download" in low and (
+                        "hotfix 48" in low or "hotfix 58" in low):
+                    continue
+                lines.append(line)
+            at = 1 if lines and lines[0].startswith("//") else 0
+            lines[at:at] = [comment] + list(wanted)
+            new = "\n".join(lines).rstrip("\n") + "\n"
+            if new != text:
                 owner, mode = _owner_mode(cfg)
-                _write_preserve(cfg, "\n".join(lines) + "\n", owner, mode)
+                _write_preserve(cfg, new, owner, mode)
     except OSError:
         pass
 

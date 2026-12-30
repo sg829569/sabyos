@@ -508,6 +508,7 @@ public:
         started_ = true;
         show();
         raise();
+        nativeBypass_ = (mode_ == MagMode::Full);
         if (qEnvironmentVariableIsSet("SABYOS_MAGNIFY_DEBUG")) {
             std::fprintf(stderr, "magnify: start winId=0x%lx internal=0x%lx handle=0x%lx\n",
                          (unsigned long)winId(), (unsigned long)internalWinId(),
@@ -591,7 +592,7 @@ protected:
         } else {
             bar_->setGeometry(0, 0, width(), kBarH);
         }
-        if (isX11_ && started_ && mode_ == MagMode::Full) {
+        if (isX11_ && started_ && (mode_ == MagMode::Full || mode_ == MagMode::Lens)) {
             QTimer::singleShot(0, this, [this]() { applyInputShape(); });
         }
     }
@@ -773,13 +774,44 @@ private:
         dragging_ = false;
         Qt::WindowFlags flags = Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool;
         if (mode_ == MagMode::Lens) flags |= Qt::WindowTransparentForInput;
+        // Full is an override-redirect layer (Hotfix 58).  With a window
+        // manager, changing modes remaps the window and the manager restores
+        // its old maximized geometry (for example 1280x800 on a 1280x800
+        // screen).  The clicks-through layer then covered the whole screen
+        // and swallowed all clicks.  Without a manager there is no stale
+        // geometry to restore.
+        const bool wantBypass = (mode_ == MagMode::Full);
+        if (wantBypass) flags |= Qt::X11BypassWindowManagerHint;
         if (mode_ == MagMode::Lens || mode_ == MagMode::Full) flags |= Qt::WindowDoesNotAcceptFocus;
+        if (started_ && windowHandle() && nativeBypass_ != wantBypass) {
+            // Never change override-redirect on a window that the window
+            // manager already knows.  KWin can keep such a window unmapped
+            // or put it below other windows after the mode switch.  Destroy
+            // the native window; show() below creates a fresh X window with
+            // the flags of the new mode.
+            destroy();
+        }
         setWindowFlags(flags);
         setAttribute(Qt::WA_ShowWithoutActivating, mode_ == MagMode::Lens || mode_ == MagMode::Full);
         setFocusPolicy(mode_ == MagMode::Pane || mode_ == MagMode::Docked ? Qt::StrongFocus : Qt::NoFocus);
         bar_->setVisible(mode_ != MagMode::Lens);
         titleLabel_->setVisible(true);
+        placeWindow();
+        updateBar();
+        if (started_) {
+            show();
+            raise();
+            nativeBypass_ = wantBypass;
+            if (mode_ == MagMode::Pane || mode_ == MagMode::Docked) activateWindow();
+            QTimer::singleShot(0, this, [this]() { afterShow(); });
+            QTimer::singleShot(80, this, [this]() { afterShow(); });
+        }
+    }
 
+    // Put the window at the geometry for the current mode.  Called before
+    // show and again after show: a window manager can move or resize a window
+    // when it maps it (for example after a mode switch remaps the window).
+    void placeWindow() {
         QScreen *scr = (mode_ == MagMode::Full) ? QGuiApplication::primaryScreen()
                                                 : screenFor(QCursor::pos());
         if (!scr) scr = QGuiApplication::primaryScreen();
@@ -787,41 +819,48 @@ private:
         const QRect sg = scr->geometry();
         if (mode_ == MagMode::Full) {
             barWidth_ = qMin(380, sg.width());
-            setGeometry(sg);
+            if (geometry() != sg) setGeometry(sg);
             bar_->setGeometry((sg.width() - barWidth_) / 2, 0, barWidth_, kBarH);
         } else if (mode_ == MagMode::Docked) {
             const int h = 200;
-            setGeometry(sg.x(), sg.y(), sg.width(), h);
+            if (geometry() != QRect(sg.x(), sg.y(), sg.width(), h))
+                setGeometry(sg.x(), sg.y(), sg.width(), h);
             bar_->setGeometry(0, 0, sg.width(), kBarH);
-            applyTopStrut(h);
         } else if (mode_ == MagMode::Lens) {
             const int w = 360, h = 240;
-            resize(w, h);
             const QPoint pos = QCursor::pos();
-            move(qBound(sg.x(), pos.x() - w / 2, sg.x() + sg.width() - w),
-                 qBound(sg.y(), pos.y() - h / 2, sg.y() + sg.height() - h));
+            const QRect target(qBound(sg.x(), pos.x() - w / 2, sg.x() + sg.width() - w),
+                               qBound(sg.y(), pos.y() - h / 2, sg.y() + sg.height() - h),
+                               w, h);
+            if (geometry() != target) setGeometry(target);
         } else {
             if (!paneGeo_.isValid()) {
                 const int w = 560, h = 360;
                 paneGeo_ = QRect(sg.x() + sg.width() - w - 24, sg.y() + 24, w, h);
             }
-            setGeometry(paneGeo_);
+            if (geometry() != paneGeo_) setGeometry(paneGeo_);
             bar_->setGeometry(0, 0, width(), kBarH);
-        }
-        updateBar();
-        if (started_) {
-            show();
-            raise();
-            if (mode_ == MagMode::Pane || mode_ == MagMode::Docked) activateWindow();
-            QTimer::singleShot(0, this, [this]() { afterShow(); });
-            QTimer::singleShot(80, this, [this]() { afterShow(); });
         }
     }
 
     void afterShow() {
+        placeWindow();
         if (mode_ == MagMode::Docked) applyTopStrut(height());
         if (isX11_) applyInputShape();
-        if (mode_ == MagMode::Full) raise();
+        if (mode_ == MagMode::Full) raiseFull();
+    }
+
+    // Full is an override-redirect overlay.  Keep it above normal windows:
+    // the window manager can put a new or activated window above an
+    // unmanaged window, which would hide the Full toolbar.
+    void raiseFull() {
+#ifdef Q_OS_LINUX
+        if (!isX11_ || !cap_.dpy) return;
+        const Window w = xid();
+        if (!w) return;
+        XRaiseWindow(cap_.dpy, w);
+        XFlush(cap_.dpy);
+#endif
     }
 
     // The real X11 window id.  QWidget::winId() can keep an old id after the
@@ -845,7 +884,14 @@ private:
             r.width = static_cast<unsigned short>(qMax(0, br.width()));
             r.height = static_cast<unsigned short>(qMax(0, br.height()));
             XShapeCombineRectangles(cap_.dpy, w, ShapeInput, 0, 0, &r, 1, ShapeSet, Unsorted);
-        } else if (mode_ != MagMode::Lens) {
+        } else if (mode_ == MagMode::Lens) {
+            // Lens takes no mouse input: set an empty input shape
+            // explicitly so it stays click-through after a mode switch.
+            XShapeCombineRectangles(cap_.dpy, w, ShapeInput, 0, 0,
+                                    nullptr, 0, ShapeSet, Unsorted);
+        } else {
+            // Pane and Docked take all mouse input.  Passing None removes
+            // any old input shape, so the window rectangle applies again.
             XShapeCombineMask(cap_.dpy, w, ShapeInput, 0, 0, None, ShapeSet);
         }
         XFlush(cap_.dpy);
@@ -934,6 +980,7 @@ private:
         const QPoint pos = QCursor::pos();
 
         if (mode_ == MagMode::Full) {
+            raiseFull();
             QScreen *scr = QGuiApplication::primaryScreen();
             if (!scr) return;
             const QRect sg = scr->geometry();
@@ -1025,6 +1072,7 @@ private:
     bool invert_ = false;
     bool isX11_ = false;
     bool started_ = false;
+    bool nativeBypass_ = false;
     bool cleaned_ = false;
     bool quitting_ = false;
     bool frameValid_ = false;
@@ -1087,7 +1135,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (first == QLatin1String("--version") || first == QLatin1String("-v")) {
-        std::printf("sabyOS Magnifier 1.6.0.40 (C++17 / Qt5)\n");
+        std::printf("sabyOS Magnifier 1.6.0.57 (C++17 / Qt5)\n");
         return 0;
     }
 

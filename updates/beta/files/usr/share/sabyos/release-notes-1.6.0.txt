@@ -1935,3 +1935,36 @@ Hotfix 57 (sabyOS 1.6.0.56).
     variables were found in the 1.6.0.55 report; the fixes ran in host
     tests only. If the Plug and Play app still fails, run "sabyos-pnp gui"
     in a terminal and send the text plus a new sabyOS Report.
+
+Hotfix 58 (sabyOS 1.6.0.57).
+  * sabyOS Magnifier could freeze the desktop after a mode switch: the
+    Full screen window kept an old geometry and swallowed all clicks.
+    Full screen mode is now an override-redirect window that KWin does
+    not move, takes mouse input only on its toolbar (the rest of the
+    screen stays clickable) and raises itself above other windows.
+    Lens takes no mouse input; Pane and Docked take all mouse input.
+    The window is rebuilt with a fresh native X window when switching
+    between Full screen and the other modes.
+  * LOCKDOWN Protocol could stop with "A D3D11-compatible GPU (Feature
+    Level 11.0, Shader Model 5.0) is required to run the engine."
+    sabyos-lockdown-fix --auto now sets Vulkan when Engine.ini says DX11
+    or nothing, replaces DX12 on the stable Mesa driver (DX12 stays only
+    on the new Mesa 25 driver) and removes renderer flags (-dx11,
+    -d3d11, -dx12, -d3d12, -vulkan, -vulkan-1, LP_DX11=1, LP_DX12=1)
+    from the LOCKDOWN Protocol Steam Launch Options.
+  * VRoid Studio stayed on the "Get Started" screen under Wine.
+    sabyos-vroid-prep now writes the first-run preferences file (terms,
+    privacy policy and tutorial accepted) and the custom_items folder
+    before VRoid starts; sabyos-win-runner and sabyos-wine-exec call it.
+    sabyOS Report shows VRoid preferences and Player.log graphics lines.
+  * The Funkstrap bridge now asks for game permission when an unallowed
+    game sends a window command, or a window title without permission
+    (Project: Afternight never sent RequestWindowPermission).
+  * Firefox again asks where to save each download (useDownloadDir is
+    false) and starts partial downloads in the temporary folder, so
+    .part files no longer stay in ~/Downloads. sabyos-installed-fix
+    replaces the Hotfix 48 download prefs on existing systems.
+  * Not verified on the laptop hardware: the fixes ran in host tests
+    only (Magnify under Xvfb with KWin). If VRoid Studio still stays on
+    the Get Started screen, or LOCKDOWN Protocol still stops with the
+    D3D11 error, run sabyOS Report and send it.

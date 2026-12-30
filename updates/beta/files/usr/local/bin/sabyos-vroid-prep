@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+"""Prepare VRoid Studio first-run files in a Wine prefix (Hotfix 58).
+
+VRoid Studio 2.x is a Windows app. Its first start shows a "Get Started"
+welcome screen. The next windows accept the Terms of Use, the Privacy
+Policy and the tutorial. Under Wine the button on this screen can stop the
+app, so VRoid never writes its preferences file and every start returns to
+the same screen.
+
+When VRoid finds its preferences file, it skips the first-run windows and
+opens the editor. The file is:
+
+  <prefix>/drive_c/users/<user>/AppData/LocalLow/pixiv/VRoid Studio/
+      preferences/editoroption.xml
+
+This helper writes the file (only when it does not exist) with the three
+accepted flags for every Wine user in the prefix, and creates the
+custom_items folder. VRoid's custom-item watcher stops when this folder is
+missing at start.
+
+Usage:
+  sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]
+
+The default prefix is $WINEPREFIX or ~/.wine. SABYOS_VROID_LOG names the
+log file (host tests use it).
+"""
+import os
+import sys
+import time
+
+PREF_REL = os.path.join("AppData", "LocalLow", "pixiv", "VRoid Studio")
+PREFS_TEXT = (
+    "\ufeff<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+    "<EditorOption>\n"
+    "  <Preference>\n"
+    "    <AllAgreementsAreAccepted>Yes</AllAgreementsAreAccepted>\n"
+    "    <UpdatedPrivacyPolicyAreAccepted>Yes</UpdatedPrivacyPolicyAreAccepted>\n"
+    "    <tutorialIsRead>true</tutorialIsRead>\n"
+    "  </Preference>\n"
+    "</EditorOption>\n"
+)
+
+
+def log(message, log_path=""):
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    path = os.environ.get("SABYOS_VROID_LOG") or log_path
+    if not path:
+        home = os.path.expanduser("~")
+        path = os.path.join(home, ".local", "state", "sabyos", "wine.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def wine_users(prefix):
+    base = os.path.join(prefix, "drive_c", "users")
+    try:
+        names = sorted(name for name in os.listdir(base)
+                       if os.path.isdir(os.path.join(base, name)))
+    except OSError:
+        return []
+    return [os.path.join(base, name) for name in names]
+
+
+def prepare(prefix):
+    users = wine_users(prefix)
+    written = prefs = items = 0
+    for user in users:
+        root = os.path.join(user, PREF_REL)
+        prefs_dir = os.path.join(root, "preferences")
+        path = os.path.join(prefs_dir, "editoroption.xml")
+        try:
+            if not os.path.exists(path):
+                os.makedirs(prefs_dir, exist_ok=True)
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(PREFS_TEXT)
+                os.chmod(path, 0o644)
+                written += 1
+        except OSError:
+            pass
+        if os.path.isfile(path):
+            prefs += 1
+        try:
+            os.makedirs(os.path.join(root, "custom_items"), exist_ok=True)
+            items += 1
+        except OSError:
+            pass
+    return users, prefs, items, written
+
+
+def main():
+    args = sys.argv[1:]
+    prefix = os.environ.get("WINEPREFIX") or os.path.expanduser("~/.wine")
+    check = False
+    quiet = False
+    i = 0
+    while i < len(args):
+        if args[i] == "--prefix" and i + 1 < len(args):
+            prefix = args[i + 1]
+            i += 2
+        elif args[i] == "--check":
+            check = True
+            i += 1
+        elif args[i] in ("--quiet", "-q"):
+            quiet = True
+            i += 1
+        elif args[i] in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        else:
+            sys.stderr.write("Usage: sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]\n")
+            return 2
+    users, prefs, items, written = prepare(prefix)
+    if check:
+        print("prefix=%s users=%d prefs=%d custom_items=%d"
+              % (prefix, len(users), prefs, items))
+        return 0 if prefs and items else 1
+    if not quiet:
+        if not users:
+            log("no Wine user folder yet in %s; VRoid prefs not written" % prefix)
+        else:
+            log("VRoid first-run prefs in %s: users=%d prefs=%d custom_items=%d new_prefs=%d"
+                % (prefix, len(users), prefs, items, written))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

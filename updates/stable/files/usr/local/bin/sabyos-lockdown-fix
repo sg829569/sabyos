@@ -21,8 +21,12 @@ Usage:
   sabyos-lockdown-fix undo       Restore the backup and stay off at boot
   sabyos-lockdown-fix status     JSON report
   sabyos-lockdown-fix --auto     Boot/update mode: set Vulkan when unset,
-                                 DX11 or default; keep Vulkan/DX12 and
-                                 profiles marked with Engine.ini.sabyos-off
+                                 DX11 or default; keep Vulkan; keep DX12
+                                 only on the new Mesa 25 driver (on the
+                                 stable Mesa driver DX12 fails too); skip
+                                 profiles marked with Engine.ini.sabyos-off.
+                                 Also removes renderer flags from the Steam
+                                 Launch Options of LOCKDOWN Protocol.
 Close LOCKDOWN Protocol before you change the renderer.
 SABYOS_ROOT is used by host tests only.
 """
@@ -51,8 +55,10 @@ LOG = "/var/log/sabyos-lockdown-fix.log"
 WINE_PREFIXES = (".wine-proton", ".wine-sabyos", ".wine-sabywine")
 STEAM_RELS = (".steam/steam", ".local/share/Steam", ".steam/root",
               ".var/app/com.valvesoftware.Steam/.local/share/Steam")
+GPU_CONF = "/etc/sabyos/gpu-driver.conf"
 LAUNCH_FLAG_RE = re.compile(
-    r"(?<!\S)(-dx11|-d3d11|-dx12|-d3d12|-vulkan|LP_DX11=1|LP_DX12=1)(?=\s|$)")
+    r"(?<!\S)(-dx11|-d3d11|-dx12|-d3d12|-vulkan-1|-vulkan|LP_DX11=1|LP_DX12=1)(?=\s|$)",
+    re.IGNORECASE)
 
 
 def root_path(path):
@@ -73,6 +79,22 @@ def _log(text):
 def _read_text(path):
     with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
         return fh.read()
+
+
+def gpu_mode():
+    """Return "stable" (Mesa 22.3) or "new" (Mesa 25 backports)."""
+    try:
+        with open(root_path(GPU_CONF), "r", encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if line.startswith("SABYOS_GPU_DRIVER="):
+                    value = line.split("=", 1)[1].strip().strip("\"'").lower()
+                    if value in ("new", "backports", "25", "25.0"):
+                        return "new"
+                    return "stable"
+    except OSError:
+        pass
+    return "stable"
 
 
 def _makedirs_owned(folder, owner=None):
@@ -329,7 +351,9 @@ def _vdf_app_value(text, appid, wanted):
     return None
 
 
-def _steam_launch_options(homes):
+def _launch_config_files(homes):
+    paths = []
+    seen = set()
     for home in homes:
         for rel in STEAM_RELS:
             userdata = os.path.join(home, rel, "userdata")
@@ -343,13 +367,104 @@ def _steam_launch_options(homes):
                 vdf = os.path.join(userdata, name, "config", "localconfig.vdf")
                 if not os.path.isfile(vdf):
                     continue
-                try:
-                    value = _vdf_app_value(_read_text(vdf), APPID, "LaunchOptions")
-                except OSError:
-                    value = None
-                if value:
-                    return value
+                real = os.path.realpath(vdf)
+                if real in seen:
+                    continue
+                seen.add(real)
+                paths.append(vdf)
+    return paths
+
+
+def _steam_launch_options(homes):
+    for vdf in _launch_config_files(homes):
+        try:
+            value = _vdf_app_value(_read_text(vdf), APPID, "LaunchOptions")
+        except OSError:
+            value = None
+        if value:
+            return value
     return ""
+
+
+def _unescape_vdf(raw):
+    return re.sub(r'\\(["\\])', r'\1', raw)
+
+
+def _escape_vdf(value):
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _vdf_value_span(text, appid, wanted):
+    """Return (start, end, raw) of the wanted string value inside appid."""
+    tokens = []
+    for match in re.finditer(r'"((?:\\.|[^"\\])*)"|([{}])', text):
+        if match.group(1) is not None:
+            tokens.append(("s", match.group(1), match.start(1), match.end(1)))
+        else:
+            tokens.append(("b", match.group(2), match.start(), match.end()))
+    stack = []
+    i = 0
+    while i < len(tokens):
+        kind, val, start, end = tokens[i]
+        if kind == "s":
+            if (i + 1 < len(tokens) and tokens[i + 1][0] == "b"
+                    and tokens[i + 1][1] == "{"):
+                stack.append(val)
+                i += 2
+                continue
+            if (appid in stack and i + 1 < len(tokens)
+                    and tokens[i + 1][0] == "s"):
+                if val == wanted:
+                    nxt = tokens[i + 1]
+                    return nxt[2], nxt[3], nxt[1]
+                i += 2
+                continue
+            i += 1
+            continue
+        if val == "}" and stack:
+            stack.pop()
+        i += 1
+    return None
+
+
+def _fix_launch_options(coll, auto=False):
+    """Remove renderer flags from LOCKDOWN Protocol Steam Launch Options.
+
+    Flags such as -dx11 or -d3d11 force the Direct3D renderer that fails
+    on the stable Mesa driver.  Only the LaunchOptions string of app
+    2780980 is changed; the rest of localconfig.vdf stays as it is.
+    """
+    if auto:
+        managed = [t for t in coll["targets"]
+                   if not os.path.isfile(t["path"] + OFF_SUFFIX)]
+        if not managed:
+            return []
+    results = []
+    for vdf in _launch_config_files(coll["homes"]):
+        try:
+            st = os.stat(vdf)
+            text = _read_text(vdf)
+        except OSError:
+            continue
+        span = _vdf_value_span(text, APPID, "LaunchOptions")
+        if not span:
+            continue
+        start, end, raw = span
+        value = _unescape_vdf(raw)
+        flags = LAUNCH_FLAG_RE.findall(value)
+        if not flags:
+            continue
+        new_value = LAUNCH_FLAG_RE.sub("", value)
+        new_value = re.sub(r"[ \t]{2,}", " ", new_value).strip()
+        new_text = text[:start] + _escape_vdf(new_value) + text[end:]
+        try:
+            _write_file(vdf, new_text, (st.st_uid, st.st_gid),
+                        stat.S_IMODE(st.st_mode))
+        except OSError:
+            continue
+        results.append({"path": vdf, "before": value, "after": new_value,
+                        "removed": flags})
+    return results
 
 
 def _collect_targets():
@@ -444,6 +559,7 @@ def _status():
         "game": GAME_NAME,
         "appid": APPID,
         "target_rhi": RHI_VULKAN,
+        "gpu_mode": gpu_mode(),
         "found": bool(configs),
         "installed": coll["installed"],
         "homes": coll["homes"],
@@ -456,6 +572,7 @@ def _status():
 
 def _apply(value, auto=False):
     coll = _collect_targets()
+    keep = (RHI_VULKAN,) if gpu_mode() == "stable" else (RHI_VULKAN, RHI_DX12)
     results = []
     for target in coll["targets"]:
         path = target["path"]
@@ -476,7 +593,7 @@ def _apply(value, auto=False):
         except OSError:
             continue
         before = current_rhi(old)
-        if auto and before in (RHI_VULKAN, RHI_DX12):
+        if auto and before in keep:
             results.append({"path": path, "action": "kept",
                             "before": before, "after": before})
             continue
@@ -584,12 +701,20 @@ def main():
 
     if auto:
         coll, results = _apply(RHI_VULKAN, auto=True)
-        if results:
-            actions = ", ".join("%s (%s)" % (r["action"], r["path"])
-                                for r in results)
-            _log("auto: " + actions)
+        launch_fixes = _fix_launch_options(coll, auto=True)
+        if results or launch_fixes:
+            parts = []
+            if results:
+                parts.append(", ".join("%s (%s)" % (r["action"], r["path"])
+                                       for r in results))
+            if launch_fixes:
+                parts.append("; ".join("launch options: removed %s (%s)"
+                                       % (" ".join(f["removed"]), f["path"])
+                                       for f in launch_fixes))
+            _log("auto (gpu mode %s): %s" % (gpu_mode(), "; ".join(parts)))
         elif coll["targets"]:
-            _log("auto: every LOCKDOWN Protocol profile is already set or off")
+            _log("auto (gpu mode %s): every LOCKDOWN Protocol profile is already set or off"
+                 % gpu_mode())
         else:
             _log("auto: no LOCKDOWN Protocol Steam/Proton profile found")
         return 0
@@ -616,6 +741,8 @@ def main():
 
     coll, results = _apply(value, auto=False)
     _clear_off()
+    coll = _collect_targets()
+    launch_fixes = _fix_launch_options(coll, auto=False)
     print("sabyOS LOCKDOWN Protocol renderer fix")
     print("--------------------------------------")
     if not results:
@@ -637,6 +764,11 @@ def main():
             print("  already %s" % result["after"])
         else:
             print("  %s -> %s" % (before, result["after"]))
+    for fix in launch_fixes:
+        print("Steam Launch Options: removed %s" % " ".join(fix["removed"]))
+        print("  File: " + fix["path"])
+    if launch_fixes:
+        changed = True
     status = _status()
     if status["launch_option_flags"]:
         print("Note: the Steam Launch Options for LOCKDOWN Protocol contain: "

@@ -797,16 +797,55 @@ def wine_section():
                 wv_version or "no", "yes" if wv_reg else "no", "yes" if wv_marker else "no")
         else:
             info += " | WebView2: no"
+        vroid_dir = ""
+        vusers = os.path.join(prefix, "drive_c", "users")
+        try:
+            vnames = sorted(os.listdir(vusers))
+        except OSError:
+            vnames = []
+        for vname in vnames:
+            candidate = os.path.join(vusers, vname, "AppData", "LocalLow",
+                                     "pixiv", "VRoid Studio")
+            if os.path.isdir(candidate):
+                vroid_dir = candidate
+                break
+        if vroid_dir:
+            info += " | VRoid Studio: prefs=%s custom_items=%s" % (
+                "yes" if os.path.isfile(os.path.join(
+                    vroid_dir, "preferences", "editoroption.xml")) else "no",
+                "yes" if os.path.isdir(os.path.join(vroid_dir, "custom_items")) else "no")
         lines.append("  %s: %s" % (name, info))
     wlog = read_text(os.path.join(home, ".local", "state", "sabyos", "wine.log"))
     if wlog:
         hits = [ln for ln in wlog.splitlines()
                 if "=== sabyOS Windows layer:" in ln or "FailFast" in ln
                 or "Unrecoverable" in ln or "app exit code" in ln
-                or "WPF font" in ln or "PowerShell" in ln or "WebView2" in ln]
+                or "WPF font" in ln or "PowerShell" in ln or "WebView2" in ln
+                or "VRoid" in ln]
         if hits:
             lines.append("  wine.log (last matching lines):")
             lines.extend("    " + ln[:200] for ln in hits[-6:])
+    # Hotfix 58: VRoid Studio logs (Unity Player.log) help find graphics errors.
+    for name in WINE_PREFIX_NAMES:
+        prefix = os.path.join(home, name)
+        vusers = os.path.join(prefix, "drive_c", "users")
+        try:
+            vnames = sorted(os.listdir(vusers))
+        except OSError:
+            vnames = []
+        for vname in vnames:
+            plog = os.path.join(vusers, vname, "AppData", "LocalLow", "pixiv",
+                                "VRoid Studio", "Player.log")
+            if not os.path.isfile(plog):
+                continue
+            text = read_text(plog, 200000)
+            lines.append("  VRoid Player.log: %s (%d bytes)" % (plog, len(text)))
+            keys = ("Direct3D", "D3D11", "D3D12", "Vulkan", "OpenGL", "GfxDevice",
+                    "Renderer", "DirectX", "Failed", "Error", "Exception",
+                    "d3d11", "dxgi", "wined3d", "vulkan")
+            vhits = [ln for ln in text.splitlines() if any(k in ln for k in keys)]
+            lines.extend("    " + ln[:200] for ln in vhits[-8:])
+            break
     return "\n".join(lines)
 
 

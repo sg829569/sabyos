@@ -30,4 +30,13 @@ fi
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
 export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+# Hotfix 58: VRoid Studio skips its first-run "Get Started" screen when its
+# preferences file already exists. Write it before the app starts.
+case "$(printf '%s' "$*" | tr 'A-Z' 'a-z')" in
+    *vroidstudio.exe*)
+        if [ -x /usr/local/bin/sabyos-vroid-prep ]; then
+            /usr/local/bin/sabyos-vroid-prep --prefix "$WINEPREFIX" >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
 exec "$BINDIR/$NAME" "$@"

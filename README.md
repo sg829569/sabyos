@@ -315,6 +315,51 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 58 (sabyOS 1.6.0.57):** **Magnify, LOCKDOWN Protocol, VRoid Studio,
+Funkstrap and Firefox downloads.**
+
+- **sabyOS Magnifier (softlock after a mode switch).** Full screen mode
+  is now a fresh override-redirect window: the window manager cannot
+  move it or restore an old geometry, it raises itself above other
+  windows, and it takes mouse input only on its toolbar (the rest of the
+  screen stays clickable). Lens takes no mouse input; Pane and Docked
+  take all mouse input. The helper rebuilds its native X window when
+  switching between Full screen and the other modes, so the window
+  manager never keeps an old window state. The binary is rebuilt
+  (211,808 B from `src/magnify/main.cpp`, version 1.6.0.57).
+- **LOCKDOWN Protocol (D3D11 error).** `sabyos-lockdown-fix --auto`
+  now writes Vulkan when Engine.ini says DX11 or nothing, and replaces
+  DX12 on the stable Mesa driver (DX12 stays only with the new Mesa 25
+  driver, `SABYOS_GPU_DRIVER=new` in `/etc/sabyos/gpu-driver.conf`).
+  It also removes renderer flags (`-dx11`, `-d3d11`, `-dx12`, `-d3d12`,
+  `-vulkan`, `-vulkan-1`, `LP_DX11=1`, `LP_DX12=1`) from the LOCKDOWN
+  Protocol Steam Launch Options in `localconfig.vdf`. `status` adds
+  `gpu_mode`.
+- **VRoid Studio (stuck on "Get Started").** New helper
+  `/usr/local/bin/sabyos-vroid-prep` writes the first-run preferences
+  file (`editoroption.xml` with terms, privacy policy and tutorial
+  accepted) and the `custom_items` folder into each Wine user
+  (`AppData/LocalLow/pixiv/VRoid Studio`), only when the file is
+  missing. `sabyos-win-runner` (Wine and Proton) and `sabyos-wine-exec`
+  run the helper before VRoidStudio.exe starts. `sabyOS Report` shows
+  the VRoid preferences state and graphics lines from `Player.log`.
+- **Funkstrap bridge.** An unallowed game that sends a window command
+  (SetWindow, StartWindow, ...) now gets the permission dialog at once;
+  SetWindowTitle also asks once and still sets the title. Project:
+  Afternight never sent RequestWindowPermission, so its permission PNG
+  was never written.
+- **Firefox downloads.** Firefox again asks where to save each download:
+  `browser.download.useDownloadDir=false`,
+  `browser.download.start_downloads_in_tmp_dir=true` in `sabyos.cfg` and
+  both `policies.json` files, and `sabyos-installed-fix` replaces the
+  Hotfix 48 download prefs on existing systems. Partial `.part` files
+  now stay in the temporary folder, not `~/Downloads`.
+- Not verified on the laptop hardware: the Magnify fix ran in Xvfb with
+  KWin; VRoid Studio, Funkstrap and LOCKDOWN Protocol were not started
+  in this session. If VRoid Studio still stays on the Get Started screen,
+  or LOCKDOWN Protocol still stops with the D3D11 error, run sabyOS
+  Report and send it.
+
 **Hotfix 57 (sabyOS 1.6.0.56):** **KDE Plasma sound; Plug and Play app
 progress and logging.**
 

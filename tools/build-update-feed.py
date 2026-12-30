@@ -1348,6 +1348,34 @@ HOTFIX57 = (
     '/etc/sabyos-release are version 1.6.0.56.'
 )
 
+HOTFIX58 = (
+    'Hotfix 58 (sabyOS 1.6.0.57): Magnify, LOCKDOWN Protocol, VRoid Studio, '
+    'Funkstrap and Firefox downloads. sabyOS Magnifier no longer freezes the '
+    'desktop after a mode switch: the Full screen overlay is a fresh '
+    'override-redirect window (the window manager never moves it or restores '
+    'an old geometry), keeps itself above other windows and takes input only '
+    'on its toolbar, while Lens takes no input and Pane/Docked take all '
+    'input. LOCKDOWN Protocol no longer stops with "A D3D11-compatible GPU '
+    '(Feature Level 11.0, Shader Model 5.0) is required to run the engine.": '
+    'sabyos-lockdown-fix --auto writes Vulkan when Engine.ini says DX11 or '
+    'nothing, replaces DX12 on the stable Mesa driver (DX12 stays only with '
+    'the new Mesa 25 driver), and removes renderer flags (-dx11, -d3d11, '
+    '-dx12, -d3d12, -vulkan, -vulkan-1, LP_DX11=1, LP_DX12=1) from the '
+    'LOCKDOWN Protocol Steam Launch Options. VRoid Studio no longer stays on '
+    'the "Get Started" screen under Wine: the new helper sabyos-vroid-prep '
+    'writes the first-run preferences file (terms, privacy policy and '
+    'tutorial accepted) and the custom_items folder before VRoid starts, and '
+    'sabyOS Report shows VRoid preferences and Player.log graphics lines. '
+    'The Funkstrap bridge now asks for game permission when a game uses a '
+    'window command or a window title without permission (Project: '
+    'Afternight never sent RequestWindowPermission, so its permission PNG '
+    'was missing). Firefox again asks where to save each download: '
+    'browser.download.useDownloadDir is false and partial downloads start in '
+    'the temporary folder, so .part files no longer stay in ~/Downloads. '
+    'Stable and beta update feeds and /etc/sabyos-release are version '
+    '1.6.0.57.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1378,7 +1406,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1422,9 +1450,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.56"
+    version = "1.6.0.57"
     codename = "Green Bloom"
-    released = "2026-12-29"
+    released = "2026-12-30"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

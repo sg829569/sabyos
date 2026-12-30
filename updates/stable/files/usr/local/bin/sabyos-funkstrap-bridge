@@ -91,6 +91,9 @@ PERMISSION_PIXELS = ("move_window_allowed", "title_control_allowed",
                      "wallpaper_control", "desktop_control")
 
 RPC_MARK = "[BloxstrapRPC]"
+# Window commands that need the user's permission for the current game.
+PERMISSION_COMMANDS = ("StartWindow", "StopWindow", "ResetWindow", "SetWindow",
+                       "SetWindowTransparency", "SetWindowBorderless")
 JOIN_MARK = "Report game_join_loadtime:"
 LEAVE_MARKS = ("[FLog::Network] Time to disconnect replication data:",
                "[FLog::SingleSurfaceApp] leaveUGCGameInternal",
@@ -1259,6 +1262,24 @@ class Bridge:
             log("RPC %s (universe %d, allowed=%s)"
                 % (command, self.state["universe"], self.allowed()))
         if command == "RequestWindowPermission":
+            self.request_permission()
+            return
+        if command == "SetWindowTitle" and not self.allowed():
+            # Hotfix 58: Project: Afternight sends SetWindowTitle but never
+            # RequestWindowPermission. Ask once so the game gets its
+            # permission PNG, then set the title as before.
+            if self.state["last_requested"] != self.state["universe"]:
+                log("RPC SetWindowTitle (universe %d): not allowed; asking the user"
+                    % self.state["universe"])
+            self.request_permission()
+            self.window.handle(command, data, self.cfg, self.allowed())
+            return
+        if not self.allowed() and command in PERMISSION_COMMANDS:
+            # Hotfix 58: a game that tries to move or change the window
+            # without permission gets the permission dialog right away.
+            if self.state["last_requested"] != self.state["universe"]:
+                log("RPC %s (universe %d): not allowed; asking the user"
+                    % (command, self.state["universe"]))
             self.request_permission()
             return
         self.window.handle(command, data, self.cfg, self.allowed())

@@ -114,7 +114,7 @@
         "Status": "default"
       },
       "browser.download.useDownloadDir": {
-        "Value": true,
+        "Value": false,
         "Status": "default"
       },
       "network.protocol-handler.external.sabyos": {
@@ -155,6 +155,10 @@
       },
       "browser.sessionstore.interval": {
         "Value": 600000,
+        "Status": "default"
+      },
+      "browser.download.start_downloads_in_tmp_dir": {
+        "Value": true,
         "Status": "default"
       }
     },

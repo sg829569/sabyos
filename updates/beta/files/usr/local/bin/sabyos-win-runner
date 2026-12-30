@@ -143,6 +143,20 @@ UNITY_DIR=""
 if [ -n "$_overlay_target" ]; then
     UNITY_DIR="$(dirname "$_overlay_target" 2>/dev/null || true)"
 fi
+# Hotfix 58: VRoid Studio is a Unity app whose first-run "Get Started" screen
+# can stop under Wine. When its preferences file exists, VRoid skips the
+# first-run windows and opens the editor.
+VROID_APP=0
+if [ -n "$_overlay_target" ]; then
+    case "$(basename "$_overlay_target" 2>/dev/null | tr 'A-Z' 'a-z')" in
+        vroidstudio.exe) VROID_APP=1 ;;
+    esac
+fi
+vroid_prepare() {
+    if [ "$VROID_APP" = "1" ] && [ -x /usr/local/bin/sabyos-vroid-prep ]; then
+        SABYOS_VROID_LOG="$LOG" /usr/local/bin/sabyos-vroid-prep --prefix "$WINEPREFIX" >/dev/null 2>&1 || true
+    fi
+}
 
 # Normalize the engine name and pick the default engine for the runner.
 case "$ENGINE" in
@@ -454,6 +468,7 @@ if [ "$ENGINE" = "ge-proton" ] || [ "$ENGINE" = "proton" ]; then
         export GAMEID="${GAMEID:-umu-default}"
         export STORE="${STORE:-none}"
         export WINEDEBUG="${WINEDEBUG:-fixme-all,err+all}"
+        vroid_prepare
         # Hotfix 38: fewer glibc memory pools for Wine and its helper processes.
         export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
         if [ "$OVERLAY" = "1" ]; then
@@ -683,6 +698,9 @@ if [ ! -f "$WINEPREFIX/system.reg" ] || [ ! -f "$READY" ]; then
         exit 1
     fi
 fi
+
+# Hotfix 58: VRoid Studio first-run preferences (after the prefix exists).
+vroid_prepare
 
 # Existing prefixes from older sabyOS builds get Wine Mono one time when the
 # MSI is already in the cache (the boot service normally does this).
