@@ -1,0 +1,20 @@
+name: Queue probe (temp)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/probe61.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo probe ${{ matrix.os }}
