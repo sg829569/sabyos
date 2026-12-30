@@ -385,17 +385,47 @@ def run():
            "GRUB_DISABLE_OS_PROBER=false\n")
 
     # 3a. Configure sudo password mode chosen on the installer check box page.
+    # Hotfix 61: add an explicit rule for the desktop user (polkit without
+    # local/active), so remote sessions such as Chrome Remote Desktop also
+    # work without a password prompt.
+    sudo_user = ""
+    try:
+        with open(os.path.join(root.rstrip("/"), "etc/passwd"), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.strip().split(":")
+                if len(parts) < 7:
+                    continue
+                try:
+                    uid = int(parts[2])
+                except ValueError:
+                    continue
+                if 1000 <= uid < 60000 and parts[6] not in ("/usr/sbin/nologin", "/bin/false"):
+                    sudo_user = parts[0]
+                    break
+    except OSError:
+        pass
     nopasswd_sudoers = (
         "# sabyOS: password-free sudo for members of the sudo group.\n"
         "# Change this in System Settings > sabyOS Sudo Password or with:\n"
         "#   sudo sabyos-sudo-password on\n"
         "%sudo ALL=(ALL:ALL) NOPASSWD: ALL\n"
     )
+    if sudo_user:
+        nopasswd_sudoers += "%s ALL=(ALL:ALL) NOPASSWD: ALL\n" % sudo_user
     nopasswd_polkit = (
-        "/* sabyOS: members of the sudo group can use admin apps without a password.\n"
+        "/* sabyOS: the desktop user and members of the sudo group can use admin apps\n"
+        "   without a password. Remote desktop sessions count too.\n"
         "   Change this in System Settings > sabyOS Sudo Password or with:\n"
         "     sudo sabyos-sudo-password on */\n"
         "polkit.addRule(function(action, subject) {\n"
+    )
+    if sudo_user:
+        nopasswd_polkit += (
+            "    if (subject.user == \"%s\") {\n"
+            "        return polkit.Result.YES;\n"
+            "    }\n" % sudo_user
+        )
+    nopasswd_polkit += (
         "    if ((subject.isInGroup(\"sudo\") || subject.isInGroup(\"wheel\")) &&\n"
         "        subject.local && subject.active) {\n"
         "        return polkit.Result.YES;\n"
@@ -405,12 +435,15 @@ def run():
     if "sudo-password" in selected:
         _remove(root, "etc/sudoers.d/90-sabyos-nopasswd")
         _remove(root, "etc/polkit-1/rules.d/49-sabyos-nopasswd.rules")
+        _remove(root, "etc/sabyos/sudo-password-user")
         _write(root, "etc/sabyos/sudo-password", "required\n")
         libcalamares.utils.debug("sabyOS: sudo will ask for the user password")
     else:
         _write(root, "etc/sudoers.d/90-sabyos-nopasswd", nopasswd_sudoers, 0o440)
         _write(root, "etc/polkit-1/rules.d/49-sabyos-nopasswd.rules", nopasswd_polkit, 0o644)
         _write(root, "etc/sabyos/sudo-password", "not-required\n")
+        if sudo_user:
+            _write(root, "etc/sabyos/sudo-password-user", sudo_user + "\n", 0o644)
         libcalamares.utils.debug("sabyOS: sudo and admin apps will not ask for a password")
 
     # 3a-2. Swap default: installed 4 GB (or smaller) PCs get a 2 GB disk swap

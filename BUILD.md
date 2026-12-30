@@ -572,6 +572,34 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 61 (1.6.0.60) files for a rebuild:** two new files and no new
+packages (2 files in the update feed). New files:
+`usr/local/bin/sabyos-bluetooth` (0755) and
+`usr/share/applications/sabyos-bluetooth.desktop` (0644). Changed files:
+`usr/local/bin/sabyos-roblox-sober` (Hotfix 61: new log file for every
+launch, Funkstrap `Versions` folder targets, `patch` command that patches
+the log wait in `Funkstrap.exe`; see Hotfix 60 for the shim),
+`usr/share/sabyos/roblox-sober-shim.exe` (4096 B, rebuilt with
+`python3 tools/make-roblox-shim.py`; writes
+`Roblox\logs\sabyos-sober-<pid>.log`), `usr/local/bin/sabyos-steam-free`
+(1.6.0.60: cwd fix for Linux games, `is_tool_app` hides Steam runtime
+tools, root `.sh` start scripts first, `bin` folders in `LD_LIBRARY_PATH`),
+`usr/local/bin/sabyos-sudo-password` (explicit desktop user in sudoers and
+polkit rules without `local`/`active`, saved user file, user detection,
+`enforce` updates old installs), `usr/local/bin/sabyos-user-mode` (passes
+the user to the sudo helper), `usr/local/bin/sabyos-installed-fix`
+(`ensure_bluetooth_support`, patches `/opt/.../Funkstrap.exe` as root),
+`usr/local/bin/sabyos-store-helper` (patches Funkstrap after install;
+`bluedevil` in the KDE Plasma extension), `usr/local/bin/sabyos-check-deps`
+(requires `sabyos-bluetooth`), `usr/local/bin/sabyos-report` (sudo mode,
+rule files and groups), `usr/lib/x86_64-linux-gnu/calamares/modules/
+sabyos-components/main.py` (explicit desktop user in the installer's
+sudoers and polkit rules), `usr/local/bin/sabyos-settings` (rebuilt
+433,280 B: Bluetooth card on the Network & Wi-Fi page),
+`src/settings/sabyos-settings.cpp`, the release notes,
+`etc/sabyos-release`, `tools/build-update-feed.py` and `src/settings`
+source. The ISO carries the two new files.
+
 **Hotfix 60 (1.6.0.59) files for a rebuild:** nine new files and no new
 packages (9 files in the update feed). New files:
 `usr/local/bin/sabyos-roblox-sober` (0755),

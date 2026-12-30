@@ -1,0 +1,512 @@
+#!/usr/bin/python3
+"""sabyOS Bluetooth (Hotfix 61).
+
+Connect Bluetooth devices (headphones, mouse, keyboard, phone...) on sabyOS.
+
+Usage:
+  sabyos-bluetooth gui                 open the Bluetooth pairing window (Start menu > Bluetooth)
+  sabyos-bluetooth status [--json]     show adapter, service and devices
+  sabyos-bluetooth list                list paired and connected devices
+  sabyos-bluetooth on | off            turn Bluetooth on or off (needs admin)
+  sabyos-bluetooth install-support     install bluez + bluedevil and start the service (needs admin)
+  sabyos-bluetooth scan [SECONDS]      search for nearby devices (bluetoothctl)
+  sabyos-bluetooth pair MAC            pair a device without a PIN (Just Works)
+  sabyos-bluetooth connect MAC         connect a paired device
+  sabyos-bluetooth disconnect MAC      disconnect a device
+  sabyos-bluetooth trust MAC           trust a device
+  sabyos-bluetooth forget MAC          remove a paired device
+
+The desktop window (Start menu > Bluetooth, or Settings > Network & Wi-Fi >
+Bluetooth) uses KDE's pairing wizard (bluedevil-wizard). It shows the PIN or
+passkey question when a device needs one. SABYOS_ROOT and
+SABYOS_BLUETOOTH_SYSFS are used by host tests only.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+PREFIX = os.environ.get("SABYOS_ROOT", "")
+SYSFS = os.environ.get("SABYOS_BLUETOOTH_SYSFS", "/sys/class/bluetooth")
+MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+ADMIN_HELPER = "/usr/local/bin/sabyos-admin-run"
+
+
+def which(name):
+    path = shutil.which(name)
+    if path:
+        return path
+    for base in ("/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin"):
+        cand = os.path.join(PREFIX + base, name) if PREFIX else os.path.join(base, name)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return ""
+
+
+def run(args, timeout=15, env=None):
+    try:
+        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace", timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL)
+        return proc.returncode, (proc.stdout or "").strip()
+    except Exception as exc:
+        return 127, str(exc)
+
+
+def is_root():
+    return os.geteuid() == 0 or bool(PREFIX)
+
+
+def adapters():
+    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(SYSFS, "hci*")))
+
+
+def support_missing():
+    missing = []
+    if not which("bluetoothctl"):
+        missing.append("bluez")
+    if not gui_tool():
+        missing.append("bluedevil")
+    return missing
+
+
+def gui_tool():
+    for name in ("bluedevil-wizard", "blueman-manager"):
+        path = which(name)
+        if path:
+            return [path]
+    if which("systemsettings"):
+        return [which("systemsettings"), "kcm_bluetooth"]
+    return []
+
+
+def gui_name():
+    if which("bluedevil-wizard"):
+        return "bluedevil"
+    if which("blueman-manager"):
+        return "blueman"
+    return "none"
+
+
+def service_state():
+    systemctl = which("systemctl")
+    if not systemctl:
+        return "unknown", "unknown"
+    rc, out = run([systemctl, "is-active", "bluetooth.service"], 6)
+    active = out.splitlines()[0].strip() if out else ""
+    if not active:
+        active = "active" if rc == 0 else "inactive"
+    rc2, out2 = run([systemctl, "is-enabled", "bluetooth.service"], 6)
+    enabled = out2.splitlines()[0].strip() if out2 else ""
+    if not enabled:
+        enabled = "enabled" if rc2 == 0 else "disabled"
+    return active, enabled
+
+
+def rfkill_blocked():
+    rfkill = which("rfkill")
+    if not rfkill:
+        return False
+    _rc, out = run([rfkill, "list", "bluetooth"], 5)
+    return "Soft blocked: yes" in out
+
+
+def power_state(has_adapter):
+    if not has_adapter:
+        return "unknown"
+    bt = which("bluetoothctl")
+    if not bt:
+        return "unknown"
+    _rc, out = run([bt, "show"], 6)
+    m = re.search(r"Powered:\s*(yes|no)", out, re.I)
+    if not m:
+        return "unknown"
+    return "on" if m.group(1).lower() == "yes" else "off"
+
+
+def list_devices(with_info=True):
+    """Return [{mac, name, paired, connected, trusted}] from bluetoothctl."""
+    bt = which("bluetoothctl")
+    if not bt or not adapters():
+        return []
+    _rc, out = run([bt, "devices"], 8)
+    devices = []
+    for line in out.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 2 or parts[0] != "Device":
+            continue
+        mac = parts[1]
+        if not MAC_RE.match(mac):
+            continue
+        dev = {"mac": mac, "name": parts[2] if len(parts) > 2 else mac,
+               "paired": False, "connected": False, "trusted": False}
+        if with_info:
+            _rc2, info = run([bt, "info", mac], 6)
+            m = re.search(r"^\s*Name:\s*(.+)$", info, re.M)
+            if m:
+                dev["name"] = m.group(1).strip()
+            dev["paired"] = bool(re.search(r"^\s*Paired:\s*yes", info, re.M))
+            dev["connected"] = bool(re.search(r"^\s*Connected:\s*yes", info, re.M))
+            dev["trusted"] = bool(re.search(r"^\s*Trusted:\s*yes", info, re.M))
+        devices.append(dev)
+    return devices
+
+
+def status_data():
+    missing = support_missing()
+    hcis = adapters()
+    active, enabled = service_state()
+    devices = list_devices()
+    paired = [d for d in devices if d["paired"]]
+    connected = [d for d in devices if d["connected"]]
+    gui = gui_tool()
+    return {
+        "ok": "bluez" not in missing,
+        "support_missing": missing,
+        "adapter": bool(hcis),
+        "adapters": hcis,
+        "service": active,
+        "enabled": enabled,
+        "powered": power_state(bool(hcis)),
+        "blocked": rfkill_blocked(),
+        "gui": gui_name(),
+        "dialog": bool(gui),
+        "paired": paired,
+        "connected": connected,
+        "devices": devices,
+    }
+
+
+def status_text():
+    st = status_data()
+    lines = ["Bluetooth"]
+    if st["support_missing"]:
+        lines.append("  support: not installed (missing: %s)" %
+                     ", ".join(st["support_missing"]))
+    else:
+        lines.append("  support: installed")
+    if st["adapters"]:
+        lines.append("  adapter: %s" % ", ".join(st["adapters"]))
+    else:
+        lines.append("  adapter: none found")
+    lines.append("  service: %s (%s)" % (st["service"], st["enabled"]))
+    lines.append("  power: %s" % st["powered"])
+    lines.append("  pairing window: %s" % st["gui"])
+    if st["paired"]:
+        lines.append("  paired: " + "; ".join(
+            "%s (%s)" % (d["name"], d["mac"]) for d in st["paired"]))
+    else:
+        lines.append("  paired: none")
+    if st["connected"]:
+        lines.append("  connected: " + "; ".join(
+            "%s (%s)" % (d["name"], d["mac"]) for d in st["connected"]))
+    return "\n".join(lines)
+
+
+def admin_run(args):
+    """Run this helper with admin rights (password-free sudo, else pkexec)."""
+    cmd = [sys.executable, os.path.abspath(__file__)] + list(args)
+    if os.path.isfile(ADMIN_HELPER) and os.access(ADMIN_HELPER, os.X_OK):
+        return run([ADMIN_HELPER] + cmd, 420)
+    for tool in ("pkexec", "sudo"):
+        path = which(tool)
+        if path:
+            if tool == "sudo" and not sys.stdin.isatty():
+                continue
+            return run([path] + cmd, 420)
+    return 1, "No administrator tool was found (sudo or pkexec)."
+
+
+def root_required():
+    if is_root():
+        return True
+    print("This change needs administrator rights. Run it with sudo or from Settings.")
+    return False
+
+
+def message_box(title, text):
+    for tool, args in (("kdialog", ["--title", title, "--error", text]),
+                       ("zenity", ["--error", "--title", title, "--text", text])):
+        path = which(tool)
+        if path:
+            try:
+                subprocess.Popen([path] + args, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return
+            except Exception:
+                pass
+    print(text, file=sys.stderr)
+
+
+def ensure_service():
+    """Enable and start bluetooth.service, unblock rfkill, power the adapter."""
+    rfkill = which("rfkill")
+    if rfkill:
+        run([rfkill, "unblock", "bluetooth"], 6)
+    systemctl = which("systemctl")
+    if systemctl:
+        run([systemctl, "unmask", "--runtime", "bluetooth.service"], 8)
+        run([systemctl, "enable", "bluetooth.service"], 20)
+        active, _enabled = service_state()
+        if active != "active":
+            run([systemctl, "start", "bluetooth.service"], 25)
+    if adapters():
+        time.sleep(0.3)
+        bt = which("bluetoothctl")
+        if bt:
+            run([bt, "power", "on"], 8)
+    return True
+
+
+def cmd_on():
+    if not root_required():
+        return 1
+    ensure_service()
+    print("Bluetooth is on.")
+    return 0
+
+
+def cmd_off():
+    if not root_required():
+        return 1
+    bt = which("bluetoothctl")
+    if bt and adapters():
+        run([bt, "power", "off"], 8)
+    rfkill = which("rfkill")
+    if rfkill:
+        run([rfkill, "block", "bluetooth"], 6)
+    print("Bluetooth is off.")
+    return 0
+
+
+def cmd_install_support():
+    if not root_required():
+        return 1
+    missing = support_missing()
+    if missing:
+        print("Missing Bluetooth support: " + ", ".join(missing))
+        packages = []
+        if "bluez" in missing:
+            packages.append("bluez")
+        if "bluedevil" in missing:
+            packages.append("bluedevil")
+        if not which("rfkill"):
+            packages.append("rfkill")
+        apt = which("apt-get")
+        if not apt:
+            print("apt-get was not found. Install these packages: " +
+                  " ".join(packages))
+            return 1
+        env = dict(os.environ)
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        run([apt, "update", "-o", "Acquire::http::Timeout=20",
+             "-o", "Acquire::https::Timeout=20", "-o", "Acquire::Retries=1"],
+            90, env=env)
+        rc, out = run([apt, "-y", "--no-install-recommends",
+                       "-o", "APT::Sandbox::User=root", "install"] + packages,
+                      300, env=env)
+        if out:
+            print(out[-3000:])
+        if rc != 0:
+            print("Could not install Bluetooth support. Connect the computer to "
+                  "the Internet (Wi-Fi or Ethernet) and try again.")
+            return 1
+        missing = support_missing()
+        if "bluez" in missing:
+            print("BlueZ is still missing. Connect the computer to the Internet "
+                  "(Wi-Fi or Ethernet) and try again.")
+            return 1
+    else:
+        print("Bluetooth support is already installed.")
+    ensure_service()
+    print("Bluetooth support is installed.")
+    return 0
+
+
+def cmd_gui():
+    if "bluez" in support_missing():
+        # Ask for admin rights once and install BlueZ + the KDE pairing wizard.
+        rc, out = admin_run(["install-support"])
+        if rc != 0 or "bluez" in support_missing():
+            message_box("Bluetooth",
+                        "Bluetooth support is not installed.\n\nOpen sabyOS "
+                        "Settings > Network & Wi-Fi and click Install Bluetooth "
+                        "support (needs Internet).")
+            return 1
+    active, _enabled = service_state()
+    if adapters() and (active != "active" or power_state(True) != "on"):
+        admin_run(["on"])
+    if not adapters():
+        message_box("Bluetooth",
+                    "No Bluetooth adapter was found.\n\nCheck that Bluetooth is "
+                    "on in the BIOS, or plug in a USB Bluetooth adapter.")
+        return 1
+    cmd = gui_tool()
+    if not cmd:
+        message_box("Bluetooth",
+                    "No Bluetooth pairing window was found.\n\nOpen sabyOS "
+                    "Settings > Network & Wi-Fi and click Install Bluetooth "
+                    "support.")
+        return 1
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception as exc:
+        message_box("Bluetooth", "Could not open the Bluetooth window: %s" % exc)
+        return 1
+    return 0
+
+
+def require_bluetooth():
+    if "bluez" in support_missing():
+        print("Bluetooth support is not installed. Run: sabyos-bluetooth install-support",
+              file=sys.stderr)
+        return False
+    if not adapters():
+        print("No Bluetooth adapter was found.", file=sys.stderr)
+        return False
+    return True
+
+
+def cmd_scan(seconds):
+    if not require_bluetooth():
+        return 1
+    bt = which("bluetoothctl")
+    try:
+        secs = max(1, min(int(seconds), 60))
+    except (TypeError, ValueError):
+        secs = 8
+    run([bt, "power", "on"], 8)
+    run([bt, "--timeout", str(secs), "scan", "on"], secs + 15)
+    devices = list_devices()
+    if not devices:
+        print("No Bluetooth devices were found. Put your device in pairing mode "
+              "and try again.")
+        return 1
+    for d in devices:
+        tags = []
+        if d["paired"]:
+            tags.append("paired")
+        if d["connected"]:
+            tags.append("connected")
+        suffix = ("  [" + ", ".join(tags) + "]") if tags else ""
+        print("%s  %s%s" % (d["mac"], d["name"], suffix))
+    return 0
+
+
+def cmd_pair(mac):
+    if not MAC_RE.match(mac):
+        print("Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)" % mac, file=sys.stderr)
+        return 2
+    if not require_bluetooth():
+        return 1
+    bt = which("bluetoothctl")
+    try:
+        proc = subprocess.Popen([bt], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace")
+        for line in ("power on", "agent NoInputNoOutput", "default-agent",
+                     "pair " + mac):
+            proc.stdin.write(line + "\n")
+            proc.stdin.flush()
+            time.sleep(0.4)
+        time.sleep(1.5)
+        proc.stdin.write("quit\n")
+        proc.stdin.flush()
+        out, _ = proc.communicate(timeout=35)
+    except Exception as exc:
+        print("Pairing failed: %s" % exc, file=sys.stderr)
+        return 1
+    if out:
+        print(out.strip()[-2000:])
+    _rc, info = run([bt, "info", mac], 6)
+    if re.search(r"^\s*Paired:\s*yes", info, re.M):
+        run([bt, "trust", mac], 8)
+        print("Paired %s. Use 'sabyos-bluetooth connect %s' to connect it." % (mac, mac))
+        return 0
+    print("Pairing did not finish. Devices that need a PIN or passkey must be "
+          "paired in the Bluetooth window (sabyos-bluetooth gui).")
+    return 1
+
+
+def cmd_device(action, mac):
+    if not MAC_RE.match(mac):
+        print("Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)" % mac, file=sys.stderr)
+        return 2
+    if not require_bluetooth():
+        return 1
+    bt = which("bluetoothctl")
+    verb = "remove" if action == "forget" else action
+    rc, out = run([bt, verb, mac], 25)
+    if out:
+        print(out)
+    bad = ("Failed" in out or "not available" in out or "not found" in out
+           or "No default controller" in out)
+    if bad or (rc != 0 and not out):
+        return 1
+    return 0
+
+
+def cmd_list():
+    devices = list_devices()
+    paired = [d for d in devices if d["paired"]]
+    connected = [d for d in devices if d["connected"]]
+    if not paired and not connected:
+        print("No paired Bluetooth devices.")
+        return 0
+    for d in devices:
+        if not (d["paired"] or d["connected"]):
+            continue
+        state = []
+        if d["paired"]:
+            state.append("paired")
+        if d["connected"]:
+            state.append("connected")
+        print("%s  %s  [%s]" % (d["mac"], d["name"], ", ".join(state)))
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd = argv[0]
+    if cmd == "status":
+        if "--json" in argv[1:]:
+            print(json.dumps(status_data()))
+        else:
+            print(status_text())
+        return 0
+    if cmd == "gui":
+        return cmd_gui()
+    if cmd == "on":
+        return cmd_on()
+    if cmd in ("off", "power-off"):
+        return cmd_off()
+    if cmd in ("install-support", "repair"):
+        return cmd_install_support()
+    if cmd == "list":
+        return cmd_list()
+    if cmd == "scan":
+        return cmd_scan(argv[1] if len(argv) > 1 else 8)
+    if cmd == "pair":
+        if len(argv) < 2:
+            print("Usage: sabyos-bluetooth pair MAC", file=sys.stderr)
+            return 2
+        return cmd_pair(argv[1])
+    if cmd in ("connect", "disconnect", "remove", "forget", "trust"):
+        if len(argv) < 2:
+            print("Usage: sabyos-bluetooth %s MAC" % cmd, file=sys.stderr)
+            return 2
+        return cmd_device(cmd, argv[1])
+    print("Usage: sabyos-bluetooth gui|status|list|on|off|install-support|"
+          "scan|pair|connect|disconnect|trust|forget", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

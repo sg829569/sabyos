@@ -1232,7 +1232,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (first == QLatin1String("--version") || first == QLatin1String("-v")) {
-        std::printf("sabyOS Magnifier 1.6.0.59 (C++17 / Qt5)\n");
+        std::printf("sabyOS Magnifier 1.6.0.60 (C++17 / Qt5)\n");
         return 0;
     }
 

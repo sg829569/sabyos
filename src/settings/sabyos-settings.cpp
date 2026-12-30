@@ -1246,6 +1246,30 @@ private:
         cl->addLayout(pwRow);
         body->addWidget(wifiCard);
 
+        // Hotfix 61: Bluetooth card (pair headphones, mouse, keyboard, phone).
+        QVBoxLayout *bl = nullptr;
+        QFrame *btCard = makeCard("Bluetooth", bl);
+        mBluetoothStatus = statusLabel("Checking Bluetooth...");
+        bl->addWidget(mBluetoothStatus);
+        bl->addWidget(hintLabel("Connect Bluetooth devices such as headphones, a mouse, a keyboard or a phone. "
+                                "Put the device in pairing mode, click Open Bluetooth devices and pick "
+                                "your device in the list."));
+        auto *btRow = new QHBoxLayout();
+        mBluetoothOpen = new QPushButton("Open Bluetooth devices");
+        mBluetoothOpen->setObjectName("primary");
+        mBluetoothOpen->setToolTip("Open the Bluetooth pairing window and search for nearby devices.");
+        mBluetoothOpen->setEnabled(false);
+        mBluetoothInstall = new QPushButton("Install Bluetooth support");
+        mBluetoothInstall->setToolTip("Install BlueZ and the KDE Bluetooth pairing window (needs Internet).");
+        mBluetoothInstall->setEnabled(false);
+        btRow->addWidget(mBluetoothOpen);
+        btRow->addWidget(mBluetoothInstall);
+        btRow->addStretch(1);
+        bl->addLayout(btRow);
+        mBluetoothHint = hintLabel("Paired devices: none");
+        bl->addWidget(mBluetoothHint);
+        body->addWidget(btCard);
+
         QVBoxLayout *ml = nullptr;
         QFrame *macCard = makeCard("Private MAC address", ml);
         mMacRandom = new QCheckBox("Use a private MAC address for Wi-Fi");
@@ -1313,7 +1337,116 @@ private:
         connect(mWifiPassword, &QLineEdit::returnPressed, this, [this] { connectWifi(); });
         connect(mWifiConnect, &QPushButton::clicked, this, [this] { connectWifi(); });
         connect(mNetSupportBtn, &QPushButton::clicked, this, [this] { installNetworkSupport(); });
+        connect(mBluetoothOpen, &QPushButton::clicked, this, [this] { openBluetooth(); });
+        connect(mBluetoothInstall, &QPushButton::clicked, this, [this] { installBluetoothSupport(); });
         return page;
+    }
+
+    void refreshBluetooth() {
+        if (!mBluetoothStatus || mBluetoothBusy) return;
+        QString out = runSync({helperPath("sabyos-bluetooth"), "status", "--json"}, 7000);
+        QJsonObject o = lastJson(out);
+        if (out.isEmpty() || o.isEmpty()) {
+            mBluetoothStatus->setText("Bluetooth helper is missing. Install the latest sabyOS update.");
+            mBluetoothHint->setText("Paired devices: none");
+            mBluetoothOpen->setEnabled(false);
+            mBluetoothInstall->setEnabled(false);
+            mBluetoothInstall->setVisible(false);
+            return;
+        }
+        bool ok = o.value("ok").toBool(false);
+        bool adapter = o.value("adapter").toBool(false);
+        QString powered = o.value("powered").toString("unknown");
+        QString service = o.value("service").toString("unknown");
+        bool dialog = o.value("dialog").toBool(false);
+        mBluetoothOpen->setEnabled(ok && adapter && dialog);
+        mBluetoothInstall->setEnabled(!mBluetoothBusy && !ok);
+        mBluetoothInstall->setVisible(!ok);
+        if (!ok) {
+            mBluetoothStatus->setText("Bluetooth support is not installed.");
+            mBluetoothHint->setText("Click Install Bluetooth support to add BlueZ and the KDE Bluetooth window. "
+                                    "This needs Internet (Wi-Fi or Ethernet).");
+            return;
+        }
+        if (!adapter) {
+            mBluetoothStatus->setText("No Bluetooth adapter was found.");
+            mBluetoothHint->setText("Check that Bluetooth is on in the BIOS, or plug in a USB Bluetooth adapter. "
+                                    "Paired devices: none");
+            return;
+        }
+        if (powered == "off")
+            mBluetoothStatus->setText("Bluetooth is off. Open Bluetooth devices to turn it on.");
+        else if (powered == "unknown")
+            mBluetoothStatus->setText("Bluetooth adapter found.");
+        else
+            mBluetoothStatus->setText("Bluetooth is on.");
+        QStringList paired;
+        const QJsonArray arr = o.value("paired").toArray();
+        for (const QJsonValue &v : arr) {
+            QJsonObject d = v.toObject();
+            QString name = d.value("name").toString();
+            QString mac = d.value("mac").toString();
+            if (name.isEmpty()) name = mac;
+            paired.append(name + (mac.isEmpty() ? QString() : " (" + mac + ")"));
+        }
+        QStringList connected;
+        const QJsonArray conn = o.value("connected").toArray();
+        for (const QJsonValue &v : conn) {
+            QJsonObject d = v.toObject();
+            QString name = d.value("name").toString();
+            if (name.isEmpty()) name = d.value("mac").toString();
+            connected.append(name);
+        }
+        QString hint = paired.isEmpty() ? "Paired devices: none" : "Paired devices: " + paired.join(", ");
+        if (!connected.isEmpty()) hint += ". Connected: " + connected.join(", ");
+        mBluetoothHint->setText(hint);
+        appendLog("Bluetooth: adapter found, service " + (service.isEmpty() ? QString("unknown") : service) +
+                  ", power " + powered + ".");
+    }
+
+    void openBluetooth() {
+        appendLog("Opening Bluetooth devices...");
+        if (!QProcess::startDetached(helperPath("sabyos-bluetooth"), {"gui"})) {
+            QMessageBox::warning(this, "Bluetooth",
+                                 "Could not open the Bluetooth window. Install the latest sabyOS update and try again.");
+            return;
+        }
+        QTimer::singleShot(3000, this, [this] { refreshBluetooth(); });
+    }
+
+    void installBluetoothSupport() {
+        if (mBluetoothBusy) return;
+        if (QMessageBox::question(this, "Install Bluetooth support",
+                                  "Install Bluetooth support (BlueZ and the KDE Bluetooth pairing window)?\n\n"
+                                  "This needs Internet (Wi-Fi or Ethernet).",
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-bluetooth"), "install-support"},
+                             "Administrator password",
+                             "Enter the password for %1\nto install Bluetooth support:", cmd, stdinData)) {
+            return;
+        }
+        mBluetoothBusy = true;
+        mBluetoothStatus->setText("Installing Bluetooth support... This can take a few minutes.");
+        mBluetoothOpen->setEnabled(false);
+        mBluetoothInstall->setEnabled(false);
+        appendLog("$ sudo sabyos-bluetooth install-support");
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mBluetoothBusy = false;
+            QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code == 0) {
+                appendLog("Bluetooth support installed.");
+            } else {
+                appendLog("Bluetooth support was not installed.");
+                QMessageBox::warning(this, "Bluetooth support",
+                                     "Bluetooth support was not installed.\n\n" +
+                                         (cleaned.isEmpty() ? "Check the Internet connection and try again." : cleaned));
+            }
+            refreshBluetooth();
+        });
     }
 
     void updateNetworkButtons() {
@@ -1435,6 +1568,7 @@ private:
     void refreshNetwork() {
         if (!mWifiStatus || mNetBusy) return;
         refreshRandomMac();
+        refreshBluetooth();
         mWifiRefresh->setEnabled(false);
         mWifiRefresh->setText("Checking...");
         QString out = runSync({helperPath("sabyos-network-setup"), "status"}, 9000);
@@ -2725,6 +2859,11 @@ private:
     QLabel *mNetSummary = nullptr;
     QLabel *mNetSupportStatus = nullptr;
     QPushButton *mNetSupportBtn = nullptr;
+    bool mBluetoothBusy = false;
+    QLabel *mBluetoothStatus = nullptr;
+    QLabel *mBluetoothHint = nullptr;
+    QPushButton *mBluetoothOpen = nullptr;
+    QPushButton *mBluetoothInstall = nullptr;
 
     bool mUpdateLoginCur = true;
     bool mUpdateBootCur = true;

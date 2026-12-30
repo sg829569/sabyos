@@ -1457,6 +1457,42 @@ HOTFIX60 = (
     '/etc/sabyos-release are version 1.6.0.59.'
 )
 
+HOTFIX61 = (
+    'Hotfix 61 (sabyOS 1.6.0.60): Funkstrap now starts Roblox, the Steam '
+    'Games app starts Linux games without the list index error and hides '
+    'Steam runtime tools, the no-password sudo setting works in remote '
+    'sessions, and sabyOS has Bluetooth. Funkstrap still showed "Roblox '
+    'failed to launch." because Wine\'s .NET FileSystemWatcher never reports '
+    'the new Roblox log file, so Funkstrap waited 15 seconds and showed the '
+    'error. sabyos-roblox-sober now writes a new log file for every launch, '
+    'replaces RobloxPlayerBeta.exe in the Funkstrap Versions folder too, and '
+    'patches the log wait in Funkstrap.exe (same file size, backup '
+    'Funkstrap.exe.sabyos-orig): the wait is 0.25 seconds and the error '
+    'branch is skipped. The Store copy in /opt is patched as root at boot and '
+    'after a new Store install; the copies in the Wine profiles are patched '
+    'before Funkstrap starts. Steam Games (no Steam needed) no longer fails '
+    'with "Could not start the game: list index out of range" for Linux '
+    'games, uses start scripts such as hl2.sh first, adds the game bin '
+    'folder to LD_LIBRARY_PATH (libmimalloc.so for Portal and Half-Life 2) '
+    'and hides Steam Linux Runtime, Proton, SteamVR and Steamworks Shared '
+    'from the list. Games that use Steam DRM or online multiplayer still '
+    'need Steam. The no-sudo-password setting now writes the desktop user '
+    'directly in the sudoers rule and in the polkit rule without the '
+    'local/active check, so Wi-Fi, Wi-Fi scans, Steam and other admin actions '
+    'work in Chrome Remote Desktop and other remote sessions too; the user '
+    'is saved in /etc/sabyos/sudo-password-user, old installs update the '
+    'rules at boot and the installer writes the same rules. New Bluetooth '
+    'app (Start menu > Bluetooth) opens the KDE pairing window '
+    '(bluedevil-wizard); sabyOS Settings > Network & Wi-Fi has a Bluetooth '
+    'card with the adapter state, paired devices, Open Bluetooth devices and '
+    'Install Bluetooth support (BlueZ and bluedevil); sabyos-bluetooth also '
+    'has status, scan, pair, connect, disconnect, trust, forget, on and off. '
+    'sabyos-installed-fix enables bluetooth.service and clears a soft rfkill '
+    'block at boot, and the KDE Plasma extension includes bluedevil. '
+    'Stable and beta update feeds and /etc/sabyos-release are version '
+    '1.6.0.60.'
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1487,7 +1523,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1531,7 +1567,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.59"
+    version = "1.6.0.60"
     codename = "Green Bloom"
     released = "2026-12-30"
     if os.path.isdir(files_dir):

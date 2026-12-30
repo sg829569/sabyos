@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Bluetooth
+Comment=Connect a Bluetooth device (headphones, mouse, keyboard, phone)
+Exec=/usr/local/bin/sabyos-bluetooth gui
+Icon=bluetooth
+Terminal=false
+Categories=System;Settings;Network;
+Keywords=bluetooth;wireless;pair;headphones;mouse;keyboard;phone;

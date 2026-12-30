@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""sabyOS Steam Games (no Steam needed) - Hotfix 60.
+"""sabyOS Steam Games (no Steam needed) - Hotfix 60, 61.
 
 Play the games in your Steam library on sabyOS without starting the Steam
 app. sabyOS reads the Steam library folders and starts each game directly:
@@ -25,6 +25,8 @@ Good to know:
   * Games that use Steam DRM or Steam networking (most online multiplayer
     games) still need Steam. Single-player games with no Steam DRM start
     without it.
+  * Steam runtime tools (Steam Linux Runtime, Proton, SteamVR, Steamworks
+    Shared...) are hidden from the list. They are not games.
 """
 import glob
 import os
@@ -37,8 +39,28 @@ import sys
 import time
 
 APP_TITLE = "Steam Games (no Steam needed)"
-VERSION = "1.6.0.59"
+VERSION = "1.6.0.60"
 LOCKDOWN_FIX = "/usr/local/bin/sabyos-lockdown-fix"
+
+# Steam runtime and compatibility tools are in steamapps like games, but
+# they are not games. Hide them from the list.
+TOOL_APPIDS = {"228980", "1070560", "1391110", "1628350"}
+TOOL_WORDS = (
+    "steam linux runtime", "steamlinuxruntime", "steam runtime",
+    "steamworks", "proton", "steamvr", "steam controller",
+    "steam link", "steam play", "steam streaming", "steam 360",
+    "steam client", "steam dedicated server",
+)
+SKIP_ELF_PREFIXES = (
+    "vulkaninfo", "entry-point", "pressure-vessel", "pressure_vessel",
+    "run-in-steamrt", "steam-launch-wrapper", "steam-runtime", "reaper",
+    "crash", "unins", "unitycrashhandler", "steamerrorreporter",
+    "setup", "install", "uninstall", "redist", "prereq",
+)
+SKIP_SCRIPT_WORDS = (
+    "setup", "install", "uninstall", "unins", "crash", "redist",
+    "prereq", "dedicated", "server", "config", "readme", "test",
+)
 
 SKIP_DIR_WORDS = (
     "redist", "support", "_commonredist", "easyanticheat", "battleye",
@@ -276,6 +298,7 @@ def pick_program(game):
         return None, "missing"
     exes = []
     elfs = []
+    scripts = []
     for path in _walk_files(directory):
         name = os.path.basename(path)
         low = name.lower()
@@ -290,6 +313,14 @@ def pick_program(game):
             if low in SKIP_EXE_NAMES or any(low.startswith(w) for w in SKIP_EXE_PREFIXES):
                 continue
             exes.append((_score(path, rel, game["name"], st.st_size), path))
+        elif low.endswith(".sh") and rel.count(os.sep) <= 1 and st.st_size >= 4:
+            # A start script in the game folder is the best entry point.
+            # Source games (Portal, Half-Life 2...) use hl2.sh, which sets
+            # LD_LIBRARY_PATH to the bin folder (libmimalloc.so and more).
+            if any(w in low for w in SKIP_SCRIPT_WORDS):
+                continue
+            scripts.append((_score(path, rel, game["name"], st.st_size, True) + 60.0,
+                            path))
         elif st.st_size >= 4 and (st.st_mode & 0o111):
             try:
                 with open(path, "rb") as fh:
@@ -298,15 +329,27 @@ def pick_program(game):
                 continue
             if magic != b"\x7fELF":
                 continue
-            if any(low.startswith(w) for w in ("unitycrashhandler", "crash",
-                                               "unins", "steamerrorreporter")):
+            if any(low.startswith(w) for w in SKIP_ELF_PREFIXES):
                 continue
             elfs.append((_score(path, rel, game["name"], st.st_size, True), path))
-    if elfs:
-        return max(elfs)[1], "linux"
+    linux = scripts + elfs
+    if linux:
+        return max(linux)[1], "linux"
     if exes:
         return max(exes)[1], "windows"
     return None, "missing"
+
+
+def is_tool_app(appid, name, installdir):
+    """True for Steam runtime, Proton and other helper apps (not games)."""
+    if str(appid) in TOOL_APPIDS:
+        return True
+    low_dir = (installdir or "").lower()
+    text = ("%s %s" % (name or "", low_dir)).lower()
+    if any(w in text for w in TOOL_WORDS):
+        return True
+    return low_dir.startswith(("steamlinuxruntime", "steamworks", "proton",
+                               "steamvr", "steam controller", "steamlink"))
 
 
 def find_games(roots=None):
@@ -325,9 +368,7 @@ def find_games(roots=None):
             installdir = str(get_ci(state, "installdir", "")).strip()
             if not appid.isdigit() or not installdir or appid in seen:
                 continue
-            if appid == "228980":  # Steamworks Common Redistributables
-                continue
-            if "proton" in name.lower():
+            if is_tool_app(appid, name, installdir):
                 continue
             seen.add(appid)
             directory = os.path.join(steamapps, "common", installdir)
@@ -476,6 +517,22 @@ def build_launch(game, args=None, roots=None):
     root = game["root"]
     env = {"SteamAppId": game["appid"], "SteamGameId": game["appid"]}
     if game.get("kind") == "linux":
+        # Linux games keep their private libraries next to the program
+        # (Portal: bin/libmimalloc.so). Add these folders to LD_LIBRARY_PATH,
+        # so the game also starts without its .sh start script.
+        game_dir = os.path.dirname(exe)
+        lib_dirs = [d for d in (os.path.join(game_dir, "bin"),
+                                os.path.join(game_dir, "bin", "linux64"),
+                                os.path.join(game_dir, "bin", "x64"),
+                                os.path.join(game_dir, "lib"),
+                                os.path.join(game_dir, "lib64"),
+                                os.path.join(game_dir, "libs"))
+                    if os.path.isdir(d)]
+        prev = os.environ.get("LD_LIBRARY_PATH", "")
+        if lib_dirs:
+            env["LD_LIBRARY_PATH"] = ":".join(lib_dirs + ([prev] if prev else []))
+        if exe.lower().endswith(".sh") and not os.access(exe, os.X_OK):
+            return ["/bin/sh", exe] + args, env, "linux", os.path.basename(exe)
         return [exe] + args, env, "linux", os.path.basename(exe)
     compat = os.path.join(root, "steamapps", "compatdata", game["appid"])
     env.update({
@@ -533,9 +590,18 @@ def launch_game(game, args=None, dry_run=False, roots=None):
                 time.strftime("%Y-%m-%d %H:%M:%S"), game["name"], kind, detail,
                 " ".join(shlex.quote(a) for a in argv))).encode("utf-8"))
             out.flush()
+            if kind == "proton" and len(argv) > 2:
+                program = argv[2]
+            elif kind == "wine" and len(argv) > 1:
+                program = argv[1]
+            elif kind == "linux" and len(argv) > 1 and argv[0] == "/bin/sh":
+                program = argv[1]
+            else:
+                program = argv[0]
+            cwd = os.path.dirname(program) or home_dir()
             subprocess.Popen(argv, env=full_env, stdin=subprocess.DEVNULL,
                              stdout=out, stderr=out, start_new_session=True,
-                             cwd=os.path.dirname(argv[2] if kind == "proton" else argv[1]))
+                             cwd=cwd)
         finally:
             out.close()
     except Exception as exc:

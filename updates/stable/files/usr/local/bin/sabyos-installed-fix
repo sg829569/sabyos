@@ -3565,6 +3565,57 @@ def ensure_community_windows_runtimes(root="/"):
             os.chmod(marker, 0o644)
         except OSError:
             pass
+    # Hotfix 61: Wine's .NET FileSystemWatcher never reports the Roblox log
+    # file, so Funkstrap showed "Roblox failed to launch.". Patch the IL in
+    # the root-owned Store copy as root (the user helper patches the copies
+    # in the Wine profiles).
+    helper = os.path.join(root.rstrip("/"), "usr/local/bin/sabyos-roblox-sober")
+    if os.path.isfile(helper) and os.access(helper, os.X_OK):
+        try:
+            subprocess.run([helper, "patch", "--quiet", exe],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)
+        except Exception:
+            pass
+
+
+def ensure_bluetooth_support():
+    """Hotfix 61: enable bluetooth.service and unblock Bluetooth at boot.
+
+    BlueZ comes from the image, Plug and Play, or 'sabyos-bluetooth
+    install-support'. With the service enabled, the KDE Bluetooth applet,
+    Start menu > Bluetooth and Settings > Network & Wi-Fi > Bluetooth work
+    after a reboot. A soft rfkill block from the live USB or an old install
+    is cleared.
+    """
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    unit = None
+    for rel in ("lib/systemd/system/bluetooth.service",
+                "usr/lib/systemd/system/bluetooth.service"):
+        if os.path.isfile(root + "/" + rel):
+            unit = rel
+            break
+    if not unit or os.environ.get("SABYOS_NO_SYSTEMCTL") == "1":
+        return
+    systemctl = shutil.which("systemctl")
+    if systemctl and (root or os.path.isdir("/run/systemd/system")):
+        for args in (("unmask", "--runtime", "bluetooth.service"),
+                     ("enable", "bluetooth.service"),
+                     ("start", "bluetooth.service")):
+            try:
+                subprocess.run([systemctl] + list(args), timeout=25,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+    rfkill = shutil.which("rfkill")
+    if rfkill:
+        try:
+            subprocess.run([rfkill, "unblock", "bluetooth"], timeout=10,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
 
 def _safe_call(func, *args):
@@ -3602,7 +3653,8 @@ def main():
                  ensure_wifi_stable_mac,
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
                  ensure_wine_uxtheme, ensure_lockdown_watch,
-                 ensure_low_ram_swap, ensure_roblox_sober, ensure_expert_linux):
+                 ensure_low_ram_swap, ensure_roblox_sober, ensure_expert_linux,
+                 ensure_bluetooth_support):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

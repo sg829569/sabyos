@@ -334,6 +334,25 @@ def plasma_login_section():
                        % (rel, oct(stat.S_IMODE(st.st_mode)), st.st_uid,
                           bits or " NO-SETUID"))
     lines.append("  admin helper permissions: %s" % " | ".join(helpers))
+    sudo_mode = read_text("/etc/sabyos/sudo-password").strip() or "(missing)"
+    sudo_user = read_text("/etc/sabyos/sudo-password-user").strip() or "(none)"
+    lines.append("  sudo password mode: %s | saved desktop user: %s" % (sudo_mode, sudo_user))
+    for path in ("/etc/sudoers.d/90-sabyos-nopasswd",
+                 "/etc/polkit-1/rules.d/49-sabyos-nopasswd.rules",
+                 "/etc/sudoers.d/90-sabyos-live",
+                 "/etc/polkit-1/rules.d/49-sabyos-live.rules"):
+        text = read_text(path)
+        if not text:
+            lines.append("  %s: missing" % path)
+            continue
+        lines.append("  %s: present" % path)
+        rules = [ln.strip() for ln in text.splitlines()
+                 if ln.strip() and not ln.strip().startswith(("#", "/*", "*", "//"))]
+        lines.extend("    " + ln[:180] for ln in rules[:10])
+    if which_cmd("id"):
+        lines.append("  id: %s" % run(["id"], 6))
+    if which_cmd("groups"):
+        lines.append("  groups: %s" % run(["groups"], 6))
     alog = read_text("/var/lib/sabyos/admin-helpers.log")
     if alog:
         lines.append("  admin-helpers.log (last lines):")

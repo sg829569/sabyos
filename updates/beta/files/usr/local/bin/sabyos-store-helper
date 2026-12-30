@@ -306,7 +306,7 @@ install_extension() {
     EXT="$1"
     PACKAGES=""
     case "$EXT" in
-        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils rtkit" ;;
+        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa bluedevil polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils rtkit" ;;
         desktop-lxde) PACKAGES="lxde-core lxterminal lxsession-logout lxrandr" ;;
         office) PACKAGES="libreoffice-writer libreoffice-calc libreoffice-impress" ;;
         dev) PACKAGES="build-essential git python3-pip python3-venv" ;;
@@ -531,6 +531,11 @@ install_windows_community_app() {
         # Hotfix 48: Funkstrap uses Microsoft Edge WebView2 too.
         printf '%s\n' "Microsoft Edge WebView2 Runtime (x64)" > "$dest/.sabyos-needs-webview2"
         chmod 644 "$dest/.sabyos-needs-webview2"
+        # Hotfix 61: patch the 15 second log wait in Funkstrap.exe now, so a
+        # fresh install works before the next boot.
+        if [ -x /usr/local/bin/sabyos-roblox-sober ]; then
+            /usr/local/bin/sabyos-roblox-sober patch --quiet "$dest/$EXE" >/dev/null 2>&1 || true
+        fi
     fi
     cat > "$dest/run" <<RUN
 #!/bin/sh

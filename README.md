@@ -315,6 +315,62 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 61 (sabyOS 1.6.0.60):** **Funkstrap starts Roblox, Steam games
+run, no-password sudo works in remote sessions and Bluetooth works.**
+
+- **Funkstrap "Roblox failed to launch." (still broken after Hotfix 60).**
+  Wine's .NET `FileSystemWatcher` never reports the new Roblox log file, so
+  Funkstrap waited 15 seconds and showed the error, although the log file
+  was there. `sabyos-roblox-sober` now writes a new log file for every
+  launch (`Roblox\logs\sabyos-sober-<pid>.log`), replaces
+  `RobloxPlayerBeta.exe` in the Funkstrap `Versions` folder too, and patches
+  the log wait in `Funkstrap.exe` (same file size, backup
+  `Funkstrap.exe.sabyos-orig`): the wait is 0.25 seconds and the error
+  branch is skipped. The Windows shim is a 4096-byte file with a new log
+  name for every launch. `sabyos-installed-fix` patches the root-owned Store
+  copy in `/opt/sabyos-community/funkstrap/Funkstrap.exe` at boot and
+  `sabyos-store-helper` patches it after a new Store install. The helper
+  (`sabyos-roblox-sober patch [FILE...]`) patches the copy in every Wine
+  profile before Funkstrap starts.
+- **Steam Games (no Steam needed).** The error "Could not start the game:
+  list index out of range" for Linux games is fixed. Steam runtime tools
+  (Steam Linux Runtime, Proton, SteamVR, Steamworks Shared...) are hidden
+  from the list. Start scripts such as `hl2.sh` are used first (also when
+  they are not executable), and the game `bin` folders are added to
+  `LD_LIBRARY_PATH`, so `libmimalloc.so` and other game libraries load
+  (Portal, Half-Life 2). Games that use Steam DRM or online multiplayer
+  still need Steam.
+- **No-password sudo setting (Settings > Accounts).** The saved rule now
+  names the desktop user directly in `/etc/sudoers.d/90-sabyos-nopasswd`
+  and in `/etc/polkit-1/rules.d/49-sabyos-nopasswd.rules`, without the
+  `local`/`active` check, so Wi-Fi, Wi-Fi scans, Steam and other admin
+  actions work in Chrome Remote Desktop and other remote sessions too. The
+  user is saved in `/etc/sabyos/sudo-password-user`; the helper finds it
+  from the argument, the saved file, `SUDO_USER`, `PKEXEC_UID`,
+  `/etc/sabyos/user-mode` or `/etc/passwd`. `sabyos-sudo-password enforce`
+  updates old installs at boot, `sabyos-user-mode` passes the user, the
+  installer writes the same rules, and `sabyOS Report` shows the sudo mode,
+  the rule files and the groups of the user.
+- **Bluetooth.** New app `/usr/local/bin/sabyos-bluetooth` and Start menu
+  entry "Bluetooth" (`sabyos-bluetooth.desktop`): `gui` opens KDE's pairing
+  window (`bluedevil-wizard`), or `blueman-manager` when installed.
+  Commands: `status [--json]`, `list`, `scan [SECONDS]`, `pair MAC`,
+  `connect MAC`, `disconnect MAC`, `trust MAC`, `forget MAC`, `on`, `off`,
+  `install-support` (installs `bluez` and `bluedevil` with apt, enables and
+  starts `bluetooth.service`, clears the rfkill block, powers the adapter
+  on). Settings > Network & Wi-Fi has a new Bluetooth card with the adapter
+  state, paired devices, "Open Bluetooth devices" and "Install Bluetooth
+  support" (the button is shown when support is missing).
+  `sabyos-installed-fix` enables `bluetooth.service` and clears a soft
+  rfkill block at boot (`ensure_bluetooth_support`), the Store KDE Plasma
+  extension includes `bluedevil`, and `sabyos-check-deps` requires the new
+  helper. Rebuilt `sabyos-settings` 433,280 B.
+- Not verified on the laptop hardware. The Funkstrap patch was checked with
+  Wine 11 in the sabyOS rootfs (`Funkstrap.exe -player` exits with code 0,
+  the log says "Got log file as" and the Sober launcher is called); Steam,
+  sudo and Bluetooth were checked with host tests; Settings was checked
+  offscreen.
+
 **Hotfix 60 (sabyOS 1.6.0.59):** **LOCKDOWN Protocol crash, Funkstrap Roblox,
 Magnify Full screen, Expert Linux and Steam games without Steam.**
 

@@ -1,31 +1,47 @@
 #!/usr/bin/python3
-"""sabyOS Roblox on Wine through Sober (Hotfix 60).
+"""sabyOS Roblox on Wine through Sober (Hotfix 60, 61).
 
-Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe in
-<prefix>/drive_c/users/<user>/AppData/Local/Roblox/Versions/<version>/ and
-waits 15 seconds for a new *.log file in .../Roblox/logs. Roblox Player
+Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe and waits 15 seconds
+for a NEW *.log file in %LOCALAPPDATA%\\Roblox\\logs. Funkstrap keeps its
+Roblox files in
+  <prefix>/drive_c/users/<user>/AppData/Local/Funkstrap/Versions/<version>/
+(older bootstrappers use .../Roblox/Versions/<version>/). Roblox Player
 cannot run under Wine (Roblox Hyperion anti-cheat stops it), so Funkstrap
 showed "Roblox failed to launch.".
 
 This helper puts a small Windows shim (roblox-sober-shim.exe) in place of
-RobloxPlayerBeta.exe in every Wine profile. The real file is kept as
+every RobloxPlayerBeta.exe in every Wine profile. The real file is kept as
 RobloxPlayerBeta.exe.sabyos-orig. The shim writes
-...\\Roblox\\logs\\sabyos-sober.log and starts "sabyos-roblox-sober launch"
-with Wine's start.exe /unix. launch starts Sober (Flatpak
-org.vinegarhq.Sober), the Linux Roblox runtime, so the Funkstrap Play button
-starts real Roblox. sabyos-funkstrap-bridge still controls the Roblox window.
+  %LOCALAPPDATA%\\Roblox\\logs\\sabyos-sober-<pid>.log
+(a new file name on every launch, so Funkstrap sees a new log file each
+time) and starts "sabyos-roblox-sober launch" with Wine's start.exe /unix.
+launch starts Sober (Flatpak org.vinegarhq.Sober), the Linux Roblox runtime,
+so the Funkstrap Play button starts real Roblox. sabyos-funkstrap-bridge
+still controls the Roblox window.
+
+Wine's .NET FileSystemWatcher never reports the new log file, so Funkstrap
+waits 15 seconds and then shows "Roblox failed to launch." even when the
+log file is there. This helper patches the two small IL spots in
+Bloxstrap.dll inside Funkstrap.exe (same file size, backup
+Funkstrap.exe.sabyos-orig): the 15 second wait becomes 0.25 seconds and
+the error branch is always skipped. The installed copy in the Wine
+profile and /opt/sabyos-community/funkstrap/Funkstrap.exe (as root) are
+both patched.
 
 Usage:
   sabyos-roblox-sober ensure [--quiet]   replace real RobloxPlayerBeta.exe
   sabyos-roblox-sober watch              repeat it (autostart, after updates)
   sabyos-roblox-sober launch             start Sober (called by the shim)
+  sabyos-roblox-sober patch [FILE...]    patch Funkstrap.exe (or all found)
   sabyos-roblox-sober status             show the shim state
 """
 import fcntl
 import glob
 import os
+import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -80,13 +96,32 @@ def wine_prefixes():
     return found
 
 
-def roblox_targets():
-    """Return every RobloxPlayerBeta.exe inside the user's Wine profiles."""
-    targets = []
+def local_dirs():
+    """Every <prefix>/drive_c/users/<user>/AppData/Local folder."""
+    found = []
     for prefix in wine_prefixes():
         for path in sorted(glob.glob(os.path.join(
-                prefix, "drive_c", "users", "*", "AppData", "Local", "Roblox",
-                "Versions", "*", "RobloxPlayerBeta.exe"))):
+                prefix, "drive_c", "users", "*", "AppData", "Local"))):
+            if os.path.isdir(path) and path not in found:
+                found.append(path)
+    return found
+
+
+def roblox_targets():
+    """Return every RobloxPlayerBeta.exe in the user's Wine profiles.
+
+    Funkstrap uses AppData/Local/Funkstrap/Versions/<version>/, other
+    bootstrappers use AppData/Local/Roblox/Versions/<version>/, so look
+    under every AppData/Local folder.
+    """
+    targets = []
+    for local in local_dirs():
+        for path in sorted(glob.glob(os.path.join(
+                local, "Versions", "*", "RobloxPlayerBeta.exe"))):
+            if os.path.isfile(path) and path not in targets:
+                targets.append(path)
+        for path in sorted(glob.glob(os.path.join(
+                local, "*", "Versions", "*", "RobloxPlayerBeta.exe"))):
             if os.path.isfile(path) and path not in targets:
                 targets.append(path)
     return targets
@@ -100,6 +135,112 @@ def read_bytes(path, limit=8 * 1024 * 1024):
         return b""
 
 
+# Bootstrapper::StartRoblox in Funkstrap 1.2.0 (Bloxstrap.dll, stored
+# uncompressed in the Funkstrap.exe .NET bundle):
+#   ldc.r8 15.0; call TimeSpan.FromSeconds; callvirt WaitOne(TimeSpan); pop
+#   ldloc.0; ldfld logFileName; call String.IsNullOrEmpty; brfalse.s ELSE
+# The patch sets the double to 0.25 and replaces
+#   ldloc.0; ldfld logFileName; call IsNullOrEmpty  (11 bytes)
+# with "ldc.i4.0; nop x10" (stack neutral) so brfalse.s always jumps to
+# the success block "Got log file as ...".
+FUNK_RE = re.compile(
+    rb"\x23(.{8})\x28(.{4})\x6f(.{4})\x26(.{11})\x2c(.)",
+    re.DOTALL)
+FUNK_WAIT = struct.pack("<d", 0.25)
+FUNK_NO_CALL = b"\x16" + b"\x00" * 10
+_funk_cache = {}
+
+
+def _funk_classify(data):
+    """Return (state, new_data); state is patch, patched or unknown."""
+    matches = list(FUNK_RE.finditer(data))
+    if len(matches) != 1:
+        return "unknown", None
+    m = matches[0]
+    wait = data[m.start(1):m.end(1)]
+    seq = data[m.start(4):m.end(4)]
+    if wait == FUNK_WAIT and seq == FUNK_NO_CALL:
+        return "patched", None
+    if (len(wait) == 8 and struct.unpack("<d", wait)[0] == 15.0
+            and seq[:2] == b"\x06\x7b" and seq[6:7] == b"\x28"):
+        out = bytearray(data)
+        out[m.start(1):m.end(1)] = FUNK_WAIT
+        out[m.start(4):m.end(4)] = FUNK_NO_CALL
+        return "patch", bytes(out)
+    return "unknown", None
+
+
+def funkstrap_exes():
+    """Funkstrap.exe in /opt (Store) and in every Wine profile."""
+    found = []
+    opt = "/opt/sabyos-community/funkstrap/Funkstrap.exe"
+    if os.path.isfile(opt):
+        found.append(opt)
+    for local in local_dirs():
+        for cand in (os.path.join(local, "Funkstrap", "Funkstrap.exe"),
+                     os.path.join(local, "Programs", "Funkstrap", "Funkstrap.exe")):
+            if os.path.isfile(cand) and cand not in found:
+                found.append(cand)
+    return found
+
+
+def patch_funkstrap_file(path, quiet=False):
+    """Patch one Funkstrap.exe in place. Returns 1 when patched now."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    key = (st.st_mtime_ns, st.st_size)
+    if _funk_cache.get(path) == key:
+        return 0
+    state = "unknown"
+    did = False
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+        state, new = _funk_classify(data)
+        if state == "patch":
+            orig = path + ".sabyos-orig"
+            if not os.path.exists(orig):
+                try:
+                    shutil.copy2(path, orig)
+                except OSError:
+                    pass
+            tmp = path + ".sabyos-tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(new)
+            os.chmod(tmp, st.st_mode & 0o7777)
+            os.replace(tmp, path)
+            try:
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            except OSError:
+                pass
+            log("Funkstrap log-wait patch installed: %s" % path)
+            state = "patched"
+            did = True
+    except OSError as exc:
+        # The /opt copy is root-owned; installed-fix patches it as root.
+        _funk_cache[path] = key
+        if not quiet:
+            log("Funkstrap patch skipped %s: %s" % (path, exc))
+        return 0
+    try:
+        st2 = os.stat(path)
+        _funk_cache[path] = (st2.st_mtime_ns, st2.st_size)
+    except OSError:
+        pass
+    if state == "unknown" and not quiet:
+        log("Funkstrap build not patched (unknown layout): %s" % path)
+    return 1 if did else 0
+
+
+def patch_funkstraps(quiet=False):
+    patched = 0
+    for exe in funkstrap_exes():
+        patched += patch_funkstrap_file(exe, quiet=quiet)
+    return patched
+
+
 def ensure(quiet=False):
     """Replace every real RobloxPlayerBeta.exe with the Sober shim.
 
@@ -109,17 +250,29 @@ def ensure(quiet=False):
         if not quiet:
             print("The Roblox shim is missing: %s" % shim_path(), file=sys.stderr)
         return 0, 0
+    # Funkstrap creates %LOCALAPPDATA%\Roblox\logs before it starts Roblox.
+    # Make the folder early, so the shim can always write its log file.
+    for local in local_dirs():
+        try:
+            os.makedirs(os.path.join(local, "Roblox", "logs"), exist_ok=True)
+        except OSError:
+            pass
     replaced = 0
     targets = roblox_targets()
     for target in targets:
         if os.path.getsize(target) == len(shim) and read_bytes(target) == shim:
             continue
         orig = target + ".sabyos-orig"
+        # Keep the real Roblox program. Rename is instant even for a
+        # 150 MB RobloxPlayerBeta.exe, so a Roblox update during the
+        # Funkstrap start does not race with this replacement.
         try:
-            # Keep a copy of the real Roblox program before replacing it.
-            shutil.copy2(target, orig)
+            os.replace(target, orig)
         except OSError:
-            pass
+            try:
+                shutil.copy2(target, orig)
+            except OSError:
+                pass
         backup = target + ".sabyos-tmp"
         try:
             with open(backup, "wb") as fh:
@@ -131,18 +284,17 @@ def ensure(quiet=False):
                 os.unlink(backup)
             except OSError:
                 pass
+            try:
+                if not os.path.exists(target) and os.path.isfile(orig):
+                    os.replace(orig, target)
+            except OSError:
+                pass
             if not quiet:
                 print("Could not replace %s: %s" % (target, exc), file=sys.stderr)
             continue
-        # Funkstrap looks for a new *.log file here after it starts Roblox.
-        logs = os.path.normpath(os.path.join(os.path.dirname(target),
-                                             "..", "..", "logs"))
-        try:
-            os.makedirs(logs, exist_ok=True)
-        except OSError:
-            pass
         replaced += 1
         log("shim installed: %s" % target)
+    patch_funkstraps(quiet=quiet)
     return replaced, len(targets)
 
 
@@ -246,10 +398,12 @@ def watch():
         return 0
     while True:
         try:
+            # 0.1 s: Funkstrap installs a new RobloxPlayerBeta.exe and starts
+            # it right after; the shim must be in place before that.
             ensure(quiet=True)
         except Exception:
             pass
-        time.sleep(0.5)
+        time.sleep(0.1)
 
 
 def status():
@@ -265,6 +419,16 @@ def status():
         if os.path.isfile(target + ".sabyos-orig"):
             backups += 1
     prefixes = wine_prefixes()
+    funk_exes = funkstrap_exes()
+    funk_patched = 0
+    for exe in funk_exes:
+        try:
+            with open(exe, "rb") as fh:
+                data = fh.read()
+            if _funk_classify(data)[0] == "patched":
+                funk_patched += 1
+        except OSError:
+            pass
     flatpak = shutil.which("flatpak")
     sober = "flatpak is missing"
     if flatpak:
@@ -282,6 +446,7 @@ def status():
                              if shim_ok else "missing"),
         "  Wine profiles: %d | RobloxPlayerBeta.exe: %d | replaced by shim: %d | real backups: %d"
         % (len(prefixes), len(targets), shimmed, backups),
+        "  Funkstrap.exe: %d | log-wait patched: %d" % (len(funk_exes), funk_patched),
         "  Sober (Flatpak %s): %s" % (SOBER_ID, sober),
         "  watcher: %s" % ("running" if running else "not running"),
     ]
@@ -311,10 +476,23 @@ def main(argv):
         return watch()
     if cmd == "launch":
         return launch()
+    if cmd == "patch":
+        quiet = "--quiet" in argv
+        files = [a for a in argv[1:] if a != "--quiet"]
+        if not files:
+            count = patch_funkstraps(quiet=quiet)
+            total = len(funkstrap_exes())
+        else:
+            count = sum(patch_funkstrap_file(a, quiet=quiet) for a in files)
+            total = len(files)
+        if not quiet:
+            print("Funkstrap log-wait patch: patched %d of %d Funkstrap.exe" %
+                  (count, total))
+        return 0
     if cmd == "status":
         print(status())
         return 0
-    print("Usage: sabyos-roblox-sober ensure|watch|launch|status", file=sys.stderr)
+    print("Usage: sabyos-roblox-sober ensure|watch|launch|patch|status", file=sys.stderr)
     return 2
 
 

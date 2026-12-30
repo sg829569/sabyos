@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """Build the sabyOS Roblox-to-Sober shim (roblox-sober-shim.exe).
 
-Funkstrap (Windows, Wine) starts
-  <prefix>/drive_c/users/<user>/AppData/Local/Roblox/Versions/<version>/RobloxPlayerBeta.exe
-and waits 15 seconds for a new *.log file in .../Roblox/logs. Real Roblox
-cannot run under Wine (Hyperion anti-cheat), so Funkstrap showed
-"Roblox failed to launch.".
+Funkstrap (Windows, Wine) starts RobloxPlayerBeta.exe from
+  <prefix>/drive_c/users/<user>/AppData/Local/Funkstrap/Versions/<version>/
+(or .../Roblox/Versions/<version>/ for other bootstrappers) and waits
+15 seconds for a NEW *.log file in %LOCALAPPDATA%\\Roblox\\logs.
+Real Roblox cannot run under Wine (Hyperion anti-cheat), so Funkstrap
+showed "Roblox failed to launch.".
 
-sabyos-roblox-sober replaces RobloxPlayerBeta.exe with this small Windows PE
-program (the real file is kept as RobloxPlayerBeta.exe.sabyos-orig). The shim
-writes ...\\Roblox\\logs\\sabyos-sober.log and starts
-/usr/local/bin/sabyos-roblox-sober launch with Wine's start.exe /unix.
-That helper starts Sober (Flatpak org.vinegarhq.Sober), the Linux Roblox
-runtime, so the Funkstrap Play button starts real Roblox.
+sabyos-roblox-sober replaces RobloxPlayerBeta.exe with this small Windows
+PE program (the real file is kept as RobloxPlayerBeta.exe.sabyos-orig).
+The shim writes
+  %LOCALAPPDATA%\\Roblox\\logs\\sabyos-sober-<pid>.log
+(a new file name on every run, so Funkstrap always sees a new log file)
+and starts /usr/local/bin/sabyos-roblox-sober launch with Wine's
+start.exe /unix. That helper starts Sober (Flatpak org.vinegarhq.Sober),
+the Linux Roblox runtime, so the Funkstrap Play button starts real Roblox.
 
 No Windows compiler is needed: this script writes the PE32+ file by hand.
-It imports only kernel32: GetModuleFileNameA, lstrcatA, CreateFileA,
-WriteFile, CloseHandle, WinExec and ExitProcess.
+It imports only kernel32: GetModuleFileNameA, GetEnvironmentVariableA,
+GetCurrentProcessId, lstrcatA, CreateFileA, WriteFile, CloseHandle,
+WinExec and ExitProcess.
 
 Usage: python3 tools/make-roblox-shim.py [OUTPUT.exe]
        (default: overlay/usr/share/sabyos/roblox-sober-shim.exe)
@@ -29,21 +33,27 @@ IMAGE_BASE = 0x140000000
 TEXT_RVA = 0x1000
 DATA_RVA = 0x2000
 HEADER_SIZE = 0x400
-SECTION_RAW = 0x400
+SECTION_RAW = 0x600
 
 LAUNCH_CMD = ("C:\\windows\\system32\\start.exe /unix "
               "/usr/local/bin/sabyos-roblox-sober launch")
-LOG_SUFFIX = "\\..\\..\\logs\\sabyos-sober.log"
+ENV_NAME = "LOCALAPPDATA"
+LOG_PREFIX = "\\Roblox\\logs\\sabyos-sober-"
+LOG_EXT = ".log"
+# Used only when LOCALAPPDATA is missing: <exe dir>\\..\\..\\logs\\...
+FALLBACK_PREFIX = "\\..\\..\\logs\\sabyos-sober-"
 LOG_TEXT = "sabyOS: Roblox started through Sober (Linux runtime).\n"
 
 IMPORTS = (
-    "GetModuleFileNameA",   # 0
-    "lstrcatA",             # 1
-    "CreateFileA",          # 2
-    "WriteFile",            # 3
-    "CloseHandle",          # 4
-    "WinExec",              # 5
-    "ExitProcess",          # 6
+    "GetModuleFileNameA",       # 0
+    "GetEnvironmentVariableA",  # 1
+    "GetCurrentProcessId",      # 2
+    "lstrcatA",                 # 3
+    "CreateFileA",              # 4
+    "WriteFile",                # 5
+    "CloseHandle",              # 6
+    "WinExec",                  # 7
+    "ExitProcess",              # 8
 )
 
 
@@ -54,7 +64,7 @@ def align_up(value, alignment):
 def build_data():
     """Return (bytes for .data, dict of RVA labels)."""
     labels = {}
-    blobs = []
+    blobs_data = bytearray()
 
     def add(name, data, align=1):
         off = align_up(len(blobs_data), align)
@@ -63,11 +73,15 @@ def build_data():
         blobs_data.extend(data)
         labels[name + "_end"] = DATA_RVA + len(blobs_data)
 
-    blobs_data = bytearray()
-    add("path_buf", b"\x00" * 520, 8)
+    add("path_buf", b"\x00" * 260, 8)
+    add("env_buf", b"\x00" * 260, 8)
+    add("pid_hex", b"\x00" * 16, 8)
     add("log_text", LOG_TEXT.encode("ascii") + b"\x00", 1)
+    add("log_prefix", LOG_PREFIX.encode("ascii") + b"\x00", 1)
+    add("log_ext", LOG_EXT.encode("ascii") + b"\x00", 1)
+    add("fallback_prefix", FALLBACK_PREFIX.encode("ascii") + b"\x00", 1)
+    add("env_name", ENV_NAME.encode("ascii") + b"\x00", 1)
     add("cmd", LAUNCH_CMD.encode("ascii") + b"\x00", 1)
-    add("suffix", LOG_SUFFIX.encode("ascii") + b"\x00", 1)
     add("dll_name", b"KERNEL32.dll\x00", 1)
 
     hint_names = bytearray()
@@ -124,53 +138,109 @@ def build_text(labels):
     iat = labels["iat"]
     slot = 8
 
+    def I(n):
+        return iat + n * slot
+
     emit(b"\x48\x83\xEC\x58")                    # sub rsp, 0x58
-    # GetModuleFileNameA(NULL, path_buf, 260)
+
+    # --- pid_hex = 8 upper-case hex digits of GetCurrentProcessId() -------
+    call_iat(I(2))                               # GetCurrentProcessId()
+    lea(0x15, labels["pid_hex"])                 # lea rdx, [rip+pid_hex]
+    emit(b"\xB9\x08\x00\x00\x00")                # mov ecx, 8
+    hex_loop = len(code)
+    emit(b"\xC1\xC0\x04")                        # rol eax, 4
+    emit(b"\x41\x89\xC0")                        # mov r8d, eax
+    emit(b"\x41\x83\xE0\x0F")                    # and r8d, 0xF
+    emit(b"\x41\x83\xC0\x30")                    # add r8d, '0'
+    emit(b"\x41\x83\xF8\x39")                    # cmp r8d, '9'
+    jbe_pos = len(code)
+    emit(b"\x76\x00")                            # jbe store
+    emit(b"\x41\x83\xC0\x07")                    # add r8d, 7 ('A'..'F')
+    store_pos = len(code)
+    emit(b"\x44\x88\x02")                        # mov [rdx], r8b
+    emit(b"\x48\xFF\xC2")                        # inc rdx
+    emit(b"\xFF\xC9")                            # dec ecx
+    jnz_pos = len(code)
+    emit(b"\x75\x00")                            # jnz hex_loop
+    emit(b"\xC6\x02\x00")                        # mov byte [rdx], 0
+    code[jbe_pos + 1] = (store_pos - (jbe_pos + 2)) & 0xFF
+    code[jnz_pos + 1] = (hex_loop - (jnz_pos + 2)) & 0xFF
+
+    # --- path = %LOCALAPPDATA% + LOG_PREFIX + pid_hex + LOG_EXT ----------
+    # GetEnvironmentVariableA("LOCALAPPDATA", env_buf, 260)
+    lea(0x0D, labels["env_name"])                # rcx = name
+    lea(0x15, labels["env_buf"])                 # rdx = buffer
+    mov_r8d(260)
+    call_iat(I(1))
+    emit(b"\x85\xC0")                            # test eax, eax
+    jz_env_pos = len(code)
+    emit(b"\x0F\x84\x00\x00\x00\x00")            # jz fallback (rel32)
+    # path_buf = "" ; lstrcatA(path_buf, env_buf) ; lstrcatA(path_buf, prefix)
+    lea(0x0D, labels["path_buf"])
+    emit(b"\xC6\x01\x00")                        # mov byte [rcx], 0
+    lea(0x0D, labels["path_buf"])
+    lea(0x15, labels["env_buf"])
+    call_iat(I(3))                               # lstrcatA(path_buf, env_buf)
+    lea(0x0D, labels["path_buf"])
+    lea(0x15, labels["log_prefix"])
+    call_iat(I(3))                               # lstrcatA(path_buf, prefix)
+    jmp_env_pos = len(code)
+    emit(b"\xE9\x00\x00\x00\x00")                # jmp append_pid (rel32)
+
+    # --- fallback: <exe dir>\..\..\logs\sabyos-sober- ---------------------
+    fallback_pos = len(code)
     emit(b"\x31\xC9")                            # xor ecx, ecx
     lea(0x15, labels["path_buf"])                # lea rdx, [rip+path_buf]
     mov_r8d(260)
-    call_iat(iat + 0 * slot)
-    # Cut the file name: find the last '\\' in path_buf and end the string
-    # there, so the suffix goes from the version folder to ..\..\logs.
+    call_iat(I(0))                               # GetModuleFileNameA
     emit(b"\x41\x89\xC2")                        # mov r10d, eax (length)
-    emit(b"\x4C\x8D\x15\x00\x00\x00\x00")        # lea r10? no: rdx below
-    code[-7:] = b"\x48\x8D\x15\x00\x00\x00\x00"  # lea rdx, [rip+path_buf]
-    fixups.append((len(code) - 4, labels["path_buf"]))
+    lea(0x15, labels["path_buf"])                # lea rdx, [rip+path_buf]
     emit(b"\x4D\x85\xD2")                        # test r10, r10
-    emit(b"\x74\x18")                            # jz done (patched below)
-    jz_pos = len(code) - 1
+    emit(b"\x74\x00")                            # jz done (patched below)
+    jz_done_pos = len(code) - 1
     loop_pos = len(code)
     emit(b"\x49\xFF\xCA")                        # dec r10
-    emit(b"\x42\x80\x3C\x12\x5C")                # cmp byte [rdx+r10], '\\'
-    emit(b"\x74\x06")                            # je found (patched below)
-    je_cut_pos = len(code) - 1
+    emit(b"\x42\x80\x3C\x12\x5C")                # cmp byte [rdx+r10], '\'
+    emit(b"\x74\x00")                            # je found (patched below)
+    je_found_pos = len(code) - 1
     emit(b"\x4D\x85\xD2")                        # test r10, r10
     emit(b"\x75\x00")                            # jnz loop (patched below)
-    jnz_pos = len(code) - 1
+    jnz_loop_pos = len(code) - 1
     emit(b"\xEB\x00")                            # jmp done (patched below)
     jmp_done_pos = len(code) - 1
     found_pos = len(code)
     emit(b"\x42\xC6\x04\x12\x00")                # mov byte [rdx+r10], 0
     done_pos = len(code)
-    code[jz_pos] = (done_pos - (jz_pos + 1)) & 0xFF
-    code[je_cut_pos] = (found_pos - (je_cut_pos + 1)) & 0xFF
-    code[jnz_pos] = (loop_pos - (jnz_pos + 1)) & 0xFF
+    code[jz_done_pos] = (done_pos - (jz_done_pos + 1)) & 0xFF
+    code[je_found_pos] = (found_pos - (je_found_pos + 1)) & 0xFF
+    code[jnz_loop_pos] = (loop_pos - (jnz_loop_pos + 1)) & 0xFF
     code[jmp_done_pos] = (done_pos - (jmp_done_pos + 1)) & 0xFF
-    # lstrcatA(path_buf, suffix)
-    lea(0x0D, labels["path_buf"])                # lea rcx, [rip+path_buf]
-    lea(0x15, labels["suffix"])                  # lea rdx, [rip+suffix]
-    call_iat(iat + 1 * slot)
-    # CreateFileA(path_buf, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-    #             FILE_ATTRIBUTE_NORMAL, NULL)
+    lea(0x0D, labels["path_buf"])                # lstrcatA(path_buf, fallback)
+    lea(0x15, labels["fallback_prefix"])
+    call_iat(I(3))
+
+    append_pid_pos = len(code)
+    # jz rel32: opcode 0F 84, disp at +2. jmp rel32: opcode E9, disp at +1.
+    struct.pack_into("<i", code, jz_env_pos + 2, fallback_pos - (jz_env_pos + 6))
+    struct.pack_into("<i", code, jmp_env_pos + 1, append_pid_pos - (jmp_env_pos + 5))
+    # lstrcatA(path_buf, pid_hex) ; lstrcatA(path_buf, ".log")
     lea(0x0D, labels["path_buf"])
-    emit(b"\xBA\x00\x00\x00\x40")                # mov edx, 0x40000000
+    lea(0x15, labels["pid_hex"])
+    call_iat(I(3))
+    lea(0x0D, labels["path_buf"])
+    lea(0x15, labels["log_ext"])
+    call_iat(I(3))
+
+    # --- CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, ...) ----
+    lea(0x0D, labels["path_buf"])
+    emit(b"\xBA\x00\x00\x00\x40")                # mov edx, GENERIC_WRITE
     emit(b"\x45\x31\xC0")                        # xor r8d, r8d
     emit(b"\x45\x31\xC9")                        # xor r9d, r9d
     mov_qword_rsp(0x20, 2)                       # CREATE_ALWAYS
     mov_qword_rsp(0x28, 0x80)                    # FILE_ATTRIBUTE_NORMAL
     mov_qword_rsp(0x30, 0)                       # hTemplateFile = NULL
-    call_iat(iat + 2 * slot)
-    # if (h != INVALID_HANDLE_VALUE && h != 0) { write; close; }
+    call_iat(I(4))
+    # if (h != INVALID_HANDLE_VALUE) { write; close; }
     emit(b"\x48\x83\xF8\xFF")                    # cmp rax, -1
     emit(b"\x74\x00")                            # je skip (patched below)
     je_pos = len(code) - 1
@@ -179,25 +249,22 @@ def build_text(labels):
     emit(b"\x48\x8B\xC8")                        # mov rcx, rax
     lea(0x15, labels["log_text"])                # lea rdx, [rip+log_text]
     mov_r8d(len(LOG_TEXT))
-    lea(0x0D, labels["written"])                 # lea rcx? no: r9 = written
-    # Replace the last lea with the r9 form: 4C 8D 0D disp32
-    code[-7:] = b"\x4C\x8D\x0D\x00\x00\x00\x00"
-    fixups.pop()
+    emit(b"\x4C\x8D\x0D\x00\x00\x00\x00")        # lea r9, [rip+written]
     fixups.append((len(code) - 4, labels["written"]))
     mov_qword_rsp(0x20, 0)                       # lpOverlapped = NULL
-    call_iat(iat + 3 * slot)                     # WriteFile
+    call_iat(I(5))                               # WriteFile
     emit(b"\x48\x8B\x0D\x00\x00\x00\x00")        # mov rcx, [rip+handle]
     fixups.append((len(code) - 4, labels["handle"]))
-    call_iat(iat + 4 * slot)                     # CloseHandle
+    call_iat(I(6))                               # CloseHandle
     skip_pos = len(code)
-    code[je_pos] = (skip_pos - (je_pos + 1)) & 0xFF  # je rel8
-    # WinExec(cmd, SW_HIDE)
+    code[je_pos] = (skip_pos - (je_pos + 1)) & 0xFF
+
+    # --- WinExec(cmd, SW_HIDE) ; ExitProcess(0) ---------------------------
     lea(0x0D, labels["cmd"])                     # lea rcx, [rip+cmd]
     emit(b"\x31\xD2")                            # xor edx, edx
-    call_iat(iat + 5 * slot)                     # WinExec
-    # ExitProcess(0)
+    call_iat(I(7))                               # WinExec
     emit(b"\x31\xC9")                            # xor ecx, ecx
-    call_iat(iat + 6 * slot)                     # ExitProcess
+    call_iat(I(8))                               # ExitProcess
     emit(b"\xCC" * 8)
 
     for off, target in fixups:
@@ -213,7 +280,8 @@ def build_text(labels):
 def build_pe():
     data, labels = build_data()
     text = build_text(labels)
-    out = bytearray(HEADER_SIZE + SECTION_RAW + SECTION_RAW)
+    data_raw = HEADER_SIZE + SECTION_RAW
+    out = bytearray(HEADER_SIZE + 2 * SECTION_RAW)
 
     # DOS header
     out[0:2] = b"MZ"
@@ -254,13 +322,13 @@ def build_pe():
     out[pe + 24:pe + 24 + 240] = opt
     sec_off = pe + 24 + 240
     text_sec = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", SECTION_RAW,
-                           TEXT_RVA, SECTION_RAW, 0x400, 0, 0, 0, 0, 0x60000020)
+                           TEXT_RVA, SECTION_RAW, HEADER_SIZE, 0, 0, 0, 0, 0x60000020)
     data_sec = struct.pack("<8sIIIIIIHHI", b".data\x00\x00\x00", SECTION_RAW,
-                           DATA_RVA, SECTION_RAW, 0x800, 0, 0, 0, 0, 0xC0000040)
+                           DATA_RVA, SECTION_RAW, data_raw, 0, 0, 0, 0, 0xC0000040)
     out[sec_off:sec_off + 40] = text_sec
     out[sec_off + 40:sec_off + 80] = data_sec
-    out[0x400:0x400 + SECTION_RAW] = text
-    out[0x800:0x800 + SECTION_RAW] = data
+    out[HEADER_SIZE:HEADER_SIZE + SECTION_RAW] = text
+    out[data_raw:data_raw + SECTION_RAW] = data
     return bytes(out)
 
 
