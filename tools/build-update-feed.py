@@ -1523,6 +1523,29 @@ HOTFIX62 = (
     "1.6.0.61."
 )
 
+HOTFIX63 = (
+    "Hotfix 63 (sabyOS 1.6.0.62): Wi-Fi scans no longer ask for the "
+    "administrator password, Bluetooth has its own Settings tab with Scan for "
+    "devices and Pair, and Steam Games (no Steam needed) starts Proton games "
+    "and Portal 2: Community Edition. A new polkit rule "
+    "(50-sabyos-wifi-scan.rules) lets netdev, sudo and wheel users scan for "
+    "nearby Wi-Fi networks without a password prompt; changing a connection "
+    "still asks when the sudo password is on, and sabyos-installed-fix writes "
+    "the rule at boot. sabyOS Settings has a Bluetooth tab after Network & "
+    "Wi-Fi with Turn Bluetooth on/off, Scan for devices, the device list, "
+    "Pair, Connect, Disconnect, Forget, Open Bluetooth devices and Install "
+    "Bluetooth support. sabyos-bluetooth is now a POSIX shell script and "
+    "sabyos-steam-free is now a C++/Qt5 program (no Python). Steam Games "
+    "starts Windows games through the installed Steam Linux Runtime "
+    "(_v2-entry-point --verb=waitforexitandrun -- proton waitforexitandrun "
+    "game.exe), like the Steam client, then umu-launcher, then direct Proton "
+    "or Wine; a small filelock module (/usr/lib/sabyos/pyfilelock) fixes "
+    "direct Proton starts when python3-filelock is missing. Portal 2: "
+    "Community Edition (appid 440000) and games with bin/linux64 run through "
+    "the Steam Linux Runtime sniper without a forced LD_LIBRARY_PATH. Stable "
+    "and beta update feeds and /etc/sabyos-release are version 1.6.0.62."
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1553,7 +1576,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + HOTFIX63 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1597,7 +1620,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.61"
+    version = "1.6.0.62"
     codename = "Green Bloom"
     released = "2026-12-30"
     if os.path.isdir(files_dir):

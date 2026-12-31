@@ -1,512 +1,769 @@
-#!/usr/bin/python3
-"""sabyOS Bluetooth (Hotfix 61).
+#!/bin/sh
+# sabyOS Bluetooth (Hotfix 61, 63 - shell version, no Python).
+#
+# Connect Bluetooth devices (headphones, mouse, keyboard, phone...) on sabyOS.
+#
+# Usage:
+#   sabyos-bluetooth gui                 open the Bluetooth pairing window (Start menu > Bluetooth)
+#   sabyos-bluetooth status [--json]     show adapter, service and devices
+#   sabyos-bluetooth list                list paired and connected devices
+#   sabyos-bluetooth scan [SECONDS] [--json]  search for nearby devices (bluetoothctl)
+#   sabyos-bluetooth pair MAC            pair a device without a PIN (Just Works)
+#   sabyos-bluetooth connect MAC         connect a paired device
+#   sabyos-bluetooth disconnect MAC      disconnect a device
+#   sabyos-bluetooth trust MAC           trust a device
+#   sabyos-bluetooth forget MAC          remove a paired device
+#   sabyos-bluetooth on | off            turn Bluetooth on or off (needs admin)
+#   sabyos-bluetooth install-support     install bluez + bluedevil and start the service (needs admin)
+#   sabyos-bluetooth --version           show the helper version
+#
+# The desktop window (Start menu > Bluetooth, or Settings > Bluetooth) uses
+# KDE's pairing wizard (bluedevil-wizard) for PIN and passkey devices. The
+# Settings Bluetooth page can scan and pair simple devices directly.
+# SABYOS_ROOT and SABYOS_BLUETOOTH_SYSFS are used by host tests only.
+set -u
 
-Connect Bluetooth devices (headphones, mouse, keyboard, phone...) on sabyOS.
+VERSION="1.6.0.62"
+PREFIX="${SABYOS_ROOT:-}"
+SYSFS="${SABYOS_BLUETOOTH_SYSFS:-/sys/class/bluetooth}"
+ADMIN_HELPER="/usr/local/bin/sabyos-admin-run"
+SELF="$0"
+if command -v readlink >/dev/null 2>&1; then
+    _real=$(readlink -f "$SELF" 2>/dev/null || true)
+    [ -n "$_real" ] && SELF="$_real"
+fi
+TAB=$(printf '\t')
+OUT=""
+RC=0
+MISSING=""
+ADAPTERS=""
+SVC_ACTIVE="unknown"
+SVC_ENABLED="unknown"
+POWER="unknown"
+GUI_BIN=""
+GUI_EXTRA=""
+GUI_NAME="none"
+DEV_LINES=""
+DEV_COUNT=0
+DEVICES_JSON=""
+PAIRED_JSON=""
+CONNECTED_JSON=""
+
+which_cmd() {
+    _p=$(command -v "$1" 2>/dev/null || true)
+    if [ -n "$_p" ]; then
+        printf '%s\n' "$_p"
+        return 0
+    fi
+    for _b in /usr/bin /usr/sbin /bin /sbin /usr/local/bin; do
+        _c="${PREFIX}${_b}/$1"
+        if [ -f "$_c" ] && [ -x "$_c" ]; then
+            printf '%s\n' "$_c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Run a command with a timeout. Result in OUT/RC.
+_run() {
+    _t=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        OUT=$(timeout "$_t" "$@" 2>&1 </dev/null)
+        RC=$?
+    else
+        OUT=$("$@" 2>&1 </dev/null)
+        RC=$?
+    fi
+}
+
+is_root() {
+    [ "$(id -u)" = "0" ] || [ -n "$PREFIX" ]
+}
+
+json_escape() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr -d '\r\n'
+}
+
+collect_adapters() {
+    ADAPTERS=""
+    for _d in "$SYSFS"/hci*; do
+        [ -e "$_d" ] || continue
+        _n=$(basename "$_d")
+        case "$ADAPTERS" in
+            *" $_n "*) ;;
+            *) ADAPTERS="$ADAPTERS $_n " ;;
+        esac
+    done
+}
+
+has_adapter() {
+    [ -n "$(printf '%s' "$ADAPTERS" | tr -d ' ')" ]
+}
+
+adapters_flat() {
+    printf '%s' "$ADAPTERS" | sed -e 's/^ *//' -e 's/ *$//'
+}
+
+adapters_json() {
+    _first=1
+    printf '['
+    for _a in $ADAPTERS; do
+        if [ "$_first" = 1 ]; then _first=0; else printf ', '; fi
+        printf '"%s"' "$(json_escape "$_a")"
+    done
+    printf ']'
+}
+
+service_state() {
+    _sc=$(which_cmd systemctl || true)
+    if [ -z "$_sc" ]; then
+        SVC_ACTIVE="unknown"
+        SVC_ENABLED="unknown"
+        return 0
+    fi
+    _run 6 "$_sc" is-active bluetooth.service
+    SVC_ACTIVE=$(printf '%s\n' "$OUT" | head -n 1 | tr -d '\r')
+    if [ -z "$SVC_ACTIVE" ]; then
+        if [ "$RC" = 0 ]; then SVC_ACTIVE="active"; else SVC_ACTIVE="inactive"; fi
+    fi
+    _run 6 "$_sc" is-enabled bluetooth.service
+    SVC_ENABLED=$(printf '%s\n' "$OUT" | head -n 1 | tr -d '\r')
+    if [ -z "$SVC_ENABLED" ]; then
+        if [ "$RC" = 0 ]; then SVC_ENABLED="enabled"; else SVC_ENABLED="disabled"; fi
+    fi
+}
+
+power_state() {
+    POWER="unknown"
+    if ! has_adapter; then
+        return 0
+    fi
+    _bt=$(which_cmd bluetoothctl || true)
+    if [ -z "$_bt" ]; then
+        return 0
+    fi
+    _run 6 "$_bt" show
+    if printf '%s\n' "$OUT" | grep -Eq 'Powered:[[:space:]]*yes'; then
+        POWER="on"
+    elif printf '%s\n' "$OUT" | grep -Eq 'Powered:[[:space:]]*no'; then
+        POWER="off"
+    fi
+}
+
+rfkill_blocked() {
+    _rf=$(which_cmd rfkill || true)
+    if [ -z "$_rf" ]; then
+        return 1
+    fi
+    _run 5 "$_rf" list bluetooth
+    printf '%s\n' "$OUT" | grep -q 'Soft blocked: yes'
+}
+
+find_gui_tool() {
+    GUI_BIN=""
+    GUI_EXTRA=""
+    GUI_NAME="none"
+    for _n in bluedevil-wizard blueman-manager; do
+        if _p=$(which_cmd "$_n"); then
+            GUI_BIN="$_p"
+            if [ "$_n" = bluedevil-wizard ]; then GUI_NAME="bluedevil"; else GUI_NAME="blueman"; fi
+            return 0
+        fi
+    done
+    if _p=$(which_cmd systemsettings); then
+        GUI_BIN="$_p"
+        GUI_EXTRA="kcm_bluetooth"
+        GUI_NAME="systemsettings"
+        return 0
+    fi
+    return 1
+}
+
+collect_missing() {
+    MISSING=""
+    if ! which_cmd bluetoothctl >/dev/null 2>&1; then
+        MISSING="bluez"
+    fi
+    if ! find_gui_tool; then
+        if [ -n "$MISSING" ]; then MISSING="$MISSING bluedevil"; else MISSING="bluedevil"; fi
+    fi
+}
+
+gather_devices() {
+    DEV_LINES=""
+    if ! has_adapter; then
+        return 0
+    fi
+    _bt=$(which_cmd bluetoothctl || true)
+    if [ -z "$_bt" ]; then
+        return 0
+    fi
+    _run 8 "$_bt" devices
+    _devout="$OUT"
+    _lines=""
+    while IFS= read -r _line; do
+        case "$_line" in
+            Device\ *) ;;
+            *) continue ;;
+        esac
+        _rest=${_line#Device }
+        [ -n "$_rest" ] || continue
+        _mac=${_rest%% *}
+        case "$_mac" in
+            [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+            *) continue ;;
+        esac
+        _name=${_rest#"$_mac"}
+        _name=${_name# }
+        [ -n "$_name" ] || _name="$_mac"
+        _run 6 "$_bt" info "$_mac"
+        _info="$OUT"
+        _nm=$(printf '%s\n' "$_info" | sed -n 's/^[[:space:]]*Name:[[:space:]]*//p' | head -n 1 | tr -d '\r')
+        [ -n "$_nm" ] && _name="$_nm"
+        _paired=false
+        _conn=false
+        _trust=false
+        if printf '%s\n' "$_info" | grep -Eq '^[[:space:]]*Paired:[[:space:]]*yes'; then _paired=true; fi
+        if printf '%s\n' "$_info" | grep -Eq '^[[:space:]]*Connected:[[:space:]]*yes'; then _conn=true; fi
+        if printf '%s\n' "$_info" | grep -Eq '^[[:space:]]*Trusted:[[:space:]]*yes'; then _trust=true; fi
+        _lines="${_lines}${_mac}${TAB}${_name}${TAB}${_paired}${TAB}${_conn}${TAB}${_trust}
+"
+    done <<EOF
+$_devout
+EOF
+    DEV_LINES="$_lines"
+}
+
+build_devices_json() {
+    DEVICES_JSON=""
+    PAIRED_JSON=""
+    CONNECTED_JSON=""
+    _n=0
+    while IFS="$TAB" read -r _mac _name _paired _conn _trust; do
+        [ -n "$_mac" ] || continue
+        _ename=$(json_escape "$_name")
+        _obj="{\"mac\": \"$_mac\", \"name\": \"$_ename\", \"paired\": $_paired, \"connected\": $_conn, \"trusted\": $_trust}"
+        if [ "$_n" -eq 0 ]; then DEVICES_JSON="$_obj"; else DEVICES_JSON="$DEVICES_JSON, $_obj"; fi
+        if [ "$_paired" = "true" ]; then
+            if [ -z "$PAIRED_JSON" ]; then PAIRED_JSON="$_obj"; else PAIRED_JSON="$PAIRED_JSON, $_obj"; fi
+        fi
+        if [ "$_conn" = "true" ]; then
+            if [ -z "$CONNECTED_JSON" ]; then CONNECTED_JSON="$_obj"; else CONNECTED_JSON="$CONNECTED_JSON, $_obj"; fi
+        fi
+        _n=$((_n + 1))
+    done <<EOF
+$DEV_LINES
+EOF
+    DEV_COUNT=$_n
+}
+
+missing_json() {
+    _first=1
+    printf '['
+    for _m in $MISSING; do
+        if [ "$_first" = 1 ]; then _first=0; else printf ', '; fi
+        printf '"%s"' "$_m"
+    done
+    printf ']'
+}
+
+message_box() {
+    _title=$1
+    _text=$2
+    for _tool in kdialog zenity; do
+        _p=$(which_cmd "$_tool" || true)
+        [ -n "$_p" ] || continue
+        if [ "$_tool" = kdialog ]; then
+            "$_p" --title "$_title" --error "$_text" >/dev/null 2>&1 &
+        else
+            "$_p" --error --title "$_title" --text "$_text" >/dev/null 2>&1 &
+        fi
+        return 0
+    done
+    printf '%s\n' "$_text" >&2
+}
+
+admin_run() {
+    if [ -x "${PREFIX}${ADMIN_HELPER}" ]; then
+        _run 420 "${PREFIX}${ADMIN_HELPER}" "$SELF" "$@"
+        return $RC
+    fi
+    for _tool in pkexec sudo; do
+        _p=$(which_cmd "$_tool" || true)
+        [ -n "$_p" ] || continue
+        if [ "$_tool" = "sudo" ] && [ ! -t 0 ]; then
+            continue
+        fi
+        _run 420 "$_p" "$SELF" "$@"
+        return $RC
+    done
+    OUT="No administrator tool was found (sudo or pkexec)."
+    RC=1
+    return 1
+}
+
+root_required() {
+    if is_root; then
+        return 0
+    fi
+    printf 'This change needs administrator rights. Run it with sudo or from Settings.\n'
+    return 1
+}
+
+ensure_service() {
+    _rf=$(which_cmd rfkill || true)
+    if [ -n "$_rf" ]; then
+        _run 6 "$_rf" unblock bluetooth
+    fi
+    _sc=$(which_cmd systemctl || true)
+    if [ -n "$_sc" ]; then
+        _run 8 "$_sc" unmask --runtime bluetooth.service
+        _run 20 "$_sc" enable bluetooth.service
+        service_state
+        if [ "$SVC_ACTIVE" != "active" ]; then
+            _run 25 "$_sc" start bluetooth.service
+        fi
+    fi
+    collect_adapters
+    if has_adapter; then
+        sleep 0.3 2>/dev/null || true
+        _bt=$(which_cmd bluetoothctl || true)
+        if [ -n "$_bt" ]; then
+            _run 8 "$_bt" power on
+        fi
+    fi
+    return 0
+}
+
+cmd_on() {
+    root_required || return 1
+    ensure_service
+    printf 'Bluetooth is on.\n'
+    return 0
+}
+
+cmd_off() {
+    root_required || return 1
+    _bt=$(which_cmd bluetoothctl || true)
+    collect_adapters
+    if [ -n "$_bt" ] && has_adapter; then
+        _run 8 "$_bt" power off
+    fi
+    _rf=$(which_cmd rfkill || true)
+    if [ -n "$_rf" ]; then
+        _run 6 "$_rf" block bluetooth
+    fi
+    printf 'Bluetooth is off.\n'
+    return 0
+}
+
+cmd_install_support() {
+    root_required || return 1
+    collect_missing
+    if [ -n "$MISSING" ]; then
+        printf 'Missing Bluetooth support: %s\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
+        _pkgs=""
+        case " $MISSING " in *" bluez "*) _pkgs="$_pkgs bluez" ;; esac
+        case " $MISSING " in *" bluedevil "*) _pkgs="$_pkgs bluedevil" ;; esac
+        if ! which_cmd rfkill >/dev/null 2>&1; then
+            _pkgs="$_pkgs rfkill"
+        fi
+        _apt=$(which_cmd apt-get || true)
+        if [ -z "$_apt" ]; then
+            printf 'apt-get was not found. Install these packages: %s\n' "$_pkgs"
+            return 1
+        fi
+        if command -v timeout >/dev/null 2>&1; then
+            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 90 "$_apt" update \
+                -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+                -o Acquire::Retries=1 2>&1 </dev/null)
+            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 300 "$_apt" -y --no-install-recommends \
+                -o APT::Sandbox::User=root install $_pkgs 2>&1 </dev/null)
+            RC=$?
+        else
+            OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" update \
+                -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+                -o Acquire::Retries=1 2>&1 </dev/null)
+            OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" -y --no-install-recommends \
+                -o APT::Sandbox::User=root install $_pkgs 2>&1 </dev/null)
+            RC=$?
+        fi
+        if [ "$RC" != "0" ]; then
+            printf '%s\n' "$OUT" | tail -n 20
+            printf 'Could not install Bluetooth support. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
+            return 1
+        fi
+        collect_missing
+        case " $MISSING " in
+            *" bluez "*)
+                printf 'BlueZ is still missing. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
+                return 1
+                ;;
+        esac
+    else
+        printf 'Bluetooth support is already installed.\n'
+    fi
+    ensure_service
+    printf 'Bluetooth support is installed.\n'
+    return 0
+}
+
+cmd_gui() {
+    collect_missing
+    case " $MISSING " in
+        *" bluez "*)
+            admin_run install-support || true
+            collect_missing
+            case " $MISSING " in
+                *" bluez "*)
+                    message_box "Bluetooth" "Bluetooth support is not installed.
+
+Open sabyOS Settings > Bluetooth and click Install Bluetooth support (needs Internet)."
+                    return 1
+                    ;;
+            esac
+            ;;
+    esac
+    collect_adapters
+    service_state
+    if has_adapter; then
+        power_state
+        if [ "$SVC_ACTIVE" != "active" ] || [ "$POWER" != "on" ]; then
+            admin_run on || true
+        fi
+    fi
+    if ! has_adapter; then
+        message_box "Bluetooth" "No Bluetooth adapter was found.
+
+Check that Bluetooth is on in the BIOS, or plug in a USB Bluetooth adapter."
+        return 1
+    fi
+    if ! find_gui_tool; then
+        message_box "Bluetooth" "No Bluetooth pairing window was found.
+
+Open sabyOS Settings > Bluetooth and click Install Bluetooth support."
+        return 1
+    fi
+    if [ -n "$GUI_EXTRA" ]; then
+        if command -v setsid >/dev/null 2>&1; then
+            setsid "$GUI_BIN" "$GUI_EXTRA" </dev/null >/dev/null 2>&1 &
+        else
+            "$GUI_BIN" "$GUI_EXTRA" </dev/null >/dev/null 2>&1 &
+        fi
+    else
+        if command -v setsid >/dev/null 2>&1; then
+            setsid "$GUI_BIN" </dev/null >/dev/null 2>&1 &
+        else
+            "$GUI_BIN" </dev/null >/dev/null 2>&1 &
+        fi
+    fi
+    return 0
+}
+
+require_bluetooth() {
+    collect_missing
+    case " $MISSING " in
+        *" bluez "*)
+            printf 'Bluetooth support is not installed. Run: sabyos-bluetooth install-support\n' >&2
+            return 1
+            ;;
+    esac
+    collect_adapters
+    if ! has_adapter; then
+        printf 'No Bluetooth adapter was found.\n' >&2
+        return 1
+    fi
+    return 0
+}
+
+cmd_status() {
+    collect_missing
+    collect_adapters
+    service_state
+    power_state
+    _blocked=false
+    if rfkill_blocked; then _blocked=true; fi
+    find_gui_tool
+    gather_devices
+    build_devices_json
+    if [ "${1:-}" = "--json" ]; then
+        if [ -z "$MISSING" ]; then _ok=true; else _ok=false; fi
+        if has_adapter; then _adapter=true; else _adapter=false; fi
+        if [ -n "$GUI_BIN" ]; then _dialog=true; else _dialog=false; fi
+        printf '{"ok": %s, "support_missing": ' "$_ok"
+        missing_json
+        printf ', "adapter": %s, "adapters": ' "$_adapter"
+        adapters_json
+        printf ', "service": "%s", "enabled": "%s", "powered": "%s", "blocked": %s, "gui": "%s", "dialog": %s, "paired": [%s], "connected": [%s], "devices": [%s]}\n' \
+            "$(json_escape "$SVC_ACTIVE")" "$(json_escape "$SVC_ENABLED")" \
+            "$(json_escape "$POWER")" "$_blocked" "$(json_escape "$GUI_NAME")" "$_dialog" \
+            "$PAIRED_JSON" "$CONNECTED_JSON" "$DEVICES_JSON"
+        return 0
+    fi
+    printf 'Bluetooth\n'
+    if [ -n "$MISSING" ]; then
+        printf '  support: not installed (missing: %s)\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
+    else
+        printf '  support: installed\n'
+    fi
+    _flat=$(adapters_flat)
+    if [ -n "$_flat" ]; then
+        printf '  adapter: %s\n' "$(printf '%s' "$_flat" | sed 's/ /, /g')"
+    else
+        printf '  adapter: none found\n'
+    fi
+    printf '  service: %s (%s)\n' "$SVC_ACTIVE" "$SVC_ENABLED"
+    printf '  power: %s\n' "$POWER"
+    printf '  pairing window: %s\n' "$GUI_NAME"
+    _paired_txt=""
+    _conn_txt=""
+    while IFS="$TAB" read -r _mac _name _paired _conn _trust; do
+        [ -n "$_mac" ] || continue
+        if [ "$_paired" = "true" ]; then
+            if [ -n "$_paired_txt" ]; then _paired_txt="$_paired_txt; "; fi
+            _paired_txt="${_paired_txt}${_name} (${_mac})"
+        fi
+        if [ "$_conn" = "true" ]; then
+            if [ -n "$_conn_txt" ]; then _conn_txt="$_conn_txt; "; fi
+            _conn_txt="${_conn_txt}${_name} (${_mac})"
+        fi
+    done <<EOF
+$DEV_LINES
+EOF
+    if [ -n "$_paired_txt" ]; then
+        printf '  paired: %s\n' "$_paired_txt"
+    else
+        printf '  paired: none\n'
+    fi
+    if [ -n "$_conn_txt" ]; then
+        printf '  connected: %s\n' "$_conn_txt"
+    fi
+    return 0
+}
+
+cmd_scan() {
+    _json=0
+    _secs=8
+    for _a in "$@"; do
+        case "$_a" in
+            --json) _json=1 ;;
+            ''|*[!0-9]*) ;;
+            *) _secs=$_a ;;
+        esac
+    done
+    [ "$_secs" -lt 1 ] 2>/dev/null && _secs=1
+    [ "$_secs" -gt 60 ] 2>/dev/null && _secs=60
+    if ! require_bluetooth; then
+        if [ "$_json" = 1 ]; then
+            printf '{"ok": false, "devices": [], "error": "Bluetooth is not ready. Check the adapter and Bluetooth support."}\n'
+        fi
+        return 1
+    fi
+    _bt=$(which_cmd bluetoothctl || true)
+    _run 8 "$_bt" power on
+    _run $((_secs + 15)) "$_bt" --timeout "$_secs" scan on
+    gather_devices
+    build_devices_json
+    if [ "$_json" = 1 ]; then
+        printf '{"ok": true, "devices": [%s], "scanned": %d}\n' "$DEVICES_JSON" "$DEV_COUNT"
+        return 0
+    fi
+    if [ "$DEV_COUNT" = 0 ]; then
+        printf 'No Bluetooth devices were found. Put your device in pairing mode and try again.\n'
+        return 1
+    fi
+    while IFS="$TAB" read -r _mac _name _paired _conn _trust; do
+        [ -n "$_mac" ] || continue
+        _tags=""
+        [ "$_paired" = "true" ] && _tags="paired"
+        if [ "$_conn" = "true" ]; then
+            if [ -n "$_tags" ]; then _tags="$_tags, connected"; else _tags="connected"; fi
+        fi
+        if [ -n "$_tags" ]; then
+            printf '%s  %s  [%s]\n' "$_mac" "$_name" "$_tags"
+        else
+            printf '%s  %s\n' "$_mac" "$_name"
+        fi
+    done <<EOF
+$DEV_LINES
+EOF
+    return 0
+}
+
+valid_mac() {
+    case "${1:-}" in
+        [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) return 0 ;;
+    esac
+    return 1
+}
+
+cmd_pair() {
+    _mac=${1:-}
+    if ! valid_mac "$_mac"; then
+        printf 'Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)\n' "$_mac" >&2
+        return 2
+    fi
+    require_bluetooth || return 1
+    _bt=$(which_cmd bluetoothctl || true)
+    _out=$(
+        {
+            printf 'power on\n'
+            sleep 0.2 2>/dev/null || true
+            printf 'agent NoInputNoOutput\n'
+            sleep 0.2 2>/dev/null || true
+            printf 'default-agent\n'
+            sleep 0.2 2>/dev/null || true
+            printf 'pair %s\n' "$_mac"
+            sleep 2 2>/dev/null || true
+            printf 'quit\n'
+        } | "$_bt" 2>&1
+    )
+    if [ -n "$_out" ]; then
+        printf '%s\n' "$_out" | tail -n 40
+    fi
+    _run 6 "$_bt" info "$_mac"
+    if printf '%s\n' "$OUT" | grep -Eq '^[[:space:]]*Paired:[[:space:]]*yes'; then
+        _run 8 "$_bt" trust "$_mac"
+        printf 'Paired %s. Use '\''sabyos-bluetooth connect %s'\'' to connect it.\n' "$_mac" "$_mac"
+        return 0
+    fi
+    printf 'Pairing did not finish. Devices that need a PIN or passkey must be paired in the Bluetooth window (sabyos-bluetooth gui).\n'
+    return 1
+}
+
+cmd_device() {
+    _action=$1
+    _mac=${2:-}
+    if ! valid_mac "$_mac"; then
+        printf 'Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)\n' "$_mac" >&2
+        return 2
+    fi
+    require_bluetooth || return 1
+    _bt=$(which_cmd bluetoothctl || true)
+    _verb="$_action"
+    if [ "$_action" = "forget" ]; then _verb="remove"; fi
+    _run 25 "$_bt" "$_verb" "$_mac"
+    if [ -n "$OUT" ]; then
+        printf '%s\n' "$OUT"
+    fi
+    _bad=0
+    case "$OUT" in
+        *Failed*|*"not available"*|*"not found"*|*"No default controller"*) _bad=1 ;;
+    esac
+    if [ "$_bad" = 1 ] || { [ "$RC" != 0 ] && [ -z "$OUT" ]; }; then
+        return 1
+    fi
+    return 0
+}
+
+cmd_list() {
+    collect_missing
+    collect_adapters
+    gather_devices
+    _any=0
+    while IFS="$TAB" read -r _mac _name _paired _conn _trust; do
+        [ -n "$_mac" ] || continue
+        if [ "$_paired" != "true" ] && [ "$_conn" != "true" ]; then
+            continue
+        fi
+        _any=1
+        _state=""
+        [ "$_paired" = "true" ] && _state="paired"
+        if [ "$_conn" = "true" ]; then
+            if [ -n "$_state" ]; then _state="$_state, connected"; else _state="connected"; fi
+        fi
+        printf '%s  %s  [%s]\n' "$_mac" "$_name" "$_state"
+    done <<EOF
+$DEV_LINES
+EOF
+    if [ "$_any" = 0 ]; then
+        printf 'No paired Bluetooth devices.\n'
+    fi
+    return 0
+}
+
+usage() {
+    cat <<'EOF'
+sabyOS Bluetooth
 
 Usage:
-  sabyos-bluetooth gui                 open the Bluetooth pairing window (Start menu > Bluetooth)
-  sabyos-bluetooth status [--json]     show adapter, service and devices
-  sabyos-bluetooth list                list paired and connected devices
-  sabyos-bluetooth on | off            turn Bluetooth on or off (needs admin)
-  sabyos-bluetooth install-support     install bluez + bluedevil and start the service (needs admin)
-  sabyos-bluetooth scan [SECONDS]      search for nearby devices (bluetoothctl)
-  sabyos-bluetooth pair MAC            pair a device without a PIN (Just Works)
-  sabyos-bluetooth connect MAC         connect a paired device
-  sabyos-bluetooth disconnect MAC      disconnect a device
-  sabyos-bluetooth trust MAC           trust a device
-  sabyos-bluetooth forget MAC          remove a paired device
+  sabyos-bluetooth gui                     open the Bluetooth pairing window
+  sabyos-bluetooth status [--json]         show adapter, service and devices
+  sabyos-bluetooth list                    list paired and connected devices
+  sabyos-bluetooth scan [SECONDS] [--json] search for nearby devices
+  sabyos-bluetooth pair MAC                pair a device without a PIN
+  sabyos-bluetooth connect MAC             connect a paired device
+  sabyos-bluetooth disconnect MAC          disconnect a device
+  sabyos-bluetooth trust MAC               trust a device
+  sabyos-bluetooth forget MAC              remove a paired device
+  sabyos-bluetooth on | off                turn Bluetooth on or off (needs admin)
+  sabyos-bluetooth install-support         install BlueZ and bluedevil (needs admin)
+EOF
+}
 
-The desktop window (Start menu > Bluetooth, or Settings > Network & Wi-Fi >
-Bluetooth) uses KDE's pairing wizard (bluedevil-wizard). It shows the PIN or
-passkey question when a device needs one. SABYOS_ROOT and
-SABYOS_BLUETOOTH_SYSFS are used by host tests only.
-"""
-import glob
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import time
-
-PREFIX = os.environ.get("SABYOS_ROOT", "")
-SYSFS = os.environ.get("SABYOS_BLUETOOTH_SYSFS", "/sys/class/bluetooth")
-MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
-ADMIN_HELPER = "/usr/local/bin/sabyos-admin-run"
-
-
-def which(name):
-    path = shutil.which(name)
-    if path:
-        return path
-    for base in ("/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin"):
-        cand = os.path.join(PREFIX + base, name) if PREFIX else os.path.join(base, name)
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    return ""
-
-
-def run(args, timeout=15, env=None):
-    try:
-        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace", timeout=timeout, env=env,
-                              stdin=subprocess.DEVNULL)
-        return proc.returncode, (proc.stdout or "").strip()
-    except Exception as exc:
-        return 127, str(exc)
-
-
-def is_root():
-    return os.geteuid() == 0 or bool(PREFIX)
-
-
-def adapters():
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(SYSFS, "hci*")))
-
-
-def support_missing():
-    missing = []
-    if not which("bluetoothctl"):
-        missing.append("bluez")
-    if not gui_tool():
-        missing.append("bluedevil")
-    return missing
-
-
-def gui_tool():
-    for name in ("bluedevil-wizard", "blueman-manager"):
-        path = which(name)
-        if path:
-            return [path]
-    if which("systemsettings"):
-        return [which("systemsettings"), "kcm_bluetooth"]
-    return []
-
-
-def gui_name():
-    if which("bluedevil-wizard"):
-        return "bluedevil"
-    if which("blueman-manager"):
-        return "blueman"
-    return "none"
-
-
-def service_state():
-    systemctl = which("systemctl")
-    if not systemctl:
-        return "unknown", "unknown"
-    rc, out = run([systemctl, "is-active", "bluetooth.service"], 6)
-    active = out.splitlines()[0].strip() if out else ""
-    if not active:
-        active = "active" if rc == 0 else "inactive"
-    rc2, out2 = run([systemctl, "is-enabled", "bluetooth.service"], 6)
-    enabled = out2.splitlines()[0].strip() if out2 else ""
-    if not enabled:
-        enabled = "enabled" if rc2 == 0 else "disabled"
-    return active, enabled
-
-
-def rfkill_blocked():
-    rfkill = which("rfkill")
-    if not rfkill:
-        return False
-    _rc, out = run([rfkill, "list", "bluetooth"], 5)
-    return "Soft blocked: yes" in out
-
-
-def power_state(has_adapter):
-    if not has_adapter:
-        return "unknown"
-    bt = which("bluetoothctl")
-    if not bt:
-        return "unknown"
-    _rc, out = run([bt, "show"], 6)
-    m = re.search(r"Powered:\s*(yes|no)", out, re.I)
-    if not m:
-        return "unknown"
-    return "on" if m.group(1).lower() == "yes" else "off"
-
-
-def list_devices(with_info=True):
-    """Return [{mac, name, paired, connected, trusted}] from bluetoothctl."""
-    bt = which("bluetoothctl")
-    if not bt or not adapters():
-        return []
-    _rc, out = run([bt, "devices"], 8)
-    devices = []
-    for line in out.splitlines():
-        parts = line.strip().split(None, 2)
-        if len(parts) < 2 or parts[0] != "Device":
-            continue
-        mac = parts[1]
-        if not MAC_RE.match(mac):
-            continue
-        dev = {"mac": mac, "name": parts[2] if len(parts) > 2 else mac,
-               "paired": False, "connected": False, "trusted": False}
-        if with_info:
-            _rc2, info = run([bt, "info", mac], 6)
-            m = re.search(r"^\s*Name:\s*(.+)$", info, re.M)
-            if m:
-                dev["name"] = m.group(1).strip()
-            dev["paired"] = bool(re.search(r"^\s*Paired:\s*yes", info, re.M))
-            dev["connected"] = bool(re.search(r"^\s*Connected:\s*yes", info, re.M))
-            dev["trusted"] = bool(re.search(r"^\s*Trusted:\s*yes", info, re.M))
-        devices.append(dev)
-    return devices
-
-
-def status_data():
-    missing = support_missing()
-    hcis = adapters()
-    active, enabled = service_state()
-    devices = list_devices()
-    paired = [d for d in devices if d["paired"]]
-    connected = [d for d in devices if d["connected"]]
-    gui = gui_tool()
-    return {
-        "ok": "bluez" not in missing,
-        "support_missing": missing,
-        "adapter": bool(hcis),
-        "adapters": hcis,
-        "service": active,
-        "enabled": enabled,
-        "powered": power_state(bool(hcis)),
-        "blocked": rfkill_blocked(),
-        "gui": gui_name(),
-        "dialog": bool(gui),
-        "paired": paired,
-        "connected": connected,
-        "devices": devices,
-    }
-
-
-def status_text():
-    st = status_data()
-    lines = ["Bluetooth"]
-    if st["support_missing"]:
-        lines.append("  support: not installed (missing: %s)" %
-                     ", ".join(st["support_missing"]))
-    else:
-        lines.append("  support: installed")
-    if st["adapters"]:
-        lines.append("  adapter: %s" % ", ".join(st["adapters"]))
-    else:
-        lines.append("  adapter: none found")
-    lines.append("  service: %s (%s)" % (st["service"], st["enabled"]))
-    lines.append("  power: %s" % st["powered"])
-    lines.append("  pairing window: %s" % st["gui"])
-    if st["paired"]:
-        lines.append("  paired: " + "; ".join(
-            "%s (%s)" % (d["name"], d["mac"]) for d in st["paired"]))
-    else:
-        lines.append("  paired: none")
-    if st["connected"]:
-        lines.append("  connected: " + "; ".join(
-            "%s (%s)" % (d["name"], d["mac"]) for d in st["connected"]))
-    return "\n".join(lines)
-
-
-def admin_run(args):
-    """Run this helper with admin rights (password-free sudo, else pkexec)."""
-    cmd = [sys.executable, os.path.abspath(__file__)] + list(args)
-    if os.path.isfile(ADMIN_HELPER) and os.access(ADMIN_HELPER, os.X_OK):
-        return run([ADMIN_HELPER] + cmd, 420)
-    for tool in ("pkexec", "sudo"):
-        path = which(tool)
-        if path:
-            if tool == "sudo" and not sys.stdin.isatty():
-                continue
-            return run([path] + cmd, 420)
-    return 1, "No administrator tool was found (sudo or pkexec)."
-
-
-def root_required():
-    if is_root():
-        return True
-    print("This change needs administrator rights. Run it with sudo or from Settings.")
-    return False
-
-
-def message_box(title, text):
-    for tool, args in (("kdialog", ["--title", title, "--error", text]),
-                       ("zenity", ["--error", "--title", title, "--text", text])):
-        path = which(tool)
-        if path:
-            try:
-                subprocess.Popen([path] + args, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 start_new_session=True)
-                return
-            except Exception:
-                pass
-    print(text, file=sys.stderr)
-
-
-def ensure_service():
-    """Enable and start bluetooth.service, unblock rfkill, power the adapter."""
-    rfkill = which("rfkill")
-    if rfkill:
-        run([rfkill, "unblock", "bluetooth"], 6)
-    systemctl = which("systemctl")
-    if systemctl:
-        run([systemctl, "unmask", "--runtime", "bluetooth.service"], 8)
-        run([systemctl, "enable", "bluetooth.service"], 20)
-        active, _enabled = service_state()
-        if active != "active":
-            run([systemctl, "start", "bluetooth.service"], 25)
-    if adapters():
-        time.sleep(0.3)
-        bt = which("bluetoothctl")
-        if bt:
-            run([bt, "power", "on"], 8)
-    return True
-
-
-def cmd_on():
-    if not root_required():
-        return 1
-    ensure_service()
-    print("Bluetooth is on.")
-    return 0
-
-
-def cmd_off():
-    if not root_required():
-        return 1
-    bt = which("bluetoothctl")
-    if bt and adapters():
-        run([bt, "power", "off"], 8)
-    rfkill = which("rfkill")
-    if rfkill:
-        run([rfkill, "block", "bluetooth"], 6)
-    print("Bluetooth is off.")
-    return 0
-
-
-def cmd_install_support():
-    if not root_required():
-        return 1
-    missing = support_missing()
-    if missing:
-        print("Missing Bluetooth support: " + ", ".join(missing))
-        packages = []
-        if "bluez" in missing:
-            packages.append("bluez")
-        if "bluedevil" in missing:
-            packages.append("bluedevil")
-        if not which("rfkill"):
-            packages.append("rfkill")
-        apt = which("apt-get")
-        if not apt:
-            print("apt-get was not found. Install these packages: " +
-                  " ".join(packages))
-            return 1
-        env = dict(os.environ)
-        env["DEBIAN_FRONTEND"] = "noninteractive"
-        run([apt, "update", "-o", "Acquire::http::Timeout=20",
-             "-o", "Acquire::https::Timeout=20", "-o", "Acquire::Retries=1"],
-            90, env=env)
-        rc, out = run([apt, "-y", "--no-install-recommends",
-                       "-o", "APT::Sandbox::User=root", "install"] + packages,
-                      300, env=env)
-        if out:
-            print(out[-3000:])
-        if rc != 0:
-            print("Could not install Bluetooth support. Connect the computer to "
-                  "the Internet (Wi-Fi or Ethernet) and try again.")
-            return 1
-        missing = support_missing()
-        if "bluez" in missing:
-            print("BlueZ is still missing. Connect the computer to the Internet "
-                  "(Wi-Fi or Ethernet) and try again.")
-            return 1
-    else:
-        print("Bluetooth support is already installed.")
-    ensure_service()
-    print("Bluetooth support is installed.")
-    return 0
-
-
-def cmd_gui():
-    if "bluez" in support_missing():
-        # Ask for admin rights once and install BlueZ + the KDE pairing wizard.
-        rc, out = admin_run(["install-support"])
-        if rc != 0 or "bluez" in support_missing():
-            message_box("Bluetooth",
-                        "Bluetooth support is not installed.\n\nOpen sabyOS "
-                        "Settings > Network & Wi-Fi and click Install Bluetooth "
-                        "support (needs Internet).")
-            return 1
-    active, _enabled = service_state()
-    if adapters() and (active != "active" or power_state(True) != "on"):
-        admin_run(["on"])
-    if not adapters():
-        message_box("Bluetooth",
-                    "No Bluetooth adapter was found.\n\nCheck that Bluetooth is "
-                    "on in the BIOS, or plug in a USB Bluetooth adapter.")
-        return 1
-    cmd = gui_tool()
-    if not cmd:
-        message_box("Bluetooth",
-                    "No Bluetooth pairing window was found.\n\nOpen sabyOS "
-                    "Settings > Network & Wi-Fi and click Install Bluetooth "
-                    "support.")
-        return 1
-    try:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    except Exception as exc:
-        message_box("Bluetooth", "Could not open the Bluetooth window: %s" % exc)
-        return 1
-    return 0
-
-
-def require_bluetooth():
-    if "bluez" in support_missing():
-        print("Bluetooth support is not installed. Run: sabyos-bluetooth install-support",
-              file=sys.stderr)
-        return False
-    if not adapters():
-        print("No Bluetooth adapter was found.", file=sys.stderr)
-        return False
-    return True
-
-
-def cmd_scan(seconds):
-    if not require_bluetooth():
-        return 1
-    bt = which("bluetoothctl")
-    try:
-        secs = max(1, min(int(seconds), 60))
-    except (TypeError, ValueError):
-        secs = 8
-    run([bt, "power", "on"], 8)
-    run([bt, "--timeout", str(secs), "scan", "on"], secs + 15)
-    devices = list_devices()
-    if not devices:
-        print("No Bluetooth devices were found. Put your device in pairing mode "
-              "and try again.")
-        return 1
-    for d in devices:
-        tags = []
-        if d["paired"]:
-            tags.append("paired")
-        if d["connected"]:
-            tags.append("connected")
-        suffix = ("  [" + ", ".join(tags) + "]") if tags else ""
-        print("%s  %s%s" % (d["mac"], d["name"], suffix))
-    return 0
-
-
-def cmd_pair(mac):
-    if not MAC_RE.match(mac):
-        print("Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)" % mac, file=sys.stderr)
-        return 2
-    if not require_bluetooth():
-        return 1
-    bt = which("bluetoothctl")
-    try:
-        proc = subprocess.Popen([bt], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, errors="replace")
-        for line in ("power on", "agent NoInputNoOutput", "default-agent",
-                     "pair " + mac):
-            proc.stdin.write(line + "\n")
-            proc.stdin.flush()
-            time.sleep(0.4)
-        time.sleep(1.5)
-        proc.stdin.write("quit\n")
-        proc.stdin.flush()
-        out, _ = proc.communicate(timeout=35)
-    except Exception as exc:
-        print("Pairing failed: %s" % exc, file=sys.stderr)
-        return 1
-    if out:
-        print(out.strip()[-2000:])
-    _rc, info = run([bt, "info", mac], 6)
-    if re.search(r"^\s*Paired:\s*yes", info, re.M):
-        run([bt, "trust", mac], 8)
-        print("Paired %s. Use 'sabyos-bluetooth connect %s' to connect it." % (mac, mac))
-        return 0
-    print("Pairing did not finish. Devices that need a PIN or passkey must be "
-          "paired in the Bluetooth window (sabyos-bluetooth gui).")
-    return 1
-
-
-def cmd_device(action, mac):
-    if not MAC_RE.match(mac):
-        print("Bad Bluetooth address: %s (example: AA:BB:CC:DD:EE:FF)" % mac, file=sys.stderr)
-        return 2
-    if not require_bluetooth():
-        return 1
-    bt = which("bluetoothctl")
-    verb = "remove" if action == "forget" else action
-    rc, out = run([bt, verb, mac], 25)
-    if out:
-        print(out)
-    bad = ("Failed" in out or "not available" in out or "not found" in out
-           or "No default controller" in out)
-    if bad or (rc != 0 and not out):
-        return 1
-    return 0
-
-
-def cmd_list():
-    devices = list_devices()
-    paired = [d for d in devices if d["paired"]]
-    connected = [d for d in devices if d["connected"]]
-    if not paired and not connected:
-        print("No paired Bluetooth devices.")
-        return 0
-    for d in devices:
-        if not (d["paired"] or d["connected"]):
-            continue
-        state = []
-        if d["paired"]:
-            state.append("paired")
-        if d["connected"]:
-            state.append("connected")
-        print("%s  %s  [%s]" % (d["mac"], d["name"], ", ".join(state)))
-    return 0
-
-
-def main(argv):
-    if not argv or argv[0] in ("-h", "--help", "help"):
-        print(__doc__.strip())
-        return 0
-    cmd = argv[0]
-    if cmd == "status":
-        if "--json" in argv[1:]:
-            print(json.dumps(status_data()))
-        else:
-            print(status_text())
-        return 0
-    if cmd == "gui":
-        return cmd_gui()
-    if cmd == "on":
-        return cmd_on()
-    if cmd in ("off", "power-off"):
-        return cmd_off()
-    if cmd in ("install-support", "repair"):
-        return cmd_install_support()
-    if cmd == "list":
-        return cmd_list()
-    if cmd == "scan":
-        return cmd_scan(argv[1] if len(argv) > 1 else 8)
-    if cmd == "pair":
-        if len(argv) < 2:
-            print("Usage: sabyos-bluetooth pair MAC", file=sys.stderr)
-            return 2
-        return cmd_pair(argv[1])
-    if cmd in ("connect", "disconnect", "remove", "forget", "trust"):
-        if len(argv) < 2:
-            print("Usage: sabyos-bluetooth %s MAC" % cmd, file=sys.stderr)
-            return 2
-        return cmd_device(cmd, argv[1])
-    print("Usage: sabyos-bluetooth gui|status|list|on|off|install-support|"
-          "scan|pair|connect|disconnect|trust|forget", file=sys.stderr)
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+if [ "$#" -lt 1 ]; then
+    usage
+    exit 0
+fi
+_cmd=$1
+shift
+case "$_cmd" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    --version|-V)
+        printf 'sabyOS Bluetooth %s\n' "$VERSION"
+        exit 0
+        ;;
+    status)
+        if [ "${1:-}" = "--json" ]; then cmd_status --json; else cmd_status; fi
+        exit $?
+        ;;
+    gui)
+        cmd_gui
+        exit $?
+        ;;
+    on)
+        cmd_on
+        exit $?
+        ;;
+    off|power-off)
+        cmd_off
+        exit $?
+        ;;
+    install-support|repair)
+        cmd_install_support
+        exit $?
+        ;;
+    list)
+        cmd_list
+        exit $?
+        ;;
+    scan)
+        cmd_scan "$@"
+        exit $?
+        ;;
+    pair)
+        if [ "$#" -lt 1 ]; then
+            printf 'Usage: sabyos-bluetooth pair MAC\n' >&2
+            exit 2
+        fi
+        cmd_pair "$1"
+        exit $?
+        ;;
+    connect|disconnect|remove|forget|trust)
+        if [ "$#" -lt 1 ]; then
+            printf 'Usage: sabyos-bluetooth %s MAC\n' "$_cmd" >&2
+            exit 2
+        fi
+        cmd_device "$_cmd" "$1"
+        exit $?
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

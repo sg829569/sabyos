@@ -364,6 +364,7 @@ public:
         const NavDef navDefs[] = {
             {"Accounts", "system-users", QStyle::SP_DirHomeIcon},
             {"Network & Wi-Fi", "network-wireless", QStyle::SP_DriveNetIcon},
+            {"Bluetooth", "bluetooth", QStyle::SP_ComputerIcon},
             {"Personalization", "preferences-desktop-theme", QStyle::SP_DesktopIcon},
             {"Apps", "system-run", QStyle::SP_ComputerIcon},
             {"System", "preferences-system", QStyle::SP_DriveHDIcon},
@@ -385,6 +386,7 @@ public:
         outer->addWidget(mStack, 1);
         mStack->addWidget(buildAccountsPage());
         mStack->addWidget(buildNetworkPage());
+        mStack->addWidget(buildBluetoothPage());
         mStack->addWidget(buildPersonalizationPage());
         mStack->addWidget(buildAppsPage());
         mStack->addWidget(buildSystemPage());
@@ -399,10 +401,11 @@ public:
             if (row < 0) return;
             mStack->setCurrentIndex(row);
             if (row == 1) refreshNetwork();
-            if (row == 5) refreshTouchpad();
-            if (row == 6) refreshFingerprint();
-            if (row == 8) updateAbout();
-            if (row == 10) refreshDebug();
+            if (row == 2) refreshBluetooth();
+            if (row == 6) refreshTouchpad();
+            if (row == 7) refreshFingerprint();
+            if (row == 9) updateAbout();
+            if (row == 11) refreshDebug();
         });
         connect(mSearch, &QLineEdit::textChanged, this, [this](const QString &text) {
             const QString needle = text.trimmed().toLower();
@@ -1246,30 +1249,6 @@ private:
         cl->addLayout(pwRow);
         body->addWidget(wifiCard);
 
-        // Hotfix 61: Bluetooth card (pair headphones, mouse, keyboard, phone).
-        QVBoxLayout *bl = nullptr;
-        QFrame *btCard = makeCard("Bluetooth", bl);
-        mBluetoothStatus = statusLabel("Checking Bluetooth...");
-        bl->addWidget(mBluetoothStatus);
-        bl->addWidget(hintLabel("Connect Bluetooth devices such as headphones, a mouse, a keyboard or a phone. "
-                                "Put the device in pairing mode, click Open Bluetooth devices and pick "
-                                "your device in the list."));
-        auto *btRow = new QHBoxLayout();
-        mBluetoothOpen = new QPushButton("Open Bluetooth devices");
-        mBluetoothOpen->setObjectName("primary");
-        mBluetoothOpen->setToolTip("Open the Bluetooth pairing window and search for nearby devices.");
-        mBluetoothOpen->setEnabled(false);
-        mBluetoothInstall = new QPushButton("Install Bluetooth support");
-        mBluetoothInstall->setToolTip("Install BlueZ and the KDE Bluetooth pairing window (needs Internet).");
-        mBluetoothInstall->setEnabled(false);
-        btRow->addWidget(mBluetoothOpen);
-        btRow->addWidget(mBluetoothInstall);
-        btRow->addStretch(1);
-        bl->addLayout(btRow);
-        mBluetoothHint = hintLabel("Paired devices: none");
-        bl->addWidget(mBluetoothHint);
-        body->addWidget(btCard);
-
         QVBoxLayout *ml = nullptr;
         QFrame *macCard = makeCard("Private MAC address", ml);
         mMacRandom = new QCheckBox("Use a private MAC address for Wi-Fi");
@@ -1337,52 +1316,192 @@ private:
         connect(mWifiPassword, &QLineEdit::returnPressed, this, [this] { connectWifi(); });
         connect(mWifiConnect, &QPushButton::clicked, this, [this] { connectWifi(); });
         connect(mNetSupportBtn, &QPushButton::clicked, this, [this] { installNetworkSupport(); });
-        connect(mBluetoothOpen, &QPushButton::clicked, this, [this] { openBluetooth(); });
-        connect(mBluetoothInstall, &QPushButton::clicked, this, [this] { installBluetoothSupport(); });
         return page;
     }
 
+    // ---- Bluetooth (Hotfix 61, 63: own tab with scan and pair) ----
+    QWidget *buildBluetoothPage() {
+        QVBoxLayout *body = nullptr;
+        QWidget *page = makePage("Bluetooth", "Add and scan Bluetooth devices", body);
+
+        QVBoxLayout *st = nullptr;
+        QFrame *statusCard = makeCard("Bluetooth", st);
+        mBluetoothStatus = statusLabel("Checking Bluetooth...");
+        st->addWidget(mBluetoothStatus);
+        mBluetoothHint = hintLabel("Paired devices: none");
+        st->addWidget(mBluetoothHint);
+        auto *btnRow = new QHBoxLayout();
+        mBluetoothOn = new QPushButton("Turn Bluetooth on");
+        mBluetoothOn->setObjectName("primary");
+        mBluetoothOn->setToolTip("Turn Bluetooth on or off. Needs administrator rights.");
+        mBluetoothOn->setEnabled(false);
+        mBluetoothOpen = new QPushButton("Open Bluetooth devices");
+        mBluetoothOpen->setToolTip("Open the Bluetooth pairing window (for PIN and passkey devices).");
+        mBluetoothOpen->setEnabled(false);
+        mBluetoothInstall = new QPushButton("Install Bluetooth support");
+        mBluetoothInstall->setToolTip("Install BlueZ and the KDE Bluetooth pairing window (needs Internet).");
+        mBluetoothInstall->setEnabled(false);
+        btnRow->addWidget(mBluetoothOn);
+        btnRow->addWidget(mBluetoothOpen);
+        btnRow->addWidget(mBluetoothInstall);
+        btnRow->addStretch(1);
+        st->addLayout(btnRow);
+        body->addWidget(statusCard);
+
+        QVBoxLayout *dl = nullptr;
+        QFrame *devCard = makeCard("Devices", dl);
+        dl->addWidget(hintLabel("Put the device in pairing mode, click Scan for devices, select it in the list "
+                                "and click Pair. For a device that needs a PIN or passkey, click Open Bluetooth devices."));
+        auto *scanRow = new QHBoxLayout();
+        mBluetoothScan = new QPushButton("Scan for devices");
+        mBluetoothScan->setObjectName("primary");
+        mBluetoothScan->setToolTip("Search for nearby Bluetooth devices (about 10 seconds).");
+        mBluetoothScan->setEnabled(false);
+        scanRow->addWidget(mBluetoothScan);
+        scanRow->addStretch(1);
+        dl->addLayout(scanRow);
+        mBluetoothList = new QListWidget();
+        mBluetoothList->setObjectName("list");
+        mBluetoothList->setMinimumHeight(220);
+        dl->addWidget(mBluetoothList);
+        auto *actRow = new QHBoxLayout();
+        mBluetoothPair = new QPushButton("Pair");
+        mBluetoothPair->setToolTip("Pair the selected device.");
+        mBluetoothConnect = new QPushButton("Connect");
+        mBluetoothConnect->setToolTip("Connect the selected paired device.");
+        mBluetoothDisconnect = new QPushButton("Disconnect");
+        mBluetoothDisconnect->setToolTip("Disconnect the selected device.");
+        mBluetoothForget = new QPushButton("Forget");
+        mBluetoothForget->setToolTip("Remove the selected paired device.");
+        for (QPushButton *b : {mBluetoothPair, mBluetoothConnect, mBluetoothDisconnect, mBluetoothForget})
+            b->setEnabled(false);
+        actRow->addWidget(mBluetoothPair);
+        actRow->addWidget(mBluetoothConnect);
+        actRow->addWidget(mBluetoothDisconnect);
+        actRow->addWidget(mBluetoothForget);
+        actRow->addStretch(1);
+        dl->addLayout(actRow);
+        mBluetoothScanHint = hintLabel("Click Scan for devices to find nearby Bluetooth devices.");
+        dl->addWidget(mBluetoothScanHint);
+        body->addWidget(devCard);
+        body->addStretch(1);
+
+        connect(mBluetoothScan, &QPushButton::clicked, this, [this] { scanBluetooth(); });
+        connect(mBluetoothPair, &QPushButton::clicked, this, [this] { pairBluetooth(); });
+        connect(mBluetoothConnect, &QPushButton::clicked, this, [this] { bluetoothAction("connect", "Connecting..."); });
+        connect(mBluetoothDisconnect, &QPushButton::clicked, this, [this] { bluetoothAction("disconnect", "Disconnecting..."); });
+        connect(mBluetoothForget, &QPushButton::clicked, this, [this] { bluetoothAction("forget", "Removing the device..."); });
+        connect(mBluetoothList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *, QListWidgetItem *) {
+            updateBluetoothButtons();
+        });
+        connect(mBluetoothOpen, &QPushButton::clicked, this, [this] { openBluetooth(); });
+        connect(mBluetoothInstall, &QPushButton::clicked, this, [this] { installBluetoothSupport(); });
+        connect(mBluetoothOn, &QPushButton::clicked, this, [this] { toggleBluetooth(); });
+        return page;
+    }
+
+    void fillBluetoothList(const QJsonArray &devices) {
+        mBluetoothList->blockSignals(true);
+        QString keep;
+        if (mBluetoothList->currentItem())
+            keep = mBluetoothList->currentItem()->data(Qt::UserRole).toString();
+        mBluetoothList->clear();
+        int selectRow = -1;
+        for (const QJsonValue &v : devices) {
+            QJsonObject d = v.toObject();
+            QString mac = d.value("mac").toString();
+            QString name = d.value("name").toString();
+            if (name.isEmpty()) name = mac;
+            bool paired = d.value("paired").toBool(false);
+            bool connected = d.value("connected").toBool(false);
+            bool trusted = d.value("trusted").toBool(false);
+            QString text = name + " (" + mac + ")";
+            QStringList tags;
+            if (connected) tags.append("connected");
+            if (paired) tags.append("paired");
+            if (trusted) tags.append("trusted");
+            if (!tags.isEmpty()) text += "  [" + tags.join(", ") + "]";
+            auto *item = new QListWidgetItem(text);
+            item->setData(Qt::UserRole, mac);
+            item->setData(Qt::UserRole + 1, paired);
+            item->setData(Qt::UserRole + 2, connected);
+            item->setData(Qt::UserRole + 3, trusted);
+            mBluetoothList->addItem(item);
+            if (!keep.isEmpty() && mac == keep) selectRow = mBluetoothList->count() - 1;
+        }
+        if (selectRow < 0 && mBluetoothList->count() > 0) selectRow = 0;
+        if (selectRow >= 0) mBluetoothList->setCurrentRow(selectRow);
+        mBluetoothList->blockSignals(false);
+        updateBluetoothButtons();
+    }
+
+    void updateBluetoothButtons() {
+        if (!mBluetoothList) return;
+        QListWidgetItem *it = mBluetoothList->currentItem();
+        bool has = it != nullptr;
+        bool paired = has && it->data(Qt::UserRole + 1).toBool();
+        bool connected = has && it->data(Qt::UserRole + 2).toBool();
+        bool ready = mBluetoothOk && mBluetoothAdapter && !mBluetoothBusy && !mBluetoothScanning;
+        if (mBluetoothOpen)
+            mBluetoothOpen->setEnabled(mBluetoothOk && mBluetoothAdapter && mBluetoothDialog && !mBluetoothBusy);
+        if (mBluetoothInstall) {
+            mBluetoothInstall->setVisible(!mBluetoothOk);
+            mBluetoothInstall->setEnabled(!mBluetoothBusy && !mBluetoothOk);
+        }
+        if (mBluetoothOn) {
+            mBluetoothOn->setVisible(mBluetoothOk && mBluetoothAdapter);
+            mBluetoothOn->setEnabled(mBluetoothOk && mBluetoothAdapter && !mBluetoothBusy && !mBluetoothScanning);
+            mBluetoothOn->setText(mBluetoothPowered == "on" ? "Turn Bluetooth off" : "Turn Bluetooth on");
+        }
+        if (mBluetoothScan) mBluetoothScan->setEnabled(ready);
+        if (mBluetoothPair) mBluetoothPair->setEnabled(ready && has && !paired);
+        if (mBluetoothConnect) mBluetoothConnect->setEnabled(ready && has && paired && !connected);
+        if (mBluetoothDisconnect) mBluetoothDisconnect->setEnabled(ready && has && connected);
+        if (mBluetoothForget) mBluetoothForget->setEnabled(ready && has && paired);
+    }
+
     void refreshBluetooth() {
-        if (!mBluetoothStatus || mBluetoothBusy) return;
+        if (!mBluetoothStatus || mBluetoothBusy || mBluetoothScanning) return;
         QString out = runSync({helperPath("sabyos-bluetooth"), "status", "--json"}, 7000);
         QJsonObject o = lastJson(out);
         if (out.isEmpty() || o.isEmpty()) {
+            mBluetoothOk = false;
+            mBluetoothAdapter = false;
             mBluetoothStatus->setText("Bluetooth helper is missing. Install the latest sabyOS update.");
             mBluetoothHint->setText("Paired devices: none");
-            mBluetoothOpen->setEnabled(false);
-            mBluetoothInstall->setEnabled(false);
-            mBluetoothInstall->setVisible(false);
+            fillBluetoothList(QJsonArray());
+            updateBluetoothButtons();
             return;
         }
-        bool ok = o.value("ok").toBool(false);
-        bool adapter = o.value("adapter").toBool(false);
-        QString powered = o.value("powered").toString("unknown");
+        mBluetoothOk = o.value("ok").toBool(false);
+        mBluetoothAdapter = o.value("adapter").toBool(false);
+        mBluetoothDialog = o.value("dialog").toBool(false);
+        mBluetoothPowered = o.value("powered").toString("unknown");
         QString service = o.value("service").toString("unknown");
-        bool dialog = o.value("dialog").toBool(false);
-        mBluetoothOpen->setEnabled(ok && adapter && dialog);
-        mBluetoothInstall->setEnabled(!mBluetoothBusy && !ok);
-        mBluetoothInstall->setVisible(!ok);
-        if (!ok) {
+        if (!mBluetoothOk) {
             mBluetoothStatus->setText("Bluetooth support is not installed.");
             mBluetoothHint->setText("Click Install Bluetooth support to add BlueZ and the KDE Bluetooth window. "
                                     "This needs Internet (Wi-Fi or Ethernet).");
+            fillBluetoothList(QJsonArray());
+            updateBluetoothButtons();
             return;
         }
-        if (!adapter) {
+        if (!mBluetoothAdapter) {
             mBluetoothStatus->setText("No Bluetooth adapter was found.");
             mBluetoothHint->setText("Check that Bluetooth is on in the BIOS, or plug in a USB Bluetooth adapter. "
                                     "Paired devices: none");
+            fillBluetoothList(QJsonArray());
+            updateBluetoothButtons();
             return;
         }
-        if (powered == "off")
-            mBluetoothStatus->setText("Bluetooth is off. Open Bluetooth devices to turn it on.");
-        else if (powered == "unknown")
+        if (mBluetoothPowered == "off")
+            mBluetoothStatus->setText("Bluetooth is off. Click Turn Bluetooth on to use it.");
+        else if (mBluetoothPowered == "unknown")
             mBluetoothStatus->setText("Bluetooth adapter found.");
         else
             mBluetoothStatus->setText("Bluetooth is on.");
         QStringList paired;
-        const QJsonArray arr = o.value("paired").toArray();
-        for (const QJsonValue &v : arr) {
+        for (const QJsonValue &v : o.value("paired").toArray()) {
             QJsonObject d = v.toObject();
             QString name = d.value("name").toString();
             QString mac = d.value("mac").toString();
@@ -1390,8 +1509,7 @@ private:
             paired.append(name + (mac.isEmpty() ? QString() : " (" + mac + ")"));
         }
         QStringList connected;
-        const QJsonArray conn = o.value("connected").toArray();
-        for (const QJsonValue &v : conn) {
+        for (const QJsonValue &v : o.value("connected").toArray()) {
             QJsonObject d = v.toObject();
             QString name = d.value("name").toString();
             if (name.isEmpty()) name = d.value("mac").toString();
@@ -1400,8 +1518,147 @@ private:
         QString hint = paired.isEmpty() ? "Paired devices: none" : "Paired devices: " + paired.join(", ");
         if (!connected.isEmpty()) hint += ". Connected: " + connected.join(", ");
         mBluetoothHint->setText(hint);
+        fillBluetoothList(o.value("devices").toArray());
+        if (mBluetoothList->count() == 0)
+            mBluetoothScanHint->setText("Click Scan for devices to find nearby Bluetooth devices.");
         appendLog("Bluetooth: adapter found, service " + (service.isEmpty() ? QString("unknown") : service) +
-                  ", power " + powered + ".");
+                  ", power " + mBluetoothPowered + ".");
+    }
+
+    void scanBluetooth() {
+        if (mBluetoothBusy || mBluetoothScanning || !mBluetoothOk || !mBluetoothAdapter) return;
+        mBluetoothScanning = true;
+        mBluetoothScanHint->setText("Scanning for nearby Bluetooth devices... (about 10 seconds). "
+                                    "Put your device in pairing mode.");
+        updateBluetoothButtons();
+        appendLog("$ sabyos-bluetooth scan --json 8");
+        startCommand({helperPath("sabyos-bluetooth"), "scan", "--json", "8"}, QByteArray(),
+                     [this](int code, const QString &out) {
+            Q_UNUSED(code);
+            mBluetoothScanning = false;
+            QJsonObject o = lastJson(out);
+            if (o.isEmpty()) {
+                const QString cleaned = cleanSudoOutput(out);
+                mBluetoothScanHint->setText("The Bluetooth scan failed. " + cleaned);
+                appendLog(cleaned);
+                updateBluetoothButtons();
+                return;
+            }
+            if (!o.value("ok").toBool(false)) {
+                QString err = o.value("error").toString();
+                if (err.isEmpty()) err = "Could not scan for Bluetooth devices.";
+                mBluetoothScanHint->setText(err);
+                appendLog(err);
+                updateBluetoothButtons();
+                return;
+            }
+            const QJsonArray devices = o.value("devices").toArray();
+            fillBluetoothList(devices);
+            if (devices.isEmpty()) {
+                mBluetoothScanHint->setText("No Bluetooth devices were found. Put your device in pairing mode "
+                                            "and click Scan for devices again.");
+                appendLog("Bluetooth scan: no devices found.");
+            } else {
+                mBluetoothScanHint->setText(QString("%1 Bluetooth device(s) found. Select a device and click Pair, "
+                                                    "or click Open Bluetooth devices for a PIN or passkey.")
+                                                .arg(devices.size()));
+                appendLog(QString("Bluetooth scan: %1 device(s) found.").arg(devices.size()));
+            }
+            updateBluetoothButtons();
+        });
+    }
+
+    void bluetoothAction(const QString &verb, const QString &what) {
+        if (mBluetoothBusy || mBluetoothScanning) return;
+        QListWidgetItem *it = mBluetoothList->currentItem();
+        if (!it) return;
+        const QString mac = it->data(Qt::UserRole).toString();
+        const QString name = it->text();
+        if (mac.isEmpty()) return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (verb == "forget" || verb == "trust") {
+            if (!buildPrivileged({helperPath("sabyos-bluetooth"), verb, mac}, "Administrator password",
+                                 "Enter the password for %1\nto change this Bluetooth device:", cmd, stdinData))
+                return;
+        } else {
+            cmd = QStringList{helperPath("sabyos-bluetooth"), verb, mac};
+        }
+        mBluetoothBusy = true;
+        mBluetoothStatus->setText(what);
+        updateBluetoothButtons();
+        appendLog("$ sabyos-bluetooth " + verb + " " + mac);
+        startCommand(cmd, stdinData, [this, verb, name](int code, const QString &out) {
+            mBluetoothBusy = false;
+            const QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code == 0) {
+                appendLog("Bluetooth " + verb + " done.");
+                mBluetoothScanHint->setText(verb == "connect" ? "Connected: " + name
+                                             : verb == "disconnect" ? "Disconnected: " + name
+                                             : verb == "forget" ? "Removed: " + name
+                                             : "Bluetooth device updated.");
+            } else {
+                appendLog("Bluetooth " + verb + " failed.");
+                mBluetoothScanHint->setText("Could not " + verb + " the device. " +
+                                            (cleaned.isEmpty() ? QString("Try Open Bluetooth devices.") : cleaned));
+            }
+            refreshBluetooth();
+        });
+    }
+
+    void pairBluetooth() {
+        if (mBluetoothBusy || mBluetoothScanning) return;
+        QListWidgetItem *it = mBluetoothList->currentItem();
+        if (!it) return;
+        const QString mac = it->data(Qt::UserRole).toString();
+        const QString name = it->text();
+        if (mac.isEmpty()) return;
+        mBluetoothBusy = true;
+        mBluetoothStatus->setText("Pairing with " + name + "...");
+        updateBluetoothButtons();
+        appendLog("$ sabyos-bluetooth pair " + mac);
+        startCommand({helperPath("sabyos-bluetooth"), "pair", mac}, QByteArray(),
+                     [this, name](int code, const QString &out) {
+            mBluetoothBusy = false;
+            const QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code == 0) {
+                mBluetoothScanHint->setText("Paired: " + name + ". Click Connect to use it.");
+                appendLog("Bluetooth pair done.");
+            } else {
+                mBluetoothScanHint->setText("Pairing did not finish. Devices that need a PIN or passkey: "
+                                            "click Open Bluetooth devices. " + cleaned);
+                appendLog("Bluetooth pair failed.");
+            }
+            refreshBluetooth();
+        });
+    }
+
+    void toggleBluetooth() {
+        if (mBluetoothBusy || mBluetoothScanning || !mBluetoothOk || !mBluetoothAdapter) return;
+        const QString want = mBluetoothPowered == "on" ? "off" : "on";
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-bluetooth"), want}, "Administrator password",
+                             "Enter the password for %1\nto turn Bluetooth " + want + ":", cmd, stdinData))
+            return;
+        mBluetoothBusy = true;
+        mBluetoothStatus->setText(want == "on" ? "Turning Bluetooth on..." : "Turning Bluetooth off...");
+        updateBluetoothButtons();
+        appendLog("$ sudo sabyos-bluetooth " + want);
+        startCommand(cmd, stdinData, [this](int code, const QString &out) {
+            mBluetoothBusy = false;
+            const QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code != 0) {
+                appendLog("Bluetooth power change failed.");
+                QMessageBox::warning(this, "Bluetooth",
+                                     "Bluetooth did not change.\n\n" +
+                                         (cleaned.isEmpty() ? QString("Try again.") : cleaned));
+            }
+            refreshBluetooth();
+        });
     }
 
     void openBluetooth() {
@@ -2860,10 +3117,23 @@ private:
     QLabel *mNetSupportStatus = nullptr;
     QPushButton *mNetSupportBtn = nullptr;
     bool mBluetoothBusy = false;
+    bool mBluetoothScanning = false;
+    bool mBluetoothOk = false;
+    bool mBluetoothAdapter = false;
+    bool mBluetoothDialog = false;
+    QString mBluetoothPowered = "unknown";
     QLabel *mBluetoothStatus = nullptr;
     QLabel *mBluetoothHint = nullptr;
     QPushButton *mBluetoothOpen = nullptr;
     QPushButton *mBluetoothInstall = nullptr;
+    QPushButton *mBluetoothOn = nullptr;
+    QPushButton *mBluetoothScan = nullptr;
+    QListWidget *mBluetoothList = nullptr;
+    QLabel *mBluetoothScanHint = nullptr;
+    QPushButton *mBluetoothPair = nullptr;
+    QPushButton *mBluetoothConnect = nullptr;
+    QPushButton *mBluetoothDisconnect = nullptr;
+    QPushButton *mBluetoothForget = nullptr;
 
     bool mUpdateLoginCur = true;
     bool mUpdateBootCur = true;

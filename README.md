@@ -315,6 +315,40 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 63 (sabyOS 1.6.0.62):** **Wi-Fi scans need no password, Bluetooth
+has its own Settings tab, and Steam Games starts Portal 2: Community
+Edition and Proton games.**
+
+- **Wi-Fi scan password prompt.** The new polkit rule
+  `/etc/polkit-1/rules.d/50-sabyos-wifi-scan.rules` allows only
+  `org.freedesktop.NetworkManager.wifi.scan` for users in the `netdev`,
+  `sudo` or `wheel` groups. Searching for nearby Wi-Fi networks no longer
+  opens an administrator password dialog; changing a connection still asks
+  when the sudo password is on. `sabyos-installed-fix` writes the rule at
+  boot.
+- **Bluetooth tab in Settings.** New Bluetooth page after Network & Wi-Fi:
+  status, Turn Bluetooth on/off, Scan for devices, the device list, Pair,
+  Connect, Disconnect, Forget, Open Bluetooth devices and Install Bluetooth
+  support. The Bluetooth card is removed from the Network & Wi-Fi page.
+  `sabyos-bluetooth` is rewritten in POSIX shell (no Python) with the same
+  commands: `gui`, `status [--json]`, `list`, `scan [SECS] [--json]`, `pair`,
+  `connect`, `disconnect`, `trust`, `forget`, `on`, `off` and
+  `install-support`. Rebuilt `sabyos-settings` 457,880 B.
+- **Steam Games (no Steam needed) in C++/Qt5.** `sabyos-steam-free` is
+  rewritten in C++ with no Python (source in `src/steam-free/`, 289,632 B).
+  Windows games start through the installed Steam Linux Runtime
+  (`_v2-entry-point --verb=waitforexitandrun -- proton waitforexitandrun
+  game.exe`), like the Steam client, then `umu-run`, then direct Proton or
+  Wine. A small `filelock` module in `/usr/lib/sabyos/pyfilelock` fixes
+  direct GE-Proton starts when `python3-filelock` is missing. Portal 2:
+  Community Edition (appid 440000) and games with `bin/linux64` start
+  through the Steam Linux Runtime sniper without a forced `LD_LIBRARY_PATH`.
+  A game that closes right after the start shows its log tail.
+- Not verified on the laptop hardware. Wi-Fi scanning, a real Bluetooth
+  adapter and Portal 2: Community Edition were not tried in this session;
+  the helper, launcher and Settings page were checked with host tests and
+  offscreen screenshots only.
+
 **Hotfix 62 (sabyOS 1.6.0.61):** **Firefox downloads work again and LOCKDOWN
 Protocol uses much less memory.**
 

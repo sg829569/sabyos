@@ -3659,6 +3659,39 @@ def ensure_community_windows_runtimes(root="/"):
             pass
 
 
+WIFI_SCAN_RULE = """/* sabyOS: search for nearby Wi-Fi networks without a password prompt.
+   Only the Wi-Fi scan action is allowed here. Changing a connection still
+   asks for administrator rights when the sudo password is on. */
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.NetworkManager.wifi.scan" &&
+        (subject.isInGroup("netdev") || subject.isInGroup("sudo") ||
+         subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});
+"""
+
+
+def ensure_wifi_scan_polkit():
+    """Hotfix 63: let netdev/sudo users scan Wi-Fi without a password prompt.
+
+    Settings and network menus use NetworkManager's Wi-Fi scan to list
+    nearby networks. The Debian polkit policy asks for an administrator
+    password for that action, so every scan opened a password dialog.
+    This narrow rule allows only wifi.scan; changing connections still
+    needs administrator rights when the sudo password is on.
+    """
+    root = os.environ.get("SABYOS_ROOT", "").rstrip("/")
+    path = root + "/etc/polkit-1/rules.d/50-sabyos-wifi-scan.rules"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            if fh.read() == WIFI_SCAN_RULE:
+                return
+    except OSError:
+        pass
+    _write_preserve(path, WIFI_SCAN_RULE, None, 0o644)
+
+
 def ensure_bluetooth_support():
     """Hotfix 61: enable bluetooth.service and unblock Bluetooth at boot.
 
@@ -3734,7 +3767,7 @@ def main():
                  ensure_wine_dotnet, ensure_community_windows_runtimes,
                  ensure_wine_uxtheme, ensure_lockdown_watch,
                  ensure_low_ram_swap, ensure_roblox_sober, ensure_expert_linux,
-                 ensure_bluetooth_support):
+                 ensure_bluetooth_support, ensure_wifi_scan_polkit):
         _safe_call(func)
     # 1. Remove the installer app from an installed drive.
     for rel in INSTALLER_PATHS:

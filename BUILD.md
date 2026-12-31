@@ -572,6 +572,23 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 63 (1.6.0.62) files for a rebuild:** two new files and no new
+packages (2 files in the update feed; 719 total). New files:
+`etc/polkit-1/rules.d/50-sabyos-wifi-scan.rules` (0644, Wi-Fi scan
+polkit rule) and `usr/lib/sabyos/pyfilelock/filelock.py` (0644, small
+filelock module for Proton scripts). Changed files:
+`usr/local/bin/sabyos-bluetooth` (0755, rewritten in POSIX shell, no
+Python), `usr/local/bin/sabyos-settings` (0755, 457,880 B: Bluetooth tab
+with scan and pair, Bluetooth card removed from Network & Wi-Fi),
+`usr/local/bin/sabyos-steam-free` (0755, 289,632 B, rewritten in C++/Qt5,
+no Python; source `src/steam-free/steam-free.cpp` and `build.sh`),
+`usr/local/bin/sabyos-installed-fix` (`ensure_wifi_scan_polkit`),
+`etc/sabyos-release`, `usr/share/sabyos/release-notes-1.6.0.txt`,
+`tools/build-update-feed.py` (HOTFIX63, version 1.6.0.62), README.md and
+BUILD.md. Rebuild `sabyos-settings` and `sabyos-steam-free` with their
+`src/*/build.sh` scripts. Feeds rebuilt stable/beta 1.6.0.62 with 719
+files.
+
 **Hotfix 62 (1.6.0.61) files for a rebuild:** no new files and no new
 packages (0 new files in the update feed; 717 total). Changed files:
 `opt/firefox-developer-edition/sabyos.cfg` and `firefox/sabyos.cfg`
