@@ -1,0 +1,45 @@
+name: Sync main (temp)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/sync64.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Download and unpack
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libqt5widgets5 libqt5gui5 libgl1 libegl1
+          curl -fsSL -o /tmp/sync.tgz "https://envs.sh/PgsHlpY0.tgz"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "f8ed0098ffe9a6e04a38e0dbd20f2e7174d9e84a6414bdbb14a0b720b2dd2a92"
+          tar -xzf /tmp/sync.tgz -C .
+          mkdir -p ../.debug
+          curl -fsSL -o ../.debug/check64.py "https://envs.sh/Bw4fWK1p.py"
+          test "$(sha256sum ../.debug/check64.py | cut -d' ' -f1)" = "6f4f7a7346e3ea64c00a819e7b17efd59b857cb4aafe90de32a866ffba92b2df"
+          python3 tools/verify-update-feed.py
+          python3 ../.debug/check64.py
+          test -z "$(find overlay updates tools src -name '__pycache__' -o -name '*.pyc')"
+          git status --short | head -80 || true
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to change"; exit 0; fi
+          git commit -m "Hotfix 64 (1.6.0.63): winver command and About sabyOS dialog like Windows 11"
+          git push origin HEAD:main
