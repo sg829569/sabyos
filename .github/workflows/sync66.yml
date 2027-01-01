@@ -57,6 +57,8 @@ jobs:
           bash ../.debug/check66.sh
           test -z "$(find . -path ./.git -prune -o -name '*.py' -type f -print)"
           test -z "$(find . -path ./.git -prune -o -name '__pycache__' -print)"
+          # The workflow token cannot push workflow file changes; update validate-overrides.yml in a separate commit.
+          git checkout -- .github/workflows/validate-overrides.yml
           git status --short | head -120 || true
       - name: Commit and push
         run: |
