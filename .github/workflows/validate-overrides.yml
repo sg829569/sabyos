@@ -28,11 +28,20 @@ jobs:
           echo "Overlay paths are valid."
       - name: Validate JSON files
         run: |
-          find overlay updates -name '*.json' -type f -print0 | xargs -0 -r -n1 python3 -m json.tool > /dev/null
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "jq is missing on this runner"; exit 1
+          fi
+          find overlay updates -name '*.json' -type f -print0 | xargs -0 -r -n1 jq empty
           echo "JSON files are valid."
-      - name: Check shell and Python syntax
+      - name: Check shell syntax and no Python files
         run: |
           fail=0
+          py_files="$(find overlay tools scripts -name '*.py' -not -path '*/__pycache__/*' 2>/dev/null || true)"
+          if [ -n "$py_files" ]; then
+            echo "Python files are not allowed:"
+            printf '%s\n' "$py_files"
+            fail=1
+          fi
           while IFS= read -r -d '' f; do
             case "$f" in
               *.pyc|*/__pycache__/*) continue ;;
@@ -41,10 +50,8 @@ jobs:
             first="$(head -n 1 "$f")"
             case "$first" in
               *python*)
-                if ! python3 -c "import sys; p=sys.argv[1]; d=open(p,'rb').read(); compile(d,p,'exec') if b'\x00' not in d else None" "$f"; then
-                  echo "Python syntax error: $f"
-                  fail=1
-                fi
+                echo "Python script is not allowed: $f"
+                fail=1
                 ;;
               *bash*|*/sh*|*' sh'*)
                 if ! bash -n "$f"; then echo "Shell syntax error: $f"; fail=1; fi
@@ -53,7 +60,7 @@ jobs:
           done < <(find overlay -type f -print0)
           exit $fail
       - name: Verify update feed
-        run: python3 tools/verify-update-feed.py
+        run: tools/verify-update-feed
       - name: Pack overlay bundle
         run: tar -C overlay --exclude='__pycache__' --exclude='*.pyc' --exclude='.*' -czf sabyos-overlay-bundle.tar.gz .
       - name: Upload overlay bundle
