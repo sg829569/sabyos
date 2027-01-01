@@ -572,6 +572,27 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 67 (1.6.0.66) files for a rebuild:** no new files and no new
+packages (712 files in the update feed). Changed files: `etc/pam.d/kde`
+(self-contained password stack, no `@include common-auth`),
+`usr/local/bin/sabyos-installed-fix` (`ensure_kde_lock_pam` rewrites the old
+sabyOS `kde` file, fixes `unix_chkpwd` owner/mode and `/etc/shadow` mode,
+adds `unix_chkpwd` to the setuid helper list), `usr/local/bin/sabyos-fingerprint`
+(rebuilt 1,441,904 B from `src/fingerprint/sabyos-fingerprint.cpp` and
+`src/compat-glibc/compat_glibc.c`: self-contained kde default,
+`pam_permit.so` after password/fingerprint blocks, 10 s lock screen
+fingerprint timeout; `compat_glibc.c` adds an `arc4random()` fallback so the
+helper also runs on glibc 2.35 hosts), `src/compat-glibc/compat_glibc.c`,
+`usr/local/bin/sabyos-report`
+(rebuilt 576,352 B from
+`src/report/sabyos-report.cpp`: KDE lock screen PAM, `/etc/shadow`,
+lockscreen-pam.log and kscreenlocker/unix_chkpwd journal diagnostics),
+`tools/fix-permissions.sh` (`sbin/unix_chkpwd` in the setuid list),
+`etc/sabyos-release` (1.6.0.66),
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/release-feed-notes.txt`,
+README.md and BUILD.md. Feeds rebuilt stable/beta 1.6.0.66 with 712 files.
+The ISO is not rebuilt.
+
 **Hotfix 66 (1.6.0.65) files for a rebuild:** two new files and the new
 package `python3-filelock` (712 files in the update feed). New files:
 `usr/local/bin/sabyos-winboat` (0755, shell, WinBoat host files only;

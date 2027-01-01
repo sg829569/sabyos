@@ -746,6 +746,48 @@ static QString plasmaLoginSection() {
                        .arg(bits.isEmpty() ? QStringLiteral(" NO-SETUID") : bits);
     }
     lines << QStringLiteral("  admin helper permissions: %1").arg(helpers.join(QStringLiteral(" | ")));
+    {
+        const QString pamPath = QStringLiteral("/etc/pam.d/kde");
+        const QString pamText = readText(sysPath(pamPath));
+        if (pamText.isEmpty()) {
+            lines << QStringLiteral("  KDE lock screen PAM: %1 missing or empty").arg(pamPath);
+        } else {
+            lines << QStringLiteral("  KDE lock screen PAM: %1 present").arg(pamPath);
+            int shown = 0;
+            for (const QString &ln : splitLines(pamText)) {
+                const QString s = ln.trimmed();
+                if (s.isEmpty() || s.startsWith(QLatin1Char('#'))) continue;
+                if (shown >= 12) break;
+                lines << QStringLiteral("    ") + cut(s, 180);
+                ++shown;
+            }
+        }
+        struct stat shst;
+        if (::stat(QFile::encodeName(sysPath(QStringLiteral("/etc/shadow"))).constData(), &shst) == 0)
+            lines << QStringLiteral("  /etc/shadow: mode=%1 uid=%2 gid=%3")
+                         .arg(octMode(shst.st_mode)).arg(shst.st_uid).arg(shst.st_gid);
+        else
+            lines << QStringLiteral("  /etc/shadow: missing or not readable");
+        const QString lockLog = readText(sysPath(QStringLiteral("/var/lib/sabyos/lockscreen-pam.log")));
+        if (!lockLog.isEmpty()) {
+            lines << QStringLiteral("  lockscreen-pam.log (last lines):");
+            for (const QString &ln : splitLines(tailText(lockLog, 6)))
+                lines << QStringLiteral("    ") + cut(ln, 200);
+        }
+        if (!journal.isEmpty()) {
+            RunResult kl = runFull({journal, QStringLiteral("-b"), QStringLiteral("--no-pager"),
+                                    QStringLiteral("-t"), QStringLiteral("kscreenlocker_greet"),
+                                    QStringLiteral("-t"), QStringLiteral("unix_chkpwd"),
+                                    QStringLiteral("-n"), QStringLiteral("25")}, 10000);
+            if (kl.rc == 0 && !kl.out.trimmed().isEmpty()) {
+                lines << QStringLiteral("  lock screen journal (kscreenlocker_greet, unix_chkpwd):");
+                for (const QString &ln : splitLines(tailText(kl.out, 15)))
+                    lines << QStringLiteral("    ") + cut(ln, 220);
+            } else {
+                lines << QStringLiteral("  lock screen journal: no messages or not readable");
+            }
+        }
+    }
     QString sudoMode = readText(sysPath(QStringLiteral("/etc/sabyos/sudo-password")));
     if (sudoMode.isEmpty()) sudoMode = QStringLiteral("(missing)");
     QString sudoUser = readText(sysPath(QStringLiteral("/etc/sabyos/sudo-password-user")));

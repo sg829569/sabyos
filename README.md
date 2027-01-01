@@ -315,6 +315,25 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 67 (sabyOS 1.6.0.66):** **KDE Plasma lock screen unlock.**
+
+- **Password unlock on the KDE lock screen.** `/etc/pam.d/kde` now has a
+  self-contained PAM stack: `pam_env.so`, `pam_unix.so` for auth, then
+  `pam_unix.so` for account, password and session. It no longer includes
+  `common-auth`, so the lock screen does not depend on other PAM files.
+  `sabyos-installed-fix` upgrades the old sabyOS `kde` file at boot and
+  after an update, fixes `/sbin/unix_chkpwd` and
+  `/usr/sbin/unix_chkpwd` to `root:root` mode `4755` (setuid root), and
+  keeps `/etc/shadow` at mode `0640` (`root:shadow` when the group
+  exists). The old check accepted a setgid bit, so a `root:root` `2755`
+  helper could stay unprivileged when `/etc/shadow` was `root:shadow`;
+  `pam_unix` as the desktop user needs the setuid helper to read
+  `/etc/shadow`. Fingerprint PAM blocks now close the password jump with
+  `auth required pam_permit.so`, and the lock screen fingerprint block
+  uses `max-tries=1 timeout=10`. `sabyOS Report` shows
+  `/etc/pam.d/kde`, `/etc/shadow`, `/var/lib/sabyos/lockscreen-pam.log`
+  and the `kscreenlocker_greet` / `unix_chkpwd` journal lines.
+
 **Hotfix 66 (sabyOS 1.6.0.65):** **Windows apps with WinBoat (host files
 only), Steam Games fallback chain with Open Steam, .NET 8 and more DLLs,
 Funkstrap window fixes with Sober, and shell or C++ only.**

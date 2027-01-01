@@ -1028,33 +1028,37 @@ static void deviceInfo(const string &user, vector<string> &paths,
 static string pamDefaultText() {
     return "#%PAM-1.0\n" + KDE_PAM_DEFAULT_MARK +
            ". kscreenlocker reads this service.\n"
+           "# sabyOS Hotfix 67: direct pam_unix stack (no common-auth include).\n"
            "auth required pam_env.so\n"
-           "@include common-auth\n"
-           "account include common-account\n"
-           "password include common-password\n"
-           "session include common-session\n";
+           "auth required pam_unix.so try_first_pass likeauth nullok\n"
+           "account required pam_unix.so\n"
+           "password required pam_unix.so\n"
+           "session required pam_unix.so\n";
 }
 
 static string pamKdeText() {
     return "#%PAM-1.0\n"
            "# KDE lock screen with fingerprint unlock, written by sabyOS.\n"
-           "# sabyOS KDE lock screen PAM (password)\n" +
+           "# sabyOS KDE lock screen PAM (password)\n"
+           "# sabyOS Hotfix 67: password first, fingerprint second, pam_permit closes the jump.\n" +
            MARK_BEGIN + "\n"
            "auth required pam_env.so\n"
            "auth [success=2 default=ignore] pam_unix.so try_first_pass likeauth nullok\n"
-           "auth sufficient pam_fprintd.so timeout=-1\n"
-           "auth requisite pam_deny.so\n" +
+           "auth sufficient pam_fprintd.so max-tries=1 timeout=10\n"
+           "auth requisite pam_deny.so\n"
+           "auth required pam_permit.so\n" +
            MARK_END + "\n"
-           "account include common-account\n"
-           "password include common-password\n"
-           "session include common-session\n";
+           "account required pam_unix.so\n"
+           "password required pam_unix.so\n"
+           "session required pam_unix.so\n";
 }
 
 static vector<string> authBlock(int timeout) {
     return {MARK_BEGIN,
             "auth [success=2 default=ignore] pam_unix.so try_first_pass likeauth nullok",
             "auth sufficient pam_fprintd.so max-tries=1 timeout=" + to_string(timeout),
-            "auth requisite pam_deny.so", MARK_END};
+            "auth requisite pam_deny.so",
+            "auth required pam_permit.so", MARK_END};
 }
 
 static bool applyIncludeBlock(const string &path, const vector<string> &block,

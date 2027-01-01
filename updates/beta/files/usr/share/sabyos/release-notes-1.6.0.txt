@@ -2282,3 +2282,22 @@ Hotfix 66 (sabyOS 1.6.0.65).
     upstream Python programs and still use the Python runtime.
   * Not verified on the laptop hardware or in a real WinBoat VM; checked
     with host tests and fake tools only. The ISO is not rebuilt.
+
+Hotfix 67 (sabyOS 1.6.0.66).
+
+  * KDE Plasma lock screen unlock fixed. /etc/pam.d/kde now has a
+    self-contained PAM stack (pam_env, pam_unix auth, account, password and
+    session) and no longer includes common-auth. At boot and after an update,
+    sabyos-installed-fix upgrades the old sabyOS kde file, fixes
+    /sbin/unix_chkpwd and /usr/sbin/unix_chkpwd to root:root mode 4755
+    (setuid root) so pam_unix can read /etc/shadow as the desktop user, and
+    keeps /etc/shadow at mode 0640 (root:shadow when the group exists). The
+    old check accepted a setgid bit, so a root:root 2755 helper could stay
+    unprivileged when /etc/shadow was root:shadow. Fingerprint PAM blocks
+    now close the password jump with pam_permit.so, and the lock screen
+    fingerprint block uses max-tries=1 timeout=10. sabyOS Report shows
+    /etc/pam.d/kde, /etc/shadow, lockscreen-pam.log and the
+    kscreenlocker_greet / unix_chkpwd journal lines.
+  * Not verified on the laptop hardware. The PAM file, helper permissions,
+    fingerprint PAM blocks and report output were checked with host tests
+    only; the ISO is not rebuilt.

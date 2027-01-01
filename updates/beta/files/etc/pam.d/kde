@@ -1,7 +1,8 @@
 #%PAM-1.0
 # sabyOS KDE lock screen PAM (password). kscreenlocker reads this service.
+# sabyOS Hotfix 67: direct pam_unix stack (no common-auth include).
 auth required pam_env.so
-@include common-auth
-account include common-account
-password include common-password
-session include common-session
+auth required pam_unix.so try_first_pass likeauth nullok
+account required pam_unix.so
+password required pam_unix.so
+session required pam_unix.so

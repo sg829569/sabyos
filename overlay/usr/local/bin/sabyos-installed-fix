@@ -1511,6 +1511,7 @@ ADMIN_HELPERS=(
     "usr/bin/slock" "usr/bin/vmware-user-suid-wrapper"
     "usr/lib/dbus-1.0/dbus-daemon-launch-helper"
     "usr/lib/polkit-1/polkit-agent-helper-1"
+    "usr/sbin/unix_chkpwd" "sbin/unix_chkpwd"
 )
 
 ensure_admin_helpers() {
@@ -1538,32 +1539,65 @@ ensure_admin_helpers() {
 
 KDE_LOCK_PAM_TEXT='#%PAM-1.0
 # sabyOS KDE lock screen PAM (password). kscreenlocker reads this service.
+# sabyOS Hotfix 67: direct pam_unix stack (no common-auth include).
 auth required pam_env.so
-@include common-auth
-account include common-account
-password include common-password
-session include common-session
+auth required pam_unix.so try_first_pass likeauth nullok
+account required pam_unix.so
+password required pam_unix.so
+session required pam_unix.so
 '
 
 ensure_kde_lock_pam() {
-    local base="${1:-}" root="${1%/}" pam_dir path text="" helper pid
+    local base="${1:-}" root="${1%/}" pam_dir path text="" rewrite=0
+    local helper shadow changed=""
     pam_dir="$root/etc/pam.d"
     path="$pam_dir/kde"
     mkdir -p -- "$pam_dir" 2>/dev/null || true
-    if [ -f "$path" ]; then text=$(cat -- "$path" 2>/dev/null || true); fi
+    if [ -f "$path" ] && [ ! -L "$path" ]; then text=$(cat -- "$path" 2>/dev/null || true); fi
     if [ -z "$(printf '%s' "$text" | tr -d ' \t\r\n')" ]; then
-        printf '%s' "$KDE_LOCK_PAM_TEXT" | wp "$path" "" 0644
-    else
+        rewrite=1
+    elif [[ "$text" == *"sabyOS KDE lock screen PAM (password)"* ]] &&
+         [[ "$text" != *"# sabyOS fingerprint begin"* ]] &&
+         [[ "$text" != *"# sabyOS Hotfix 67"* ]]; then
+        # Hotfix 41-66 default used @include common-auth. Replace it with a
+        # self-contained stack so the lock screen does not depend on includes.
+        rewrite=1
+    fi
+    if [ "$rewrite" = "1" ]; then
+        if printf '%s' "$KDE_LOCK_PAM_TEXT" | wp "$path" "" 0644; then
+            changed="wrote /etc/pam.d/kde"
+        fi
+    elif [ -f "$path" ]; then
         chmod 0644 -- "$path" 2>/dev/null || true
     fi
-    helper="$root/usr/sbin/unix_chkpwd"
-    if [ -f "$helper" ]; then
-        local m
-        m=$(stat -c '%a' -- "$helper" 2>/dev/null || true)
-        if [ -n "$m" ] && [ $((8#$m & 8#6000)) -eq 0 ]; then
+    # pam_unix calls /sbin/unix_chkpwd (merged-usr: /usr/sbin/unix_chkpwd)
+    # as the desktop user. It must be setuid root so it can read /etc/shadow.
+    # Hotfix 41-66 checked only for a setuid or setgid bit, so a root:root
+    # 2755 helper stayed unprivileged when /etc/shadow was root:shadow 0640.
+    for helper in "$root/usr/sbin/unix_chkpwd" "$root/sbin/unix_chkpwd"; do
+        [ -f "$helper" ] || continue
+        chown root:root -- "$helper" 2>/dev/null || true
+        if [ "$(stat -c '%u:%g:%a' -- "$helper" 2>/dev/null || true)" != "0:0:4755" ]; then
             chmod 4755 -- "$helper" 2>/dev/null || true
+            changed="${changed:+$changed; }setuid 4755 $helper"
+        fi
+    done
+    shadow="$root/etc/shadow"
+    if [ -f "$shadow" ] && [ ! -L "$shadow" ]; then
+        if getent group shadow >/dev/null 2>&1; then
+            chown root:shadow -- "$shadow" 2>/dev/null || true
+        else
+            chown root:root -- "$shadow" 2>/dev/null || true
+        fi
+        if [ "$(stat -c '%a' -- "$shadow" 2>/dev/null || true)" != "640" ]; then
+            chmod 0640 -- "$shadow" 2>/dev/null || true
+            changed="${changed:+$changed; }mode 0640 /etc/shadow"
         fi
     fi
+    if [ -n "$changed" ]; then
+        log_line "$root/var/lib/sabyos/lockscreen-pam.log" "$changed"
+    fi
+    return 0
 }
 
 KDE_LOCK_QML_MARKER="sabyOS Hotfix 65"
