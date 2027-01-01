@@ -18,6 +18,7 @@
 #include <QtCore>
 #include <algorithm>
 #include <cstdio>
+#include <grp.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -70,6 +71,7 @@ static QString rootPath(const QString &relIn) {
 static QString stateRoot() { return rootPath(STATE_DIR); }
 static QString backupsDir() { return stateRoot() + "/backups"; }
 static QString historyFile() { return stateRoot() + "/history.json"; }
+static QString ledgerFile() { return stateRoot() + "/installed-updates.json"; }
 static QString stagedDir() { return stateRoot() + "/staged"; }
 static QString pendingFile() { return stagedDir() + "/pending.json"; }
 
@@ -373,6 +375,24 @@ static int compareVersions(const QString &remote, const QString &local) {
     return c < 0 ? -1 : (c > 0 ? 1 : 0);
 }
 
+// List old versions between local and remote (1.6.0.60 -> 1.6.0.63 gives
+// 1.6.0.61 and 1.6.0.62). Other version forms have no fixed list.
+static QStringList intermediateVersions(const QString &local, const QString &remote) {
+    QStringList out;
+    const QStringList lp = local.trimmed().split('.');
+    const QStringList rp = remote.trimmed().split('.');
+    if (lp.size() < 2 || lp.size() != rp.size()) return out;
+    for (int i = 0; i < lp.size() - 1; ++i)
+        if (lp.at(i) != rp.at(i)) return out;
+    bool okL = false, okR = false;
+    const int ln = lp.last().toInt(&okL);
+    const int rn = rp.last().toInt(&okR);
+    if (!okL || !okR || rn <= ln + 1 || rn - ln - 1 > 100) return out;
+    const QString prefix = lp.mid(0, lp.size() - 1).join('.');
+    for (int n = ln + 1; n < rn; ++n) out << (prefix + "." + QString::number(n));
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Config, release, history
 // ---------------------------------------------------------------------------
@@ -572,10 +592,57 @@ static void writeLastResult(const QJsonObject &result) {
 static QStringList rollbackOptionsFrom(const QJsonArray &history) {
     QStringList out;
     for (const QJsonValue &v : history) {
-        const QString from = jvalToString(v.toObject().value("from_version"));
-        if (!from.isEmpty() && !out.contains(from)) out.append(from);
+        const QJsonObject r = v.toObject();
+        const QString from = jvalToString(r.value("from_version"));
+        const QString to = jvalToString(r.value("to_version"));
+        if (!from.isEmpty() && from != to && !out.contains(from)) out.append(from);
     }
     return out;
+}
+
+// Local record of installed updates (including repairs). It tells the user
+// which old updates were installed; the manifest is a full snapshot of the
+// overlay, so a new update also brings every file from skipped updates.
+static QJsonArray loadLedger() {
+    QByteArray b;
+    if (!readFileBytes(ledgerFile(), &b)) return QJsonArray();
+    QJsonParseError e;
+    const QJsonDocument doc = QJsonDocument::fromJson(b, &e);
+    if (e.error != QJsonParseError::NoError || !doc.isArray()) return QJsonArray();
+    return doc.array();
+}
+
+static void appendLedger(const QString &version, const QString &channel,
+                         const QString &fromVersion, bool repair,
+                         const QJsonArray &missed) {
+    QJsonArray ledger = loadLedger();
+    QJsonObject rec;
+    rec.insert("version", version);
+    rec.insert("channel", channel);
+    rec.insert("from_version", fromVersion);
+    rec.insert("timestamp", isoNow());
+    rec.insert("repair", repair);
+    if (!missed.isEmpty()) rec.insert("missed_versions", missed);
+    ledger.append(rec);
+    atomicWrite(ledgerFile(), QJsonDocument(ledger).toJson(QJsonDocument::Indented), 0644);
+}
+
+static QJsonArray installedVersionList(const QJsonArray &history) {
+    QStringList out;
+    auto add = [&out](const QString &v) {
+        if (!v.isEmpty() && !out.contains(v)) out.append(v);
+    };
+    const QJsonArray ledger = loadLedger();
+    for (const QJsonValue &v : ledger) add(jvalToString(v.toObject().value("version")));
+    for (const QJsonValue &v : history) {
+        const QJsonObject r = v.toObject();
+        add(jvalToString(r.value("from_version")));
+        add(jvalToString(r.value("to_version")));
+    }
+    add(currentVersion());
+    QJsonArray arr;
+    for (const QString &v : out) arr.append(v);
+    return arr;
 }
 
 // ---------------------------------------------------------------------------
@@ -760,6 +827,86 @@ static bool localMatches(const Entry &e) {
     return ok && sha == e.sha256;
 }
 
+// KDE lock screen password helpers must stay setuid root so pam_unix can
+// read /etc/shadow as the desktop user. These checks and repairs also cover
+// older updates whose installed-fix step did not finish.
+static bool lockScreenPermsNeedFix() {
+    for (const char *rel : {"usr/sbin/unix_chkpwd", "sbin/unix_chkpwd"}) {
+        struct stat st;
+        const QString p = rootPath(QString::fromLatin1(rel));
+        if (::stat(QFile::encodeName(p).constData(), &st) == 0 && S_ISREG(st.st_mode)) {
+            if ((st.st_mode & 07777) != 04755 ||
+                (rootDir().isEmpty() && st.st_uid != 0)) return true;
+        }
+    }
+    struct stat sh;
+    const QString shadow = rootPath(QStringLiteral("etc/shadow"));
+    if (::stat(QFile::encodeName(shadow).constData(), &sh) == 0 && S_ISREG(sh.st_mode)) {
+        if ((sh.st_mode & 07777) != 0640) return true;
+    }
+    return false;
+}
+
+static QStringList lockScreenFixNames() {
+    QStringList out;
+    for (const char *rel : {"usr/sbin/unix_chkpwd", "sbin/unix_chkpwd"}) {
+        struct stat st;
+        const QString p = rootPath(QString::fromLatin1(rel));
+        if (::stat(QFile::encodeName(p).constData(), &st) == 0 && S_ISREG(st.st_mode) &&
+            ((st.st_mode & 07777) != 04755 ||
+             (rootDir().isEmpty() && st.st_uid != 0)))
+            out << QStringLiteral("%1 mode 4755").arg(QString::fromLatin1(rel));
+    }
+    struct stat sh;
+    const QString shadow = rootPath(QStringLiteral("etc/shadow"));
+    if (::stat(QFile::encodeName(shadow).constData(), &sh) == 0 && S_ISREG(sh.st_mode) &&
+        (sh.st_mode & 07777) != 0640)
+        out << QStringLiteral("/etc/shadow mode 0640");
+    return out;
+}
+
+static void enforceLockScreenPerms() {
+    if (rootDir().isEmpty() && ::geteuid() != 0) return;
+    const bool realRoot = rootDir().isEmpty() && ::geteuid() == 0;
+    QStringList changed;
+    QSet<QString> seen;
+    for (const char *rel : {"usr/sbin/unix_chkpwd", "sbin/unix_chkpwd"}) {
+        const QString p = rootPath(QString::fromLatin1(rel));
+        if (seen.contains(p)) continue;
+        seen.insert(p);
+        struct stat st;
+        if (::stat(QFile::encodeName(p).constData(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (realRoot && ::chown(QFile::encodeName(p).constData(), 0, 0) != 0) {}
+        if ((st.st_mode & 07777) != 04755) {
+            if (::chmod(QFile::encodeName(p).constData(), 04755) == 0)
+                changed << QStringLiteral("setuid 4755 %1").arg(QString::fromLatin1(rel));
+        }
+    }
+    const QString shadow = rootPath(QStringLiteral("etc/shadow"));
+    struct stat sh;
+    if (::stat(QFile::encodeName(shadow).constData(), &sh) == 0 && S_ISREG(sh.st_mode)) {
+        if (realRoot) {
+            gid_t gid = 0;
+            if (struct group *gr = ::getgrnam("shadow")) gid = gr->gr_gid;
+            if (::chown(QFile::encodeName(shadow).constData(), 0, gid) != 0) {}
+        }
+        if ((sh.st_mode & 07777) != 0640) {
+            if (::chmod(QFile::encodeName(shadow).constData(), 0640) == 0)
+                changed << QStringLiteral("mode 0640 /etc/shadow");
+        }
+    }
+    if (!changed.isEmpty()) {
+        const QString log = rootPath(QStringLiteral("var/lib/sabyos/lockscreen-pam.log"));
+        ensureDir(QFileInfo(log).absolutePath());
+        QFile f(log);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            const QString line = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss") +
+                                 " updater: " + changed.join("; ") + "\n";
+            f.write(line.toUtf8());
+        }
+    }
+}
+
 static QStringList missingRelDirs(const QString &rel) {
     QStringList parts = rel.split('/');
     if (!parts.isEmpty()) parts.removeLast();
@@ -928,7 +1075,7 @@ static void runInstalledFix() {
     p.setStandardOutputFile(QProcess::nullDevice());
     p.setStandardErrorFile(QProcess::nullDevice());
     p.start(fix, QStringList());
-    if (p.waitForStarted(5000)) p.waitForFinished(120000);
+    if (p.waitForStarted(5000)) p.waitForFinished(300000);
 }
 
 static bool requireRoot(const QString &action) {
@@ -953,30 +1100,55 @@ static QJsonObject checkInfo(const QString &channelOverride, int *rc) {
     const QString channel = selectedChannel(channelOverride);
     const QString url = manifestUrl(channel);
     const QJsonObject manifest = loadManifest(url);
+    const QVector<Entry> entries = resolveEntries(manifest, url);
     const QString local = currentVersion();
     QString remote = jvalToString(manifest.value("version")).trimmed();
     const int cmp = compareVersions(remote, local);
+    int missingFiles = 0;
+    int outdatedFiles = 0;
+    for (const Entry &e : entries) {
+        if (!QFileInfo(rootPath(e.path)).isFile()) {
+            ++missingFiles;
+            continue;
+        }
+        if (!localMatches(e)) ++outdatedFiles;
+    }
+    const QStringList lockFixes = lockScreenFixNames();
+    const bool repairAvailable = (cmp == 0) && (missingFiles > 0 || lockScreenPermsNeedFix());
     QString status;
     if (cmp > 0) status = "update_available";
+    else if (repairAvailable) status = "repair_available";
     else if (cmp == 0) status = "up_to_date";
     else status = "newer_than_channel";
+    QJsonArray missed;
+    if (cmp > 0)
+        for (const QString &v : intermediateVersions(local, remote)) missed.append(v);
+    QJsonArray fixes;
+    for (const QString &f : lockFixes) fixes.append(f);
     QJsonObject info;
     info.insert("ok", true);
     info.insert("installed", local);
     info.insert("channel", channel);
     info.insert("channels", QJsonArray{"stable", "beta"});
     info.insert("latest", remote);
-    info.insert("available", cmp > 0);
-    info.insert("up_to_date", cmp <= 0);
+    info.insert("available", cmp > 0 || repairAvailable);
+    info.insert("up_to_date", cmp <= 0 && !repairAvailable);
     info.insert("status", status);
     info.insert("comparison", cmp);
     info.insert("released", jvalToString(manifest.value("released")));
     info.insert("codename", jvalToString(manifest.value("codename")));
     QString notes = jvalToString(manifest.value("notes")).trimmed();
     info.insert("notes", notes);
-    info.insert("files", manifest.value("files").toArray().size());
+    info.insert("files", entries.size());
+    info.insert("missing_files", missingFiles);
+    info.insert("outdated_files", outdatedFiles);
+    info.insert("repair_files", cmp == 0 ? missingFiles : 0);
+    info.insert("repair_available", repairAvailable);
+    info.insert("repair_fixes", fixes);
+    info.insert("missed_versions", missed);
     QJsonArray hist;
     loadHistory(&hist);
+    info.insert("installed_updates", installedVersionList(hist));
     QJsonArray rb;
     for (const QString &o : rollbackOptionsFrom(hist)) rb.append(o);
     info.insert("rollback_to", rb);
@@ -1013,30 +1185,61 @@ static int doCheck(bool quiet, const QString &channelOverride, bool asJson) {
     const QString local = info.value("installed").toString();
     const QString remote = info.value("latest").toString();
     const QString channel = info.value("channel").toString();
+    const QString status = info.value("status").toString();
     const bool available = info.value("available").toBool();
+    const bool repair = status == "repair_available";
     if (!available) {
         if (!quiet) {
             out << "Installed: " << local << "\n";
             out << "Latest:    " << remote << " (" << channel << " channel)\n";
-            if (info.value("status").toString() == "newer_than_channel") {
+            if (status == "newer_than_channel") {
                 out << "Your sabyOS " << local << " is newer than the " << channel
                     << " channel (" << remote << "). No update is needed.\n";
             } else {
                 out << "sabyOS " << local << " is the latest version on the " << channel
-                    << " channel. No update is needed.\n";
+                    << " channel. All old update files and fixes are installed. No update is needed.\n";
             }
         }
         return 0;
     }
     if (quiet) {
-        out << "sabyOS " << remote << " is available on the " << channel
-            << " channel (installed: " << local << ").\n";
+        if (repair) {
+            out << "sabyOS " << local << " needs an old update repair ("
+                << info.value("repair_files").toInt() << " missing files).\n";
+        } else {
+            out << "sabyOS " << remote << " is available on the " << channel
+                << " channel (installed: " << local << ").\n";
+        }
         return 0;
     }
     out << "Installed: " << local << "\n";
     out << "Latest:    " << remote << " (" << channel << " channel)\n";
-    out << "Update " << remote << " is available on the " << channel
-        << " channel (you have " << local << ").\n";
+    if (repair) {
+        out << "Old update repair is available for sabyOS " << local << ".\n";
+        const int missingFiles = info.value("repair_files").toInt();
+        if (missingFiles > 0)
+            out << "Files from old updates that were not installed: " << missingFiles << "\n";
+        const QJsonArray fixes = info.value("repair_fixes").toArray();
+        if (!fixes.isEmpty()) {
+            out << "Old update fixes to apply:\n";
+            for (const QJsonValue &v : fixes) out << "  " << v.toString() << "\n";
+        }
+        out << "The updater installs these missing files and fixes from old updates.\n";
+        out << "Existing files and your settings are kept.\n";
+    } else {
+        out << "Update " << remote << " is available on the " << channel
+            << " channel (you have " << local << ").\n";
+        const QJsonArray missed = info.value("missed_versions").toArray();
+        if (!missed.isEmpty()) {
+            QStringList versions;
+            for (const QJsonValue &v : missed) versions.append(v.toString());
+            out << "Old updates not installed: " << versions.join(", ") << "\n";
+            out << "sabyOS " << remote << " includes them and installs them with this update.\n";
+        }
+        if (info.value("missing_files").toInt() > 0)
+            out << "Files from old updates that are not on disk: "
+                << info.value("missing_files").toInt() << "\n";
+    }
     if (!info.value("released").toString().isEmpty())
         out << "Release date: " << info.value("released").toString() << "\n";
     const QString notes = info.value("notes").toString();
@@ -1048,10 +1251,12 @@ static int doCheck(bool quiet, const QString &channelOverride, bool asJson) {
     if (info.value("pending").isObject())
         out << "This update is already downloaded. Restart to install it with: sabyos-update --restart\n";
     else if (info.value("staged_updater").toBool()) {
-        out << "Download it with: sabyos-update --stage\n";
+        out << (repair ? "Download the repair with: sabyos-update --stage\n"
+                       : "Download it with: sabyos-update --stage\n");
         out << "Then restart to install it in the small updater screen.\n";
     } else {
-        out << "Install it with: sabyos-update --apply\n";
+        out << (repair ? "Install the repair with: sabyos-update --apply\n"
+                       : "Install it with: sabyos-update --apply\n");
     }
     if (!info.value("rollback_to").toArray().isEmpty())
         out << "You can uninstall it later with: sudo sabyos-update --uninstall-last\n";
@@ -1108,11 +1313,6 @@ static int doApply(const QString &channelOverride) {
     const QString local = currentVersion();
     const QString remote = jvalToString(manifest.value("version")).trimmed();
     const int cmp = compareVersions(remote, local);
-    if (cmp == 0) {
-        out << "sabyOS " << local << " is the latest version on the " << channel
-            << " channel. No update is needed.\n";
-        return 0;
-    }
     if (cmp < 0) {
         out << "Your sabyOS " << local << " is newer than the " << channel
             << " channel (" << remote << "). No update is needed.\n";
@@ -1122,9 +1322,41 @@ static int doApply(const QString &channelOverride) {
         QTextStream(stderr) << "This update has no files to install.\n";
         return 1;
     }
-    QVector<Entry> needed;
+    QVector<Entry> missing;
     for (const Entry &e : entries)
-        if (!localMatches(e)) needed.append(e);
+        if (!QFileInfo(rootPath(e.path)).isFile()) missing.append(e);
+    const QStringList lockFixes = lockScreenFixNames();
+    const bool repairOnly = (cmp == 0);
+    QVector<Entry> needed;
+    if (repairOnly) {
+        needed = missing;
+        if (needed.isEmpty() && lockFixes.isEmpty()) {
+            out << "sabyOS " << local << " is the latest version on the " << channel
+                << " channel. All old update files and fixes are installed. No update is needed.\n";
+            return 0;
+        }
+    } else {
+        for (const Entry &e : entries)
+            if (!localMatches(e)) needed.append(e);
+    }
+    const QStringList missedList = repairOnly ? QStringList() : intermediateVersions(local, remote);
+    QJsonArray missedArr;
+    for (const QString &v : missedList) missedArr.append(v);
+    if (repairOnly) {
+        out << "Repairing sabyOS " << local << ": ";
+        if (!needed.isEmpty())
+            out << needed.size() << " files from old updates are missing";
+        if (!needed.isEmpty() && !lockFixes.isEmpty()) out << " and ";
+        if (!lockFixes.isEmpty()) out << "old update fixes are not applied";
+        out << ".\n";
+    } else {
+        if (!missedList.isEmpty()) {
+            out << "Old updates not installed: " << missedList.join(", ") << "\n";
+            out << "sabyOS " << remote << " includes them and installs them with this update.\n";
+        }
+        if (!missing.isEmpty())
+            out << "Files from old updates that are not on disk: " << missing.size() << "\n";
+    }
     ensureDir(backupsDir());
     ensureDir(stateRoot());
     QString stage = stateRoot() + "/stage-" + QString::number(QCoreApplication::applicationPid());
@@ -1141,7 +1373,10 @@ static int doApply(const QString &channelOverride) {
     QVector<int> recordMode;
     QTextStream err(stderr);
     try {
-        out << "Downloading sabyOS " << remote << " from the " << channel << " channel...\n";
+        if (repairOnly)
+            out << "Downloading " << needed.size() << " files for the repair from the " << channel << " channel...\n";
+        else
+            out << "Downloading sabyOS " << remote << " from the " << channel << " channel...\n";
         out.flush();
         QVector<QPair<Entry, QString>> staged;
         for (int i = 0; i < needed.size(); ++i) {
@@ -1217,10 +1452,14 @@ static int doApply(const QString &channelOverride) {
         meta.insert("release_existed", releaseExisted);
         meta.insert("created_dirs", createdArr);
         meta.insert("files", records);
+        if (repairOnly) meta.insert("repair", true);
         if (!atomicWrite(snapshot + "/meta.json",
                          QJsonDocument(meta).toJson(QJsonDocument::Indented), 0644))
             throw UError(QStringLiteral("Could not write the rollback record."));
-        out << "Installing sabyOS " << remote << " over " << local << "...\n";
+        if (repairOnly)
+            out << "Installing old update files for sabyOS " << remote << "...\n";
+        else
+            out << "Installing sabyOS " << remote << " over " << local << "...\n";
         out.flush();
         for (const auto &pair : staged) {
             const Entry &e = pair.first;
@@ -1260,10 +1499,17 @@ static int doApply(const QString &channelOverride) {
         hrec.insert("to_version", remote);
         hrec.insert("channel", channel);
         hrec.insert("timestamp", meta.value("timestamp"));
+        if (repairOnly) hrec.insert("repair", true);
+        if (!missedArr.isEmpty()) hrec.insert("missed_versions", missedArr);
         history.append(hrec);
         saveHistory(history);
+        enforceLockScreenPerms();
         runInstalledFix();
-        out << "sabyOS " << remote << " is installed. Reboot to be sure every change is active.\n";
+        appendLedger(remote, channel, local, repairOnly, missedArr);
+        if (repairOnly)
+            out << "sabyOS " << remote << " repair finished. Reboot to be sure every change is active.\n";
+        else
+            out << "sabyOS " << remote << " is installed. Reboot to be sure every change is active.\n";
         out << "To uninstall this update later: sudo sabyos-update --uninstall-last\n";
         out << "(or sudo sabyos-update --rollback)\n";
         liveNote();
@@ -1358,36 +1604,55 @@ static int doStage(const QString &channelOverride) {
     const QString local = currentVersion();
     const QString remote = jvalToString(manifest.value("version")).trimmed();
     const int cmp = compareVersions(remote, local);
-    if (cmp <= 0) {
+    if (cmp < 0) {
         clearStaged();
-        if (cmp == 0)
-            out << "sabyOS " << local << " is the latest version on the " << channel
-                << " channel. No update is needed.\n";
-        else
-            out << "Your sabyOS " << local << " is newer than the " << channel
-                << " channel (" << remote << "). No update is needed.\n";
+        out << "Your sabyOS " << local << " is newer than the " << channel
+            << " channel (" << remote << "). No update is needed.\n";
         return 0;
     }
     if (entries.isEmpty()) {
         err << "This update has no files to install.\n";
         return 1;
     }
+    QVector<Entry> missing;
+    for (const Entry &e : entries)
+        if (!QFileInfo(rootPath(e.path)).isFile()) missing.append(e);
+    const QStringList lockFixes = lockScreenFixNames();
+    const bool repairOnly = (cmp == 0);
+    if (repairOnly && missing.isEmpty() && lockFixes.isEmpty()) {
+        clearStaged();
+        out << "sabyOS " << local << " is the latest version on the " << channel
+            << " channel. All old update files and fixes are installed. No update is needed.\n";
+        return 0;
+    }
+    const QStringList missedList = repairOnly ? QStringList() : intermediateVersions(local, remote);
+    QJsonArray missedArr;
+    for (const QString &v : missedList) missedArr.append(v);
     QJsonObject pending;
     if (loadPending(&pending) && jvalToString(pending.value("version")) == remote
         && jvalToString(pending.value("channel")) == channel && pendingFilesValid(pending)) {
         ensureBootServiceEnabled();
-        out << "sabyOS " << remote << " is already downloaded and ready. Restart to install it.\n";
+        if (repairOnly)
+            out << "Repair for sabyOS " << remote << " is already downloaded and ready. Restart to install it.\n";
+        else
+            out << "sabyOS " << remote << " is already downloaded and ready. Restart to install it.\n";
         return 0;
     }
     clearStaged();
     QDir().mkpath(stagedDir());
     try {
-        out << "Downloading sabyOS " << remote << " from the " << channel << " channel...\n";
+        if (repairOnly)
+            out << "Downloading repair for sabyOS " << remote << " from the " << channel << " channel...\n";
+        else
+            out << "Downloading sabyOS " << remote << " from the " << channel << " channel...\n";
+        if (!missedList.isEmpty())
+            out << "Old updates not installed: " << missedList.join(", ") << "\n";
         out.flush();
         QJsonArray files;
         int index = 0;
-        for (const Entry &e : entries) {
-            if (localMatches(e)) continue;
+        const QVector<Entry> toStage = repairOnly ? missing : entries;
+        for (const Entry &e : toStage) {
+            if (!repairOnly && localMatches(e)) continue;
             const QString stagedRel = QString("files/file-%1").arg(index, 4, 10, QChar('0'));
             ++index;
             const QString dest = stagedDir() + "/" + stagedRel;
@@ -1416,12 +1681,21 @@ static int doStage(const QString &channelOverride) {
         newPending.insert("notes", jvalToString(manifest.value("notes")).trimmed());
         newPending.insert("released", jvalToString(manifest.value("released")));
         newPending.insert("created", isoNow());
+        newPending.insert("repair", repairOnly);
+        if (!missedArr.isEmpty()) newPending.insert("missed_versions", missedArr);
         newPending.insert("files", files);
         if (!atomicWrite(pendingFile(), QJsonDocument(newPending).toJson(QJsonDocument::Indented), 0644))
             throw UError(QStringLiteral("Could not write the downloaded update state."));
         ensureBootServiceEnabled();
-        out << "Downloaded sabyOS " << remote << " (" << files.size() << " changed files).\n";
-        out << "Restart to install it in the sabyOS updater screen:\n";
+        if (repairOnly) {
+            out << "Downloaded old update repair for sabyOS " << remote << " (" << files.size() << " files";
+            if (!lockFixes.isEmpty()) out << ", plus old update fixes";
+            out << ").\n";
+            out << "Restart to install it in the sabyOS updater screen:\n";
+        } else {
+            out << "Downloaded sabyOS " << remote << " (" << files.size() << " changed files).\n";
+            out << "Restart to install it in the sabyOS updater screen:\n";
+        }
         out << "  sabyos-update --restart\n";
         return 0;
     } catch (const UError &ex) {
@@ -1455,11 +1729,13 @@ static int doApplyStaged() {
         err << "Downloaded update files are missing or damaged. The update was not installed.\n";
         return 1;
     }
-    if (compareVersions(remote, local) <= 0) {
+    const int cmp = compareVersions(remote, local);
+    if (cmp < 0) {
         clearStaged();
-        out << "sabyOS " << local << " is already installed.\n";
+        out << "sabyOS " << local << " is newer than the downloaded update (" << remote << ").\n";
         return 0;
     }
+    const bool repairOnly = (cmp == 0);
     const QString base = stagedDir();
     struct StagedItem {
         Entry entry;
@@ -1479,6 +1755,19 @@ static int doApplyStaged() {
         }
         si.file = base + "/" + jvalToString(item.value("staged"));
         staged.append(si);
+    }
+    if (repairOnly) {
+        // A repair only puts back files that are missing from disk. Existing
+        // files can hold user settings (theme, channel, fingerprint PAM).
+        QVector<StagedItem> missing;
+        for (const StagedItem &si : staged)
+            if (!QFileInfo(rootPath(si.entry.path)).isFile()) missing.append(si);
+        staged = missing;
+        if (staged.isEmpty() && lockScreenFixNames().isEmpty()) {
+            clearStaged();
+            out << "sabyOS " << local << " is already installed. All old update files and fixes are present.\n";
+            return 0;
+        }
     }
     const QString snapId = makeSnapId(local);
     ensureDir(backupsDir());
@@ -1546,10 +1835,14 @@ static int doApplyStaged() {
         meta.insert("release_existed", releaseExisted);
         meta.insert("created_dirs", createdArr);
         meta.insert("files", records);
+        if (repairOnly) meta.insert("repair", true);
         if (!atomicWrite(snapshot + "/meta.json",
                          QJsonDocument(meta).toJson(QJsonDocument::Indented), 0644))
             throw UError(QStringLiteral("Could not write the rollback record."));
-        out << "Installing sabyOS " << remote << " over " << local << "...\n";
+        if (repairOnly)
+            out << "Installing old update files for sabyOS " << remote << "...\n";
+        else
+            out << "Installing sabyOS " << remote << " over " << local << "...\n";
         out.flush();
         for (const StagedItem &si : staged) {
             const Entry &e = si.entry;
@@ -1592,14 +1885,21 @@ static int doApplyStaged() {
         hrec.insert("to_version", remote);
         hrec.insert("channel", channel);
         hrec.insert("timestamp", meta.value("timestamp"));
+        if (repairOnly) hrec.insert("repair", true);
+        const QJsonArray missedArr = pending.value("missed_versions").toArray();
+        if (!missedArr.isEmpty()) hrec.insert("missed_versions", missedArr);
         history.append(hrec);
         saveHistory(history);
+        enforceLockScreenPerms();
         runInstalledFix();
+        appendLedger(remote, channel, local, repairOnly, missedArr);
         clearStaged();
         result.insert("ok", true);
         result.insert("installed", remote);
+        if (repairOnly) result.insert("repair", true);
         writeLastResult(result);
-        out << "sabyOS " << remote << " is installed.\n";
+        out << (repairOnly ? QStringLiteral("sabyOS %1 repair finished.\n").arg(remote)
+                           : QStringLiteral("sabyOS %1 is installed.\n").arg(remote));
         return 0;
     } catch (const UError &ex) {
         if (snapshotCreated && QDir(snapshot).exists()) {

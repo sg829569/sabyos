@@ -45,7 +45,7 @@
 #include <unistd.h>
 
 static const QString APP_TITLE = QStringLiteral("Steam Games (no Steam needed)");
-static const QString VERSION = QStringLiteral("1.6.0.65");
+static const QString VERSION = QStringLiteral("1.6.0.68");
 static const QString LOCKDOWN_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-fix");
 
 // Steam runtime and compatibility tools are in steamapps like games, but
@@ -745,6 +745,66 @@ static bool nativeNeedsRuntime(const Game &game, const QStringList &roots,
     return false;
 }
 
+// Hotfix 69: Source engine games need their own -game folder when they are
+// started without the Steam client. Portal starts with `hl2.exe -game portal`
+// (or `hl2.sh -game portal` on Linux). Without -game, Source falls back to
+// Half-Life 2 and stops with a gameinfo.txt error. -nosteam is not a Source
+// engine parameter; -game <folder> is the correct no-Steam start for Portal.
+static QString sourceGameMod(const Game &game) {
+    const QString lowName = game.name.toLower();
+    const QString lowDir = baseName(game.dir).toLower();
+    const QString appid = game.appid;
+    if (appid == "400" || appid == "317040") return QStringLiteral("portal");
+    if (appid == "620") return QStringLiteral("portal2");
+    if (appid == "220") return QStringLiteral("hl2");
+    if (appid == "380") return QStringLiteral("episodic");
+    if (appid == "420") return QStringLiteral("ep2");
+    if (appid == "340") return QStringLiteral("lostcoast");
+    if (appid == "320") return QStringLiteral("hl2mp");
+    if (appid == "280") return QStringLiteral("hl1");
+    if (appid == "240") return QStringLiteral("cstrike");
+    if (appid == "440") return QStringLiteral("tf");
+    if (appid == "300") return QStringLiteral("dod");
+    if (appid == "4000") return QStringLiteral("garrysmod");
+    auto hasInfo = [&](const QString &sub) {
+        return isRegular(game.dir + "/" + sub + "/gameinfo.txt");
+    };
+    // Check the game-specific folders before hl2 (Portal and HL2 installs
+    // also contain the shared hl2 base folder).
+    for (const QString &sub : QStringList{"portal2", "portal", "episodic", "ep2",
+                                          "lostcoast", "hl2mp", "cstrike", "tf",
+                                          "garrysmod", "dod", "hl1", "hl2"}) {
+        if (hasInfo(sub)) return sub;
+    }
+    if (lowName.contains("portal 2") || lowDir.contains("portal 2")) return QStringLiteral("portal2");
+    if (lowName.contains("portal") || lowDir.contains("portal")) return QStringLiteral("portal");
+    if (lowName.contains("episode one") || lowName.contains("episode 1")) return QStringLiteral("episodic");
+    if (lowName.contains("episode two") || lowName.contains("episode 2")) return QStringLiteral("ep2");
+    if (lowName.contains("lost coast")) return QStringLiteral("lostcoast");
+    if (lowName.contains("deathmatch")) return QStringLiteral("hl2mp");
+    if (lowName.contains("half-life 2") || lowName.contains("half life 2")) return QStringLiteral("hl2");
+    if (lowName.contains("counter-strike: source") || lowName.contains("counter strike source")) return QStringLiteral("cstrike");
+    if (lowName.contains("team fortress")) return QStringLiteral("tf");
+    if (lowName.contains("garry")) return QStringLiteral("garrysmod");
+    return QString();
+}
+
+static QStringList sourceLaunchArgs(const Game &game, const QStringList &args) {
+    QStringList out = args;
+    const QString exe = baseName(game.exe).toLower();
+    const bool sourceExe = exe == "hl2.exe" || exe == "hl2_linux" ||
+                           exe == "hl2.sh" || exe == "portal2.sh";
+    if (!sourceExe) return out;
+    for (const QString &a : out) {
+        if (a == "-game" || a.startsWith("-game=")) return out;
+    }
+    const QString mod = sourceGameMod(game);
+    if (!mod.isEmpty()) {
+        out << "-game" << mod;
+    }
+    return out;
+}
+
 static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
                                    const QStringList &roots, const QList<Runtime> &runtimes) {
     QList<Launch> out;
@@ -757,6 +817,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
         out.append(l);
         return out;
     }
+    const QStringList launchArgs = sourceLaunchArgs(game, args);
     const QString root = game.root;
     const QString compat = root + "/steamapps/compatdata/" + game.appid;
     auto baseEnv = [&](Launch &l) {
@@ -794,7 +855,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
             } else {
                 l.argv << rt.entry << "--verb=waitforexitandrun" << "--" << game.exe;
             }
-            l.argv += args;
+            l.argv += launchArgs;
             l.kind = "linux";
             l.detail = rt.name;
             out.append(l);
@@ -819,7 +880,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
             } else {
                 l.argv << game.exe;
             }
-            l.argv += args;
+            l.argv += launchArgs;
             l.kind = "linux";
             l.detail = baseName(game.exe);
             out.append(l);
@@ -853,7 +914,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
             l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolPaths.join(':'));
             l.argv << rt.entry << "--verb=waitforexitandrun" << "--" << script
                    << "waitforexitandrun" << game.exe;
-            l.argv += args;
+            l.argv += launchArgs;
             l.kind = "proton";
             l.detail = baseName(toolDir) + " with " + rt.name;
             out.append(l);
@@ -864,7 +925,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
             l.env.insert("STEAM_COMPAT_PROTON", "1");
             if (!toolDir.isEmpty()) l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolDir);
             l.argv << script << "run" << game.exe;
-            l.argv += args;
+            l.argv += launchArgs;
             l.kind = "proton";
             l.detail = baseName(toolDir) + " directly";
             out.append(l);
@@ -876,7 +937,7 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
         baseEnv(l);
         l.env.insert("WINEPREFIX", compat + "/pfx");
         l.argv << wine << game.exe;
-        l.argv += args;
+        l.argv += launchArgs;
         l.kind = "wine";
         l.detail = baseName(wine) + " fallback";
         out.append(l);

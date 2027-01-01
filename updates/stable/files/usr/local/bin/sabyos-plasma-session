@@ -108,6 +108,41 @@ log() {
     printf '%s\n' "$line" >&2 2>/dev/null || true
 }
 
+fallback_safe_desktop() {
+    local reason="$1" start=""
+    if [ "${SABYOS_PLASMA_FALLBACK:-1}" = "0" ]; then return 1; fi
+    if [ -n "${SABYOS_PLASMA_FALLBACK_START:-}" ]; then
+        start="$SABYOS_PLASMA_FALLBACK_START"
+    elif [ -x /usr/bin/startlxde ]; then
+        start=/usr/bin/startlxde
+    elif [ -x /usr/bin/openbox-session ]; then
+        start=/usr/bin/openbox-session
+    fi
+    if [ -z "$start" ] || [ ! -x "$start" ]; then return 1; fi
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    if [ -r "$STATE_DIR/crash-fallback.log" ]; then
+        size="$(stat -c %s "$STATE_DIR/crash-fallback.log" 2>/dev/null || echo 0)"
+        if [ "${size:-0}" -gt 131072 ] 2>/dev/null; then
+            tail -c 65536 "$STATE_DIR/crash-fallback.log" > "$STATE_DIR/crash-fallback.log.tmp" 2>/dev/null && \
+                mv -f "$STATE_DIR/crash-fallback.log.tmp" "$STATE_DIR/crash-fallback.log" 2>/dev/null || true
+        fi
+    fi
+    {
+        printf '%s Plasma session fallback: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$reason"
+        if [ -r "$LOG_PATH" ]; then
+            printf '%s\n' "--- plasma-session-run.log (tail) ---"
+            tail -n 40 "$LOG_PATH" 2>/dev/null || true
+        fi
+    } >> "$STATE_DIR/crash-fallback.log" 2>/dev/null || true
+    printf 'reason: %s\ntime: %s\n' "$reason" "$(date '+%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/safe-session" 2>/dev/null || true
+    log "Starting safe desktop fallback ($start): $reason"
+    export XDG_CURRENT_DESKTOP=LXDE
+    export XDG_SESSION_DESKTOP=LXDE
+    export DESKTOP_SESSION=LXDE
+    cd "$HOME_DIR" 2>/dev/null || true
+    exec "$start"
+}
+
 run_cmd() {
     # run_cmd SECONDS CMD [ARGS...]; sets RUN_OUT.
     local t="$1"
@@ -1004,6 +1039,11 @@ main() {
                 copy_user_journal "attempt $label"
             fi
             if [ "$wait_res" = "ended" ] && [ "$ATTEMPT_MS" -ge "$EARLY_MS" ]; then
+                if [ "$rc" != 0 ]; then
+                    if fallback_safe_desktop "Plasma ended with code $rc after $(fmt_s "$ATTEMPT_MS") seconds ($label)"; then
+                        return 0
+                    fi
+                fi
                 return "$rc"
             fi
             log "Plasma session ($label) did not stay up; trying the next mode"
@@ -1012,7 +1052,12 @@ main() {
         copy_user_journal "attempt $label"
         if [ "$ATTEMPT_SAW" = 1 ] && [ "$ATTEMPT_MS" -ge "$MIN_SESSION_MS" ]; then
             log "Plasma session ($label) ended after $(fmt_s "$ATTEMPT_MS") seconds"
-            if [ "$rc" != 0 ]; then return "$rc"; fi
+            if [ "$rc" != 0 ]; then
+                if fallback_safe_desktop "Plasma crashed with code $rc after $(fmt_s "$ATTEMPT_MS") seconds ($label)"; then
+                    return 0
+                fi
+                return "$rc"
+            fi
             return 0
         fi
         if [ "$ATTEMPT_SAW" = 1 ]; then
@@ -1024,6 +1069,9 @@ main() {
         fi
     done
     log "Plasma did not stay running. See the log lines above."
+    if fallback_safe_desktop "Plasma did not stay running (last exit code $last_rc)"; then
+        return 0
+    fi
     if [ "$last_rc" != 0 ]; then
         return "$last_rc"
     fi

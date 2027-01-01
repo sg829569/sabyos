@@ -315,6 +315,101 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 69 (sabyOS 1.6.0.68):** **Crash fallback to Safe Mode, sabyOS Support, app updates in sabyOS Store, Bluetooth fixes, Portal launch fix and a Windows 11 style Apps page.**
+
+- **Crash fallback to the system.** New `sabyos-crash-guard` service
+  (`sabyos-crash-guard.service`) runs before the login screen and writes a
+  boot state marker. If the computer crashes, freezes or loses power, the
+  next boot saves the previous boot logs to `/var/lib/sabyos/crashes/`,
+  enables the light LXDE desktop (or Openbox) with SDDM autologin, and
+  starts a Safe Mode notice. A clean shutdown or **Return to normal
+  desktop** (`sabyos-crash-guard recover`) removes the fallback and the
+  normal KDE Plasma desktop returns. `sabyos-plasma-session` also starts
+  the same safe desktop if Plasma fails to start or crashes, and writes
+  `~/.local/state/sabyos/crash-fallback.log` and `safe-session`.
+  `sabyos-safe-mode-check` starts the Safe Mode notice at LXDE login.
+- **sabyOS Support app.** New `sabyos-support` (C++/Qt5, Start menu
+  **sabyOS Support**) collects system info, crash logs (crash guard
+  records, Plasma session log, session fallback log, Funkstrap bridge log
+  and journal error lines) and the full `sabyos-report` text into one
+  bundle. It shows a bundle preview and a list of what is sent; password,
+  token and secret values are replaced with `<hidden>`. **Save bundle...**
+  saves a text file, **Copy bundle** copies it, and **Send report...**
+  uploads the bundle to envs.sh, copies the link and opens a new GitHub
+  issue with the link. The Safe Mode notice can open Support or return to
+  the normal desktop. Commands: `sabyos-support --text`,
+  `--collect [FILE]`, `--upload [FILE]`, `--recover`, `--safe-notice` and
+  `--version`. `sabyos-report` now has a Bluetooth section (BlueZ
+  packages, service state, rfkill, adapters, runtime/permanent masks and
+  journal lines).
+- **App updater in sabyOS Store.** New Store **Updates** tab and new
+  `sabyos-app-updates` checker list available updates for installed
+  Debian 12 packages (`apt list --upgradable`) and Flathub app updates
+  (`flatpak remote-ls --updates`). Each update card has an **Update**
+  button and the page has **Update all**. `sabyos-store-helper upgrade apt
+  PACKAGE`, `upgrade flatpak APP-ID` and `upgrade all` run the update as
+  root, clean live USB caches and refresh desktop entries. sabyOS system
+  hotfixes stay in the sabyOS Update app.
+- **Bluetooth fixes.** `sabyos-lowram` no longer stops and masks
+  `bluetooth.service` at boot when no adapter is visible, so BlueZ can
+  start. `sabyos-bluetooth` now installs the BlueZ core (`bluez`, `rfkill`)
+  first and treats `bluedevil`/`blueman` as optional pairing windows; it
+  unmasks, resets, enables and starts the service, reports clear errors
+  when BlueZ is missing, and its JSON status lists `bluez` and
+  `dialog_missing`. Settings > Bluetooth uses a 30-second helper timeout,
+  reports missing support or errors, and lets the built-in scan and pair
+  work with BlueZ only. BlueZ is the Linux Bluetooth service from
+  <https://github.com/bluez/bluez>; KDE's pairing window is optional for
+  PIN/passkey devices.
+- **Portal and Steam-free launch fix.** `sabyos-steam-free` adds the
+  Source engine `-game` parameter automatically: Portal (`hl2.exe -game
+  portal`), Portal 2 (`portal2`), Half-Life 2 (`hl2`), Episodes, Lost
+  Coast, HL2 Deathmatch, Half-Life, Counter-Strike, Team Fortress Classic,
+  Day of Defeat and Garry's Mod. It works for the Linux runtime, direct
+  Linux, Proton and Wine launches unless `-game` is already present.
+  `-nosteam` is not a Source parameter; Portal for Windows is DRM-free
+  and starts with `hl2.exe -game portal`.
+- **Windows 11 style Apps page.** sabyOS Settings > Apps is now an
+  Installed apps list built with the new `sabyos-app-manager` helper
+  (shell only). It has a search box, filters (All apps, Desktop apps,
+  Flatpak apps, sabyOS Community, System apps), sorting by name or size,
+  app icons, package and size info, and an **Uninstall** button for user
+  apps. System packages are marked **System app** and protected.
+  Uninstall asks for confirmation and runs through root. The Windows app
+  settings card stays below the list.
+- **Not verified on the laptop hardware.** Checked with host tests, fake
+  tools and offscreen screenshots only; the ISO is not rebuilt.
+
+**Hotfix 68 (sabyOS 1.6.0.67):** **Old updates catch-up and lock screen helper repair.**
+
+- **Install old updates that were not installed.** `sabyos-update --check`
+  now looks at the update history and the files on disk. It lists the old
+  update versions between your version and the new update (for example
+  `1.6.0.61` to `1.6.0.65` when you go from `1.6.0.60` to `1.6.0.66`) and
+  says that the new update includes them. Each update feed has all current
+  files, so `--stage` and `--apply` install the files from those skipped
+  updates together with the new update. A local ledger,
+  `/var/lib/sabyos-updates/installed-updates.json`, records installed
+  updates and missed versions.
+- **Repair missing old update files and fixes.** Even when the version is
+  already the latest, `--check` detects files from the manifest that are
+  missing on disk and old update fixes that were not applied (for example
+  the KDE lock screen password helper permissions). The update app shows
+  **Download repair** or **Install repair**, and `--stage` / `--apply`
+  install only the missing files and apply the fixes. Existing files and
+  settings (theme, update channel, fingerprint PAM) are kept. Rollback
+  lists skip same-version repair entries.
+- **Lock screen helper permissions on boot and update.** The report from
+  1.6.0.66 showed the new `/etc/pam.d/kde` file but
+  `/usr/sbin/unix_chkpwd` still at mode `2755`. `sabyos-installed-fix`
+  now runs `ensure_kde_lock_pam` and `ensure_admin_helpers` first, before
+  slow theme work and before its 300-second update wait;
+  `sabyos-lowram` sets `unix_chkpwd` to `root:root` `4755` and `/etc/shadow`
+  to `0640` before it starts `sabyos-installed-fix`; and `sabyos-update`
+  makes the same repair itself after every update or repair.
+- **Not verified on the laptop hardware.** Checked with host tests and fake
+  update feeds only; the ISO is not rebuilt.
+
 **Hotfix 67 (sabyOS 1.6.0.66):** **KDE Plasma lock screen unlock.**
 
 - **Password unlock on the KDE lock screen.** `/etc/pam.d/kde` now has a

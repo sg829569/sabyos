@@ -2017,6 +2017,54 @@ static QString swapSection() {
     return lines.join(QLatin1Char('\n'));
 }
 
+static QString bluetoothSection() {
+    QStringList lines;
+    const QString helper = whichCmd(QStringLiteral("sabyos-bluetooth"));
+    if (!helper.isEmpty()) {
+        lines << runOut({helper, QStringLiteral("status")}, 25000);
+    } else {
+        lines << QStringLiteral("sabyos-bluetooth is not installed (update is old).");
+    }
+    const QString pkgs = runOut({QStringLiteral("dpkg-query"), QStringLiteral("-W"),
+                                 QStringLiteral("-f=${Package} ${Version} ${Status}\\n"),
+                                 QStringLiteral("bluez"), QStringLiteral("bluedevil"),
+                                 QStringLiteral("blueman"), QStringLiteral("rfkill")}, 10000);
+    lines << QStringLiteral("  packages:");
+    lines << (pkgs.trimmed().isEmpty() ? QStringLiteral("    (none of bluez, bluedevil, blueman, rfkill are installed)")
+                                       : QStringLiteral("    ") + pkgs.trimmed().replace(QLatin1Char('\n'), QStringLiteral("\n    ")));
+    const QString active = runOut({QStringLiteral("systemctl"), QStringLiteral("is-active"),
+                                   QStringLiteral("bluetooth.service")}, 6000);
+    const QString enabled = runOut({QStringLiteral("systemctl"), QStringLiteral("is-enabled"),
+                                    QStringLiteral("bluetooth.service")}, 6000);
+    lines << QStringLiteral("  service: active=%1 enabled=%2")
+                 .arg(active.trimmed().isEmpty() ? QStringLiteral("?") : active.trimmed(),
+                      enabled.trimmed().isEmpty() ? QStringLiteral("?") : enabled.trimmed());
+    const QString rf = runOut({QStringLiteral("rfkill"), QStringLiteral("list"), QStringLiteral("bluetooth")}, 5000);
+    if (!rf.trimmed().isEmpty())
+        lines << QStringLiteral("  rfkill: ") + rf.trimmed().replace(QLatin1Char('\n'), QStringLiteral("; "));
+    QStringList adapters;
+    for (const QString &p : globPaths(sysPath(QStringLiteral("/sys/class/bluetooth/hci*"))))
+        adapters << QFileInfo(p).fileName();
+    lines << QStringLiteral("  adapters: %1")
+                 .arg(adapters.isEmpty() ? QStringLiteral("none") : adapters.join(QStringLiteral(", ")));
+    const bool runMask = QFileInfo::exists(sysPath(QStringLiteral("/run/systemd/system/bluetooth.service"))) ||
+                         QFileInfo(sysPath(QStringLiteral("/run/systemd/system/bluetooth.service"))).isSymLink();
+    const bool etcMask = QFileInfo::exists(sysPath(QStringLiteral("/etc/systemd/system/bluetooth.service"))) ||
+                         QFileInfo(sysPath(QStringLiteral("/etc/systemd/system/bluetooth.service"))).isSymLink();
+    lines << QStringLiteral("  mask file: runtime=%1 permanent=%2")
+                 .arg(runMask ? QStringLiteral("yes") : QStringLiteral("no"),
+                      etcMask ? QStringLiteral("yes") : QStringLiteral("no"));
+    const QString jr = runOut({QStringLiteral("journalctl"), QStringLiteral("-b"), QStringLiteral("-n"),
+                               QStringLiteral("15"), QStringLiteral("--no-pager"),
+                               QStringLiteral("-u"), QStringLiteral("bluetooth.service")}, 8000);
+    if (!jr.trimmed().isEmpty()) {
+        lines << QStringLiteral("  journal (last lines):");
+        for (const QString &ln : splitLines(tailText(jr, 15)))
+            lines << QStringLiteral("    ") + cut(ln, 220);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 static QString steamFreeSection() {
     const QString helper = whichCmd(QStringLiteral("sabyos-steam-free"));
     if (helper.isEmpty()) return QStringLiteral("sabyos-steam-free is not installed (update is old).");
@@ -2282,6 +2330,7 @@ static QString buildReport() {
     addSection(out, QStringLiteral("Memory and swap"), swapSection());
     addSection(out, QStringLiteral("Windows layer (Wine)"), wineSection());
     addSection(out, QStringLiteral("LOCKDOWN Protocol"), lockdownSection());
+    addSection(out, QStringLiteral("Bluetooth"), bluetoothSection());
     addSection(out, QStringLiteral("Steam games without Steam"), steamFreeSection());
 
     QStringList info;

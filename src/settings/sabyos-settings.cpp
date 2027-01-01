@@ -29,6 +29,7 @@
 #include <QJsonArray>
 
 #include <functional>
+#include <algorithm>
 
 #include <pwd.h>
 #include <unistd.h>
@@ -129,13 +130,33 @@ QMainWindow, QWidget#root { background: @bg; }
 QFrame#sidebar { background: @side_bg; border-right: 1px solid @card_border; }
 QLabel#brand { font-size: 16pt; font-weight: 700; color: @text_bright; padding: 2px 6px; }
 QLabel#who { font-size: 9pt; color: @text_muted; padding: 0 6px 4px 6px; }
-QLineEdit#search, QLineEdit#netInput {
+QLineEdit#search, QLineEdit#netInput, QLineEdit#appSearch {
     background: @field_bg; border: 1px solid @card_border; border-radius: 5px;
     padding: 7px 10px; color: @text; selection-background-color: @accent;
     selection-color: @accent_text;
 }
-QLineEdit#search:focus, QLineEdit#netInput:focus { border-color: @accent; }
+QLineEdit#search:focus, QLineEdit#netInput:focus, QLineEdit#appSearch:focus { border-color: @accent; }
 QLineEdit#netInput:disabled { color: @text_disabled; background: @field_bg; }
+QComboBox {
+    background: @field_bg; border: 1px solid @card_border; border-radius: 5px;
+    padding: 6px 10px; color: @text; min-height: 22px;
+}
+QComboBox:hover { border-color: @accent; }
+QComboBox QAbstractItemView {
+    background: @field_bg; color: @text; border: 1px solid @border_soft;
+    selection-background-color: @item_selected; selection-color: @item_selected_text;
+}
+QListWidget#appsList {
+    background: @field_bg; border: 1px solid @card_border; border-radius: 6px;
+    color: @text; outline: 0; padding: 2px;
+}
+QListWidget#appsList::item { border-bottom: 1px solid @card_border; }
+QListWidget#appsList::item:last { border-bottom: none; }
+QFrame#appRow { background: transparent; }
+QFrame#appRow:hover { background: @item_hover; }
+QLabel#appName { color: @text_bright; font-weight: 600; }
+QLabel#appMeta { color: @text_muted; font-size: 9pt; }
+QPushButton#uninstallBtn { padding: 5px 14px; }
 QListWidget#nav { background: transparent; border: none; color: @text; outline: 0; }
 QListWidget#nav::item { padding: 9px 10px; border-radius: 5px; margin: 1px 0; }
 QListWidget#nav::item:hover { background: @item_hover; }
@@ -318,6 +339,20 @@ static QHBoxLayout *applyRow(QPushButton *btn) {
 // Settings window
 // ---------------------------------------------------------------------------
 
+struct InstalledApp {
+    QString id;
+    QString name;
+    QString comment;
+    QString icon;
+    QString kind;
+    QString owner;
+    QString package;
+    QString size;
+    qint64 sizeKb = 0;
+    bool isProtected = false;
+    QString source;
+};
+
 class SettingsWindow : public QMainWindow {
 public:
     SettingsWindow() : QMainWindow(nullptr) {
@@ -402,6 +437,7 @@ public:
             mStack->setCurrentIndex(row);
             if (row == 1) refreshNetwork();
             if (row == 2) refreshBluetooth();
+            if (row == 4) refreshApps();
             if (row == 6) refreshTouchpad();
             if (row == 7) refreshFingerprint();
             if (row == 9) updateAbout();
@@ -759,10 +795,54 @@ private:
         });
     }
 
-    // ---- Apps: Windows runner ----
+    // ---- Apps: installed apps (Hotfix 69) + Windows runner ----
     QWidget *buildAppsPage() {
         QVBoxLayout *body = nullptr;
-        QWidget *page = makePage("Apps", "Run Windows apps with", body);
+        QWidget *page = makePage("Apps", "Installed apps and Windows app settings", body);
+
+        // Installed apps card, like Windows 11 Settings > Apps > Installed apps.
+        QVBoxLayout *al = nullptr;
+        QFrame *appsCard = makeCard("Installed apps", al);
+        mAppsStatus = statusLabel("Open this page to load the installed apps.");
+        al->addWidget(mAppsStatus);
+        mAppsSearch = new QLineEdit();
+        mAppsSearch->setObjectName("appSearch");
+        mAppsSearch->setPlaceholderText("Search apps");
+        mAppsSearch->setClearButtonEnabled(true);
+        mAppsSearch->setMinimumWidth(120);
+        al->addWidget(mAppsSearch);
+        QHBoxLayout *appTools = new QHBoxLayout();
+        appTools->setSpacing(8);
+        mAppsFilter = new QComboBox();
+        mAppsFilter->addItems({"All apps", "Desktop apps", "Flatpak apps", "sabyOS Community", "System apps"});
+        mAppsFilter->setToolTip("Show all apps, desktop apps, Flatpak apps, sabyOS Community apps, or system components.");
+        mAppsFilter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        mAppsFilter->setMinimumContentsLength(8);
+        mAppsSort = new QComboBox();
+        mAppsSort->addItems({"Sort by name", "Sort by size"});
+        mAppsSort->setToolTip("Sort the app list by name or by size.");
+        mAppsSort->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        mAppsSort->setMinimumContentsLength(7);
+        mAppsRefresh = new QPushButton("Refresh");
+        mAppsRefresh->setToolTip("Load the installed apps again.");
+        appTools->addWidget(mAppsFilter);
+        appTools->addWidget(mAppsSort);
+        appTools->addStretch(1);
+        appTools->addWidget(mAppsRefresh);
+        al->addLayout(appTools);
+        mAppsList = new QListWidget();
+        mAppsList->setObjectName("appsList");
+        mAppsList->setSelectionMode(QAbstractItemView::NoSelection);
+        mAppsList->setFocusPolicy(Qt::NoFocus);
+        mAppsList->setMinimumHeight(320);
+        al->addWidget(mAppsList);
+        al->addWidget(hintLabel("Click Uninstall to remove an app. The list shows the apps you can remove; personal files stay on the computer."));
+        body->addWidget(appsCard);
+        connect(mAppsSearch, &QLineEdit::textChanged, this, [this](const QString &) { applyAppsFilter(); });
+        connect(mAppsFilter, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { applyAppsFilter(); });
+        connect(mAppsSort, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { applyAppsFilter(); });
+        connect(mAppsRefresh, &QPushButton::clicked, this, [this] { refreshApps(); });
+
         QVBoxLayout *cl = nullptr;
         QFrame *card = makeCard("Run Windows apps with", cl);
         mRunnerStatus = statusLabel("Current runner: Standard Wine");
@@ -862,6 +942,186 @@ private:
         else if (want == "proton") label = "GE-Proton / Proton (umu-launcher)";
         appendLog("Windows app runner saved: " + label);
         refreshRunner();
+    }
+
+    // ---- Apps: installed app list and safe uninstall (Hotfix 69) ----
+    QString formatAppSize(const InstalledApp &a) const {
+        if (!a.size.isEmpty()) return a.size;
+        if (a.sizeKb <= 0) return QString();
+        if (a.sizeKb >= 1048576)
+            return QString::number(a.sizeKb / 1048576.0, 'f', 1) + " GB";
+        if (a.sizeKb >= 1024)
+            return QString::number(a.sizeKb / 1024.0, 'f', 0) + " MB";
+        return QString::number(a.sizeKb) + " KB";
+    }
+
+    void refreshApps() {
+        if (!mAppsList || mAppsBusy) return;
+        mAppsBusy = true;
+        if (mAppsRefresh) mAppsRefresh->setEnabled(false);
+        if (mAppsStatus) mAppsStatus->setText("Loading installed apps...");
+        appendLog("$ sabyos-app-manager list");
+        startCommand({helperPath("sabyos-app-manager"), "list"}, QByteArray(),
+                     [this](int code, const QString &out) {
+            mAppsBusy = false;
+            if (mAppsRefresh) mAppsRefresh->setEnabled(true);
+            QJsonDocument doc = QJsonDocument::fromJson(out.toUtf8());
+            if (code != 0 || !doc.isArray()) {
+                mInstalledApps.clear();
+                applyAppsFilter();
+                if (mAppsStatus) {
+                    if (!QFile::exists(helperPath("sabyos-app-manager")))
+                        mAppsStatus->setText("Apps helper is missing. Install the latest sabyOS update.");
+                    else
+                        mAppsStatus->setText("Could not read the installed apps. Click Refresh to try again.");
+                }
+                return;
+            }
+            mInstalledApps.clear();
+            for (const QJsonValue &v : doc.array()) {
+                QJsonObject o = v.toObject();
+                InstalledApp a;
+                a.id = o.value("id").toString();
+                a.name = o.value("name").toString();
+                if (a.name.isEmpty()) a.name = o.value("owner").toString();
+                a.comment = o.value("comment").toString();
+                a.icon = o.value("icon").toString();
+                a.kind = o.value("kind").toString();
+                a.owner = o.value("owner").toString();
+                a.package = o.value("package").toString();
+                a.size = o.value("size").toString();
+                a.sizeKb = static_cast<qint64>(o.value("size_kb").toDouble(0));
+                a.isProtected = o.value("protected").toBool(false);
+                a.source = o.value("source").toString();
+                mInstalledApps.append(a);
+            }
+            appendLog(QString("Installed apps: %1").arg(mInstalledApps.size()));
+            applyAppsFilter();
+        });
+    }
+
+    void applyAppsFilter() {
+        if (!mAppsList) return;
+        mAppsList->clear();
+        const QString needle = mAppsSearch ? mAppsSearch->text().trimmed().toLower() : QString();
+        const QString filter = mAppsFilter ? mAppsFilter->currentText() : QStringLiteral("All apps");
+        const bool bySize = mAppsSort && mAppsSort->currentText().contains("size", Qt::CaseInsensitive);
+        QList<InstalledApp> shown;
+        for (const InstalledApp &a : mInstalledApps) {
+            bool keep = false;
+            if (filter == "All apps") keep = !a.isProtected;
+            else if (filter == "Desktop apps") keep = !a.isProtected && a.kind == "apt";
+            else if (filter == "Flatpak apps") keep = !a.isProtected && a.kind == "flatpak";
+            else if (filter == "sabyOS Community") keep = !a.isProtected && a.kind.startsWith("community");
+            else if (filter == "System apps") keep = a.isProtected;
+            if (!keep) continue;
+            if (!needle.isEmpty()) {
+                const QString hay = (a.name + " " + a.owner + " " + a.package + " " +
+                                     a.comment + " " + a.source).toLower();
+                if (!hay.contains(needle)) continue;
+            }
+            shown.append(a);
+        }
+        std::sort(shown.begin(), shown.end(), [bySize](const InstalledApp &x, const InstalledApp &y) {
+            if (bySize && x.sizeKb != y.sizeKb) return x.sizeKb > y.sizeKb;
+            return QString::localeAwareCompare(x.name, y.name) < 0;
+        });
+        for (const InstalledApp &a : shown) {
+            auto *item = new QListWidgetItem();
+            item->setSizeHint(QSize(0, 62));
+            mAppsList->addItem(item);
+            auto *row = new QFrame();
+            row->setObjectName("appRow");
+            auto *rl = new QHBoxLayout(row);
+            rl->setContentsMargins(10, 6, 10, 6);
+            rl->setSpacing(12);
+            auto *iconLbl = new QLabel();
+            iconLbl->setFixedSize(36, 36);
+            iconLbl->setAlignment(Qt::AlignCenter);
+            QIcon ic = a.icon.isEmpty() ? QIcon() : QIcon::fromTheme(a.icon);
+            if (ic.isNull())
+                ic = style()->standardIcon(a.isProtected ? QStyle::SP_ComputerIcon : QStyle::SP_FileDialogDetailedView);
+            iconLbl->setPixmap(ic.pixmap(32, 32));
+            rl->addWidget(iconLbl);
+            auto *textCol = new QVBoxLayout();
+            textCol->setContentsMargins(0, 0, 0, 0);
+            textCol->setSpacing(1);
+            auto *nameLbl = new QLabel(a.name);
+            nameLbl->setObjectName("appName");
+            textCol->addWidget(nameLbl);
+            QStringList meta;
+            if (!a.source.isEmpty()) meta.append(a.source);
+            const QString idText = !a.package.isEmpty() ? a.package : a.owner;
+            if (!idText.isEmpty()) meta.append(idText);
+            const QString size = formatAppSize(a);
+            if (!size.isEmpty()) meta.append(size);
+            auto *metaLbl = new QLabel(meta.join(QStringLiteral("  \u2022  ")));
+            metaLbl->setObjectName("appMeta");
+            textCol->addWidget(metaLbl);
+            rl->addLayout(textCol, 1);
+            if (!a.comment.isEmpty()) {
+                row->setToolTip(a.comment);
+                nameLbl->setToolTip(a.comment);
+            }
+            if (a.isProtected) {
+                auto *sysLbl = new QLabel("System app");
+                sysLbl->setObjectName("muted");
+                rl->addWidget(sysLbl);
+            } else {
+                auto *btn = new QPushButton("Uninstall");
+                btn->setObjectName("uninstallBtn");
+                btn->setToolTip("Uninstall " + a.name + " (needs administrator rights).");
+                connect(btn, &QPushButton::clicked, this, [this, a] { uninstallApp(a); });
+                rl->addWidget(btn);
+            }
+            mAppsList->setItemWidget(item, row);
+        }
+        if (mAppsStatus) {
+            if (mInstalledApps.isEmpty()) mAppsStatus->setText("No installed apps were found.");
+            else if (shown.isEmpty()) mAppsStatus->setText("No apps match the search or filter.");
+            else if (filter == "All apps" && needle.isEmpty())
+                mAppsStatus->setText(QString("%1 apps").arg(shown.size()));
+            else
+                mAppsStatus->setText(QString("%1 of %2 apps").arg(shown.size()).arg(mInstalledApps.size()));
+        }
+    }
+
+    void uninstallApp(const InstalledApp &a) {
+        if (mAppsBusy) return;
+        const QString what = !a.package.isEmpty() ? a.package : a.owner;
+        const QString text = QStringLiteral("Uninstall \"%1\"?\n\n"
+                                            "This removes %2 from the computer. Other apps that need it may "
+                                            "also stop working. Your personal files stay.")
+                                 .arg(a.name, what);
+        if (QMessageBox::question(this, "Uninstall app", text,
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        QStringList cmd;
+        QByteArray stdinData;
+        if (!buildPrivileged({helperPath("sabyos-app-manager"), "uninstall", a.kind, a.owner},
+                             "Uninstall app",
+                             "Enter the password for %1\nto uninstall " + a.name + ":", cmd, stdinData))
+            return;
+        mAppsBusy = true;
+        if (mAppsRefresh) mAppsRefresh->setEnabled(false);
+        if (mAppsStatus) mAppsStatus->setText("Uninstalling " + a.name + "... This can take a moment.");
+        if (mAppsList) mAppsList->setEnabled(false);
+        appendLog("$ sudo sabyos-app-manager uninstall " + a.kind + " " + a.owner);
+        startCommand(cmd, stdinData, [this, a](int code, const QString &out) {
+            mAppsBusy = false;
+            if (mAppsList) mAppsList->setEnabled(true);
+            const QString cleaned = cleanSudoOutput(out);
+            if (!cleaned.isEmpty()) appendLog(cleaned);
+            if (code == 0) {
+                appendLog("Uninstalled " + a.name + ".");
+            } else {
+                appendLog("Could not uninstall " + a.name + ".");
+                QMessageBox::warning(this, "Uninstall app",
+                                     "Could not uninstall " + a.name + ".\n\n" +
+                                         (cleaned.isEmpty() ? QString("Check the system and try again.") : cleaned));
+            }
+            refreshApps();
+        });
     }
 
     // ---- System: Expert Linux and swap memory ----
@@ -1445,8 +1705,10 @@ private:
         if (mBluetoothOpen)
             mBluetoothOpen->setEnabled(mBluetoothOk && mBluetoothAdapter && mBluetoothDialog && !mBluetoothBusy);
         if (mBluetoothInstall) {
-            mBluetoothInstall->setVisible(!mBluetoothOk);
-            mBluetoothInstall->setEnabled(!mBluetoothBusy && !mBluetoothOk);
+            const bool showInstall = !mBluetoothOk || mBluetoothDialogMissing;
+            mBluetoothInstall->setVisible(showInstall);
+            mBluetoothInstall->setEnabled(showInstall && !mBluetoothBusy);
+            mBluetoothInstall->setText(mBluetoothOk ? "Install pairing window" : "Install Bluetooth support");
         }
         if (mBluetoothOn) {
             mBluetoothOn->setVisible(mBluetoothOk && mBluetoothAdapter);
@@ -1462,25 +1724,43 @@ private:
 
     void refreshBluetooth() {
         if (!mBluetoothStatus || mBluetoothBusy || mBluetoothScanning) return;
-        QString out = runSync({helperPath("sabyos-bluetooth"), "status", "--json"}, 7000);
+        // Hotfix 69: bluetoothctl can wait for D-Bus when the service is down.
+        // 7 seconds was too short and looked like a missing helper. The helper
+        // now skips bluetoothctl when the service is stopped, and this timeout
+        // gives slow firmware and USB adapters enough time.
+        const bool helperExists = QFile::exists(helperPath("sabyos-bluetooth"));
+        QString out = runSync({helperPath("sabyos-bluetooth"), "status", "--json"}, 30000);
         QJsonObject o = lastJson(out);
         if (out.isEmpty() || o.isEmpty()) {
             mBluetoothOk = false;
             mBluetoothAdapter = false;
-            mBluetoothStatus->setText("Bluetooth helper is missing. Install the latest sabyOS update.");
+            mBluetoothDialog = false;
+            mBluetoothDialogMissing = false;
+            if (!helperExists)
+                mBluetoothStatus->setText("Bluetooth helper is missing. Install the latest sabyOS update.");
+            else if (!out.trimmed().isEmpty())
+                mBluetoothStatus->setText("Bluetooth status failed. Select Bluetooth again to retry.");
+            else
+                mBluetoothStatus->setText("Bluetooth did not answer in time. Select Bluetooth again to retry.");
             mBluetoothHint->setText("Paired devices: none");
             fillBluetoothList(QJsonArray());
             updateBluetoothButtons();
             return;
         }
-        mBluetoothOk = o.value("ok").toBool(false);
+        // BlueZ is the Bluetooth service. The KDE pairing window is optional:
+        // scan and Pair work in Settings with BlueZ alone.
+        mBluetoothOk = o.contains("bluez") ? o.value("bluez").toBool(false)
+                                           : o.value("ok").toBool(false);
         mBluetoothAdapter = o.value("adapter").toBool(false);
         mBluetoothDialog = o.value("dialog").toBool(false);
+        mBluetoothDialogMissing = o.value("dialog_missing").toBool(false);
+        if (mBluetoothOk && !mBluetoothDialog && o.value("gui").toString() == "none")
+            mBluetoothDialogMissing = true;
         mBluetoothPowered = o.value("powered").toString("unknown");
         QString service = o.value("service").toString("unknown");
         if (!mBluetoothOk) {
-            mBluetoothStatus->setText("Bluetooth support is not installed.");
-            mBluetoothHint->setText("Click Install Bluetooth support to add BlueZ and the KDE Bluetooth window. "
+            mBluetoothStatus->setText("Bluetooth support is not installed (BlueZ is missing).");
+            mBluetoothHint->setText("Click Install Bluetooth support to add BlueZ, the Linux Bluetooth service. "
                                     "This needs Internet (Wi-Fi or Ethernet).");
             fillBluetoothList(QJsonArray());
             updateBluetoothButtons();
@@ -1494,7 +1774,7 @@ private:
             updateBluetoothButtons();
             return;
         }
-        if (mBluetoothPowered == "off")
+        if (mBluetoothPowered == "off" || service != "active")
             mBluetoothStatus->setText("Bluetooth is off. Click Turn Bluetooth on to use it.");
         else if (mBluetoothPowered == "unknown")
             mBluetoothStatus->setText("Bluetooth adapter found.");
@@ -1517,6 +1797,8 @@ private:
         }
         QString hint = paired.isEmpty() ? "Paired devices: none" : "Paired devices: " + paired.join(", ");
         if (!connected.isEmpty()) hint += ". Connected: " + connected.join(", ");
+        if (mBluetoothDialogMissing)
+            hint += ". Built-in pairing works; click Install pairing window for PIN or passkey devices.";
         mBluetoothHint->setText(hint);
         fillBluetoothList(o.value("devices").toArray());
         if (mBluetoothList->count() == 0)
@@ -1673,9 +1955,16 @@ private:
 
     void installBluetoothSupport() {
         if (mBluetoothBusy) return;
-        if (QMessageBox::question(this, "Install Bluetooth support",
-                                  "Install Bluetooth support (BlueZ and the KDE Bluetooth pairing window)?\n\n"
-                                  "This needs Internet (Wi-Fi or Ethernet).",
+        const QString question = (mBluetoothOk && mBluetoothDialogMissing)
+            ? QStringLiteral("Install the Bluetooth pairing window?\n\n"
+                             "This adds the KDE Bluetooth pairing window for devices that need a PIN or passkey. "
+                             "Scan and Pair in Settings already work with BlueZ alone.\n\n"
+                             "This needs Internet (Wi-Fi or Ethernet).")
+            : QStringLiteral("Install Bluetooth support?\n\n"
+                             "BlueZ is the Linux Bluetooth service. The KDE Bluetooth pairing window helps with "
+                             "PIN and passkey devices; scan and Pair here work with BlueZ alone.\n\n"
+                             "This needs Internet (Wi-Fi or Ethernet).");
+        if (QMessageBox::question(this, "Install Bluetooth support", question,
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
             return;
         QStringList cmd;
@@ -3050,6 +3339,15 @@ private:
     QRadioButton *mProtonRadio = nullptr;
     QPushButton *mRunnerApply = nullptr;
 
+    bool mAppsBusy = false;
+    QLabel *mAppsStatus = nullptr;
+    QLineEdit *mAppsSearch = nullptr;
+    QComboBox *mAppsFilter = nullptr;
+    QComboBox *mAppsSort = nullptr;
+    QPushButton *mAppsRefresh = nullptr;
+    QListWidget *mAppsList = nullptr;
+    QList<InstalledApp> mInstalledApps;
+
     bool mExpertOn = false;
     QLabel *mExpertStatus = nullptr;
     QCheckBox *mExpertCheck = nullptr;
@@ -3121,6 +3419,7 @@ private:
     bool mBluetoothOk = false;
     bool mBluetoothAdapter = false;
     bool mBluetoothDialog = false;
+    bool mBluetoothDialogMissing = false;
     QString mBluetoothPowered = "unknown";
     QLabel *mBluetoothStatus = nullptr;
     QLabel *mBluetoothHint = nullptr;

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=sabyOS Support
+GenericName=Crash logs and system report
+Comment=Send crash logs, the sabyOS Report and system info to get help
+Exec=/usr/local/bin/sabyos-support
+Icon=sabyos
+Terminal=false
+Categories=System;Utility;
+Keywords=support;crash;logs;report;system;info;bug;help;sabyos;
+StartupNotify=true

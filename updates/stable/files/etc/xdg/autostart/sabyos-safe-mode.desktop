@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sabyOS Safe Mode notice
+Comment=Show a notice after a crash fallback and let you return to the normal desktop
+Exec=/usr/local/bin/sabyos-safe-mode-check
+Icon=sabyos
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=LXDE;

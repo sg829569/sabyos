@@ -1,0 +1,270 @@
+#!/bin/sh
+# sabyOS crash fallback guard (Hotfix 69) - POSIX shell, no Python.
+#
+# Watches boot health. If the last boot did not shut down cleanly (a kernel
+# hang, a game crash or a power cut), the next boot:
+#   * saves the previous boot logs to /var/lib/sabyos/crashes/,
+#   * starts the light LXDE / Openbox desktop through SDDM autologin,
+#   * leaves a marker so sabyOS Support shows a Safe Mode notice.
+# A clean shutdown (or "recover") restores the normal KDE Plasma login.
+#
+# Usage (root):
+#   sabyos-crash-guard start     called at boot by systemd
+#   sabyos-crash-guard stop      called at clean shutdown by systemd
+#   sabyos-crash-guard status    show safe-mode state and crash records
+#   sabyos-crash-guard recover   return to the normal desktop (needs root)
+# SABYOS_ROOT is used by host tests only.
+set -u
+
+ROOT="${SABYOS_ROOT:-}"
+STATE_DIR="$ROOT/var/lib/sabyos"
+STATE="$STATE_DIR/crash-guard.state"
+SAFE_MARK="$STATE_DIR/safe-session"
+CRASH_DIR="$STATE_DIR/crashes"
+SDDM_SAFE="$ROOT/etc/sddm.conf.d/90-sabyos-safe.conf"
+LOG="$STATE_DIR/crash-guard.log"
+BOOT_ID_FILE="$ROOT/proc/sys/kernel/random/boot_id"
+MAX_LOG=131072
+
+mkdir -p "$STATE_DIR" 2>/dev/null || true
+
+log() {
+    local line size
+    line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+    if [ -f "$LOG" ]; then
+        size="$(stat -c %s "$LOG" 2>/dev/null || echo 0)"
+        if [ "${size:-0}" -gt "$MAX_LOG" ] 2>/dev/null; then
+            tail -c $((MAX_LOG / 2)) "$LOG" > "$LOG.sabyos-tmp" 2>/dev/null && \
+                mv -f "$LOG.sabyos-tmp" "$LOG" 2>/dev/null || true
+        fi
+    fi
+    printf '%s\n' "$line" >> "$LOG" 2>/dev/null || true
+    printf '%s\n' "$line" >&2 2>/dev/null || true
+}
+
+boot_id() {
+    if [ -r "$BOOT_ID_FILE" ]; then
+        tr -d '[:space:]' < "$BOOT_ID_FILE" 2>/dev/null || true
+    fi
+}
+
+main_user() {
+    local name=""
+    if [ -r "$ROOT/etc/passwd" ]; then
+        name="$(awk -F: '
+            $3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false|sync)$/ && $1 != "user" {
+                if (first == "") first = $1
+            }
+            $1 == "user" { live = $1 }
+            END { if (first != "") print first; else if (live != "") print live }
+        ' "$ROOT/etc/passwd" 2>/dev/null)"
+    fi
+    [ -n "$name" ] || name="user"
+    printf '%s' "$name"
+}
+
+user_home() {
+    local name="$1" home=""
+    if [ -r "$ROOT/etc/passwd" ]; then
+        home="$(awk -F: -v u="$name" '$1 == u { print $6; exit }' "$ROOT/etc/passwd" 2>/dev/null)"
+    fi
+    if [ -n "$ROOT" ]; then
+        if [ -d "$ROOT/home/$name" ]; then
+            printf '%s' "$ROOT/home/$name"
+            return 0
+        fi
+        [ -n "$home" ] && printf '%s' "$home"
+        return 0
+    fi
+    [ -n "$home" ] || home="/home/$name"
+    printf '%s' "$home"
+}
+
+safe_session_name() {
+    if [ -f "$ROOT/usr/share/xsessions/LXDE.desktop" ] && [ -x "$ROOT/usr/bin/startlxde" ]; then
+        printf '%s' "LXDE.desktop"
+    elif [ -f "$ROOT/usr/share/xsessions/openbox.desktop" ] && [ -x "$ROOT/usr/bin/openbox-session" ]; then
+        printf '%s' "openbox.desktop"
+    else
+        printf '%s' "plasma.desktop"
+    fi
+}
+
+write_safe_sddm() {
+    local user="$1" session="$2" dir tmp
+    dir="$ROOT/etc/sddm.conf.d"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    tmp="$SDDM_SAFE.sabyos-tmp"
+    cat > "$tmp" <<EOF
+# sabyOS crash fallback: start the light safe desktop after a crash.
+# Removed by "sabyos-crash-guard recover" or after a clean shutdown.
+[Autologin]
+User=$user
+Session=$session
+Relogin=false
+EOF
+    chmod 644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$SDDM_SAFE" 2>/dev/null
+}
+
+write_state() {
+    local dirty="$1" safe="$2" tmp
+    tmp="$STATE.sabyos-tmp"
+    {
+        printf 'dirty=%s\n' "$dirty"
+        printf 'safe=%s\n' "$safe"
+        printf 'boot=%s\n' "$(boot_id)"
+        printf 'updated=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')"
+    } > "$tmp" 2>/dev/null || return 1
+    chmod 644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$STATE" 2>/dev/null
+}
+
+copy_tail() {
+    local src="$1" dest="$2" lines="${3:-500}"
+    [ -r "$src" ] || return 0
+    tail -n "$lines" "$src" > "$dest" 2>/dev/null || rm -f "$dest" 2>/dev/null || true
+}
+
+capture_crash() {
+    local dir stamp user home
+    stamp="$(date '+%Y%m%d-%H%M%S')"
+    dir="$CRASH_DIR/crash-$stamp"
+    if [ -e "$dir" ]; then dir="$dir-$$"; fi
+    mkdir -p "$dir" 2>/dev/null || return 1
+    user="$(main_user)"
+    home="$(user_home "$user")"
+    {
+        printf 'sabyOS crash fallback record\n'
+        printf 'Time: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')"
+        printf 'Boot ID: %s\n' "$(boot_id)"
+        printf 'Host: %s\n' "$(cat "$ROOT/etc/hostname" 2>/dev/null || hostname 2>/dev/null || echo unknown)"
+        printf 'Desktop user: %s\n' "$user"
+        printf 'Reason: the previous boot did not shut down cleanly (crash, freeze or power cut).\n'
+        printf '\nPrevious boot state:\n'
+        cat "$STATE" 2>/dev/null || printf '(no state file)\n'
+    } > "$dir/summary.txt" 2>/dev/null || true
+
+    if [ -z "$ROOT" ] && command -v journalctl >/dev/null 2>&1; then
+        journalctl -b -1 --no-pager -n 500 > "$dir/journal-previous.log" 2>/dev/null || true
+        journalctl -b -1 -p 3 --no-pager -n 300 > "$dir/journal-errors.log" 2>/dev/null || true
+    fi
+    copy_tail "$STATE_DIR/funkstrap-setup.log" "$dir/funkstrap-setup.log" 300
+    copy_tail "$home/.local/state/sabyos/plasma-session-run.log" "$dir/plasma-session-run.log" 500
+    copy_tail "$home/.local/state/sabyos/crash-fallback.log" "$dir/crash-fallback.log" 300
+    copy_tail "$home/.local/state/sabyos/safe-session" "$dir/session-fallback.txt" 40
+    copy_tail "$home/.xsession-errors" "$dir/xsession-errors.log" 300
+    copy_tail "$ROOT/var/log/Xorg.0.log" "$dir/xorg.log" 250
+    copy_tail "$ROOT/var/log/kern.log" "$dir/kern.log" 250
+    chmod 755 "$dir" 2>/dev/null || true
+    chmod 644 "$dir"/* 2>/dev/null || true
+
+    # Keep the 10 newest crash records.
+    if [ -d "$CRASH_DIR" ]; then
+        ls -1dt "$CRASH_DIR"/crash-* 2>/dev/null | tail -n +11 | while IFS= read -r old; do
+            rm -rf -- "$old" 2>/dev/null || true
+        done
+    fi
+    log "saved crash record: $dir"
+    CRASH_RECORD="$dir"
+}
+
+activate_safe() {
+    local user session
+    user="$(main_user)"
+    session="$(safe_session_name)"
+    : > "$SAFE_MARK" 2>/dev/null || true
+    chmod 644 "$SAFE_MARK" 2>/dev/null || true
+    if write_safe_sddm "$user" "$session"; then
+        log "safe desktop enabled: user=$user session=$session"
+    else
+        log "could not write SDDM safe-session config"
+    fi
+}
+
+cmd_start() {
+    local dirty=0 safe_active=0
+    CRASH_RECORD=""
+    mkdir -p "$STATE_DIR" "$CRASH_DIR" 2>/dev/null || true
+    if [ -f "$STATE" ]; then
+        if grep -q '^dirty=1' "$STATE" 2>/dev/null; then dirty=1; fi
+        if grep -q '^safe=1' "$STATE" 2>/dev/null; then safe_active=1; fi
+    fi
+    if [ "$dirty" = "1" ]; then
+        capture_crash || true
+        activate_safe
+        safe_active=1
+    elif [ -f "$SAFE_MARK" ]; then
+        safe_active=1
+        user="$(main_user)"
+        session="$(safe_session_name)"
+        write_safe_sddm "$user" "$session" || true
+    fi
+    write_state 1 "$safe_active" || log "could not write crash guard state"
+    if [ "$safe_active" = "1" ]; then
+        log "boot in safe desktop (previous crash record: ${CRASH_RECORD:-none})"
+    else
+        log "boot guard armed"
+    fi
+}
+
+cmd_stop() {
+    local safe_active=0
+    if [ -f "$STATE" ] && grep -q '^safe=1' "$STATE" 2>/dev/null; then
+        safe_active=1
+    fi
+    if [ "$safe_active" = "1" ] && [ -f "$SAFE_MARK" ]; then
+        rm -f "$SDDM_SAFE" "$SAFE_MARK" 2>/dev/null || true
+        log "safe desktop ended with a clean shutdown; normal desktop restored"
+    fi
+    write_state 0 0 || true
+}
+
+cmd_recover() {
+    rm -f "$SDDM_SAFE" "$SAFE_MARK" 2>/dev/null || true
+    if [ -f "$STATE" ]; then
+        awk '{ if ($0 ~ /^safe=/) print "safe=0"; else print }' "$STATE" > "$STATE.sabyos-tmp" 2>/dev/null && \
+            mv -f "$STATE.sabyos-tmp" "$STATE" 2>/dev/null || true
+    fi
+    log "safe desktop cleared by user; normal desktop returns after logout or restart"
+    printf 'Normal desktop restored. Log out or restart to use KDE Plasma.\n'
+}
+
+cmd_status() {
+    if [ -f "$SAFE_MARK" ] || [ -f "$ROOT/etc/sddm.conf.d/90-sabyos-safe.conf" ]; then
+        printf 'safe-session: active\n'
+    else
+        printf 'safe-session: off\n'
+    fi
+    if [ -f "$STATE" ]; then
+        printf 'state:\n'
+        sed 's/^/  /' "$STATE" 2>/dev/null
+    else
+        printf 'state: missing\n'
+    fi
+    if [ -d "$CRASH_DIR" ]; then
+        n="$(find "$CRASH_DIR" -mindepth 1 -maxdepth 1 -type d -name 'crash-*' 2>/dev/null | wc -l | tr -d ' ')"
+        printf 'crash records: %s\n' "${n:-0}"
+        ls -1dt "$CRASH_DIR"/crash-* 2>/dev/null | head -n 5 | sed 's/^/  /'
+    else
+        printf 'crash records: 0\n'
+    fi
+}
+
+case "${1:-status}" in
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    recover) cmd_recover ;;
+    status) cmd_status ;;
+    *)
+        cat <<'EOF'
+usage: sabyos-crash-guard {start|stop|status|recover}
+  start    arm the guard at boot and enable safe desktop after a crash
+  stop     mark a clean shutdown and restore the normal desktop
+  status   show safe-mode state and saved crash records
+  recover  clear safe mode (normal desktop returns after logout or restart)
+EOF
+        exit 2
+        ;;
+esac
+exit 0

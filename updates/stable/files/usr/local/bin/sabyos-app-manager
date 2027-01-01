@@ -1,0 +1,451 @@
+#!/bin/sh
+# sabyOS Installed Apps helper (Hotfix 69 - shell only, no Python).
+#
+# Lists user-facing installed apps for Settings > Apps (Windows 11 style list)
+# and removes one app safely.
+#
+# Usage:
+#   sabyos-app-manager list                    JSON list of installed apps
+#   sabyos-app-manager uninstall KIND ID       remove an app (needs admin)
+#
+# Kinds: apt, flatpak, community-appimage, community-ssf2,
+#        community-ssf2-linux, community-windows, community-deb.
+# SABYOS_ROOT is used by host tests only.
+set -u
+
+ROOT="${SABYOS_ROOT:-}"
+ROOT="${ROOT%/}"
+TAB=$(printf '\t')
+US=$(printf '\037')
+TMP=""
+cleanup() {
+    [ -n "$TMP" ] && rm -rf "$TMP"
+}
+trap cleanup EXIT HUP INT TERM
+
+which_cmd() {
+    _p=$(command -v "$1" 2>/dev/null || true)
+    if [ -n "$_p" ]; then
+        printf '%s\n' "$_p"
+        return 0
+    fi
+    for _b in /usr/bin /usr/sbin /bin /sbin /usr/local/bin; do
+        _c="${ROOT}${_b}/$1"
+        if [ -f "$_c" ] && [ -x "$_c" ]; then
+            printf '%s\n' "$_c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+json_escape() {
+    printf '%s' "$1" | tr '\t\r\n' '   ' | tr '\037' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+clean_field() {
+    printf '%s' "$1" | tr '\t\r\n' '   ' | tr '\037' ' '
+}
+
+kb_to_human() {
+    awk -v k="${1:-0}" 'BEGIN {
+        if (k >= 1048576) printf "%.1f GB", k / 1048576;
+        else if (k >= 1024) printf "%.0f MB", k / 1024;
+        else if (k > 0) printf "%d KB", k;
+    }'
+}
+
+is_protected_pkg() {
+    case "${1:-}" in
+        ""|sabyos-wine-compat|plasma-desktop|plasma-workspace|plasma-workspace-*|plasma-nm|\
+        plasma-pa|plasma-integration|kscreen|sddm|kwin-*|systemsettings|powerdevil|\
+        xdg-desktop-portal-kde|network-manager|network-manager-*|wpasupplicant|sudo|\
+        polkitd|systemd|systemd-*|udev|grub-*|linux-image-*|linux-base|calamares|\
+        calamares-*|kde-config-*|libpam-*|libc6|base-files|dpkg|apt|bash|coreutils)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+package_is_protected() {
+    _pkg="${1:-}"
+    is_protected_pkg "$_pkg" && return 0
+    _dq=$(which_cmd dpkg-query || true)
+    [ -n "$_dq" ] || return 1
+    _meta=$("$_dq" -W -f='${Essential}\t${Protected}\t${Status}\n' "$_pkg" 2>/dev/null | head -n 1 || true)
+    _ess=$(printf '%s\n' "$_meta" | awk -F '\t' '{print $1}')
+    _prot=$(printf '%s\n' "$_meta" | awk -F '\t' '{print $2}')
+    [ "$_ess" = "yes" ] && return 0
+    [ "$_prot" = "yes" ] && return 0
+    return 1
+}
+
+build_pkg_meta() {
+    _dq=$(which_cmd dpkg-query || true)
+    : > "$TMP/pkgmeta"
+    [ -n "$_dq" ] || return 0
+    "$_dq" -W -f='${Installed-Size}\t${Package}\t${Essential}\t${Protected}\t${Status}\t${binary:Summary}\n' \
+        > "$TMP/pkgmeta" 2>/dev/null || true
+}
+
+pkg_field() {
+    awk -F '\t' -v p="$1" '$2 == p { print $'"$2"'; exit }' "$TMP/pkgmeta" 2>/dev/null
+}
+
+parse_desktop() {
+    awk -F= '
+        /^Name=/ { name = substr($0, 6); next }
+        /^Comment=/ { comment = substr($0, 9); next }
+        /^Icon=/ { icon = substr($0, 6); next }
+        /^Exec=/ { exec = substr($0, 6); next }
+        /^NoDisplay=/ { nodisplay = substr($0, 11); next }
+        /^Hidden=/ { hidden = substr($0, 8); next }
+        /^Type=/ { type = substr($0, 6); next }
+        END {
+            printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\n", name, comment, icon, exec, nodisplay, hidden, type
+        }
+    ' "$1" 2>/dev/null | tr -d '\r'
+}
+
+# Emit one record line. Fields:
+# name comment icon kind owner package size size_kb protected source id
+emit_record() {
+    _name=$(clean_field "$1"); _comment=$(clean_field "$2"); _icon=$(clean_field "$3")
+    _kind=$(clean_field "$4"); _owner=$(clean_field "$5"); _pkg=$(clean_field "$6")
+    _size=$(clean_field "$7"); _sizekb=$(clean_field "$8"); _prot=$(clean_field "$9")
+    _source=$(clean_field "${10}"); _id=$(clean_field "${11}")
+    printf '%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n' \
+        "$_name" "$US" "$_comment" "$US" "$_icon" "$US" "$_kind" "$US" \
+        "$_owner" "$US" "$_pkg" "$US" "$_size" "$US" "$_sizekb" "$US" \
+        "$_prot" "$US" "$_source" "$US" "$_id" >> "$TMP/records"
+}
+
+add_apt_record() {
+    _file="$1"; _syspath="$2"; _id="$3"
+    parsed=$(parse_desktop "$_file")
+    name=""; comment=""; icon=""; exec=""; nodisplay=""; hidden=""; type=""
+    IFS="$US" read -r name comment icon exec nodisplay hidden type <<EOF
+$parsed
+EOF
+    [ -n "$name" ] || name=$(basename "$_file" .desktop)
+    case "$nodisplay" in true|True|1) return 0 ;; esac
+    case "$hidden" in true|True|1) return 0 ;; esac
+    if [ -n "$type" ] && [ "$type" != "Application" ]; then return 0; fi
+    [ -n "$exec" ] || return 0
+
+    owner=$(awk -F '\t' -v p="$_syspath" '$1 == p { print $2; exit }' "$TMP/owners.map" 2>/dev/null || true)
+    owner=$(printf '%s' "$owner" | tr -d '\r')
+    kind="system"
+    source="Desktop app"
+    protected="true"
+    id="desktop:$_id"
+    pkg=""
+    size_kb=""
+    size=""
+    if [ -n "$owner" ]; then
+        pkg="$owner"
+        kind="apt"
+        kb=$(pkg_field "$owner" 1)
+        ess=$(pkg_field "$owner" 3)
+        prot=$(pkg_field "$owner" 4)
+        status=$(pkg_field "$owner" 5)
+        summary=$(pkg_field "$owner" 6)
+        case "$summary" in ""|*"<"*) ;; *) [ -n "$comment" ] || comment="$summary" ;; esac
+        size_kb="${kb:-0}"
+        size=$(kb_to_human "$size_kb")
+        case "$status" in *"install ok installed"*) ;; *) return 0 ;; esac
+        if package_is_protected "$owner" || [ "$ess" = "yes" ] || [ "$prot" = "yes" ]; then
+            protected="true"
+        else
+            protected="false"
+        fi
+        id="apt:$owner:$_id"
+    else
+        # sabyOS Community apps: desktop file + marker, or a community deb.
+        marker=""
+        cid=""
+        case "$_id" in
+            sabyos-community-*.desktop)
+                cid=${_id#sabyos-community-}; cid=${cid%.desktop}
+                marker="$ROOT/var/lib/sabyos/community/${cid}.installed"
+                ;;
+            sabyos-ssf2.desktop)
+                cid="ssf2"; marker="$ROOT/var/lib/sabyos/community/ssf2.installed"
+                ;;
+            sabyos-ssf2-linux.desktop)
+                cid="ssf2-linux"; marker="$ROOT/var/lib/sabyos/community/ssf2-linux.installed"
+                ;;
+        esac
+        if [ -n "$cid" ] && [ -f "$marker" ]; then
+            source="sabyOS Community"
+            marker_pkg=$(sed -n 's/^package=//p' "$marker" 2>/dev/null | head -n 1 || true)
+            if [ -n "$marker_pkg" ]; then
+                pkg="$marker_pkg"
+                kind="apt"
+                owner="$marker_pkg"
+                kb=$(pkg_field "$marker_pkg" 1)
+                size_kb="${kb:-0}"
+                size=$(kb_to_human "$size_kb")
+                if package_is_protected "$marker_pkg"; then protected="true"; else protected="false"; fi
+                id="community:$cid"
+            else
+                case "$cid" in
+                    ssf2)
+                        if [ -d "$ROOT/opt/ssf2-win" ] || [ -d "$ROOT/opt/sabyos-community/$cid" ]; then
+                            kind="community-ssf2"
+                        fi
+                        ;;
+                    ssf2-linux)
+                        if [ -d "$ROOT/opt/ssf2-linux" ] || [ -d "$ROOT/opt/sabyos-community/$cid" ]; then
+                            kind="community-ssf2-linux"
+                        fi
+                        ;;
+                esac
+                if [ "$kind" = "system" ]; then
+                    if [ -f "$ROOT/opt/sabyos-community/${cid}.AppImage" ] || \
+                       [ -f "$ROOT/opt/sabyos-community/${cid}.run" ]; then
+                        kind="community-appimage"
+                    elif [ -d "$ROOT/opt/sabyos-community/${cid}" ]; then
+                        kind="community-windows"
+                    elif [ -f "$ROOT/opt/sabyos-community/${cid}.AppImage" ]; then
+                        kind="community-appimage"
+                    fi
+                fi
+                owner="$cid"
+                [ "$kind" != "system" ] && protected="false"
+                id="community:$cid"
+            fi
+        elif case "$_id" in sabyos-*.desktop) true ;; *) false ;; esac; then
+            source="sabyOS app"
+            id="system:$_id"
+        fi
+    fi
+    emit_record "$name" "$comment" "$icon" "$kind" "$owner" "$pkg" \
+        "$size" "$size_kb" "$protected" "$source" "$id"
+}
+
+add_flatpak_desktop() {
+    _file="$1"; _id="$2"
+    parsed=$(parse_desktop "$_file")
+    name=""; comment=""; icon=""; exec=""; nodisplay=""; hidden=""; type=""
+    IFS="$US" read -r name comment icon exec nodisplay hidden type <<EOF
+$parsed
+EOF
+    case "$nodisplay" in true|True|1) return 0 ;; esac
+    case "$hidden" in true|True|1) return 0 ;; esac
+    if [ -n "$type" ] && [ "$type" != "Application" ]; then return 0; fi
+    [ -n "$exec" ] || return 0
+    appid=${_id%.desktop}
+    fname=$(awk -F '\t' -v p="$appid" '$1 == p { print $2; exit }' "$TMP/flatpaks" 2>/dev/null || true)
+    fsize=$(awk -F '\t' -v p="$appid" '$1 == p { print $3; exit }' "$TMP/flatpaks" 2>/dev/null || true)
+    fname=$(printf '%s' "$fname" | tr -d '\r')
+    fsize=$(printf '%s' "$fsize" | tr -d '\r')
+    [ -n "$name" ] || name="${fname:-$appid}"
+    emit_record "$name" "$comment" "$icon" "flatpak" "$appid" "" \
+        "$fsize" "" "false" "Flatpak" "flatpak:$appid"
+}
+
+cmd_list() {
+    TMP=$(mktemp -d "${TMPDIR:-/tmp}/sabyos-apps.XXXXXX") || exit 1
+    : > "$TMP/records"; : > "$TMP/seen"; : > "$TMP/pkgmeta"
+    : > "$TMP/owners.raw"; : > "$TMP/owners.map"; : > "$TMP/flatpaks"; : > "$TMP/syslist"
+    : > "$TMP/json.out"
+    build_pkg_meta
+
+    # 1. Collect system desktop entries and their dpkg owners in one query.
+    for dir in "$ROOT/usr/share/applications" "$ROOT/usr/local/share/applications"; do
+        [ -d "$dir" ] || continue
+        for f in "$dir"/*.desktop; do
+            [ -f "$f" ] || continue
+            bn=$(basename "$f")
+            grep -Fxq "sys:$bn" "$TMP/seen" 2>/dev/null && continue
+            printf 'sys:%s\n' "$bn" >> "$TMP/seen"
+            sysdir=${dir#"$ROOT"}
+            printf '%s\t%s\t%s\n' "$f" "${sysdir}/${bn}" "$bn" >> "$TMP/syslist"
+        done
+    done
+    if [ -s "$TMP/syslist" ]; then
+        _dq=$(which_cmd dpkg-query || true)
+        if [ -n "$_dq" ]; then
+            if command -v xargs >/dev/null 2>&1; then
+                cut -f2 "$TMP/syslist" | xargs -r -d '\n' "$_dq" -S > "$TMP/owners.raw" 2>/dev/null || true
+            fi
+            if [ ! -s "$TMP/owners.raw" ]; then
+                while IFS="$TAB" read -r _local _sys _bn; do
+                    _line=$("$_dq" -S "$_sys" 2>/dev/null | head -n 1 || true)
+                    [ -n "$_line" ] && printf '%s\n' "$_line" >> "$TMP/owners.raw"
+                done < "$TMP/syslist"
+            fi
+            awk '
+                {
+                    idx = index($0, ": ")
+                    if (idx == 0) next
+                    pkg = substr($0, 1, idx - 1)
+                    path = substr($0, idx + 2)
+                    sub(/,.*/, "", pkg)
+                    gsub(/^[ \t]+|[ \t]+$/, "", pkg)
+                    gsub(/^[ \t]+|[ \t]+$/, "", path)
+                    if (pkg != "" && path != "") print path "\t" pkg
+                }
+            ' "$TMP/owners.raw" > "$TMP/owners.map"
+        fi
+    fi
+    while IFS="$TAB" read -r f syspath bn; do
+        add_apt_record "$f" "$syspath" "$bn"
+    done < "$TMP/syslist"
+
+    # 2. Flatpak apps (system installation).
+    _flatpak=$(which_cmd flatpak || true)
+    if [ -n "$_flatpak" ]; then
+        "$_flatpak" list --app --columns=application,name,size 2>/dev/null | \
+            awk -F '\t' 'NF >= 1 && $1 != "" { print $1 "\t" $2 "\t" $3 }' > "$TMP/flatpaks" || true
+    fi
+    fpdir="$ROOT/var/lib/flatpak/exports/share/applications"
+    if [ -d "$fpdir" ]; then
+        for f in "$fpdir"/*.desktop; do
+            [ -f "$f" ] || continue
+            bn=$(basename "$f")
+            grep -Fxq "flatpak:$bn" "$TMP/seen" 2>/dev/null && continue
+            printf 'flatpak:%s\n' "$bn" >> "$TMP/seen"
+            add_flatpak_desktop "$f" "$bn"
+        done
+    fi
+    if [ -s "$TMP/flatpaks" ]; then
+        while IFS="$TAB" read -r appid fname fsize; do
+            [ -n "$appid" ] || continue
+            grep -Fxq "flatpak:${appid}.desktop" "$TMP/seen" 2>/dev/null && continue
+            printf 'flatpak:%s.desktop\n' "$appid" >> "$TMP/seen"
+            emit_record "$fname" "" "application-x-executable" "flatpak" "$appid" "" \
+                "$fsize" "" "false" "Flatpak" "flatpak:$appid"
+        done < "$TMP/flatpaks"
+    fi
+
+    # 3. Write JSON (one line, so the Settings app can read it easily).
+    : > "$TMP/json.out"
+    printf '[' >> "$TMP/json.out"
+    first=1
+    while IFS="$US" read -r name comment icon kind owner pkg size size_kb protected source id; do
+        [ -n "$name$kind$owner$id" ] || continue
+        [ "$first" = "1" ] || printf ',' >> "$TMP/json.out"
+        first=0
+        printf '{"id":"%s","name":"%s","comment":"%s","icon":"%s","kind":"%s","owner":"%s","package":"%s","size":"%s","size_kb":%s,"protected":%s,"source":"%s"}' \
+            "$(json_escape "$id")" "$(json_escape "$name")" "$(json_escape "$comment")" \
+            "$(json_escape "$icon")" "$(json_escape "$kind")" "$(json_escape "$owner")" \
+            "$(json_escape "$pkg")" "$(json_escape "$size")" "${size_kb:-0}" \
+            "${protected:-false}" "$(json_escape "$source")" >> "$TMP/json.out"
+    done < "$TMP/records"
+    printf ']\n' >> "$TMP/json.out"
+    cat "$TMP/json.out"
+}
+
+cmd_uninstall() {
+    kind="${1:-}"
+    id="${2:-}"
+    if [ -z "$kind" ] || [ -z "$id" ]; then
+        printf 'Usage: sabyos-app-manager uninstall KIND ID\n' >&2
+        exit 2
+    fi
+    if [ -z "$ROOT" ] && [ "$(id -u)" != "0" ]; then
+        printf 'Uninstalling an app needs administrator rights.\n' >&2
+        exit 1
+    fi
+    if [ -n "$ROOT" ] && [ "${SABYOS_APP_ALLOW_FAKE:-0}" != "1" ]; then
+        printf 'Refusing to uninstall with SABYOS_ROOT set (test mode only).\n' >&2
+        exit 1
+    fi
+    rc=1
+    case "$kind" in
+        apt)
+            case "$id" in
+                ""|*[!a-z0-9+.-]*|.*|-*) printf 'Bad Debian package name: %s\n' "$id" >&2; exit 2 ;;
+            esac
+            _dq=$(which_cmd dpkg-query || true)
+            [ -n "$_dq" ] || { printf 'dpkg-query was not found.\n' >&2; exit 1; }
+            if package_is_protected "$id"; then
+                printf '%s is a system app and cannot be uninstalled.\n' "$id" >&2
+                exit 2
+            fi
+            status=$("$_dq" -W -f='${Status}' "$id" 2>/dev/null || true)
+            case "$status" in
+                *"install ok installed"*) ;;
+                *) printf '%s is not installed.\n' "$id" >&2; exit 1 ;;
+            esac
+            _apt=$(which_cmd apt-get || true)
+            [ -n "$_apt" ] || { printf 'apt-get was not found.\n' >&2; exit 1; }
+            printf 'Uninstalling %s...\n' "$id"
+            if command -v timeout >/dev/null 2>&1; then
+                DEBIAN_FRONTEND=noninteractive timeout 420 "$_apt" remove -y \
+                    -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef \
+                    -o Dpkg::Options::=--force-confold "$id"
+                rc=$?
+            else
+                DEBIAN_FRONTEND=noninteractive "$_apt" remove -y \
+                    -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confdef \
+                    -o Dpkg::Options::=--force-confold "$id"
+                rc=$?
+            fi
+            if [ "$rc" = "0" ]; then
+                # Remove sabyOS Community markers that belong to this package.
+                for m in "$ROOT"/var/lib/sabyos/community/*.installed; do
+                    [ -f "$m" ] || continue
+                    if grep -qx "package=$id" "$m" 2>/dev/null; then
+                        rm -f "$m"
+                    fi
+                done
+            fi
+            ;;
+        flatpak)
+            case "$id" in
+                ""|*[!A-Za-z0-9._+-]*) printf 'Bad Flatpak app id: %s\n' "$id" >&2; exit 2 ;;
+            esac
+            _flatpak=$(which_cmd flatpak || true)
+            [ -n "$_flatpak" ] || { printf 'flatpak was not found.\n' >&2; exit 1; }
+            printf 'Uninstalling %s...\n' "$id"
+            if command -v timeout >/dev/null 2>&1; then
+                timeout 300 "$_flatpak" uninstall -y --system "$id"
+                rc=$?
+            else
+                "$_flatpak" uninstall -y --system "$id"
+                rc=$?
+            fi
+            ;;
+        community-appimage|community-ssf2|community-ssf2-linux|community-windows|community-deb)
+            case "$id" in
+                ""|*[!a-z0-9._+-]*) printf 'Bad sabyOS Community app id: %s\n' "$id" >&2; exit 2 ;;
+            esac
+            helper="$ROOT/usr/local/bin/sabyos-store-helper"
+            [ -x "$helper" ] || helper="/usr/local/bin/sabyos-store-helper"
+            [ -x "$helper" ] || { printf 'sabyos-store-helper was not found.\n' >&2; exit 1; }
+            "$helper" uninstall "$kind" "$id"
+            rc=$?
+            ;;
+        system)
+            printf 'This is a system app and cannot be uninstalled.\n' >&2
+            exit 2
+            ;;
+        *)
+            printf 'Unknown app type: %s\n' "$kind" >&2
+            exit 2
+            ;;
+    esac
+    if [ "$rc" = "0" ] && command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+    exit "$rc"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+    list) cmd_list ;;
+    uninstall) shift; cmd_uninstall "$@" ;;
+    --version|-V) printf 'sabyOS Installed Apps 1.6.0.68\n' ;;
+    -h|--help|help)
+        printf 'Usage: sabyos-app-manager list\n'
+        printf '       sabyos-app-manager uninstall KIND ID\n'
+        ;;
+    *)
+        printf 'Usage: sabyos-app-manager list | uninstall KIND ID\n' >&2
+        exit 2
+        ;;
+esac

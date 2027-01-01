@@ -494,10 +494,15 @@ private:
         if (cb) cb(code);
     }
 
+    bool isRepair() const {
+        return mInfo.value("status").toString() == "repair_available";
+    }
+
     QString buttonMode() const {
         const QJsonObject pending = mInfo.value("pending").toObject();
+        const QString status = mInfo.value("status").toString();
         const bool available = mInfo.value("available").toBool() &&
-                               mInfo.value("status").toString() == "update_available";
+                               (status == "update_available" || status == "repair_available");
         if (!pending.isEmpty()) return "restart";
         if (available) return mInfo.value("staged_updater").toBool() ? "download" : "install";
         return "none";
@@ -505,11 +510,12 @@ private:
 
     void setControls(bool enabled) {
         const QString mode = buttonMode();
+        const bool repair = isRepair();
         mCheckBtn->setEnabled(enabled);
         mInstallBtn->setEnabled(enabled && mode != "none");
         if (mode == "restart") mInstallBtn->setText("Restart and install");
-        else if (mode == "download") mInstallBtn->setText("Download update");
-        else if (mode == "install") mInstallBtn->setText("Install update");
+        else if (mode == "download") mInstallBtn->setText(repair ? "Download repair" : "Download update");
+        else if (mode == "install") mInstallBtn->setText(repair ? "Install repair" : "Install update");
         else mInstallBtn->setText("Up to date");
         mRollbackBtn->setEnabled(enabled && !mRollbackCombo->currentData().toString().isEmpty());
         mDeleteBtn->setEnabled(enabled && !mHistory.isEmpty());
@@ -617,7 +623,7 @@ private:
             const QJsonObject r = mHistory.at(i).toObject();
             const QString fromV = r.value("from_version").toString();
             const QString toV = r.value("to_version").toString();
-            if (!fromV.isEmpty() && !seen.contains(fromV)) {
+            if (!fromV.isEmpty() && fromV != toV && !seen.contains(fromV)) {
                 seen.append(fromV);
                 mRollbackCombo->addItem(QStringLiteral("%1  (undo %2)").arg(fromV, toV), fromV);
             }
@@ -684,37 +690,79 @@ private:
         }
         const QJsonObject pending = data.value("pending").toObject();
         const bool staged = data.value("staged_updater").toBool();
+        const QString status = data.value("status").toString();
+        const bool repair = status == "repair_available";
         const bool available = data.value("available").toBool() &&
-                               data.value("status").toString() == "update_available";
+                               (status == "update_available" || repair);
         const QString notes = data.value("notes").toString();
+        QStringList missed;
+        for (const QJsonValue &v : data.value("missed_versions").toArray())
+            missed << v.toString();
+        QStringList fixes;
+        for (const QJsonValue &v : data.value("repair_fixes").toArray())
+            fixes << v.toString();
         QString text;
         if (!pending.isEmpty()) {
             QString pver = pending.value("version").toString();
             if (pver.isEmpty()) pver = latest;
-            mStatus->setText(QStringLiteral("sabyOS %1 is downloaded and ready to install (you have %2).").arg(pver, installed));
-            text = "Click Restart and install. sabyOS will restart, show the small updater "
-                   "screen before the login screen, install the downloaded update, then "
-                   "restart again. Your old files are saved for rollback.\n\n" + notes;
+            const bool prepair = pending.value("repair").toBool() ||
+                                 (status == "repair_available");
+            if (prepair) {
+                mStatus->setText(QStringLiteral("Repair for sabyOS %1 is downloaded and ready to install.").arg(pver));
+                text = "Click Restart and install. sabyOS will restart, show the small updater "
+                       "screen before the login screen, install the missing files from old "
+                       "updates and old update fixes, then restart again.\n\n" + notes;
+            } else {
+                mStatus->setText(QStringLiteral("sabyOS %1 is downloaded and ready to install (you have %2).").arg(pver, installed));
+                text = "Click Restart and install. sabyOS will restart, show the small updater "
+                       "screen before the login screen, install the downloaded update, then "
+                       "restart again. Your old files are saved for rollback.\n\n" + notes;
+            }
+        } else if (repair) {
+            QStringList reasons;
+            const int missingFiles = data.value("repair_files").toInt();
+            if (missingFiles > 0)
+                reasons << QStringLiteral("%1 files from old updates are missing").arg(missingFiles);
+            if (!fixes.isEmpty())
+                reasons << QStringLiteral("old update fixes are not applied: %1").arg(fixes.join(", "));
+            const QString why = reasons.isEmpty() ? QStringLiteral("some old update files are missing")
+                                                  : reasons.join("; ");
+            if (staged) {
+                mStatus->setText(QStringLiteral("Old update repair for sabyOS %1 is ready to download.").arg(installed));
+                text = "Click Download repair. When the download finishes, click Restart and "
+                       "install. sabyOS then installs the missing files from old updates and "
+                       "the old update fixes. Existing files and your settings are kept.\n\n" + why;
+            } else {
+                mStatus->setText(QStringLiteral("Old update repair for sabyOS %1 is ready to install.").arg(installed));
+                text = "Click Install repair. sabyOS installs the missing files from old updates "
+                       "and the old update fixes. Existing files and your settings are kept.\n\n" + why;
+            }
         } else if (available) {
+            QString extra;
+            if (!missed.isEmpty())
+                extra = QStringLiteral("Old updates that were not installed: %1. They are included "
+                                       "in sabyOS %2 and are installed with it.\n\n")
+                            .arg(missed.join(", "), latest);
             if (staged) {
                 mStatus->setText(QStringLiteral("Update sabyOS %1 is ready to download (you have %2).").arg(latest, installed));
-                text = "Click Download update. When the download finishes, click Restart and "
+                text = extra + "Click Download update. When the download finishes, click Restart and "
                        "install. sabyOS then installs it in a small updater screen before the "
                        "login screen, like a system update.\n\n" +
                        (notes.isEmpty() ? QStringLiteral("A new update is available.") : notes);
             } else {
                 mStatus->setText(QStringLiteral("Update sabyOS %1 is ready to install (you have %2).").arg(latest, installed));
-                text = notes.isEmpty() ? QStringLiteral("A new update is available.") : notes;
+                text = extra + (notes.isEmpty() ? QStringLiteral("A new update is available.") : notes);
             }
         } else {
-            if (data.value("status").toString() == "newer_than_channel") {
+            if (status == "newer_than_channel") {
                 mStatus->setText(QStringLiteral("You have sabyOS %1. It is newer than the %2 channel (%3). No update needed.")
                                      .arg(installed, channel, latest));
             } else {
                 mStatus->setText(QStringLiteral("You are on the latest version: sabyOS %1 (%2 channel).")
                                      .arg(installed, channel));
             }
-            text = "No update is needed. You already have the newest version on this channel.";
+            text = "No update is needed. You already have the newest version on this channel. "
+                   "All files and fixes from old updates are installed.";
             if (!notes.isEmpty()) text += "\n\nLatest release notes:\n" + notes;
         }
         QStringList meta;
@@ -724,6 +772,10 @@ private:
             meta << "Released: " + data.value("released").toString();
         if (!data.value("codename").toString().isEmpty())
             meta << "Codename: " + data.value("codename").toString();
+        if (repair && data.value("repair_files").toInt() > 0)
+            meta << QStringLiteral("Files from old updates missing: %1").arg(data.value("repair_files").toInt());
+        if (!missed.isEmpty())
+            meta << "Old updates not installed: " + missed.join(", ");
         if (available && data.value("files").toInt() > 0)
             meta << QStringLiteral("Files in this update: %1").arg(data.value("files").toInt());
         QStringList all = meta;
@@ -756,6 +808,7 @@ private:
         const QString channel = mInfo.value("channel").toString("stable");
         QString latest = mInfo.value("latest").toString("new version");
         const QString installed = mInfo.value("installed").toString("?");
+        const bool repair = isRepair();
         if (mode == "restart") {
             const QJsonObject pending = mInfo.value("pending").toObject();
             QString pver = pending.value("version").toString();
@@ -780,30 +833,42 @@ private:
         }
         if (mode == "download") {
             const auto answer = QMessageBox::question(
-                this, "Download sabyOS update",
-                QStringLiteral("Download sabyOS %1 from the %2 channel now?\nYou have sabyOS %3.\n\n"
-                               "The update is checked and saved first. It is installed after you "
-                               "click Restart and install.").arg(latest, channel, installed),
+                this, repair ? "Download old update repair" : "Download sabyOS update",
+                repair ? QStringLiteral("Download the old update repair for sabyOS %1 now?\n\n"
+                                        "The repair is checked and saved first. It is installed after "
+                                        "you click Restart and install. Existing files and your "
+                                        "settings are kept.").arg(installed)
+                       : QStringLiteral("Download sabyOS %1 from the %2 channel now?\nYou have sabyOS %3.\n\n"
+                                        "The update is checked and saved first. It is installed after you "
+                                        "click Restart and install.").arg(latest, channel, installed),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
             if (answer != QMessageBox::Yes) return;
-            runPrivileged({"--stage", "--channel", channel}, "download update", [this](int code) {
-                if (code == 0) appendLog("Update downloaded. Click Restart and install to finish.");
-                else appendLog("The update was not downloaded.");
+            runPrivileged({"--stage", "--channel", channel},
+                          repair ? "download repair" : "download update", [this, repair](int code) {
+                if (code == 0)
+                    appendLog(repair ? "Repair downloaded. Click Restart and install to finish."
+                                     : "Update downloaded. Click Restart and install to finish.");
+                else appendLog(repair ? "The repair was not downloaded." : "The update was not downloaded.");
                 refreshState();
             });
             return;
         }
         const auto answer = QMessageBox::question(
-            this, "Install sabyOS update",
-            QStringLiteral("Install sabyOS %1 from the %2 channel now?\nYou have sabyOS %3.\n\n"
-                           "This older updater installs the update directly. The old files are "
-                           "saved so you can roll back. After this update, later updates use "
-                           "the small updater screen at restart.").arg(latest, channel, installed),
+            this, repair ? "Install old update repair" : "Install sabyOS update",
+            repair ? QStringLiteral("Install the old update repair for sabyOS %1 now?\n\n"
+                                    "The updater installs missing files from old updates and old update "
+                                    "fixes. Existing files and your settings are kept.").arg(installed)
+                   : QStringLiteral("Install sabyOS %1 from the %2 channel now?\nYou have sabyOS %3.\n\n"
+                                    "This older updater installs the update directly. The old files are "
+                                    "saved so you can roll back. After this update, later updates use "
+                                    "the small updater screen at restart.").arg(latest, channel, installed),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
         if (answer != QMessageBox::Yes) return;
-        runPrivileged({"--apply", "--channel", channel}, "install update", [this](int code) {
+        runPrivileged({"--apply", "--channel", channel},
+                      repair ? "install repair" : "install update", [this, repair](int code) {
             if (code == 0)
-                appendLog("Update installed. You can uninstall it from this window at any time.");
+                appendLog(repair ? "Old update repair installed. Reboot to be sure every change is active."
+                                 : "Update installed. You can uninstall it from this window at any time.");
             refreshState();
         });
     }

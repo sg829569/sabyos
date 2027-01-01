@@ -13,6 +13,9 @@
 #        sabyos-store-helper winlayer-install COMPONENT
 #        sabyos-store-helper community-file /tmp/sabyos-community-ID.json
 #        sabyos-store-helper uninstall KIND APP-ID
+#        sabyos-store-helper upgrade apt PACKAGE
+#        sabyos-store-helper upgrade flatpak APP-ID
+#        sabyos-store-helper upgrade all
 set -u
 
 if [ "$(id -u)" != "0" ]; then
@@ -899,6 +902,12 @@ case "$KIND" in
             ""|*[!a-z0-9._-]*) echo "Bad theme id: $NAME" >&2; exit 2 ;;
         esac
         ;;
+    upgrade)
+        case "$NAME" in
+            apt|flatpak|all) ;;
+            *) echo "Bad update type: $NAME" >&2; exit 2 ;;
+        esac
+        ;;
     uninstall)
         case "$NAME" in
             theme)
@@ -955,6 +964,80 @@ for d in /tmp /var/tmp /dev/shm; do
 done
 ensure_hostname_hosts
 
+do_upgrade() {
+    # Update installed apps from Debian 12 or Flathub. NAME is apt, flatpak or all;
+    # EXTRA is one package/app id for a single app update.
+    UKIND="${1:-all}"
+    UPKG="${2:-}"
+    rc=0
+    case "$UKIND" in
+        apt|flatpak|all) ;;
+        *) echo "Bad update type: $UKIND" >&2; exit 2 ;;
+    esac
+    if [ -n "$UPKG" ]; then
+        case "$UPKG" in
+            -*) echo "Bad app id: $UPKG" >&2; exit 2 ;;
+        esac
+        if [ "$UKIND" = "apt" ] || [ "$UKIND" = "all" ]; then
+            case "$UPKG" in
+                *[!A-Za-z0-9+.-]*) echo "Bad Debian package name: $UPKG" >&2; exit 2 ;;
+            esac
+        else
+            case "$UPKG" in
+                *[!A-Za-z0-9_.-]*) echo "Bad Flatpak app id: $UPKG" >&2; exit 2 ;;
+            esac
+        fi
+    fi
+    if [ "$UKIND" = "apt" ] || [ "$UKIND" = "all" ]; then
+        ensure_apt_lists "$([ "$UKIND" = "all" ] && echo 1 || echo 0)" || exit $?
+        if [ "$UKIND" = "all" ]; then
+            echo "Updating installed Debian apps..."
+            apt-get upgrade -y \
+                -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold
+        else
+            echo "Updating $UPKG from Debian 12..."
+            apt-get install -y --only-upgrade --no-install-recommends \
+                -o APT::Sandbox::User=root \
+                -o Dpkg::Options::=--force-confdef \
+                -o Dpkg::Options::=--force-confold \
+                "$UPKG"
+        fi
+        rc=$?
+        if [ "$rc" = "0" ] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+        fi
+        if [ "$rc" = "0" ] && is_live; then
+            clean_live_caches
+        fi
+    fi
+    if [ "$UKIND" = "flatpak" ] || [ "$UKIND" = "all" ]; then
+        if command -v flatpak >/dev/null 2>&1; then
+            for d in /tmp /var/tmp /dev/shm; do
+                [ -d "$d" ] && chmod 1777 "$d" 2>/dev/null || true
+            done
+            if [ "$UKIND" = "all" ]; then
+                echo "Updating Flatpak apps..."
+                flatpak update -y --system
+            else
+                echo "Updating Flatpak app $UPKG..."
+                flatpak update -y --system "$UPKG"
+            fi
+            frc=$?
+            if [ "$frc" != "0" ] && [ "$UKIND" = "flatpak" ]; then rc="$frc"; fi
+            if [ "$frc" != "0" ] && [ "$UKIND" = "all" ] && [ "$rc" = "0" ]; then rc="$frc"; fi
+        elif [ "$UKIND" = "flatpak" ]; then
+            echo "Flatpak is not installed." >&2
+            rc=1
+        else
+            echo "Flatpak is not installed. Skipping Flatpak updates."
+        fi
+    fi
+    echo "App update finished."
+    exit "$rc"
+}
+
 case "$KIND" in
     ssf2)
         install_ssf2_windows
@@ -1007,6 +1090,9 @@ case "$KIND" in
             exec /usr/local/bin/sabyos-theme remove "$EXTRA"
         fi
         do_uninstall "$NAME" "$EXTRA"
+        ;;
+    upgrade)
+        do_upgrade "$NAME" "$EXTRA"
         ;;
     apt|lxde)
         ensure_wine_provider

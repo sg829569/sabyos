@@ -572,6 +572,61 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 69 (1.6.0.68) files for a rebuild:** 8 new files (720 files in the
+update feed). New files: `usr/local/bin/sabyos-crash-guard` (0755, 9,376 B,
+POSIX shell: boot guard, crash records in
+`/var/lib/sabyos/crashes/` and Safe Mode), `usr/local/bin/sabyos-safe-mode-check`
+(0755, 441 B, starts the Safe Mode notice in LXDE),
+`usr/local/bin/sabyos-app-updates` (0755, 2,578 B, checks Debian and Flatpak
+updates), `usr/local/bin/sabyos-app-manager` (0755, 17,929 B, installed apps
+list and uninstall), `usr/local/bin/sabyos-support` (0755, 420,744 B, built
+from `src/support/sabyos-support.cpp` and `src/support/build.sh`: Support app,
+bundle preview, Save/Copy/Send, envs.sh upload and GitHub issue, Safe Mode
+notice; max GLIBC symbol 2.35), `usr/share/applications/sabyos-support.desktop`,
+`etc/systemd/system/sabyos-crash-guard.service` (enabled link in
+`multi-user.target.wants`), `etc/xdg/autostart/sabyos-safe-mode.desktop`.
+Changed files: `usr/local/bin/sabyos-store` (rebuilt 748,424 B from
+`src/store/sabyos-store.cpp` and `src/store/store-data.h`: Updates tab,
+Update/Update all, `sabyos-app-updates` checker), `usr/local/bin/sabyos-store-helper`
+(`upgrade apt|flatpak|all`), `usr/local/bin/sabyos-settings` (rebuilt
+498,840 B from `src/settings/sabyos-settings.cpp`: Bluetooth status and
+install texts, 30 s timeout, Windows 11 style Installed apps page),
+`usr/local/bin/sabyos-bluetooth` (BlueZ core first, optional pairing window,
+unmask/reset/start service, JSON `bluez`/`dialog_missing`),
+`usr/local/bin/sabyos-lowram` (no longer stops or masks
+`bluetooth.service`), `usr/local/bin/sabyos-steam-free` (rebuilt 314,208 B
+from `src/steam-free/steam-free.cpp`: automatic Source `-game` parameters),
+`usr/local/bin/sabyos-report` (rebuilt 588,640 B from
+`src/report/sabyos-report.cpp`: Bluetooth section),
+`usr/local/bin/sabyos-plasma-session` (safe desktop fallback after Plasma
+fails or crashes and crash-fallback log), `usr/local/bin/sabyos-installed-fix`
+(ensures the crash guard service link), `src/taskmanager/compat.c`
+(`arc4random` helper for glibc 2.35), `etc/sabyos-release` (1.6.0.68),
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/release-feed-notes.txt`,
+README.md and BUILD.md. Also includes Hotfix 68 changes: `usr/local/bin/sabyos-update`
+(379,752 B), `usr/local/bin/sabyos-update-gui` (260,960 B), installed-fix
+and lowram lock screen helper repair. Feeds rebuilt stable/beta 1.6.0.68
+with 720 files; verify-update-feed passes. The ISO is not rebuilt.
+
+**Hotfix 68 (1.6.0.67) files for a rebuild:** no new files and no new
+packages (712 files in the update feed). Changed files:
+`usr/local/bin/sabyos-update` (rebuilt 379,752 B from
+`src/update/sabyos-update.cpp`: old update list and catch-up in `--check`,
+missing-file and old-fix repair in `--stage` / `--apply` / `--apply-staged`,
+ledger `/var/lib/sabyos-updates/installed-updates.json`, same-version repair
+entries skipped in rollback options, direct `unix_chkpwd` / `/etc/shadow`
+permission repair, 300 s installed-fix wait; Qt5 Core only),
+`usr/local/bin/sabyos-update-gui` (rebuilt 260,960 B from
+`src/update-gui/sabyos-update-gui.cpp`: repair status, Download repair and
+Install repair buttons, old update list, repair entries skipped in the
+rollback combo), `usr/local/bin/sabyos-installed-fix` (runs lock PAM and
+admin helper repair first), `usr/local/bin/sabyos-lowram` (fixes
+`unix_chkpwd` setuid root and `/etc/shadow` mode before installed-fix),
+`etc/sabyos-release` (1.6.0.67),
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/release-feed-notes.txt`,
+README.md and BUILD.md. Feeds rebuilt stable/beta 1.6.0.67 with 712 files.
+The ISO is not rebuilt.
+
 **Hotfix 67 (1.6.0.66) files for a rebuild:** no new files and no new
 packages (712 files in the update feed). Changed files: `etc/pam.d/kde`
 (self-contained password stack, no `@include common-auth`),

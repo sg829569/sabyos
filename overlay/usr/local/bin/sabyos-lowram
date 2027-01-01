@@ -57,8 +57,31 @@ detect_installed_system() {
     esac
     return 1
 }
-if detect_installed_system && [ -x /usr/local/bin/sabyos-installed-fix ]; then
-    /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
+if detect_installed_system; then
+    # Hotfix 68: repair the KDE lock screen password helper before any slow
+    # boot repair can run. pam_unix needs /usr/sbin/unix_chkpwd setuid root.
+    for _h in /usr/sbin/unix_chkpwd /sbin/unix_chkpwd; do
+        [ -f "$_h" ] || continue
+        _before=$(stat -c '%u:%g:%a' "$_h" 2>/dev/null || true)
+        chown root:root "$_h" 2>/dev/null || true
+        chmod 4755 "$_h" 2>/dev/null || true
+        _after=$(stat -c '%u:%g:%a' "$_h" 2>/dev/null || true)
+        if [ "$_before" != "$_after" ]; then
+            mkdir -p /var/lib/sabyos 2>/dev/null || true
+            printf '%s boot: setuid 4755 %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$_h" >> /var/lib/sabyos/lockscreen-pam.log 2>/dev/null || true
+        fi
+    done
+    if [ -f /etc/shadow ] && [ ! -L /etc/shadow ]; then
+        if getent group shadow >/dev/null 2>&1; then
+            chown root:shadow /etc/shadow 2>/dev/null || true
+        else
+            chown root:root /etc/shadow 2>/dev/null || true
+        fi
+        chmod 0640 /etc/shadow 2>/dev/null || true
+    fi
+    if [ -x /usr/local/bin/sabyos-installed-fix ]; then
+        /usr/local/bin/sabyos-installed-fix >/dev/null 2>&1 || true
+    fi
 fi
 
 # sabyOS Recovery boot mode: when sabyos.recovery=1 is on the kernel command
@@ -566,15 +589,16 @@ if [ "$(cat "$LOWRAM_SYS_STAMP" 2>/dev/null || true)" != "$LOWRAM_STAMP" ]; then
     echo "$LOWRAM_STAMP" > "$LOWRAM_SYS_STAMP" 2>/dev/null || true
 fi
 
-# Hotfix 33: Bluetooth is not needed on low-RAM systems without a Bluetooth
-# adapter (most desktops and VMs). Stop it and block it until the next boot;
-# laptops with an adapter keep Bluetooth, and a machine without an adapter can
-# use a USB dongle again after a reboot. (Before, this was done in VMs only,
-# and with a permanent mask.)
-if ! ls /sys/class/bluetooth/hci* >/dev/null 2>&1; then
-    if [ -e /lib/systemd/system/bluetooth.service ] || [ -e /usr/lib/systemd/system/bluetooth.service ]; then
-        systemctl stop bluetooth.service >/dev/null 2>&1 || true
-        systemctl mask --runtime bluetooth.service >/dev/null 2>&1 || true
+# Hotfix 69: do not stop or mask bluetooth.service here any more. The old
+# Hotfix 33 block ran after installed-fix had started Bluetooth, and masked
+# it for the rest of the boot whenever the adapter was not ready yet (some
+# laptops load the Bluetooth module late, and USB dongles are plugged in
+# after boot). Low RAM systems keep Bluetooth available now; idle Bluetooth
+# uses very little memory.
+if [ -x /usr/local/bin/sabyos-bluetooth ]; then
+    # Only clear a soft rfkill block; never stop the service.
+    if command -v rfkill >/dev/null 2>&1; then
+        timeout 5 rfkill unblock bluetooth >/dev/null 2>&1 || true
     fi
 fi
 

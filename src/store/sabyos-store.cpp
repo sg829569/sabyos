@@ -1349,6 +1349,9 @@ private:
     QString repoError;
     bool repoRunning = false;
     bool communityRunning = false;
+    bool updatesChecked = false;
+    QList<App> pendingUpdates;
+    QString updatesStatus;
     QList<App> catalog;
     QList<App> extensions;
     QListWidget *nav = nullptr;
@@ -1370,7 +1373,9 @@ private:
     void communityLoadFinished(const CommunityResult &res);
     void selectCategory(int row);
     void refreshInstalled();
+    void checkUpdates();
     void buildGrid();
+    void buildUpdatesPage();
     void buildCustomization();
     void searchChanged();
     bool matches(const App &app, const QString &query) const;
@@ -1384,6 +1389,8 @@ private:
     void runHelper(const App &app, const QString &helperKind, const QStringList &helperArgs,
                    const QString &action, const QString &busyText, const QString &tempPath = QString());
     void finishInstall(int code, const QString &out);
+    void updateApp(const App &app);
+    void updateAll();
     void readOutput();
     void createThemeDialog();
     QString sudoPath() const;
@@ -2345,8 +2352,65 @@ void StoreWindow::communityLoadFinished(const CommunityResult &res) {
 void StoreWindow::refreshInstalled() {
     packages = installedPackages();
     flatpaks = installedFlatpaks();
+    if (currentCat == "Updates") {
+        checkUpdates();
+    } else if (!debianApps.isEmpty()) {
+        startRepoLoad(true);
+    }
     buildGrid();
-    if (!debianApps.isEmpty()) startRepoLoad(true);
+}
+
+void StoreWindow::checkUpdates() {
+    pendingUpdates.clear();
+    const QString helper = whichCmd("sabyos-app-updates");
+    if (helper.isEmpty()) {
+        updatesStatus = "The app updater helper is missing. Run sabyOS Update first.";
+        updatesChecked = true;
+        return;
+    }
+    statusBar()->showMessage("Checking for app updates...");
+    const CmdResult r = runCmd(helper, {"check"}, 30000);
+    const QString text = QString::fromUtf8(r.out);
+    for (const QString &raw : text.split('\n', Qt::SkipEmptyParts)) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty()) continue;
+        const QStringList f = line.split('\t');
+        if (f.size() < 5) continue;
+        const QString kind = f.at(0).trimmed();
+        const QString id = f.at(1).trimmed();
+        if ((kind != "apt" && kind != "flatpak") || id.isEmpty()) continue;
+        const QString name = f.at(2).trimmed().isEmpty() ? id : f.at(2).trimmed();
+        const QString oldv = f.at(3).trimmed();
+        const QString newv = f.at(4).trimmed();
+        const QString summary = f.size() > 5 ? f.at(5).trimmed() : QString();
+        App a;
+        a.id = id;
+        a.kind = kind + "-update";
+        a.name = name;
+        a.cat = kind == "apt" ? "Debian 12" : "Flathub";
+        a.icon = kind == "apt" ? "system-software-update" : "system-software-install";
+        a.size = kind == "apt" ? "Debian package" : "Flatpak";
+        a.source = kind == "apt" ? "Debian 12 update" : "Flathub update";
+        QString desc = summary.isEmpty() ? QString() : summary + "\n";
+        desc += QStringLiteral("Installed %1  \u2192  %2").arg(oldv.isEmpty() ? "?" : oldv,
+                                                           newv.isEmpty() ? "latest" : newv);
+        if (desc.size() > 200) desc = desc.left(197) + "...";
+        a.desc = desc;
+        a.version = newv;
+        a.buttonLabel = "Update";
+        pendingUpdates << a;
+    }
+    if (r.code != 0 && pendingUpdates.isEmpty()) {
+        const QString err = text.trimmed();
+        updatesStatus = "Could not check for updates." + (err.isEmpty() ? QString() : " " + err.right(300));
+    } else if (pendingUpdates.isEmpty()) {
+        updatesStatus = "All apps are up to date. Debian 12 packages and Flatpak apps have no updates.";
+    } else {
+        updatesStatus = QStringLiteral("%1 app update%2 available.")
+                            .arg(pendingUpdates.size()).arg(pendingUpdates.size() == 1 ? "" : "s");
+    }
+    updatesChecked = true;
+    statusBar()->showMessage(updatesStatus);
 }
 
 void StoreWindow::searchChanged() {
@@ -2358,7 +2422,9 @@ void StoreWindow::selectCategory(int row) {
     if (row < 0 || row >= (int)(sizeof(STORE_NAV) / sizeof(STORE_NAV[0]))) return;
     currentCat = QString::fromUtf8(STORE_NAV[row].label);
     sectionTitle->setText(currentCat);
-    if (currentCat == "Debian 12 repo" || currentCat == "Apps" || currentCat == "Games" ||
+    if (currentCat == "Updates") {
+        checkUpdates();
+    } else if (currentCat == "Debian 12 repo" || currentCat == "Apps" || currentCat == "Games" ||
         currentCat == "Creativity" || currentCat == "Developer" || currentCat == "System" ||
         currentCat == "Installed")
         startRepoLoad();
@@ -2416,6 +2482,7 @@ static void clearLayout(QLayout *layout) {
 void StoreWindow::buildGrid() {
     clearLayout(grid);
     cards.clear();
+    if (currentCat == "Updates") { buildUpdatesPage(); return; }
     if (currentCat == "Customization") { buildCustomization(); return; }
     const QString query = search->text().trimmed().toLower();
     const QString cat = currentCat;
@@ -2532,6 +2599,52 @@ void StoreWindow::buildGrid() {
             [this](const App &a) { installApp(a); },
             [this](const App &a) { showDetails(a); });
         grid->addWidget(card, rowOffset + index / columns, index % columns);
+        cards << card;
+    }
+    for (int col = 0; col < columns; ++col) grid->setColumnStretch(col, 1);
+}
+
+void StoreWindow::buildUpdatesPage() {
+    auto *bar = new QWidget();
+    auto *bl = new QHBoxLayout(bar);
+    bl->setContentsMargins(0, 0, 0, 0);
+    bl->setSpacing(8);
+    auto *info = new QLabel(updatesStatus);
+    info->setObjectName("muted");
+    info->setWordWrap(true);
+    bl->addWidget(info, 1);
+    auto *checkBtn = new QPushButton("Check again");
+    QObject::connect(checkBtn, &QPushButton::clicked, this, [this]() {
+        if (busy) return;
+        checkUpdates();
+        buildGrid();
+    });
+    bl->addWidget(checkBtn);
+    auto *allBtn = new QPushButton(QStringLiteral("Update all (%1)").arg(pendingUpdates.size()));
+    allBtn->setStyleSheet(gTheme.qss(QString::fromUtf8(STORE_PRIMARY_QSS)));
+    allBtn->setEnabled(!busy && !pendingUpdates.isEmpty());
+    QObject::connect(allBtn, &QPushButton::clicked, this, [this]() { updateAll(); });
+    bl->addWidget(allBtn);
+    grid->addWidget(bar, 0, 0, 1, 3);
+    int row = 1;
+    if (pendingUpdates.isEmpty()) {
+        auto *empty = new QLabel("No app updates found.\n\nDebian 12 packages and Flatpak apps are up to date. "
+                                 "For sabyOS system hotfixes, open sabyOS Update.");
+        empty->setObjectName("muted");
+        empty->setWordWrap(true);
+        grid->addWidget(empty, row++, 0, 1, 3);
+        auto *sysBtn = new QPushButton("Open sabyOS Update");
+        QObject::connect(sysBtn, &QPushButton::clicked, this, [this]() { openUpdate(); });
+        grid->addWidget(sysBtn, row++, 0, 1, 1, Qt::AlignLeft);
+        return;
+    }
+    const int columns = 3;
+    for (int index = 0; index < pendingUpdates.size(); ++index) {
+        const App app = pendingUpdates.at(index);
+        auto *card = new AppCard(app, false,
+            [this](const App &a) { updateApp(a); },
+            nullptr);
+        grid->addWidget(card, row + index / columns, index % columns);
         cards << card;
     }
     for (int col = 0; col < columns; ++col) grid->setColumnStretch(col, 1);
@@ -2840,6 +2953,7 @@ void StoreWindow::finishInstall(int code, const QString &out) {
     }
     if (action == "uninstall") {
         activeAction = "install";
+        updatesChecked = false;
         if (code == 0) {
             statusBar()->showMessage(QStringLiteral("%1 was uninstalled.").arg(app.name));
             QMessageBox::information(this, "Uninstalled", QStringLiteral("%1 was uninstalled.\n\n%2").arg(app.name, tail.right(800)));
@@ -2849,6 +2963,25 @@ void StoreWindow::finishInstall(int code, const QString &out) {
         }
         return;
     }
+    if (action == "update") {
+        activeAction = "install";
+        updatesChecked = false;
+        checkUpdates();
+        buildGrid();
+        if (code == 0) {
+            statusBar()->showMessage(QStringLiteral("%1 updated.").arg(app.name));
+            QMessageBox::information(this, "Update finished",
+                QStringLiteral("%1 is up to date.\n\n%2").arg(app.name,
+                    tail.isEmpty() ? QStringLiteral("The app update finished.") : tail.right(1200)));
+        } else {
+            statusBar()->showMessage(QStringLiteral("Update failed for %1.").arg(app.name));
+            QMessageBox::warning(this, "Update failed",
+                QStringLiteral("Could not update %1.\n\n%2\n\nCheck your Internet connection and try again.")
+                    .arg(app.name, tail.right(1500)));
+        }
+        return;
+    }
+    updatesChecked = false;
     const bool isWinever = app.kind == "winever-install" || app.kind == "winever-use";
     const bool isLayer = app.kind == "winlayer-install";
     if (code == 0) {
@@ -2879,8 +3012,10 @@ void StoreWindow::runHelper(const App &app, const QString &helperKind, const QSt
         if (pw && pw->pw_name) user = QString::fromUtf8(pw->pw_name);
         if (user.isEmpty()) user = "your user";
         bool ok = false;
+        const QString actionWord = action.startsWith("uninstall") || action.startsWith("theme-remove")
+            ? "remove" : (action == "update" ? "update" : "install");
         const QString password = QInputDialog::getText(this, "Administrator password",
-            QStringLiteral("Enter the password for %1\nto %2 %3:").arg(user, action.startsWith("uninstall") || action.startsWith("theme-remove") ? "remove" : "install", app.name),
+            QStringLiteral("Enter the password for %1\nto %2 %3:").arg(user, actionWord, app.name),
             QLineEdit::Password, QString(), &ok);
         if (!ok || password.isEmpty()) return;
         stdinData = password.toUtf8() + "\n";
@@ -2971,6 +3106,35 @@ void StoreWindow::uninstallApp(const App &app) {
     if (!canUninstall(app)) return;
     runHelper(app, "uninstall", {app.kind, app.id}, "uninstall",
               QStringLiteral("Uninstalling %1...\nThis can take a minute.").arg(app.name));
+}
+
+void StoreWindow::updateApp(const App &app) {
+    if (busy) return;
+    const QString kind = app.kind == "apt-update" ? "apt" : "flatpak";
+    const auto answer = QMessageBox::question(this, "Update " + app.name,
+        QStringLiteral("Update %1 now?\n\n%2\n\nSource: %3\n\nThis needs administrator rights and Internet.")
+            .arg(app.name, app.desc, app.source),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+    runHelper(app, "upgrade", {kind, app.id}, "update",
+              QStringLiteral("Updating %1...").arg(app.name));
+}
+
+void StoreWindow::updateAll() {
+    if (busy || pendingUpdates.isEmpty()) return;
+    const int count = pendingUpdates.size();
+    const auto answer = QMessageBox::question(this, "Update all apps",
+        QStringLiteral("Update %1 app%2 now?\n\nDebian 12 packages and Flatpak apps are updated. "
+                       "This needs administrator rights and Internet.")
+            .arg(count).arg(count == 1 ? "" : "s"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+    App app;
+    app.id = "all";
+    app.kind = "update-all";
+    app.name = "All apps";
+    runHelper(app, "upgrade", {"all"}, "update",
+              QStringLiteral("Updating %1 apps...\nThis can take a few minutes.").arg(count));
 }
 
 // ---------------------------------------------------------------------------

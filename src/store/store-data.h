@@ -135,6 +135,7 @@ static const StoreDetailDef STORE_DETAILS[] = {
 struct StoreNavDef { const char *label; const char *icon; };
 static const StoreNavDef STORE_NAV[] = {
     {"Featured", "starred"},
+    {"Updates", "system-software-update"},
     {"Extensions", "preferences-desktop"},
     {"Customization", "preferences-desktop-theme"},
     {"Community", "system-users"},

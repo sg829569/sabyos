@@ -1,0 +1,15 @@
+[Unit]
+Description=sabyOS crash fallback guard
+Comment=Starts the safe desktop after a crash or unclean shutdown and saves logs
+After=local-fs.target systemd-journald.service
+Before=display-manager.service sddm.service sabyos-lowram.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/sabyos-crash-guard start
+ExecStop=/usr/local/bin/sabyos-crash-guard stop
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

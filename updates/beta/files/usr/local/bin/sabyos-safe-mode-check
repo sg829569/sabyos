@@ -1,0 +1,13 @@
+#!/bin/sh
+# sabyOS Safe Mode notice (Hotfix 69).
+# Starts the sabyOS Support notice when the desktop is in safe mode after a
+# crash fallback. Runs from the LXDE autostart entry.
+set -u
+
+if [ -f /var/lib/sabyos/safe-session ] || \
+   [ -f "${HOME:-/nonexistent}/.local/state/sabyos/safe-session" ]; then
+    if [ -x /usr/local/bin/sabyos-support ]; then
+        /usr/local/bin/sabyos-support --safe-notice >/dev/null 2>&1 &
+    fi
+fi
+exit 0

@@ -23,7 +23,7 @@
 # SABYOS_ROOT and SABYOS_BLUETOOTH_SYSFS are used by host tests only.
 set -u
 
-VERSION="1.6.0.64"
+VERSION="1.6.0.68"
 PREFIX="${SABYOS_ROOT:-}"
 SYSFS="${SABYOS_BLUETOOTH_SYSFS:-/sys/class/bluetooth}"
 ADMIN_HELPER="/usr/local/bin/sabyos-admin-run"
@@ -36,6 +36,7 @@ TAB=$(printf '\t')
 OUT=""
 RC=0
 MISSING=""
+CORE_MISSING=""
 ADAPTERS=""
 SVC_ACTIVE="unknown"
 SVC_ENABLED="unknown"
@@ -123,12 +124,12 @@ service_state() {
         SVC_ENABLED="unknown"
         return 0
     fi
-    _run 6 "$_sc" is-active bluetooth.service
+    _run 3 "$_sc" is-active bluetooth.service
     SVC_ACTIVE=$(printf '%s\n' "$OUT" | head -n 1 | tr -d '\r')
     if [ -z "$SVC_ACTIVE" ]; then
         if [ "$RC" = 0 ]; then SVC_ACTIVE="active"; else SVC_ACTIVE="inactive"; fi
     fi
-    _run 6 "$_sc" is-enabled bluetooth.service
+    _run 3 "$_sc" is-enabled bluetooth.service
     SVC_ENABLED=$(printf '%s\n' "$OUT" | head -n 1 | tr -d '\r')
     if [ -z "$SVC_ENABLED" ]; then
         if [ "$RC" = 0 ]; then SVC_ENABLED="enabled"; else SVC_ENABLED="disabled"; fi
@@ -144,7 +145,7 @@ power_state() {
     if [ -z "$_bt" ]; then
         return 0
     fi
-    _run 6 "$_bt" show
+    _run 4 "$_bt" show
     if printf '%s\n' "$OUT" | grep -Eq 'Powered:[[:space:]]*yes'; then
         POWER="on"
     elif printf '%s\n' "$OUT" | grep -Eq 'Powered:[[:space:]]*no'; then
@@ -157,7 +158,7 @@ rfkill_blocked() {
     if [ -z "$_rf" ]; then
         return 1
     fi
-    _run 5 "$_rf" list bluetooth
+    _run 3 "$_rf" list bluetooth
     printf '%s\n' "$OUT" | grep -q 'Soft blocked: yes'
 }
 
@@ -198,7 +199,9 @@ find_gui_tool() {
 
 collect_missing() {
     MISSING=""
+    CORE_MISSING=""
     if ! which_cmd bluetoothctl >/dev/null 2>&1; then
+        CORE_MISSING="bluez"
         MISSING="bluez"
     fi
     if ! find_gui_tool; then
@@ -215,7 +218,7 @@ gather_devices() {
     if [ -z "$_bt" ]; then
         return 0
     fi
-    _run 8 "$_bt" devices
+    _run 4 "$_bt" devices
     _devout="$OUT"
     _lines=""
     while IFS= read -r _line; do
@@ -233,7 +236,7 @@ gather_devices() {
         _name=${_rest#"$_mac"}
         _name=${_name# }
         [ -n "$_name" ] || _name="$_mac"
-        _run 6 "$_bt" info "$_mac"
+        _run 3 "$_bt" info "$_mac"
         _info="$OUT"
         _nm=$(printf '%s\n' "$_info" | sed -n 's/^[[:space:]]*Name:[[:space:]]*//p' | head -n 1 | tr -d '\r')
         [ -n "$_nm" ] && _name="$_nm"
@@ -334,11 +337,16 @@ ensure_service() {
     fi
     _sc=$(which_cmd systemctl || true)
     if [ -n "$_sc" ]; then
-        _run 8 "$_sc" unmask --runtime bluetooth.service
+        # Hotfix 69: always clear a runtime mask before start. The old low-RAM
+        # boot code masked the service after installed-fix had started it.
+        _run 10 "$_sc" unmask --runtime bluetooth.service
+        _run 10 "$_sc" reset-failed bluetooth.service
         _run 20 "$_sc" enable bluetooth.service
         service_state
         if [ "$SVC_ACTIVE" != "active" ]; then
             _run 25 "$_sc" start bluetooth.service
+            sleep 1 2>/dev/null || true
+            service_state
         fi
     fi
     collect_adapters
@@ -355,8 +363,13 @@ ensure_service() {
 cmd_on() {
     root_required || return 1
     ensure_service
-    printf 'Bluetooth is on.\n'
-    return 0
+    if [ "$SVC_ACTIVE" = "active" ] || [ "$SVC_ACTIVE" = "unknown" ]; then
+        printf 'Bluetooth is on.\n'
+        return 0
+    fi
+    printf 'Bluetooth service did not start (%s).\n' "$SVC_ACTIVE"
+    printf 'Try again after a reboot, or install Bluetooth support from Settings > Bluetooth.\n'
+    return 1
 }
 
 cmd_off() {
@@ -374,64 +387,99 @@ cmd_off() {
     return 0
 }
 
+apt_install_pkgs() {
+    _pkgs="$1"
+    if command -v timeout >/dev/null 2>&1; then
+        OUT=$(DEBIAN_FRONTEND=noninteractive timeout 480 "$_apt" -y --no-install-recommends \
+            $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
+        RC=$?
+    else
+        OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" -y --no-install-recommends \
+            $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
+        RC=$?
+    fi
+}
+
 cmd_install_support() {
     root_required || return 1
     collect_missing
-    if [ -n "$MISSING" ]; then
-        printf 'Missing Bluetooth support: %s\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
-        _pkgs=""
-        case " $MISSING " in *" bluez "*) _pkgs="$_pkgs bluez" ;; esac
-        case " $MISSING " in *" bluedevil "*) _pkgs="$_pkgs bluedevil" ;; esac
-        if ! which_cmd rfkill >/dev/null 2>&1; then
-            _pkgs="$_pkgs rfkill"
-        fi
-        _apt=$(which_cmd apt-get || true)
-        if [ -z "$_apt" ]; then
-            printf 'apt-get was not found. Install these packages: %s\n' "$_pkgs"
-            return 1
-        fi
-        _dpkg=$(which_cmd dpkg || true)
-        if [ -n "$_dpkg" ] && command -v timeout >/dev/null 2>&1; then
-            timeout 60 "$_dpkg" --configure -a >/dev/null 2>&1 || true
-        fi
-        _apt_opts="-o APT::Sandbox::User=root -o DPkg::Lock::Timeout=180"
-        _dpkg_opts="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
-        _upd_out=""
-        _upd_rc=0
+    _need_core=0
+    _need_rfkill=0
+    _need_dialog=0
+    case " $CORE_MISSING " in *" bluez "*) _need_core=1 ;; esac
+    which_cmd rfkill >/dev/null 2>&1 || _need_rfkill=1
+    case " $MISSING " in *" bluedevil "*) _need_dialog=1 ;; esac
+    if [ "$_need_core" = 0 ] && [ "$_need_rfkill" = 0 ] && [ "$_need_dialog" = 0 ]; then
+        printf 'Bluetooth support is already installed.\n'
+        ensure_service
+        return 0
+    fi
+    _apt=$(which_cmd apt-get || true)
+    if [ -z "$_apt" ]; then
+        printf 'apt-get was not found. Install these packages: bluez bluedevil\n'
+        return 1
+    fi
+    _dpkg=$(which_cmd dpkg || true)
+    if [ -n "$_dpkg" ] && command -v timeout >/dev/null 2>&1; then
+        timeout 60 "$_dpkg" --configure -a >/dev/null 2>&1 || true
+    fi
+    _apt_opts="-o APT::Sandbox::User=root -o DPkg::Lock::Timeout=180"
+    _dpkg_opts="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+    _upd_out=""
+    _upd_rc=0
+    if [ "$_need_core" = 1 ] || [ "$_need_rfkill" = 1 ] || [ "$_need_dialog" = 1 ]; then
         if command -v timeout >/dev/null 2>&1; then
             _upd_out=$(DEBIAN_FRONTEND=noninteractive timeout 180 "$_apt" update \
                 $_apt_opts -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
                 -o Acquire::Retries=2 2>&1 </dev/null)
             _upd_rc=$?
-            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 420 "$_apt" -y --no-install-recommends \
-                $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
-            RC=$?
         else
             _upd_out=$(DEBIAN_FRONTEND=noninteractive "$_apt" update \
                 $_apt_opts -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
                 -o Acquire::Retries=2 2>&1 </dev/null)
             _upd_rc=$?
-            OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" -y --no-install-recommends \
-                $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
-            RC=$?
         fi
+    fi
+    if [ "$_need_core" = 1 ] || [ "$_need_rfkill" = 1 ]; then
+        _core_pkgs="bluez"
+        [ "$_need_rfkill" = 1 ] && _core_pkgs="$_core_pkgs rfkill"
+        printf 'Installing BlueZ (the Linux Bluetooth service)...\n'
+        apt_install_pkgs "$_core_pkgs"
         if [ "$RC" != "0" ]; then
             if [ "$_upd_rc" != "0" ]; then
                 printf 'Could not update the package lists:\n'
                 printf '%s\n' "$_upd_out" | tail -n 8
             fi
             printf '%s\n' "$OUT" | tail -n 20
-            printf 'Could not install Bluetooth support. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
+            printf 'Could not install BlueZ. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
             return 1
+        fi
+    fi
+    collect_missing
+    if [ -n "$CORE_MISSING" ]; then
+        printf 'Bluetooth support is still incomplete (missing: %s).\n' "$(printf '%s' "$CORE_MISSING" | sed 's/ /, /g')"
+        printf 'Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
+        return 1
+    fi
+    if [ "$_need_dialog" = 1 ]; then
+        # The pairing window is optional: scan and Pair in Settings work with
+        # BlueZ alone. Install the KDE window for PIN and passkey devices, and
+        # try Blueman as a smaller fallback when bluedevil is not available.
+        printf 'Installing the Bluetooth pairing window...\n'
+        apt_install_pkgs "bluedevil"
+        if [ "$RC" != "0" ]; then
+            printf '%s\n' "$OUT" | tail -n 10
+            apt_install_pkgs "blueman"
+            if [ "$RC" != "0" ]; then
+                printf '%s\n' "$OUT" | tail -n 10
+            fi
         fi
         collect_missing
-        if [ -n "$MISSING" ]; then
-            printf 'Bluetooth support is still incomplete (missing: %s).\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
-            printf 'Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
-            return 1
-        fi
-    else
-        printf 'Bluetooth support is already installed.\n'
+        case " $MISSING " in
+            *" bluedevil "*)
+                printf 'BlueZ is installed. The KDE pairing window was not installed; built-in pairing in Settings > Bluetooth still works.\n'
+                ;;
+        esac
     fi
     ensure_service
     printf 'Bluetooth support is installed.\n'
@@ -440,11 +488,11 @@ cmd_install_support() {
 
 cmd_gui() {
     collect_missing
-    case " $MISSING " in
-        *" bluez "*|*" bluedevil "*)
+    case " $CORE_MISSING " in
+        *" bluez "*)
             admin_run install-support || true
             collect_missing
-            if [ -n "$MISSING" ]; then
+            if [ -n "$CORE_MISSING" ]; then
                 message_box "Bluetooth" "Bluetooth support is not installed.
 
 Open sabyOS Settings > Bluetooth and click Install Bluetooth support (needs Internet)."
@@ -455,6 +503,8 @@ Open sabyOS Settings > Bluetooth and click Install Bluetooth support (needs Inte
     collect_adapters
     service_state
     if has_adapter; then
+        if [ "$SVC_ACTIVE" != "active" ]; then admin_run on || true; fi
+        service_state
         power_state
         if [ "$SVC_ACTIVE" != "active" ] || [ "$POWER" != "on" ]; then
             admin_run on || true
@@ -467,9 +517,9 @@ Check that Bluetooth is on in the BIOS, or plug in a USB Bluetooth adapter."
         return 1
     fi
     if ! find_gui_tool; then
-        message_box "Bluetooth" "No Bluetooth pairing window was found.
+        message_box "Bluetooth" "The Bluetooth pairing window is not installed.
 
-Open sabyOS Settings > Bluetooth and click Install Bluetooth support."
+Use sabyOS Settings > Bluetooth to scan and pair, or click Install pairing window there (needs Internet)."
         return 1
     fi
     if [ -n "$GUI_EXTRA" ]; then
@@ -508,31 +558,42 @@ cmd_status() {
     collect_missing
     collect_adapters
     service_state
-    power_state
+    POWER="unknown"
     _blocked=false
     if rfkill_blocked; then _blocked=true; fi
     find_gui_tool
-    gather_devices
+    # Hotfix 69: do not call bluetoothctl when the service is stopped. It can
+    # wait many seconds for D-Bus and make Settings think the helper is gone.
+    if [ "$SVC_ACTIVE" = "active" ] || [ "$SVC_ACTIVE" = "unknown" ]; then
+        power_state
+        gather_devices
+    else
+        DEV_LINES=""
+    fi
     build_devices_json
     if [ "${1:-}" = "--json" ]; then
-        if [ -z "$MISSING" ]; then _ok=true; else _ok=false; fi
+        if [ -z "$CORE_MISSING" ]; then _bluez=true; else _bluez=false; fi
+        _ok=$_bluez
+        if [ "$GUI_BIN" != "" ]; then _dialog=true; else _dialog=false; fi
+        if [ -n "$CORE_MISSING" ]; then _dialog_missing=false; else
+            case " $MISSING " in *" bluedevil "*) _dialog_missing=true ;; *) _dialog_missing=false ;; esac
+        fi
         if has_adapter; then _adapter=true; else _adapter=false; fi
-        if [ -n "$GUI_BIN" ]; then _dialog=true; else _dialog=false; fi
-        printf '{"ok": %s, "support_missing": ' "$_ok"
+        printf '{"ok": %s, "bluez": %s, "support_missing": ' "$_ok" "$_bluez"
         missing_json
         printf ', "adapter": %s, "adapters": ' "$_adapter"
         adapters_json
-        printf ', "service": "%s", "enabled": "%s", "powered": "%s", "blocked": %s, "gui": "%s", "dialog": %s, "paired": [%s], "connected": [%s], "devices": [%s]}\n' \
+        printf ', "service": "%s", "enabled": "%s", "powered": "%s", "blocked": %s, "gui": "%s", "dialog": %s, "dialog_missing": %s, "paired": [%s], "connected": [%s], "devices": [%s]}\n' \
             "$(json_escape "$SVC_ACTIVE")" "$(json_escape "$SVC_ENABLED")" \
-            "$(json_escape "$POWER")" "$_blocked" "$(json_escape "$GUI_NAME")" "$_dialog" \
+            "$(json_escape "$POWER")" "$_blocked" "$(json_escape "$GUI_NAME")" "$_dialog" "$_dialog_missing" \
             "$PAIRED_JSON" "$CONNECTED_JSON" "$DEVICES_JSON"
         return 0
     fi
     printf 'Bluetooth\n'
-    if [ -n "$MISSING" ]; then
-        printf '  support: not installed (missing: %s)\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
+    if [ -n "$CORE_MISSING" ]; then
+        printf '  support: not installed (missing: %s)\n' "$(printf '%s' "$CORE_MISSING" | sed 's/ /, /g')"
     else
-        printf '  support: installed\n'
+        printf '  support: installed (BlueZ)\n'
     fi
     _flat=$(adapters_flat)
     if [ -n "$_flat" ]; then
@@ -542,7 +603,11 @@ cmd_status() {
     fi
     printf '  service: %s (%s)\n' "$SVC_ACTIVE" "$SVC_ENABLED"
     printf '  power: %s\n' "$POWER"
-    printf '  pairing window: %s\n' "$GUI_NAME"
+    if [ -n "$GUI_NAME" ] && [ "$GUI_NAME" != "none" ]; then
+        printf '  pairing window: %s\n' "$GUI_NAME"
+    else
+        printf '  pairing window: none (optional; built-in pairing works)\n'
+    fi
     _paired_txt=""
     _conn_txt=""
     while IFS="$TAB" read -r _mac _name _paired _conn _trust; do

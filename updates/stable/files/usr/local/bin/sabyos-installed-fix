@@ -2262,6 +2262,7 @@ ensure_hostname_units() {
         "/etc/systemd/system/sabyos-hostname-hosts.service|/etc/systemd/system/multi-user.target.wants/sabyos-hostname-hosts.service"
         "/etc/systemd/system/sabyos-hostname-hosts.path|/etc/systemd/system/paths.target.wants/sabyos-hostname-hosts.path"
         "/etc/systemd/system/sabyos-lowram.service|/etc/systemd/system/multi-user.target.wants/sabyos-lowram.service"
+        "/etc/systemd/system/sabyos-crash-guard.service|/etc/systemd/system/multi-user.target.wants/sabyos-crash-guard.service"
         "/etc/systemd/system/sabyos-clock.service|/etc/systemd/system/multi-user.target.wants/sabyos-clock.service")
     local item unit link
     for item in "${links[@]}"; do
@@ -3258,13 +3259,14 @@ main() {
     ensure_hostname_hosts
     ensure_dpkg_status
     local funcs=(
+        # Hotfix 68: repair the lock screen PAM and helper permissions first,
+        # before slow theme or boot repairs can hit the update timeout.
+        ensure_kde_lock_pam ensure_admin_helpers
         ensure_hostname_units ensure_kwallet_disabled ensure_desktop_theme
         ensure_ksplash_engine ensure_boot_flow ensure_graphics_boot
         ensure_recovery_menu ensure_update_boot_enabled ensure_packagekit_available
         ensure_locale ensure_wine_provider_package ensure_app_stores_service
-        ensure_vmware_display
-        # ensure_kde_lock_pam, ensure_kde_lock_screen_qml,
-        ensure_kde_lock_pam ensure_kde_lock_screen_qml ensure_admin_helpers
+        ensure_vmware_display ensure_kde_lock_screen_qml
         ensure_sddm_dirs ensure_autostart_modes ensure_plasma_session
         ensure_terminals ensure_login_sessions ensure_plasma_default_session
         ensure_chrome_remote_session ensure_user_folders ensure_browser_alternatives

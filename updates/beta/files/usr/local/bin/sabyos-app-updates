@@ -1,0 +1,77 @@
+#!/bin/sh
+# sabyOS app update checker (Hotfix 69) - POSIX shell, no Python.
+#
+# Lists available updates for Debian 12 packages and Flathub apps that are
+# installed on this computer. Output is one update per line, tab separated:
+#   KIND<TAB>ID<TAB>NAME<TAB>INSTALLED<TAB>AVAILABLE<TAB>SUMMARY
+# KIND is "apt" or "flatpak". Empty output means everything is up to date.
+#
+# Usage: sabyos-app-updates check
+set -u
+
+LC_ALL=C
+export LC_ALL
+
+trim() {
+    printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+apt_updates() {
+    command -v apt >/dev/null 2>&1 || return 0
+    command -v dpkg-query >/dev/null 2>&1 || return 0
+    out="$(apt list --upgradable 2>/dev/null || true)"
+    printf '%s\n' "$out" | while IFS= read -r line; do
+        case "$line" in
+            *"[upgradable from:"*) ;;
+            *) continue ;;
+        esac
+        pkg="${line%%/*}"
+        case "$pkg" in
+            ''|*' '*|*'	'*) continue ;;
+        esac
+        rest="${line#* }"
+        avail="${rest%% *}"
+        installed="${line#*upgradable from: }"
+        installed="${installed%]}"
+        avail="$(trim "$avail")"
+        installed="$(trim "$installed")"
+        [ -n "$avail" ] || continue
+        summary="$(dpkg-query -W -f='${binary:Summary}' "$pkg" 2>/dev/null || true)"
+        summary="$(trim "$summary")"
+        printf 'apt\t%s\t%s\t%s\t%s\t%s\n' "$pkg" "$pkg" "${installed:-?}" "$avail" "$summary"
+    done
+}
+
+flatpak_updates() {
+    command -v flatpak >/dev/null 2>&1 || return 0
+    current="$(flatpak list --app --system --columns=application,version 2>/dev/null || true)"
+    out="$(flatpak remote-ls --updates --system --columns=application,name,version 2>/dev/null || true)"
+    [ -n "$out" ] || return 0
+    printf '%s\n' "$out" | while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        appid="$(printf '%s' "$line" | cut -f1)"
+        name="$(printf '%s' "$line" | cut -f2)"
+        newver="$(printf '%s' "$line" | cut -f3)"
+        [ -n "$appid" ] || continue
+        case "$appid" in
+            *.*) ;;
+            *) continue ;;
+        esac
+        oldver="$(printf '%s\n' "$current" | awk -F '\t' -v id="$appid" '$1 == id { print $2; exit }')"
+        [ -n "$name" ] || name="$appid"
+        [ -n "$newver" ] || newver="latest"
+        printf 'flatpak\t%s\t%s\t%s\t%s\t%s\n' "$appid" "$name" "${oldver:-?}" "$newver" "Flathub app update"
+    done
+}
+
+case "${1:-check}" in
+    check)
+        apt_updates
+        flatpak_updates
+        ;;
+    *)
+        printf 'usage: sabyos-app-updates check\n' >&2
+        exit 2
+        ;;
+esac
+exit 0
