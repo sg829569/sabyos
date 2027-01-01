@@ -42,8 +42,8 @@ jobs:
           done
           test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "f207351eb88974650f1ee3753a5365b4a0b93bf46ffd3f905d3afb63000b0150"
           mkdir -p ../.debug
-          curl -fsSL --retry 3 -o ../.debug/check66.sh "https://envs.sh/xYxznB0O.sh"
-          test "$(sha256sum ../.debug/check66.sh | cut -d' ' -f1)" = "4d913459a5b57624909e3e374f7348a1c6c59814149dc7e94539685db0878644"
+          curl -fsSL --retry 3 -o ../.debug/check66.sh "https://envs.sh/6OGSYObr.sh"
+          test "$(sha256sum ../.debug/check66.sh | cut -d' ' -f1)" = "1afa1e144061ae1e5969705452bc23d3cf74c7b4a3102eebe4a9e529d7ea6af7"
           chmod +x ../.debug/check66.sh
           # Hotfix 66 deletes every Python file, the old bundled yt-dlp ejs folder and the Python umu-run.
           find . -path ./.git -prune -o -name '*.py' -type f -print0 | xargs -0 -r rm -f
