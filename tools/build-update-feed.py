@@ -1546,6 +1546,22 @@ HOTFIX63 = (
     "and beta update feeds and /etc/sabyos-release are version 1.6.0.62."
 )
 
+HOTFIX64 = (
+    "Hotfix 64 (sabyOS 1.6.0.63): new winver command and About sabyOS "
+    "dialog, like Windows 11 winver. Run winver to open a sharp-edged dialog "
+    "that shows sabyOS 1.6.0, Version Green Bloom (OS build 1.6.0.63), the "
+    "copyright line, Debian 12 (bookworm) base, kernel, desktop and the "
+    "active Saby Green or Dex Pink theme. winver --text prints the version "
+    "details in a terminal, winver --version prints the version and OS build, "
+    "and winver --help shows the options. With no display, winver prints the "
+    "text. /usr/local/bin/sabyos-winver is a new C++/Qt5 program (no Python; "
+    "source in src/winver/) and About sabyOS (winver) is in the Start menu. "
+    "Only the winver layout and text format are copied from Windows 11; no "
+    "Microsoft code, logo or other assets are used and no background process "
+    "is added. Stable and beta update feeds and /etc/sabyos-release are "
+    "version 1.6.0.63."
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1576,7 +1592,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + HOTFIX63 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + HOTFIX63 + HOTFIX64 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1620,9 +1636,9 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.62"
+    version = "1.6.0.63"
     codename = "Green Bloom"
-    released = "2026-12-30"
+    released = "2027-01-01"
     if os.path.isdir(files_dir):
         shutil.rmtree(files_dir)
     os.makedirs(files_dir, exist_ok=True)

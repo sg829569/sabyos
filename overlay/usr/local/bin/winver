@@ -1,0 +1,7 @@
+#!/bin/sh
+# sabyOS winver command. Shows the sabyOS version in a Windows 11 winver
+# style dialog, or prints it with --text / --version.
+# Usage: winver [--text|--version|--help]
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ -x "$dir/sabyos-winver" ] && exec "$dir/sabyos-winver" "$@"
+exec /usr/local/bin/sabyos-winver "$@"

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=About sabyOS (winver)
+GenericName=System Version
+Comment=Show the sabyOS version and OS build, like the Windows 11 winver dialog
+Exec=/usr/local/bin/winver
+Icon=sabyos
+Terminal=false
+Categories=System;Settings;
+Keywords=winver;about;version;build;os;sabyos;system;info;
+StartupNotify=true
+StartupWMClass=sabyos-winver

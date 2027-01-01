@@ -315,6 +315,26 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 64 (sabyOS 1.6.0.63):** **New `winver` command and About dialog,
+like Windows 11.**
+
+- **`winver` command.** Run `winver` to open the sharp-edged About sabyOS
+  window. It shows the sabyOS version and OS build in the Windows 11 winver
+  layout: `sabyOS 1.6.0`, `Version Green Bloom (OS build 1.6.0.63)`, the
+  copyright line, base `Debian 12 (bookworm)`, kernel, desktop and the active
+  theme. `winver --text` prints the same details in a terminal, `winver
+  --version` prints the version and build, and `winver --help` shows the
+  options. With no display, `winver` prints the text. The window follows the
+  active Saby Green or Dex Pink theme.
+- **C++/Qt5 app, no Python.** The command starts
+  `/usr/local/bin/sabyos-winver` (source in `src/winver/`, 199,520 B). A
+  Start menu entry **About sabyOS (winver)** runs `/usr/local/bin/winver`.
+  Only the winver layout and text format are like Windows 11; no Microsoft
+  code, logo or other assets are copied, and the app adds no background
+  process, so sabyOS stays light.
+- Not verified on the laptop hardware. The command, text output and dialog
+  were checked with host tests and offscreen screenshots only.
+
 **Hotfix 63 (sabyOS 1.6.0.62):** **Wi-Fi scans need no password, Bluetooth
 has its own Settings tab, and Steam Games starts Portal 2: Community
 Edition and Proton games.**

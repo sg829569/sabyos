@@ -2159,3 +2159,20 @@ Hotfix 63 (sabyOS 1.6.0.62).
     Settings tab and Steam Games launcher were checked with host tests and
     offscreen screenshots only; Wi-Fi scanning, a real Bluetooth adapter and
     Portal 2: Community Edition were not tried in this session.
+
+Hotfix 64 (sabyOS 1.6.0.63).
+
+  * New winver command and About dialog, like Windows 11. Run winver to open
+    the About sabyOS window (sharp square corners, active Saby Green or Dex
+    Pink theme): "sabyOS 1.6.0", "Version Green Bloom (OS build 1.6.0.63)",
+    copyright, base Debian 12 (bookworm), kernel, desktop and theme.
+    winver --text prints the details in a terminal, winver --version prints
+    the version and build, and winver --help shows the options. With no
+    display, winver prints the text. /usr/local/bin/sabyos-winver is a new
+    C++/Qt5 app (no Python, source src/winver/), and the Start menu has
+    About sabyOS (winver). It copies the Windows 11 winver layout and text
+    format only; no Microsoft code, logo or other assets are copied, and it
+    adds no background process.
+  * Not verified on the laptop hardware. The winver command, text output and
+    dialog were checked with host tests and offscreen screenshots only; the
+    dialog was not opened on the laptop desktop in this session.

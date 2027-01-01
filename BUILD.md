@@ -572,6 +572,18 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 64 (1.6.0.63) files for a rebuild:** three new files and no new
+packages (3 files in the update feed; 722 total). New files:
+`usr/local/bin/winver` (0755, shell wrapper), `usr/local/bin/sabyos-winver`
+(0755, 199,520 B, C++/Qt5 winver dialog, no Python; source
+`src/winver/sabyos-winver.cpp` and `build.sh`),
+`usr/share/applications/sabyos-winver.desktop` (0644, Start menu entry
+"About sabyOS (winver)"). Changed files: `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`,
+`tools/build-update-feed.py` (HOTFIX64, version 1.6.0.63), README.md and
+BUILD.md. Rebuild `sabyos-winver` with `src/winver/build.sh`. Feeds rebuilt
+stable/beta 1.6.0.63 with 722 files.
+
 **Hotfix 63 (1.6.0.62) files for a rebuild:** two new files and no new
 packages (2 files in the update feed; 719 total). New files:
 `etc/polkit-1/rules.d/50-sabyos-wifi-scan.rules` (0644, Wi-Fi scan
