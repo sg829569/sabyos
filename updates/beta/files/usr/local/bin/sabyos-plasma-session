@@ -1,980 +1,1034 @@
-#!/usr/bin/python3
-"""Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53, 56, 57).
+#!/bin/bash
+# Start a KDE Plasma X11 session for sabyOS (Hotfix 49, 50, 52, 53, 56, 57).
+# Shell version (no Python). Same steps as the old wrapper:
+#   * fix ~/.config/ksplashrc engine and theme
+#   * fill DBUS_SESSION_BUS_ADDRESS and session environment, sync systemd --user
+#   * stop old Plasma user units/processes, run startplasma-x11 and watch it
+#   * retry classic boot, compositing off, software OpenGL
+#   * restore retry settings and clean old retry/low-RAM/GLCore settings
+#   * start PipeWire (sabyos-audio-user --local) and remove CRD audio vars
+# Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
 
-SDDM starts this wrapper for the "Plasma (X11)" session. The wrapper:
-  * makes sure ksplashrc uses Engine=KSplashQML (the exact spelling that
-    startplasma-x11 looks for) and a splash theme that exists,
-  * fills DBUS_SESSION_BUS_ADDRESS and sends the session variables to the
-    user systemd manager (dbus-update-activation-environment),
-  * stops old Plasma user units and leftover Plasma processes (including
-    plasma_waitforname and an old startplasma-x11) before it starts Plasma
-    again, and waits until they are gone,
-  * runs startplasma-x11 and checks that Plasma really runs. If Plasma
-    starts it waits for the session to end instead of starting a second
-    copy. When all three core processes (ksmserver, kwin_x11, plasmashell)
-    run, the session is up. They may take up to 60 seconds to start
-    (systemd gives plasma-plasmashell.service 40 seconds). When only some
-    of them start and the rest are missing after 60 seconds, or a core
-    process that was running is missing for 30 seconds, it stops the
-    broken session and tries the next mode,
-  * retries with classic boot, then KWin compositing off, then software
-    OpenGL when an attempt does not start Plasma or exits in under 30
-    seconds. The user journal and unit states of the failed attempt are
-    copied to the log,
-  * fixes the retry settings that sabyOS 1.6.0.50 left behind without a
-    marker (classic boot, KWin compositing off) once, so Plasma runs with
-    compositing (fast windows, normal frame rate) again,
-  * starts the PipeWire sound stack (sabyos-audio-user --local) and waits
-    for it before Plasma, and removes the Chrome Remote Desktop audio
-    variables (PULSE_RUNTIME_PATH=/run/user/UID/crd_audio, PULSE_SINK,
-    PIPEWIRE_REMOTE, ...) from the Plasma session and the systemd user
-    manager, so the Plasma volume applet uses the local PipeWire server
-    (Hotfix 57: Plasma connected to the CRD audio server, which has no
-    hardware devices, and showed no sound devices),
-  * counts only Plasma processes on this login's X display (a hidden
-    Chrome Remote Desktop session on display :20 must not look like a
-    running Plasma session) and gives the systemd user manager this
-    session's DISPLAY and XAUTHORITY (Hotfix 56).
-Every step is logged to ~/.local/state/sabyos/plasma-session-run.log.
-"""
-import os
-import re
-import shutil
-import subprocess
-import sys
-import time
+START="${SABYOS_PLASMA_START:-/usr/bin/startplasma-x11}"
+EARLY_SECONDS="${SABYOS_PLASMA_EARLY_SECONDS:-30}"
+WATCHDOG_SECONDS="${SABYOS_PLASMA_WATCHDOG_SECONDS:-75}"
+STARTUP_TIMEOUT="${SABYOS_PLASMA_STARTUP_TIMEOUT:-60}"
+HEALTH_SECONDS="${SABYOS_PLASMA_HEALTH_SECONDS:-30}"
+KSMS_GONE_SECONDS="${SABYOS_PLASMA_KSMS_GONE_SECONDS:-15}"
+MIN_SESSION_SECONDS="${SABYOS_PLASMA_MIN_SESSION_SECONDS:-20}"
+POLL_SECONDS="${SABYOS_PLASMA_POLL_SECONDS:-1}"
+RETRY_PAUSE_SECONDS="${SABYOS_PLASMA_RETRY_PAUSE_SECONDS:-1}"
+MAX_LOG=131072
 
-START = "/usr/bin/startplasma-x11"
-EARLY_SECONDS = 30.0
-WATCHDOG_SECONDS = 75.0
-STARTUP_TIMEOUT = 60.0
-HEALTH_SECONDS = 30.0
-KSMS_GONE_SECONDS = 15.0
-MIN_SESSION_SECONDS = 20.0
-POLL_SECONDS = 1.0
-RETRY_PAUSE = 1.0
-MAX_LOG = 131072
-HOME = os.path.expanduser("~")
-STATE_DIR = os.path.join(HOME, ".local", "state", "sabyos")
-LOG_PATH = os.path.join(STATE_DIR, "plasma-session-run.log")
-CONFIG_DIR = os.path.join(HOME, ".config")
-# Retry settings (classic boot, KWin compositing off) are only for one
-# login. These files let the next login start with the normal settings.
-BACKUP_STARTKDERC = os.path.join(STATE_DIR, "startkderc.before-retry")
-CLASSIC_MARKER = os.path.join(STATE_DIR, "classic-boot-retry")
-COMPOSITING_MARKER = os.path.join(STATE_DIR, "compositing-off-retry")
-# One-time cleanup of the retry settings that 1.6.0.50 wrote without a
-# marker (classic boot, KWin compositing off).
-LEGACY_CLEANUP_MARKER = os.path.join(STATE_DIR, "retry-settings-cleanup-v1")
-# One-time cleanup of the XRender compositor settings that sabyos-lowram
-# wrote to kwinrc on 8 GB machines (slow Plasma, low frame rate).
-LEGACY_XRENDER_MARKER = os.path.join(STATE_DIR, "xrender-settings-cleanup-v1")
-# One-time cleanup of GLCore=true that Hotfix 54 wrote to kwinrc. KWin's
-# default OpenGL compatibility profile (GLCore=false) works on more drivers.
-GLCORE_CLEANUP_MARKER = os.path.join(STATE_DIR, "glcore-settings-cleanup-v2")
-PROC_ROOT = "/proc"
-AUDIO_USER = "/usr/local/bin/sabyos-audio-user"
-# Chrome Remote Desktop starts its own audio server at
-# /run/user/UID/crd_audio (null sink chrome_remote_desktop_session, no
-# hardware devices) and imports these variables into the systemd user
-# manager at boot. Plasma core processes are systemd user units and inherit
-# them. Remove them for Plasma (Hotfix 57).
-CRD_AUDIO_VARS = (
-    "PULSE_RUNTIME_PATH", "PULSE_SINK", "PULSE_CONFIG_PATH",
-    "PULSE_STATE_PATH", "PULSE_CLIENTCONFIG", "PULSE_SERVER",
-    "PIPEWIRE_REMOTE", "CHROME_REMOTE_DESKTOP_AUDIO_PIPE",
+ms_of() {
+    LC_ALL=C awk -v s="$1" 'BEGIN { printf "%d", s * 1000 }'
+}
+EARLY_MS="$(ms_of "$EARLY_SECONDS")"
+WATCHDOG_MS="$(ms_of "$WATCHDOG_SECONDS")"
+STARTUP_MS="$(ms_of "$STARTUP_TIMEOUT")"
+HEALTH_MS="$(ms_of "$HEALTH_SECONDS")"
+KSMS_GONE_MS="$(ms_of "$KSMS_GONE_SECONDS")"
+MIN_SESSION_MS="$(ms_of "$MIN_SESSION_SECONDS")"
+
+if [ -n "${HOME:-}" ]; then
+    HOME_DIR="$HOME"
+else
+    HOME_DIR="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)"
+    [ -n "$HOME_DIR" ] || HOME_DIR="/root"
+fi
+export HOME="$HOME_DIR"
+STATE_DIR="$HOME_DIR/.local/state/sabyos"
+LOG_PATH="$STATE_DIR/plasma-session-run.log"
+CONFIG_DIR="$HOME_DIR/.config"
+BACKUP_STARTKDERC="$STATE_DIR/startkderc.before-retry"
+CLASSIC_MARKER="$STATE_DIR/classic-boot-retry"
+COMPOSITING_MARKER="$STATE_DIR/compositing-off-retry"
+LEGACY_CLEANUP_MARKER="$STATE_DIR/retry-settings-cleanup-v1"
+LEGACY_XRENDER_MARKER="$STATE_DIR/xrender-settings-cleanup-v1"
+GLCORE_CLEANUP_MARKER="$STATE_DIR/glcore-settings-cleanup-v2"
+PROC_ROOT="/proc"
+AUDIO_USER="${SABYOS_PLASMA_AUDIO_USER:-/usr/local/bin/sabyos-audio-user}"
+CRD_AUDIO_VARS=(
+    "PULSE_RUNTIME_PATH" "PULSE_SINK" "PULSE_CONFIG_PATH"
+    "PULSE_STATE_PATH" "PULSE_CLIENTCONFIG" "PULSE_SERVER"
+    "PIPEWIRE_REMOTE" "CHROME_REMOTE_DESKTOP_AUDIO_PIPE"
 )
-
-# User units from an old or half-started Plasma session. Stopping the
-# targets also stops the services that are PartOf them.
-STALE_UNITS = (
-    "plasma-workspace-x11.target", "plasma-workspace.target",
-    "plasma-core.target", "plasma-ksplash.service",
-    "plasma-ksplash-ready.service", "plasma-ksmserver.service",
-    "plasma-plasmashell.service", "plasma-kwin_x11.service",
-    "plasma-kcminit.service", "plasma-kcminit-phase1.service",
-    "plasma-restoresession.service", "plasma-krunner.service",
-    "plasma-kded.service",
+STALE_UNITS=(
+    "plasma-workspace-x11.target" "plasma-workspace.target"
+    "plasma-core.target" "plasma-ksplash.service"
+    "plasma-ksplash-ready.service" "plasma-ksmserver.service"
+    "plasma-plasmashell.service" "plasma-kwin_x11.service"
+    "plasma-kcminit.service" "plasma-kcminit-phase1.service"
+    "plasma-restoresession.service" "plasma-krunner.service"
+    "plasma-kded.service"
 )
-# Process names (15 character comm limit) that belong to Plasma.
-PLASMA_PROCESSES = (
-    "ksmserver", "kwin_x11", "plasmashell", "plasma_session",
-    "ksplashqml", "kded5", "kactivitymanagerd", "kglobalaccel5",
-    "kglobalacceld", "xembedsniproxy", "gmenudbusmenuproxy", "krunner",
-    "startplasma-x11",
+PLASMA_PROCESSES=(
+    "ksmserver" "kwin_x11" "plasmashell" "plasma_session"
+    "ksplashqml" "kded5" "kactivitymanagerd" "kglobalaccel5"
+    "kglobalacceld" "xembedsniproxy" "gmenudbusmenuproxy" "krunner"
+    "startplasma-x11"
 )
-CORE_PROCESSES = ("ksmserver", "kwin_x11", "plasmashell")
+CORE_PROCESSES=("ksmserver" "kwin_x11" "plasmashell")
 
+# Result globals for shell functions.
+RUN_OUT=""
+ATTEMPT_RC=1
+ATTEMPT_MS=0
+ATTEMPT_SAW=0
+WAIT_RESULT=""
+KSMS_UP=0
+KWIN_UP=0
+SHELL_UP=0
 
-def log(message):
-    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        try:
-            if os.path.getsize(LOG_PATH) > MAX_LOG:
-                with open(LOG_PATH, encoding="utf-8", errors="replace") as fh:
-                    old = fh.read()
-                with open(LOG_PATH, "w", encoding="utf-8") as fh:
-                    fh.write(old[-MAX_LOG // 2:])
-        except OSError:
-            pass
-        with open(LOG_PATH, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError:
-        pass
-    try:
-        sys.stderr.write(line + "\n")
-        sys.stderr.flush()
-    except OSError:
-        pass
+now_ms() {
+    date +%s%3N 2>/dev/null || echo $(( $(date +%s) * 1000 ))
+}
 
+fmt_s() {
+    LC_ALL=C awk -v ms="$1" 'BEGIN { printf "%.1f", ms / 1000 }'
+}
 
-def run_cmd(args, timeout=15):
-    """Run a helper command; return (returncode, combined output)."""
-    try:
-        res = subprocess.run(args, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, errors="replace", timeout=timeout)
-        return res.returncode, (res.stdout or "").strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        return 127, str(exc)
+fmt_0() {
+    LC_ALL=C awk -v ms="$1" 'BEGIN { printf "%.0f", ms / 1000 }'
+}
 
+log() {
+    local line
+    line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    if [ -f "$LOG_PATH" ]; then
+        local size
+        size="$(stat -c %s "$LOG_PATH" 2>/dev/null || echo 0)"
+        if [ "$size" -gt "$MAX_LOG" ] 2>/dev/null; then
+            tail -c $((MAX_LOG / 2)) "$LOG_PATH" > "$LOG_PATH.sabyos-tmp" 2>/dev/null && \
+                mv -f "$LOG_PATH.sabyos-tmp" "$LOG_PATH" 2>/dev/null || true
+        fi
+    fi
+    printf '%s\n' "$line" >> "$LOG_PATH" 2>/dev/null || true
+    printf '%s\n' "$line" >&2 2>/dev/null || true
+}
 
-def short(text, limit=240):
-    text = " | ".join(part.strip() for part in (text or "").splitlines() if part.strip())
-    return text[:limit]
+run_cmd() {
+    # run_cmd SECONDS CMD [ARGS...]; sets RUN_OUT.
+    local t="$1"
+    shift
+    RUN_OUT="$(timeout "$t" "$@" 2>&1)"
+    local rc=$?
+    RUN_OUT="$(printf '%s' "$RUN_OUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    return $rc
+}
 
+short() {
+    printf '%s' "${1:-}" | awk '
+        {
+            gsub(/^[ \t\r]+/, "")
+            gsub(/[ \t\r]+$/, "")
+            if ($0 != "") {
+                if (n++) printf " | "
+                printf "%s", $0
+            }
+        }' | cut -c1-240
+}
 
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read()
-    except OSError:
-        return ""
+read_text() {
+    [ -r "$1" ] || return 0
+    cat "$1" 2>/dev/null || true
+}
 
+write_text() {
+    printf '%s' "$2" > "$1" 2>/dev/null
+}
 
-def write_text(path, text):
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return True
-    except OSError:
-        return False
+ini_value() {
+    # ini_value TEXT GROUP KEY -> prints value (trimmed), nothing when absent.
+    printf '%s\n' "$1" | awk -v group="$2" -v key="$3" '
+        function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+        {
+            t = trim($0)
+            if (t ~ /^\[.*\]$/) {
+                in_grp = (substr(t, 2, length(t) - 2) == group)
+                next
+            }
+            if (in_grp && index($0, "=") && t !~ /^#/) {
+                name = $0
+                sub(/=.*/, "", name)
+                if (trim(name) == key) {
+                    val = $0
+                    sub(/^[^=]*=/, "", val)
+                    print trim(val)
+                    exit
+                }
+            }
+        }'
+}
 
+set_ini_key() {
+    # set_ini_key TEXT GROUP KEY VALUE -> prints new config text.
+    local text="$1" group="$2" key="$3" value="$4"
+    if printf '%s' "$text" | grep -qE '^[[:blank:]]*\[[^]]+\][[:blank:]]*$'; then
+        printf '%s' "$text" | awk -v group="$group" -v key="$key" -v val="$value" '
+            function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+            BEGIN { in_grp = 0; done = 0; n = 0 }
+            {
+                line = $0
+                t = trim(line)
+                if (t ~ /^\[.*\]$/) {
+                    if (in_grp && !done) { out[++n] = key "=" val; done = 1 }
+                    sec = substr(t, 2, length(t) - 2)
+                    in_grp = (sec == group)
+                    out[++n] = line
+                    next
+                }
+                if (in_grp && line ~ "^[ \t]*" key "[ \t]*=") {
+                    if (!done) { out[++n] = key "=" val; done = 1 }
+                    next
+                }
+                out[++n] = line
+            }
+            END {
+                if (in_grp && !done) { out[++n] = key "=" val; done = 1 }
+                if (!done) {
+                    out[++n] = ""
+                    out[++n] = "[" group "]"
+                    out[++n] = key "=" val
+                }
+                for (i = 1; i <= n; i++) printf "%s\n", out[i]
+            }'
+    else
+        printf '[%s]\n%s=%s\n' "$group" "$key" "$value"
+        if [ -n "$text" ]; then
+            printf '\n%s\n' "$text"
+        fi
+    fi
+}
 
-def set_ini_key(text, group, key, value):
-    """Set key=value inside [group] in a KConfig/INI text."""
-    lines = text.splitlines()
-    out = []
-    section = None
-    done = False
-    group_seen = False
-    any_group = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            if section == group and not done:
-                out.append("%s=%s" % (key, value))
-                done = True
-            section = stripped[1:-1]
-            any_group = True
-            if section == group:
-                group_seen = True
-            out.append(line)
-            continue
-        if section == group and re.match(r"^\s*%s\s*=" % re.escape(key), line):
-            if not done:
-                out.append("%s=%s" % (key, value))
-                done = True
-            continue
-        out.append(line)
-    if section == group and not done:
-        out.append("%s=%s" % (key, value))
-        done = True
-    if not done:
-        if any_group:
-            # Add a new group at the end; never change the group of a key
-            # that is already in another section.
-            out += ["", "[%s]" % group, "%s=%s" % (key, value)]
-        else:
-            out = ["[%s]" % group, "%s=%s" % (key, value), ""] + out
-    return "\n".join(out).rstrip("\n") + "\n"
+remove_ini_key() {
+    # remove_ini_key TEXT GROUP KEY -> prints new config text.
+    printf '%s\n' "$1" | awk -v group="$2" -v key="$3" '
+        function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+        {
+            t = trim($0)
+            if (t ~ /^\[.*\]$/) {
+                in_grp = (substr(t, 2, length(t) - 2) == group)
+                print $0
+                next
+            }
+            if (in_grp && index($0, "=") && t !~ /^#/) {
+                name = $0
+                sub(/=.*/, "", name)
+                if (trim(name) == key) next
+            }
+            print $0
+        }'
+}
 
+ensure_ksplash_engine() {
+    local path="$CONFIG_DIR/ksplashrc"
+    [ -r "$path" ] || return 0
+    local text new theme theme_qml breeze_qml
+    text="$(read_text "$path")"
+    [ -n "$text" ] || return 0
+    new="$(printf '%s\n' "$text" | sed -E \
+        -e 's/^([ \t]*Engine[ \t]*=[ \t]*)ksplashqml[ \t]*$/\1KSplashQML/' \
+        -e 's/^([ \t]*Engine[ \t]*=[ \t]*)ksplash_qml[ \t]*$/\1KSplashQML/')"
+    theme="$(printf '%s\n' "$new" | sed -nE 's/^[ \t]*Theme[ \t]*=[ \t]*([^ \t]+)[ \t]*$/\1/p' | head -n 1)"
+    if [ -n "$theme" ]; then
+        theme_qml="/usr/share/plasma/look-and-feel/$theme/contents/splash/Splash.qml"
+        breeze_qml="/usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/Splash.qml"
+        if [ ! -f "$theme_qml" ] && [ -f "$breeze_qml" ]; then
+            new="$(printf '%s\n' "$new" | sed -E \
+                's/^([ \t]*Theme[ \t]*=[ \t]*)[^ \t]+[ \t]*$/\1org.kde.breeze.desktop/')"
+            log "ksplash theme $theme is missing; using org.kde.breeze.desktop"
+        fi
+    fi
+    if [ "$new" != "$text" ] && write_text "$path" "$new
+"; then
+        log "fixed ~/.config/ksplashrc (Engine=KSplashQML, valid theme)"
+    fi
+}
 
-def ini_value(text, group, key):
-    """Return the value of key inside [group] of a KConfig/INI text."""
-    section = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            section = stripped[1:-1]
-            continue
-        if section == group and "=" in line and not stripped.startswith("#"):
-            name, value = line.split("=", 1)
-            if name.strip() == key:
-                return value.strip()
-    return None
+norm_display() {
+    local value="${1:-}"
+    value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$value" in
+        *.0) value="${value%.0}" ;;
+    esac
+    printf '%s' "$value"
+}
 
+proc_display() {
+    local pid="$1"
+    [ -r "$PROC_ROOT/$pid/environ" ] || return 0
+    tr '\0' '\n' < "$PROC_ROOT/$pid/environ" 2>/dev/null | \
+        sed -n 's/^DISPLAY=//p' | head -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
 
-def remove_ini_key(text, group, key):
-    """Remove key=... inside [group] from a KConfig/INI text."""
-    lines = text.splitlines()
-    out = []
-    section = None
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            section = stripped[1:-1]
-            out.append(line)
-            continue
-        if section == group and "=" in line and not stripped.startswith("#"):
-            if line.split("=", 1)[0].strip() == key:
-                continue
-        out.append(line)
-    return "\n".join(out).rstrip("\n") + "\n"
+on_our_display() {
+    local pid="$1" shown ours
+    shown="$(norm_display "$(proc_display "$pid")")"
+    ours="$(norm_display "${DISPLAY:-}")"
+    if [ -z "$shown" ] || [ -z "$ours" ]; then
+        return 0
+    fi
+    [ "$shown" = "$ours" ]
+}
 
+proc_running() {
+    local name="$1" out pid uid
+    uid="$(id -u)"
+    out="$(pgrep -u "$uid" -x "$name" 2>/dev/null)" || return 1
+    if [ -z "$out" ]; then
+        return 0
+    fi
+    for pid in $out; do
+        case "$pid" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        if on_our_display "$pid"; then
+            return 0
+        fi
+    done
+    return 1
+}
 
-def ensure_ksplash_engine():
-    """Make sure startplasma-x11 starts ksplashqml (Hotfix 49)."""
-    path = os.path.join(CONFIG_DIR, "ksplashrc")
-    text = read_text(path)
-    if not text:
-        return
-    new = re.sub(r"(?m)^([ \t]*Engine[ \t]*=[ \t]*)ksplashqml[ \t]*$",
-                 r"\1KSplashQML", text)
-    new = re.sub(r"(?m)^([ \t]*Engine[ \t]*=[ \t]*)ksplash_qml[ \t]*$",
-                 r"\1KSplashQML", new)
-    # A theme id that does not exist makes ksplashqml exit at once. Fall
-    # back to the Breeze splash when the configured theme has no Splash.qml.
-    match = re.search(r"(?m)^[ \t]*Theme[ \t]*=[ \t]*(\S+)[ \t]*$", new)
-    if match:
-        theme = match.group(1)
-        theme_qml = "/usr/share/plasma/look-and-feel/%s/contents/splash/Splash.qml" % theme
-        breeze_qml = "/usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/Splash.qml"
-        if not os.path.isfile(theme_qml) and os.path.isfile(breeze_qml):
-            new = re.sub(r"(?m)^([ \t]*Theme[ \t]*=[ \t]*)\S+[ \t]*$",
-                         r"\1org.kde.breeze.desktop", new)
-            log("ksplash theme %s is missing; using org.kde.breeze.desktop" % theme)
-    if new != text and write_text(path, new):
-        log("fixed ~/.config/ksplashrc (Engine=KSplashQML, valid theme)")
+plasma_process_running() {
+    local name
+    for name in "${CORE_PROCESSES[@]}"; do
+        if proc_running "$name"; then
+            return 0
+        fi
+    done
+    return 1
+}
 
+session_health() {
+    if proc_running ksmserver; then KSMS_UP=1; else KSMS_UP=0; fi
+    if proc_running kwin_x11; then KWIN_UP=1; else KWIN_UP=0; fi
+    if proc_running plasmashell; then SHELL_UP=1; else SHELL_UP=0; fi
+}
 
-def norm_display(value):
-    value = (value or "").strip()
-    if value.endswith(".0"):
-        value = value[:-2]
-    return value
-
-
-def proc_display(pid):
-    """Return the X display of a process from /proc/PID/environ."""
-    text = read_text(os.path.join(PROC_ROOT, str(pid), "environ"))
-    for item in text.split("\0"):
-        if item.startswith("DISPLAY="):
-            return item.split("=", 1)[1].strip()
-    return ""
-
-
-def on_our_display(pid):
-    """True when pid runs on this login's X display (or is unknown)."""
-    shown = norm_display(proc_display(pid))
-    ours = norm_display(os.environ.get("DISPLAY") or "")
-    if not shown or not ours:
-        return True
-    return shown == ours
-
-
-def proc_running(name):
-    rc, out = run_cmd(["pgrep", "-u", str(os.getuid()), "-x", name], 5)
-    if rc != 0:
-        return False
-    pids = [int(item) for item in out.split() if item.isdigit()]
-    if not pids:
-        return True
-    # A Plasma process on another X display (for example a hidden Chrome
-    # Remote Desktop session on :20) does not mean this session is running.
-    return any(on_our_display(pid) for pid in pids)
-
-
-def plasma_process_running():
-    return any(proc_running(name) for name in CORE_PROCESSES)
-
-
-def session_health():
-    """Return (ksmserver, kwin, plasmashell) running states."""
-    return tuple(proc_running(name) for name in CORE_PROCESSES)
-
-
-def kill_leftovers():
-    """Stop Plasma processes left in this user session."""
-    uid = os.getuid()
-    killed = []
-    for name in PLASMA_PROCESSES:
-        rc, _out = run_cmd(["pkill", "-u", str(uid), "-x", name], 5)
-        if rc == 0:
-            killed.append(name)
-    # plasma_waitforname changes its process title to the D-Bus name it
-    # waits for (for example org.kde.KSplash, comm "org.kde.KSplas"), so
-    # match the command line as well.
-    rc, _out = run_cmd(["pkill", "-u", str(uid), "-f", "plasma_waitforname"], 5)
-    if rc == 0:
-        killed.append("plasma_waitforname")
-    rc, _out = run_cmd(["pkill", "-u", str(uid), "-x", "org.kde.KSplas"], 5)
-    if rc == 0 and "plasma_waitforname" not in killed:
-        killed.append("org.kde.KSplash")
-    if killed:
-        log("stopped leftover Plasma processes: %s" % ", ".join(killed))
-    # Give the X server and D-Bus time to release the service names.
-    deadline = time.monotonic() + 6.0
-    while time.monotonic() < deadline:
-        if not any(proc_running(name) for name in CORE_PROCESSES + ("ksplashqml",)):
+kill_leftovers() {
+    local uid name killed=() rc deadline
+    uid="$(id -u)"
+    for name in "${PLASMA_PROCESSES[@]}"; do
+        if run_cmd 5 pkill -u "$uid" -x "$name"; then
+            killed+=("$name")
+        fi
+    done
+    if run_cmd 5 pkill -u "$uid" -f plasma_waitforname; then
+        killed+=("plasma_waitforname")
+    fi
+    if run_cmd 5 pkill -u "$uid" -x org.kde.KSplas; then
+        local have_wait=0 item
+        for item in "${killed[@]}"; do
+            [ "$item" = "plasma_waitforname" ] && have_wait=1
+        done
+        [ "$have_wait" = 1 ] || killed+=("org.kde.KSplash")
+    fi
+    if [ "${#killed[@]}" -gt 0 ]; then
+        local joined=""
+        for name in "${killed[@]}"; do
+            if [ -n "$joined" ]; then joined="$joined, "; fi
+            joined="$joined$name"
+        done
+        log "stopped leftover Plasma processes: $joined"
+    fi
+    deadline=$(( $(now_ms) + 6000 ))
+    while [ "$(now_ms)" -lt "$deadline" ]; do
+        session_health
+        if [ "$KSMS_UP" = 0 ] && [ "$KWIN_UP" = 0 ] && [ "$SHELL_UP" = 0 ] && ! proc_running ksplashqml; then
             break
-        time.sleep(0.3)
-    for name in CORE_PROCESSES + ("ksplashqml",):
-        if proc_running(name):
-            rc, _out = run_cmd(["pkill", "-u", str(uid), "-9", "-x", name], 5)
-            if rc == 0:
-                log("force-stopped %s" % name)
-    if killed:
-        time.sleep(0.5)
-    return killed
+        fi
+        sleep 0.3
+    done
+    for name in ksmserver kwin_x11 plasmashell ksplashqml; do
+        if proc_running "$name"; then
+            if run_cmd 5 pkill -u "$uid" -9 -x "$name"; then
+                log "force-stopped $name"
+            fi
+        fi
+    done
+    if [ "${#killed[@]}" -gt 0 ]; then
+        sleep 0.5
+    fi
+    return 0
+}
 
+diagnostics() {
+    local reason="$1" rc uid out mine units state running name
+    uid="$(id -u)"
+    if run_cmd 8 loginctl list-sessions --no-legend; then
+        mine="$(printf '%s\n' "$RUN_OUT" | awk -v uid="$uid" 'NF > 2 && $3 == uid { printf "%s ", $1 }' | sed -e 's/[[:space:]]*$//')"
+        log "$reason: loginctl sessions for uid $uid: ${mine:-none}"
+    fi
+    if run_cmd 8 loginctl show-user "$uid" -p Linger -p State; then
+        log "$reason: $(short "$RUN_OUT" 120)"
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        run_cmd 8 systemctl --user is-system-running
+        local last="?"
+        if [ -n "$RUN_OUT" ]; then
+            last="$(printf '%s\n' "$RUN_OUT" | tail -n 1)"
+        fi
+        log "$reason: user systemd is $last"
+        units=()
+        local states=""
+        for name in plasma-workspace-x11.target plasma-ksmserver.service plasma-kwin_x11.service plasma-plasmashell.service; do
+            run_cmd 5 systemctl --user is-active "$name"
+            state="?"
+            if [ -n "$RUN_OUT" ]; then
+                state="$(printf '%s\n' "$RUN_OUT" | tail -n 1)"
+            fi
+            local shortname="${name#plasma-}"
+            shortname="${shortname%.service}"
+            if [ -n "$states" ]; then states="$states "; fi
+            states="$states$shortname=$state"
+        done
+        log "$reason: units: $states"
+    fi
+    if run_cmd 6 ps -u "$uid" -o comm=; then
+        running="$(printf '%s\n' "$RUN_OUT" | awk '
+            BEGIN {
+                n = split("ksmserver kwin_x11 plasmashell plasma_session ksplashqml kded5 kactivitymanagerd kglobalaccel5 kglobalacceld xembedsniproxy gmenudbusmenuproxy krunner startplasma-x11 org.kde.KSplas", a, " ")
+                for (i = 1; i <= n; i++) ok[a[i]] = 1
+            }
+            { gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 in ok) seen[$0] = 1 }
+            END { for (k in seen) print k }' | sort | paste -sd, - | sed 's/,/, /g')"
+        log "$reason: Plasma processes now: ${running:-none}"
+    fi
+}
 
-def diagnostics(reason):
-    """Write the session state to the log so a failed start can be found."""
-    rc, out = run_cmd(["loginctl", "list-sessions", "--no-legend"], 8)
-    if rc == 0:
-        uid = os.getuid()
-        mine = [ln.split()[0] for ln in out.splitlines()
-                if len(ln.split()) > 2 and ln.split()[2] == str(uid)]
-        log("%s: loginctl sessions for uid %d: %s" % (reason, uid, ", ".join(mine) or "none"))
-    rc, out = run_cmd(["loginctl", "show-user", str(os.getuid()),
-                       "-p", "Linger", "-p", "State"], 8)
-    if rc == 0:
-        log("%s: %s" % (reason, short(out, 120)))
-    if shutil.which("systemctl"):
-        rc, out = run_cmd(["systemctl", "--user", "is-system-running"], 8)
-        log("%s: user systemd is %s" % (reason, out.splitlines()[-1] if out else "?"))
-        states = []
-        for unit in ("plasma-workspace-x11.target", "plasma-ksmserver.service",
-                     "plasma-kwin_x11.service", "plasma-plasmashell.service"):
-            _rc, state = run_cmd(["systemctl", "--user", "is-active", unit], 5)
-            states.append("%s=%s" % (unit.replace("plasma-", "").replace(".service", ""),
-                                     (state.splitlines() or ["?"])[-1]))
-        log("%s: units: %s" % (reason, " ".join(states)))
-    rc, out = run_cmd(["ps", "-u", str(os.getuid()), "-o", "comm="], 6)
-    if rc == 0:
-        running = sorted({ln.strip() for ln in out.splitlines()
-                          if ln.strip() in PLASMA_PROCESSES or ln.strip() == "org.kde.KSplas"})
-        log("%s: Plasma processes now: %s" % (reason, ", ".join(running) or "none"))
+copy_user_journal() {
+    local label="$1" rc line hits count=0
+    command -v journalctl >/dev/null 2>&1 || return 0
+    run_cmd 10 journalctl --user -b --no-pager -n 300
+    rc=$?
+    [ "$rc" = 0 ] || return 0
+    [ -n "$RUN_OUT" ] || return 0
+    hits="$(printf '%s\n' "$RUN_OUT" | grep -Ei 'plasma|kwin|ksmserver|ksplash|kded|kactivitymanagerd|startkde|startplasma|kglobalaccel|drkonqi|segfault|could not|failed|error' | tail -n 14)"
+    log "$label: user journal from the failed attempt (last lines):"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        log "  journal: ${line:0:220}"
+    done <<< "$hits"
+}
 
+stop_stale_plasma() {
+    local reason="$1" rc
+    if command -v systemctl >/dev/null 2>&1; then
+        run_cmd 30 systemctl --user stop "${STALE_UNITS[@]}"
+        rc=$?
+        if [ -n "$RUN_OUT" ]; then
+            log "$reason: stopped old Plasma units (rc=$rc): $(short "$RUN_OUT")"
+        else
+            log "$reason: stopped old Plasma units (rc=$rc)"
+        fi
+        run_cmd 15 systemctl --user reset-failed
+    else
+        log "$reason: systemctl is not available"
+    fi
+    kill_leftovers
+}
 
-def copy_user_journal(label):
-    """Put the Plasma lines of the failed attempt in the wrapper log."""
-    if not shutil.which("journalctl"):
-        return
-    rc, out = run_cmd(["journalctl", "--user", "-b", "--no-pager", "-n", "300"], 10)
-    if rc != 0 or not out:
-        return
-    pattern = re.compile(r"plasma|kwin|ksmserver|ksplash|kded|kactivitymanagerd|"
-                         r"startkde|startplasma|kglobalaccel|drkonqi|segfault|"
-                         r"could not|failed|error", re.I)
-    hits = [ln for ln in out.splitlines() if pattern.search(ln)]
-    log("%s: user journal from the failed attempt (last lines):" % label)
-    for line in hits[-14:]:
-        log("  journal: " + line[:220])
+sync_systemd_env() {
+    local tool pairs=() key value rc
+    tool="$(command -v systemctl 2>/dev/null)" || return 1
+    [ -n "$tool" ] || return 1
+    for key in DISPLAY XAUTHORITY; do
+        value=""
+        if [ "$key" = "DISPLAY" ]; then value="${DISPLAY:-}"; else value="${XAUTHORITY:-}"; fi
+        if [ -n "$value" ]; then
+            pairs+=("$key=$value")
+        fi
+    done
+    [ "${#pairs[@]}" -gt 0 ] || return 1
+    run_cmd 10 "$tool" --user set-environment "${pairs[@]}"
+    rc=$?
+    if [ "$rc" = 0 ]; then
+        log "systemd user manager set to ${pairs[*]}"
+        return 0
+    fi
+    log "systemctl --user set-environment rc=$rc: $(short "$RUN_OUT" 120)"
+    return 1
+}
 
+clean_audio_env() {
+    local key runtime local_srv tool names=() rc1 rc2 out1 out2
+    for key in "${CRD_AUDIO_VARS[@]}"; do
+        unset "$key" 2>/dev/null || true
+    done
+    runtime="${XDG_RUNTIME_DIR:-}"
+    if [ -z "$runtime" ]; then
+        return 1
+    fi
+    local_srv="unix:$runtime/pulse/native"
+    export PULSE_SERVER="$local_srv"
+    tool="$(command -v systemctl 2>/dev/null)" || return 1
+    [ -n "$tool" ] || return 1
+    for key in "${CRD_AUDIO_VARS[@]}"; do
+        [ "$key" = "PULSE_SERVER" ] && continue
+        names+=("$key")
+    done
+    run_cmd 10 "$tool" --user unset-environment "${names[@]}"
+    rc1=$?
+    out1="$RUN_OUT"
+    run_cmd 10 "$tool" --user set-environment "PULSE_SERVER=$local_srv" "XDG_RUNTIME_DIR=$runtime"
+    rc2=$?
+    out2="$RUN_OUT"
+    if [ "$rc1" = 0 ] && [ "$rc2" = 0 ]; then
+        log "systemd user manager: Plasma uses the local PipeWire server ($local_srv)"
+        return 0
+    fi
+    log "systemctl --user audio env cleanup rc=$rc1/$rc2: $(short "$(printf '%s %s' "$out1" "$out2" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')" 120)"
+    return 1
+}
 
-def stop_stale_plasma(reason):
-    """Stop old Plasma user units and processes before a start attempt."""
-    if shutil.which("systemctl"):
-        rc, out = run_cmd(["systemctl", "--user", "stop"] + list(STALE_UNITS), 30)
-        if out:
-            log("%s: stopped old Plasma units (rc=%s): %s" % (reason, rc, short(out)))
-        else:
-            log("%s: stopped old Plasma units (rc=%s)" % (reason, rc))
-        run_cmd(["systemctl", "--user", "reset-failed"], 15)
-    else:
-        log("%s: systemctl is not available" % reason)
-    kill_leftovers()
+session_env() {
+    local key runtime candidate updater names=() rc
+    if [ -z "${XDG_CURRENT_DESKTOP:-}" ]; then export XDG_CURRENT_DESKTOP="KDE"; fi
+    if [ -z "${XDG_SESSION_DESKTOP:-}" ]; then export XDG_SESSION_DESKTOP="KDE"; fi
+    if [ -z "${KDE_FULL_SESSION:-}" ]; then export KDE_FULL_SESSION="true"; fi
+    if [ -z "${KDE_SESSION_VERSION:-}" ]; then export KDE_SESSION_VERSION="5"; fi
+    runtime="${XDG_RUNTIME_DIR:-}"
+    if [ -z "$runtime" ]; then
+        candidate="/run/user/$(id -u)"
+        if [ -d "$candidate" ]; then
+            export XDG_RUNTIME_DIR="$candidate"
+            runtime="$candidate"
+            log "set XDG_RUNTIME_DIR to $candidate"
+        else
+            log "warning: session variable XDG_RUNTIME_DIR is empty"
+        fi
+    fi
+    clean_audio_env || true
+    for key in DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
+        local val=""
+        case "$key" in
+            DISPLAY) val="${DISPLAY:-}" ;;
+            XAUTHORITY) val="${XAUTHORITY:-}" ;;
+            DBUS_SESSION_BUS_ADDRESS) val="${DBUS_SESSION_BUS_ADDRESS:-}" ;;
+        esac
+        if [ -z "$val" ]; then
+            log "warning: session variable $key is empty"
+        fi
+    done
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "$runtime" ] && [ -e "$runtime/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+        log "set DBUS_SESSION_BUS_ADDRESS to the user bus"
+    fi
+    updater="$(command -v dbus-update-activation-environment 2>/dev/null)" || updater=""
+    if [ -n "$updater" ]; then
+        names=(DISPLAY XAUTHORITY XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+               XDG_SESSION_DESKTOP KDE_FULL_SESSION KDE_SESSION_VERSION DBUS_SESSION_BUS_ADDRESS)
+        run_cmd 10 "$updater" --systemd "${names[@]}"
+        rc=$?
+        if [ "$rc" != 0 ]; then
+            log "dbus-update-activation-environment rc=$rc: $(short "$RUN_OUT" 120)"
+        fi
+    fi
+    sync_systemd_env || true
+}
 
+force_classic_boot() {
+    local cfg="$CONFIG_DIR/startkderc" text new
+    mkdir -p "$CONFIG_DIR" "$STATE_DIR" 2>/dev/null || return 0
+    text="$(read_text "$cfg")"
+    new="$(set_ini_key "$text" "General" "systemdBoot" "false")"
+    if [ "$new" != "$text" ]; then
+        if [ ! -e "$CLASSIC_MARKER" ]; then
+            if [ -f "$cfg" ]; then
+                cp -f "$cfg" "$BACKUP_STARTKDERC" 2>/dev/null || true
+            fi
+            if [ -f "$cfg" ]; then
+                printf 'had-file=1\n' > "$CLASSIC_MARKER" 2>/dev/null || true
+            else
+                printf 'had-file=0\n' > "$CLASSIC_MARKER" 2>/dev/null || true
+            fi
+        fi
+        write_text "$cfg" "$new
+"
+    fi
+    log "startkderc written for classic boot"
+}
 
-def sync_systemd_env(env):
-    """Give systemd --user units this session's DISPLAY and XAUTHORITY.
+disable_compositing() {
+    local changed=0 name path text new
+    for name in kwinrc kwin_x11rc; do
+        path="$CONFIG_DIR/$name"
+        text="$(read_text "$path")"
+        new="$(set_ini_key "$text" "Compositing" "Enabled" "false")"
+        if [ "$new" != "$text" ]; then
+            write_text "$path" "$new
+"
+            changed=1
+        fi
+    done
+    if [ "$changed" = 1 ]; then
+        mkdir -p "$STATE_DIR" 2>/dev/null || true
+        printf 'compositing off for the retry login\n' > "$COMPOSITING_MARKER" 2>/dev/null || true
+    fi
+    log "KWin compositing disabled for the next attempt"
+}
 
-    The user manager keeps the environment of the first login of the user.
-    When Chrome Remote Desktop starts a session at boot (display :20), a
-    later login on the screen (display :0) can still start the Plasma user
-    units on :20. Then kwin_x11 and plasmashell run on the hidden remote
-    display and the screen shows no Plasma desktop (Hotfix 56).
-    """
-    tool = shutil.which("systemctl")
-    if not tool:
-        return False
-    pairs = []
-    for key in ("DISPLAY", "XAUTHORITY"):
-        value = env.get(key) or ""
-        if value:
-            pairs.append("%s=%s" % (key, value))
-    if not pairs:
-        return False
-    rc, out = run_cmd([tool, "--user", "set-environment"] + pairs, 10)
-    if rc == 0:
-        log("systemd user manager set to %s" % " ".join(pairs))
-        return True
-    log("systemctl --user set-environment rc=%s: %s" % (rc, short(out, 120)))
-    return False
+restore_retry_settings() {
+    local cfg="$CONFIG_DIR/startkderc" had_file name path text new restored
+    if [ -e "$CLASSIC_MARKER" ]; then
+        had_file=1
+        if grep -q 'had-file=0' "$CLASSIC_MARKER" 2>/dev/null; then
+            had_file=0
+        fi
+        if [ "$had_file" = 1 ] && [ -f "$BACKUP_STARTKDERC" ]; then
+            if cp -f "$BACKUP_STARTKDERC" "$cfg" 2>/dev/null; then
+                log "restored ~/.config/startkderc from the last retry login"
+            fi
+        elif [ "$had_file" = 0 ] && [ -e "$cfg" ]; then
+            if rm -f "$cfg" 2>/dev/null; then
+                log "removed the retry classic-boot startkderc"
+            fi
+        fi
+        rm -f "$CLASSIC_MARKER" 2>/dev/null || true
+        rm -f "$BACKUP_STARTKDERC" 2>/dev/null || true
+    fi
+    if [ -e "$COMPOSITING_MARKER" ]; then
+        restored=0
+        for name in kwinrc kwin_x11rc; do
+            path="$CONFIG_DIR/$name"
+            text="$(read_text "$path")"
+            new="$(set_ini_key "$text" "Compositing" "Enabled" "true")"
+            if [ "$(ini_value "$new" "Compositing" "OpenGLIsUnsafe")" = "true" ]; then
+                new="$(set_ini_key "$new" "Compositing" "OpenGLIsUnsafe" "false")"
+            fi
+            if [ "$new" != "$text" ]; then
+                write_text "$path" "$new
+"
+                restored=1
+            fi
+        done
+        rm -f "$COMPOSITING_MARKER" 2>/dev/null || true
+        if [ "$restored" = 1 ]; then
+            log "KWin compositing enabled again after the last retry login"
+        fi
+    fi
+}
 
-
-def clean_audio_env(env):
-    """Make Plasma use the local PipeWire server, not CRD's audio server (Hotfix 57).
-
-    Chrome Remote Desktop sets PULSE_RUNTIME_PATH=/run/user/UID/crd_audio,
-    PULSE_SINK=chrome_remote_desktop_session, PIPEWIRE_REMOTE and more in
-    the systemd user manager (systemctl --user import-environment). Plasma
-    core processes run as systemd user units, so plasma-pa connected to the
-    CRD server (hardware.audio disabled) and showed "No output or input
-    devices found". Remove the CRD variables from this session and from the
-    systemd user manager, and point PULSE_SERVER at the local socket.
-    """
-    for key in CRD_AUDIO_VARS:
-        env.pop(key, None)
-    runtime = env.get("XDG_RUNTIME_DIR", "")
-    if not runtime:
-        return False
-    local = "unix:%s/pulse/native" % runtime
-    env["PULSE_SERVER"] = local
-    tool = shutil.which("systemctl")
-    if not tool:
-        return False
-    names = [key for key in CRD_AUDIO_VARS if key != "PULSE_SERVER"]
-    rc1, out1 = run_cmd([tool, "--user", "unset-environment"] + names, 10)
-    rc2, out2 = run_cmd([tool, "--user", "set-environment",
-                         "PULSE_SERVER=" + local, "XDG_RUNTIME_DIR=" + runtime], 10)
-    if rc1 == 0 and rc2 == 0:
-        log("systemd user manager: Plasma uses the local PipeWire server (%s)" % local)
-        return True
-    log("systemctl --user audio env cleanup rc=%s/%s: %s"
-        % (rc1, rc2, short((out1 + " " + out2).strip(), 120)))
-    return False
-
-
-def session_env():
-    env = os.environ.copy()
-    env.setdefault("XDG_CURRENT_DESKTOP", "KDE")
-    env.setdefault("XDG_SESSION_DESKTOP", "KDE")
-    env.setdefault("KDE_FULL_SESSION", "true")
-    env.setdefault("KDE_SESSION_VERSION", "5")
-    runtime = env.get("XDG_RUNTIME_DIR", "")
-    if not runtime:
-        candidate = "/run/user/%d" % os.getuid()
-        if os.path.isdir(candidate):
-            env["XDG_RUNTIME_DIR"] = candidate
-            runtime = candidate
-            log("set XDG_RUNTIME_DIR to %s" % candidate)
-        else:
-            log("warning: session variable XDG_RUNTIME_DIR is empty")
-    clean_audio_env(env)
-    for key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
-        if key not in env or not env[key]:
-            log("warning: session variable %s is empty" % key)
-    if (not env.get("DBUS_SESSION_BUS_ADDRESS") and runtime
-            and os.path.exists(os.path.join(runtime, "bus"))):
-        env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=%s/bus" % runtime
-        log("set DBUS_SESSION_BUS_ADDRESS to the user bus")
-    # Make sure D-Bus activated services and the user systemd units see the
-    # same environment as startplasma-x11 (DISPLAY, XAUTHORITY, ...).
-    updater = shutil.which("dbus-update-activation-environment")
-    if updater:
-        names = ["DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
-                 "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "KDE_FULL_SESSION",
-                 "KDE_SESSION_VERSION", "DBUS_SESSION_BUS_ADDRESS"]
-        rc, out = run_cmd([updater, "--systemd"] + names, 10)
-        if rc != 0:
-            log("dbus-update-activation-environment rc=%s: %s" % (rc, short(out, 120)))
-    sync_systemd_env(env)
-    return env
-
-
-def force_classic_boot():
-    cfg = os.path.join(CONFIG_DIR, "startkderc")
-    try:
-        os.makedirs(CONFIG_DIR, exist_ok=True)
-        os.makedirs(STATE_DIR, exist_ok=True)
-    except OSError:
-        return
-    text = read_text(cfg)
-    new = set_ini_key(text, "General", "systemdBoot", "false")
-    if new != text:
-        # Keep the user's startkderc so the next login starts with the
-        # normal boot mode again (restore_retry_settings).
-        if not os.path.exists(CLASSIC_MARKER):
-            try:
-                if os.path.exists(cfg):
-                    with open(cfg, "rb") as fh:
-                        data = fh.read()
-                    with open(BACKUP_STARTKDERC, "wb") as fh:
-                        fh.write(data)
-                with open(CLASSIC_MARKER, "w", encoding="utf-8") as fh:
-                    fh.write("had-file=%d\n" % (1 if os.path.exists(cfg) else 0))
-            except OSError:
-                pass
-        write_text(cfg, new)
-    log("startkderc written for classic boot")
-
-
-def disable_compositing():
-    changed = False
-    for name in ("kwinrc", "kwin_x11rc"):
-        path = os.path.join(CONFIG_DIR, name)
-        text = read_text(path)
-        new = set_ini_key(text, "Compositing", "Enabled", "false")
-        if new != text:
-            write_text(path, new)
-            changed = True
-    if changed:
-        try:
-            os.makedirs(STATE_DIR, exist_ok=True)
-            with open(COMPOSITING_MARKER, "w", encoding="utf-8") as fh:
-                fh.write("compositing off for the retry login\n")
-        except OSError:
-            pass
-    log("KWin compositing disabled for the next attempt")
-
-
-def restore_retry_settings():
-    """Undo the retry settings (classic boot, compositing off) of an
-    earlier login, so every login starts with the normal boot mode and
-    KWin compositing on again."""
-    cfg = os.path.join(CONFIG_DIR, "startkderc")
-    if os.path.exists(CLASSIC_MARKER):
-        had_file = True
-        try:
-            had_file = "had-file=0" not in read_text(CLASSIC_MARKER)
-        except OSError:
-            pass
-        try:
-            if had_file and os.path.exists(BACKUP_STARTKDERC):
-                with open(BACKUP_STARTKDERC, "rb") as fh:
-                    data = fh.read()
-                with open(cfg, "wb") as fh:
-                    fh.write(data)
-                log("restored ~/.config/startkderc from the last retry login")
-            elif not had_file and os.path.exists(cfg):
-                os.unlink(cfg)
-                log("removed the retry classic-boot startkderc")
-            os.unlink(CLASSIC_MARKER)
-            if os.path.exists(BACKUP_STARTKDERC):
-                os.unlink(BACKUP_STARTKDERC)
-        except OSError:
-            pass
-    if os.path.exists(COMPOSITING_MARKER):
-        try:
-            restored = False
-            for name in ("kwinrc", "kwin_x11rc"):
-                path = os.path.join(CONFIG_DIR, name)
-                text = read_text(path)
-                new = set_ini_key(text, "Compositing", "Enabled", "true")
-                if ini_value(new, "Compositing", "OpenGLIsUnsafe") == "true":
-                    new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
-                if new != text:
-                    write_text(path, new)
-                    restored = True
-            os.unlink(COMPOSITING_MARKER)
-            if restored:
-                log("KWin compositing enabled again after the last retry login")
-        except OSError:
-            pass
-
-
-def cleanup_legacy_retry_settings():
-    """Undo the retry settings that sabyOS 1.6.0.50 left without a marker.
-
-    1.6.0.50 wrote [General] systemdBoot=false to startkderc and
-    [Compositing] Enabled=false to kwinrc/kwin_x11rc for its retry
-    attempts and wrote no marker. 1.6.0.51 restored only settings with a
-    marker, so classic boot and KWin compositing off stayed on every
-    login (slow Plasma, low frame rate). Undo these old leftovers once;
-    after the marker a later choice of the user is kept.
-    """
-    if os.path.exists(LEGACY_CLEANUP_MARKER):
-        return []
-    changed = []
-    cfg = os.path.join(CONFIG_DIR, "startkderc")
-    text = read_text(cfg)
-    if text and ini_value(text, "General", "systemdBoot") == "false":
-        new = remove_ini_key(text, "General", "systemdBoot")
-        keep = [ln for ln in new.splitlines()
-                if ln.strip() not in ("", "[General]")]
-        try:
-            if keep:
-                write_text(cfg, new)
-            else:
-                os.unlink(cfg)
-            changed.append("startkderc: classic boot")
-        except OSError:
-            pass
-    for name in ("kwinrc", "kwin_x11rc"):
-        path = os.path.join(CONFIG_DIR, name)
-        text = read_text(path)
-        if not text:
+cleanup_legacy_retry_settings() {
+    local changed=() cfg text new keep name path restored
+    [ -e "$LEGACY_CLEANUP_MARKER" ] && return 0
+    cfg="$CONFIG_DIR/startkderc"
+    text="$(read_text "$cfg")"
+    if [ -n "$text" ] && [ "$(ini_value "$text" "General" "systemdBoot")" = "false" ]; then
+        new="$(remove_ini_key "$text" "General" "systemdBoot")"
+        keep="$(printf '%s\n' "$new" | grep -v '^[[:space:]]*$' | grep -vx '\[General\]' | head -n 1)"
+        if [ -n "$keep" ]; then
+            if write_text "$cfg" "$new
+"; then
+                changed+=("startkderc: classic boot")
+            fi
+        else
+            if rm -f "$cfg" 2>/dev/null; then
+                changed+=("startkderc: classic boot")
+            fi
+        fi
+    fi
+    for name in kwinrc kwin_x11rc; do
+        path="$CONFIG_DIR/$name"
+        text="$(read_text "$path")"
+        [ -n "$text" ] || continue
+        if [ "$(ini_value "$text" "Compositing" "Enabled")" != "false" ] && \
+           [ "$(ini_value "$text" "Compositing" "OpenGLIsUnsafe")" != "true" ]; then
             continue
-        if (ini_value(text, "Compositing", "Enabled") != "false"
-                and ini_value(text, "Compositing", "OpenGLIsUnsafe") != "true"):
+        fi
+        new="$(set_ini_key "$text" "Compositing" "Enabled" "true")"
+        if [ "$(ini_value "$new" "Compositing" "OpenGLIsUnsafe")" = "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "OpenGLIsUnsafe" "false")"
+        fi
+        if [ "$new" != "$text" ] && write_text "$path" "$new
+"; then
+            changed+=("$name: KWin compositing on")
+        fi
+    done
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    local joined="nothing"
+    if [ "${#changed[@]}" -gt 0 ]; then
+        joined="$(printf '%s\n' "${changed[@]}" | paste -sd, - | sed 's/,/, /g')"
+    fi
+    printf 'old retry settings cleaned: %s\n' "$joined" > "$LEGACY_CLEANUP_MARKER" 2>/dev/null || true
+    if [ "${#changed[@]}" -gt 0 ]; then
+        log "old retry settings from 1.6.0.50 fixed: $joined"
+    else
+        log "no old 1.6.0.50 retry settings found"
+    fi
+    return 0
+}
+
+cleanup_legacy_xrender_settings() {
+    local changed=() name path text new backend glcore unsafe joined
+    [ -e "$LEGACY_XRENDER_MARKER" ] && return 0
+    for name in kwinrc kwin_x11rc; do
+        path="$CONFIG_DIR/$name"
+        text="$(read_text "$path")"
+        [ -n "$text" ] || continue
+        backend="$(ini_value "$text" "Compositing" "Backend" | tr 'A-Z' 'a-z')"
+        glcore="$(ini_value "$text" "Compositing" "GLCore" | tr 'A-Z' 'a-z')"
+        unsafe="$(ini_value "$text" "Compositing" "OpenGLIsUnsafe" | tr 'A-Z' 'a-z')"
+        if [ "$backend" != "xrender" ] && [ "$glcore" != "false" ] && [ "$unsafe" != "true" ]; then
             continue
-        new = set_ini_key(text, "Compositing", "Enabled", "true")
-        if ini_value(new, "Compositing", "OpenGLIsUnsafe") == "true":
-            new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
-        if new != text and write_text(path, new):
-            changed.append("%s: KWin compositing on" % name)
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(LEGACY_CLEANUP_MARKER, "w", encoding="utf-8") as fh:
-            fh.write("old retry settings cleaned: %s\n"
-                     % (", ".join(changed) or "nothing"))
-    except OSError:
-        pass
-    if changed:
-        log("old retry settings from 1.6.0.50 fixed: %s" % ", ".join(changed))
-    else:
-        log("no old 1.6.0.50 retry settings found")
-    return changed
+        fi
+        new="$text"
+        if [ "$backend" = "xrender" ]; then
+            new="$(set_ini_key "$new" "Compositing" "Backend" "OpenGL")"
+        fi
+        if [ "$glcore" = "false" ] || [ "$(ini_value "$new" "Compositing" "GLCore")" = "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "GLCore" "false")"
+        fi
+        if [ "$unsafe" = "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "OpenGLIsUnsafe" "false")"
+        fi
+        if [ "$(ini_value "$new" "Compositing" "Enabled")" != "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "Enabled" "true")"
+        fi
+        if [ "$(ini_value "$new" "Compositing" "AllowTearing")" != "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "AllowTearing" "true")"
+        fi
+        if [ "$(ini_value "$new" "Compositing" "UnredirectFullscreen")" != "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "UnredirectFullscreen" "true")"
+        fi
+        if [ "$new" != "$text" ] && write_text "$path" "$new
+"; then
+            changed+=("$name: KWin OpenGL compositing")
+        fi
+    done
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    joined="nothing"
+    if [ "${#changed[@]}" -gt 0 ]; then
+        joined="$(printf '%s\n' "${changed[@]}" | paste -sd, - | sed 's/,/, /g')"
+    fi
+    printf 'old XRender settings cleaned: %s\n' "$joined" > "$LEGACY_XRENDER_MARKER" 2>/dev/null || true
+    if [ "${#changed[@]}" -gt 0 ]; then
+        log "old low-RAM XRender settings fixed: $joined"
+    else
+        log "no old low-RAM XRender settings found"
+    fi
+    return 0
+}
 
+cleanup_glcore_settings() {
+    local changed=() name path text new joined
+    [ -e "$GLCORE_CLEANUP_MARKER" ] && return 0
+    for name in kwinrc kwin_x11rc; do
+        path="$CONFIG_DIR/$name"
+        text="$(read_text "$path")"
+        [ -n "$text" ] || continue
+        [ "$(ini_value "$text" "Compositing" "GLCore")" = "true" ] || continue
+        new="$(set_ini_key "$text" "Compositing" "GLCore" "false")"
+        if [ "$(ini_value "$new" "Compositing" "UnredirectFullscreen")" != "true" ]; then
+            new="$(set_ini_key "$new" "Compositing" "UnredirectFullscreen" "true")"
+        fi
+        if [ "$new" != "$text" ] && write_text "$path" "$new
+"; then
+            changed+=("$name: KWin OpenGL compatibility profile")
+        fi
+    done
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    joined="nothing"
+    if [ "${#changed[@]}" -gt 0 ]; then
+        joined="$(printf '%s\n' "${changed[@]}" | paste -sd, - | sed 's/,/, /g')"
+    fi
+    printf 'old GLCore=true settings cleaned: %s\n' "$joined" > "$GLCORE_CLEANUP_MARKER" 2>/dev/null || true
+    if [ "${#changed[@]}" -gt 0 ]; then
+        log "old GLCore=true settings fixed: $joined"
+    else
+        log "no old GLCore=true settings found"
+    fi
+    return 0
+}
 
-def cleanup_legacy_xrender_settings():
-    """Move KWin back to OpenGL when old sabyOS low-RAM settings set XRender.
+start_audio() {
+    local rc
+    if [ ! -f "$AUDIO_USER" ] || [ ! -x "$AUDIO_USER" ]; then
+        return 1
+    fi
+    timeout 25 "$AUDIO_USER" --local >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" = 124 ]; then
+        log "sabyos-audio-user is still running after 25 seconds; starting Plasma"
+        return 1
+    fi
+    log "sabyos-audio-user finished before Plasma (rc=$rc)"
+    [ "$rc" = 0 ]
+}
 
-    sabyos-lowram wrote Backend=XRender, GLCore=false and
-    OpenGLIsUnsafe=true to ~/.config/kwinrc on 8 GB machines. XRender
-    composites on the CPU, so Plasma was slow with a low frame rate
-    (Hotfix 54/56). Set the OpenGL backend again once (GLCore=false is
-    KWin's default compatibility profile); after the marker a later
-    choice of the user is kept.
-    """
-    if os.path.exists(LEGACY_XRENDER_MARKER):
-        return []
-    changed = []
-    for name in ("kwinrc", "kwin_x11rc"):
-        path = os.path.join(CONFIG_DIR, name)
-        text = read_text(path)
-        if not text:
-            continue
-        backend = (ini_value(text, "Compositing", "Backend") or "").lower()
-        glcore = (ini_value(text, "Compositing", "GLCore") or "").lower()
-        unsafe = (ini_value(text, "Compositing", "OpenGLIsUnsafe") or "").lower()
-        if backend != "xrender" and glcore != "false" and unsafe != "true":
-            continue
-        new = text
-        if backend == "xrender":
-            new = set_ini_key(new, "Compositing", "Backend", "OpenGL")
-        if glcore == "false" or ini_value(new, "Compositing", "GLCore") == "true":
-            new = set_ini_key(new, "Compositing", "GLCore", "false")
-        if unsafe == "true":
-            new = set_ini_key(new, "Compositing", "OpenGLIsUnsafe", "false")
-        if ini_value(new, "Compositing", "Enabled") != "true":
-            new = set_ini_key(new, "Compositing", "Enabled", "true")
-        if ini_value(new, "Compositing", "AllowTearing") != "true":
-            new = set_ini_key(new, "Compositing", "AllowTearing", "true")
-        if ini_value(new, "Compositing", "UnredirectFullscreen") != "true":
-            new = set_ini_key(new, "Compositing", "UnredirectFullscreen", "true")
-        if new != text and write_text(path, new):
-            changed.append("%s: KWin OpenGL compositing" % name)
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(LEGACY_XRENDER_MARKER, "w", encoding="utf-8") as fh:
-            fh.write("old XRender settings cleaned: %s\n"
-                     % (", ".join(changed) or "nothing"))
-    except OSError:
-        pass
-    if changed:
-        log("old low-RAM XRender settings fixed: %s" % ", ".join(changed))
-    else:
-        log("no old low-RAM XRender settings found")
-    return changed
+stop_attempt() {
+    local pid="$1" timeout_ms="${2:-10000}" deadline
+    kill -TERM "$pid" 2>/dev/null || true
+    deadline=$(( $(now_ms) + timeout_ms ))
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$(now_ms)" -ge "$deadline" ]; then
+            break
+        fi
+        sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+    wait "$pid" 2>/dev/null || true
+}
 
+core_names() {
+    local out=""
+    if [ "$KSMS_UP" = 1 ]; then out="ksmserver"; fi
+    if [ "$KWIN_UP" = 1 ]; then
+        if [ -n "$out" ]; then out="$out, "; fi
+        out="${out}kwin_x11"
+    fi
+    if [ "$SHELL_UP" = 1 ]; then
+        if [ -n "$out" ]; then out="$out, "; fi
+        out="${out}plasmashell"
+    fi
+    printf '%s' "$out"
+}
 
-def cleanup_glcore_settings():
-    """Use KWin's default OpenGL compatibility profile (Hotfix 56).
+missing_names() {
+    local out=""
+    if [ "$KSMS_UP" = 0 ]; then out="ksmserver"; fi
+    if [ "$KWIN_UP" = 0 ]; then
+        if [ -n "$out" ]; then out="$out, "; fi
+        out="${out}kwin_x11"
+    fi
+    if [ "$SHELL_UP" = 0 ]; then
+        if [ -n "$out" ]; then out="$out, "; fi
+        out="${out}plasmashell"
+    fi
+    printf '%s' "$out"
+}
 
-    Hotfix 54 set GLCore=true in kwinrc. Some X11 drivers start KWin only
-    with the compatibility profile; the KDE default is GLCore=false. Set it
-    back once; after the marker a later choice of the user is kept. Also
-    turn on fullscreen unredirecting so games get the full frame rate.
-    """
-    if os.path.exists(GLCORE_CLEANUP_MARKER):
-        return []
-    changed = []
-    for name in ("kwinrc", "kwin_x11rc"):
-        path = os.path.join(CONFIG_DIR, name)
-        text = read_text(path)
-        if not text:
-            continue
-        if ini_value(text, "Compositing", "GLCore") != "true":
-            continue
-        new = set_ini_key(text, "Compositing", "GLCore", "false")
-        if ini_value(new, "Compositing", "UnredirectFullscreen") != "true":
-            new = set_ini_key(new, "Compositing", "UnredirectFullscreen", "true")
-        if new != text and write_text(path, new):
-            changed.append("%s: KWin OpenGL compatibility profile" % name)
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(GLCORE_CLEANUP_MARKER, "w", encoding="utf-8") as fh:
-            fh.write("old GLCore=true settings cleaned: %s\n"
-                     % (", ".join(changed) or "nothing"))
-    except OSError:
-        pass
-    if changed:
-        log("old GLCore=true settings fixed: %s" % ", ".join(changed))
-    else:
-        log("no old GLCore=true settings found")
-    return changed
-
-
-def start_audio(env):
-    """Start the PipeWire sound stack before Plasma (Hotfix 53/57).
-
-    sabyos-audio-user --local stops PulseAudio, masks its user units, turns
-    off PulseAudio autospawn, removes the Chrome Remote Desktop audio
-    variables from the session and the systemd user manager, and starts
-    PipeWire. Wait for it to finish before startplasma-x11 runs: when it
-    ran in the background, plasma-pa could connect first and start the
-    PulseAudio daemon itself. Then Plasma showed "No output or input
-    devices found". The helper waits at most about 12 seconds for PipeWire;
-    stop it after 25 seconds.
-    """
-    helper = AUDIO_USER
-    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
-        return False
-    try:
-        res = subprocess.run([helper, "--local"], env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             timeout=25)
-        log("sabyos-audio-user finished before Plasma (rc=%s)" % res.returncode)
-        return res.returncode == 0
-    except subprocess.TimeoutExpired:
-        log("sabyos-audio-user is still running after 25 seconds; starting Plasma")
-        return False
-    except OSError as exc:
-        log("could not start sabyos-audio-user: %s" % exc)
-        return False
-
-
-def stop_attempt(proc, timeout=10):
-    """Stop startplasma-x11 (and the session it started) for a retry."""
-    proc.terminate()
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-
-
-def core_names(health):
-    return [name for name, up in zip(CORE_PROCESSES, health) if up]
-
-
-def missing_names(health):
-    return [name for name, up in zip(CORE_PROCESSES, health) if not up]
-
-
-def run_attempt(label, env):
-    """Run startplasma-x11 and watch the Plasma core processes.
-
-    Returns (rc, elapsed, saw_plasma). rc 125 means the wrapper stopped an
-    incomplete or broken session itself.
-    """
-    if not (os.path.isfile(START) and os.access(START, os.X_OK)):
-        log("startplasma-x11 is missing at %s" % START)
-        return 127, 0.0, False
-    log("=== Plasma start attempt: %s ===" % label)
-    started = time.monotonic()
-    rc = None
-    seen = set()
-    all_up = False
-    missing_since = None
-    try:
-        with open(LOG_PATH, "ab") as log_fh:
-            log_fh.write(("\n=== startplasma-x11 (%s) ===\n" % label).encode())
-            log_fh.flush()
-            proc = subprocess.Popen([START], stdin=subprocess.DEVNULL,
-                                    stdout=log_fh, stderr=log_fh, cwd=HOME,
-                                    env=env, close_fds=True)
-            next_check = started + WATCHDOG_SECONDS
-            while True:
-                rc = proc.poll()
-                if rc is not None:
-                    break
-                now = time.monotonic()
-                health = session_health()
-                for name, up in zip(CORE_PROCESSES, health):
-                    if up and name not in seen:
-                        seen.add(name)
-                        log("attempt %s: %s started (%.1f s after the start)"
-                            % (label, name, now - started))
-                up_count = len(core_names(health))
-                if up_count == len(CORE_PROCESSES) and not all_up:
-                    all_up = True
-                    log("attempt %s: Plasma core processes are running (%.1f s after the start)"
-                        % (label, now - started))
-                if all_up:
-                    # The session was fully up. A crashed core process (for
-                    # example plasmashell restarted by systemd) gets time to
-                    # come back. When ksmserver is gone the session ends.
-                    if not health[0]:
-                        missing_since = None
-                    elif up_count < len(CORE_PROCESSES):
-                        missing = missing_names(health)
-                        if missing_since is None:
-                            missing_since = now
-                            log("attempt %s: %s stopped (%.0f s after the start); waiting to come back"
-                                % (label, ", ".join(missing), now - started))
-                        elif now - missing_since >= HEALTH_SECONDS:
-                            log("attempt %s: %s did not come back in %g seconds; "
-                                "stopping the broken Plasma session"
-                                % (label, ", ".join(missing), HEALTH_SECONDS))
-                            diagnostics("attempt %s broken" % label)
-                            copy_user_journal("attempt " + label)
-                            stop_attempt(proc)
-                            stop_stale_plasma("after broken session (%s)" % label)
-                            return 125, now - started, True
-                    else:
-                        missing_since = None
-                elif up_count > 0:
-                    # Some Plasma processes run but not all: startup is still
-                    # in progress (kcminit, kded5, kwin_x11, ksmserver and
-                    # plasmashell start one after the other). Give it the
-                    # full startup time before the attempt is called broken.
-                    if now - started >= STARTUP_TIMEOUT:
-                        log("attempt %s: Plasma did not finish starting after %.0f seconds"
-                            " (running: %s; missing: %s); stopping the broken Plasma session"
-                            % (label, now - started, ", ".join(core_names(health)) or "none",
-                               ", ".join(missing_names(health))))
-                        diagnostics("attempt %s incomplete" % label)
-                        copy_user_journal("attempt " + label)
-                        stop_attempt(proc)
-                        stop_stale_plasma("after incomplete session (%s)" % label)
-                        return 125, now - started, True
-                elif now >= next_check:
-                    if plasma_process_running():
-                        next_check = now + 30.0
-                    else:
-                        log("attempt %s: startplasma-x11 is still running after %.0f seconds "
-                            "but no Plasma process started; stopping it"
-                            % (label, now - started))
-                        stop_attempt(proc)
-                        rc = 124
-                        break
-                time.sleep(POLL_SECONDS)
-    except OSError as exc:
-        log("attempt %s could not start startplasma-x11: %s" % (label, exc))
-        return 1, 0.0, False
-    elapsed = time.monotonic() - started
-    log("attempt %s: startplasma-x11 exited with code %s after %.1f seconds"
-        % (label, rc, elapsed))
-    return rc, elapsed, bool(seen)
-
-
-def wait_for_session(label):
-    """Wait while Plasma runs. Return 'ok', 'broken' or 'ended'."""
-    started = time.monotonic()
-    log("Plasma is running (%s); waiting for the session to end" % label)
-    missing_since = None
-    ksms_gone_since = None
-    while plasma_process_running():
-        time.sleep(POLL_SECONDS)
-        now = time.monotonic()
-        ksms, kwin, shell = session_health()
-        if not ksms:
-            # ksmserver is gone: logout or a crash of the session manager.
-            # Do not wait forever for leftover processes and do not start
-            # another session while the old one is still closing.
-            if ksms_gone_since is None:
-                ksms_gone_since = now
-            elif now - ksms_gone_since >= KSMS_GONE_SECONDS:
-                break
-            continue
-        ksms_gone_since = None
-        missing = missing_names((ksms, kwin, shell))
-        if missing:
-            if missing_since is None:
-                missing_since = now
-                log("warning: %s is not running (%.0f s after start)"
-                    % (", ".join(missing), now - started))
-            elif now - missing_since >= HEALTH_SECONDS:
-                log("%s did not come back in %g seconds; stopping the broken Plasma session"
-                    % (", ".join(missing), HEALTH_SECONDS))
-                diagnostics("session %s broken" % label)
-                copy_user_journal("attempt " + label)
-                stop_stale_plasma("after broken session (%s)" % label)
-                return "broken"
-        else:
-            missing_since = None
-    lived = time.monotonic() - started
-    log("Plasma session ended after %.1f seconds (%s)" % (lived, label))
-    return "ok" if lived >= MIN_SESSION_SECONDS else "ended"
-
-
-def main():
-    log("Plasma session wrapper start (uid=%s display=%s wayland=%s session=%s)"
-        % (os.getuid(), os.environ.get("DISPLAY") or "?", os.environ.get("WAYLAND_DISPLAY") or "-",
-           os.environ.get("XDG_SESSION_DESKTOP") or "?"))
-    env = session_env()
-    restore_retry_settings()
-    cleanup_legacy_retry_settings()
-    cleanup_legacy_xrender_settings()
-    cleanup_glcore_settings()
-    start_audio(env)
-    ensure_ksplash_engine()
-    diagnostics("before first start")
-    stop_stale_plasma("before first start")
-    software_env = dict(env)
-    software_env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    software_env["KWIN_COMPOSE"] = "N"
-    attempts = (
-        ("default", env, None),
-        ("classic boot", env, force_classic_boot),
-        ("classic boot, compositing off", env, disable_compositing),
-        ("classic boot, compositing off, software OpenGL", software_env, None),
-    )
-    last_rc = 1
-    for index, (label, attempt_env, prepare) in enumerate(attempts):
-        if index > 0:
-            stop_stale_plasma("before " + label)
-            if prepare:
-                prepare()
-        rc, elapsed, saw_plasma = run_attempt(label, attempt_env)
-        last_rc = rc
-        time.sleep(RETRY_PAUSE)
-        if rc == 125:
-            log("Plasma session (%s) was broken; trying the next mode" % label)
-            continue
-        if plasma_process_running():
-            result = wait_for_session(label)
-            if result == "ok":
+run_attempt() {
+    local label="$1"
+    ATTEMPT_RC=1
+    ATTEMPT_MS=0
+    ATTEMPT_SAW=0
+    if [ ! -f "$START" ] || [ ! -x "$START" ]; then
+        log "startplasma-x11 is missing at $START"
+        ATTEMPT_RC=127
+        ATTEMPT_MS=0
+        ATTEMPT_SAW=0
+        return 0
+    fi
+    log "=== Plasma start attempt: $label ==="
+    local started pid rc next_check now saw_any=0 all_up=0 missing_since=-1
+    local seen_ksms=0 seen_kwin=0 seen_shell=0 up_count
+    started="$(now_ms)"
+    next_check=$((started + WATCHDOG_MS))
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    printf '\n=== startplasma-x11 (%s) ===\n' "$label" >> "$LOG_PATH" 2>/dev/null || true
+    (
+        cd "$HOME_DIR" 2>/dev/null || true
+        exec "$START"
+    ) >> "$LOG_PATH" 2>&1 </dev/null &
+    pid=$!
+    while :; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" 2>/dev/null
+            rc=$?
+            break
+        fi
+        now="$(now_ms)"
+        session_health
+        if [ "$KSMS_UP" = 1 ] && [ "$seen_ksms" = 0 ]; then
+            seen_ksms=1
+            saw_any=1
+            log "attempt $label: ksmserver started ($(fmt_s $((now - started))) s after the start)"
+        fi
+        if [ "$KWIN_UP" = 1 ] && [ "$seen_kwin" = 0 ]; then
+            seen_kwin=1
+            saw_any=1
+            log "attempt $label: kwin_x11 started ($(fmt_s $((now - started))) s after the start)"
+        fi
+        if [ "$SHELL_UP" = 1 ] && [ "$seen_shell" = 0 ]; then
+            seen_shell=1
+            saw_any=1
+            log "attempt $label: plasmashell started ($(fmt_s $((now - started))) s after the start)"
+        fi
+        up_count=$((KSMS_UP + KWIN_UP + SHELL_UP))
+        if [ "$up_count" = 3 ] && [ "$all_up" = 0 ]; then
+            all_up=1
+            log "attempt $label: Plasma core processes are running ($(fmt_s $((now - started))) s after the start)"
+        fi
+        if [ "$all_up" = 1 ]; then
+            if [ "$KSMS_UP" = 0 ]; then
+                missing_since=-1
+            elif [ "$up_count" -lt 3 ]; then
+                if [ "$missing_since" -lt 0 ]; then
+                    missing_since="$now"
+                    log "attempt $label: $(missing_names) stopped ($(fmt_0 $((now - started))) s after the start); waiting to come back"
+                elif [ $((now - missing_since)) -ge "$HEALTH_MS" ]; then
+                    log "attempt $label: $(missing_names) did not come back in $HEALTH_SECONDS seconds; stopping the broken Plasma session"
+                    diagnostics "attempt $label broken"
+                    copy_user_journal "attempt $label"
+                    stop_attempt "$pid" 10000
+                    stop_stale_plasma "after broken session ($label)"
+                    ATTEMPT_RC=125
+                    ATTEMPT_MS=$((now - started))
+                    ATTEMPT_SAW=1
+                    return 0
+                fi
+            else
+                missing_since=-1
+            fi
+        elif [ "$up_count" -gt 0 ]; then
+            if [ $((now - started)) -ge "$STARTUP_MS" ]; then
+                log "attempt $label: Plasma did not finish starting after $STARTUP_TIMEOUT seconds (running: $(core_names); missing: $(missing_names)); stopping the broken Plasma session"
+                diagnostics "attempt $label incomplete"
+                copy_user_journal "attempt $label"
+                stop_attempt "$pid" 10000
+                stop_stale_plasma "after incomplete session ($label)"
+                ATTEMPT_RC=125
+                ATTEMPT_MS=$((now - started))
+                ATTEMPT_SAW=1
                 return 0
-            if result != "broken":
-                copy_user_journal("attempt " + label)
-            if result == "ended" and elapsed >= EARLY_SECONDS:
-                # A real session that closed (for example logout).
-                return rc
-            log("Plasma session (%s) did not stay up; trying the next mode" % label)
+            fi
+        elif [ "$now" -ge "$next_check" ]; then
+            if plasma_process_running; then
+                next_check=$((now + 30000))
+            else
+                log "attempt $label: startplasma-x11 is still running after $(fmt_0 $((now - started))) seconds but no Plasma process started; stopping it"
+                stop_attempt "$pid" 10000
+                rc=124
+                break
+            fi
+        fi
+        sleep "$POLL_SECONDS"
+    done
+    local elapsed_ms=$(( $(now_ms) - started ))
+    log "attempt $label: startplasma-x11 exited with code $rc after $(fmt_s "$elapsed_ms") seconds"
+    ATTEMPT_RC="$rc"
+    ATTEMPT_MS="$elapsed_ms"
+    if [ "$saw_any" = 1 ]; then ATTEMPT_SAW=1; else ATTEMPT_SAW=0; fi
+    return 0
+}
+
+wait_for_session() {
+    local label="$1" started missing_since=-1 ksms_gone_since=-1 now lived
+    started="$(now_ms)"
+    log "Plasma is running ($label); waiting for the session to end"
+    while plasma_process_running; do
+        sleep "$POLL_SECONDS"
+        now="$(now_ms)"
+        session_health
+        if [ "$KSMS_UP" = 0 ]; then
+            if [ "$ksms_gone_since" -lt 0 ]; then
+                ksms_gone_since="$now"
+            elif [ $((now - ksms_gone_since)) -ge "$KSMS_GONE_MS" ]; then
+                break
+            fi
             continue
-        copy_user_journal("attempt " + label)
-        if saw_plasma and elapsed >= MIN_SESSION_SECONDS:
-            # Plasma ran and the session ended (for example logout).
-            log("Plasma session (%s) ended after %.1f seconds" % (label, elapsed))
-            return rc if rc != 0 else 0
-        if saw_plasma:
-            log("Plasma session (%s) ended after %.1f seconds; trying the next mode"
-                % (label, elapsed))
-        elif elapsed >= EARLY_SECONDS:
-            log("Plasma did not run with %s (startplasma-x11 ran %.0f seconds)" % (label, elapsed))
-        else:
-            log("Plasma exited in less than %.0f seconds without Plasma (%s); trying the next mode"
-                % (EARLY_SECONDS, label))
-    log("Plasma did not stay running. See the log lines above.")
-    return last_rc if last_rc != 0 else 1
+        fi
+        ksms_gone_since=-1
+        if [ "$KWIN_UP" = 0 ] || [ "$SHELL_UP" = 0 ]; then
+            if [ "$missing_since" -lt 0 ]; then
+                missing_since="$now"
+                log "warning: $(missing_names) is not running ($(fmt_0 $((now - started))) s after start)"
+            elif [ $((now - missing_since)) -ge "$HEALTH_MS" ]; then
+                log "$(missing_names) did not come back in $HEALTH_SECONDS seconds; stopping the broken Plasma session"
+                diagnostics "session $label broken"
+                copy_user_journal "attempt $label"
+                stop_stale_plasma "after broken session ($label)"
+                WAIT_RESULT="broken"
+                return 0
+            fi
+        else
+            missing_since=-1
+        fi
+    done
+    lived=$(( $(now_ms) - started ))
+    log "Plasma session ended after $(fmt_s "$lived") seconds ($label)"
+    if [ "$lived" -ge "$MIN_SESSION_MS" ]; then
+        WAIT_RESULT="ok"
+    else
+        WAIT_RESULT="ended"
+    fi
+    return 0
+}
 
+main() {
+    local uid
+    uid="$(id -u)"
+    log "Plasma session wrapper start (uid=$uid display=${DISPLAY:-?} wayland=${WAYLAND_DISPLAY:--} session=${XDG_SESSION_DESKTOP:-?})"
+    session_env
+    restore_retry_settings
+    cleanup_legacy_retry_settings
+    cleanup_legacy_xrender_settings
+    cleanup_glcore_settings
+    start_audio || true
+    ensure_ksplash_engine
+    diagnostics "before first start"
+    stop_stale_plasma "before first start"
+    local labels=("default" "classic boot" "classic boot, compositing off" "classic boot, compositing off, software OpenGL")
+    local last_rc=1 index label rc wait_res
+    local orig_libgl_set=0 orig_kwin_set=0 orig_libgl="" orig_kwin=""
+    if [ "${LIBGL_ALWAYS_SOFTWARE+x}" = x ]; then orig_libgl_set=1; orig_libgl="$LIBGL_ALWAYS_SOFTWARE"; fi
+    if [ "${KWIN_COMPOSE+x}" = x ]; then orig_kwin_set=1; orig_kwin="$KWIN_COMPOSE"; fi
+    for index in 0 1 2 3; do
+        label="${labels[$index]}"
+        if [ "$index" -gt 0 ]; then
+            stop_stale_plasma "before $label"
+            if [ "$index" = 1 ]; then
+                force_classic_boot
+            elif [ "$index" = 2 ]; then
+                disable_compositing
+            fi
+        fi
+        if [ "$index" = 3 ]; then
+            export LIBGL_ALWAYS_SOFTWARE="1"
+            export KWIN_COMPOSE="N"
+        fi
+        run_attempt "$label"
+        rc="$ATTEMPT_RC"
+        if [ "$index" = 3 ]; then
+            if [ "$orig_libgl_set" = 1 ]; then export LIBGL_ALWAYS_SOFTWARE="$orig_libgl"; else unset LIBGL_ALWAYS_SOFTWARE; fi
+            if [ "$orig_kwin_set" = 1 ]; then export KWIN_COMPOSE="$orig_kwin"; else unset KWIN_COMPOSE; fi
+        fi
+        last_rc="$rc"
+        sleep "$RETRY_PAUSE_SECONDS"
+        if [ "$rc" = 125 ]; then
+            log "Plasma session ($label) was broken; trying the next mode"
+            continue
+        fi
+        if plasma_process_running; then
+            wait_for_session "$label"
+            wait_res="$WAIT_RESULT"
+            if [ "$wait_res" = "ok" ]; then
+                return 0
+            fi
+            if [ "$wait_res" != "broken" ]; then
+                copy_user_journal "attempt $label"
+            fi
+            if [ "$wait_res" = "ended" ] && [ "$ATTEMPT_MS" -ge "$EARLY_MS" ]; then
+                return "$rc"
+            fi
+            log "Plasma session ($label) did not stay up; trying the next mode"
+            continue
+        fi
+        copy_user_journal "attempt $label"
+        if [ "$ATTEMPT_SAW" = 1 ] && [ "$ATTEMPT_MS" -ge "$MIN_SESSION_MS" ]; then
+            log "Plasma session ($label) ended after $(fmt_s "$ATTEMPT_MS") seconds"
+            if [ "$rc" != 0 ]; then return "$rc"; fi
+            return 0
+        fi
+        if [ "$ATTEMPT_SAW" = 1 ]; then
+            log "Plasma session ($label) ended after $(fmt_s "$ATTEMPT_MS") seconds; trying the next mode"
+        elif [ "$ATTEMPT_MS" -ge "$EARLY_MS" ]; then
+            log "Plasma did not run with $label (startplasma-x11 ran $(fmt_0 "$ATTEMPT_MS") seconds)"
+        else
+            log "Plasma exited in less than $EARLY_SECONDS seconds without Plasma ($label); trying the next mode"
+        fi
+    done
+    log "Plasma did not stay running. See the log lines above."
+    if [ "$last_rc" != 0 ]; then
+        return "$last_rc"
+    fi
+    return 1
+}
 
-if __name__ == "__main__":
-    sys.exit(main())
+main "$@"
+exit $?

@@ -31,6 +31,7 @@ kickoff.writeConfig("favorites", [
     "applications:systemsettings.desktop",
     "applications:sabyos-taskmanager.desktop",
     "applications:sabyos-update.desktop",
+    "applications:sabyos-winboat.desktop",
     "applications:sabyos-windows-app.desktop",
     "applications:sabyos-welcome.desktop"
 ])
@@ -46,6 +47,7 @@ tasks.writeConfig("launchers", [
     "applications:sabyos-store.desktop",
     "applications:systemsettings.desktop",
     "applications:sabyos-taskmanager.desktop",
+    "applications:sabyos-winboat.desktop",
     "applications:sabyos-windows-app.desktop",
     "applications:sabyos-settings.desktop"
 ])

@@ -30,39 +30,75 @@ is_root() { [ "$(id -u)" = "0" ]; }
 have_manifest() { [ -r "$MANIFEST" ]; }
 
 # Print shell-quoted manifest fields for one component.
+awk_shell_quote() {
+    # Read text on stdin and print a POSIX single-quoted string.
+    awk '{ s = $0; gsub(/\047/, "\047\\\047\047", s); printf "\047%s\047\n", s }'
+}
+
+# Print C_* shell assignments for one component object of the manifest.
 meta() {
     have_manifest || return 1
-    python3 - "$MANIFEST" "$1" <<'PY'
-import json, shlex, sys
-path, want = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for item in data.get("components", []):
-    if str(item.get("id", "")) == want:
-        for key, var in (("id", "C_ID"), ("kind", "C_KIND"), ("name", "C_NAME"),
-                         ("dest", "C_DEST"), ("url", "C_URL"), ("sha256", "C_SHA256"),
-                         ("size", "C_SIZE"), ("source", "C_SOURCE"), ("note", "C_NOTE")):
-            print("%s=%s" % (var, shlex.quote(str(item.get(key, "")))))
-        sys.exit(0)
-sys.exit(1)
-PY
+    awk -v want="$1" '
+    function jget(block, key,    re, val) {
+        re = "\"" key "\"[[:space:]]*:[[:space:]]*\"([^\"]*)\""
+        if (match(block, re)) {
+            val = substr(block, RSTART, RLENGTH)
+            sub(/^[^:]*:[[:space:]]*"/, "", val)
+            sub(/"$/, "", val)
+            return val
+        }
+        return ""
+    }
+    function shq(s) {
+        gsub(/\047/, "\047\\\047\047", s)
+        return "\047" s "\047"
+    }
+    BEGIN {
+        keys["id"] = "C_ID"; keys["kind"] = "C_KIND"; keys["name"] = "C_NAME"
+        keys["dest"] = "C_DEST"; keys["url"] = "C_URL"; keys["sha256"] = "C_SHA256"
+        keys["size"] = "C_SIZE"; keys["source"] = "C_SOURCE"; keys["note"] = "C_NOTE"
+    }
+    {
+        line = $0
+        if (!inobj && line ~ /\{/) { inobj = 1; block = "" }
+        if (inobj) block = block line "\n"
+        if (inobj && line ~ /\}/) {
+            inobj = 0
+            if (jget(block, "id") == want) {
+                for (k in keys) printf "%s=%s\n", keys[k], shq(jget(block, k))
+                found = 1
+                exit 0
+            }
+        }
+    }
+    END { if (!found) exit 1 }
+    ' "$MANIFEST"
 }
 
 component_ids() {
     have_manifest || return 1
-    python3 - "$MANIFEST" <<'PY'
-import json, sys
-try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for item in data.get("components", []):
-    cid = str(item.get("id", ""))
-    if cid:
-        print(cid)
-PY
+    awk '
+    function jget(block, key,    re, val) {
+        re = "\"" key "\"[[:space:]]*:[[:space:]]*\"([^\"]*)\""
+        if (match(block, re)) {
+            val = substr(block, RSTART, RLENGTH)
+            sub(/^[^:]*:[[:space:]]*"/, "", val)
+            sub(/"$/, "", val)
+            return val
+        }
+        return ""
+    }
+    {
+        line = $0
+        if (!inobj && line ~ /\{/) { inobj = 1; block = "" }
+        if (inobj) block = block line "\n"
+        if (inobj && line ~ /\}/) {
+            inobj = 0
+            id = jget(block, "id")
+            if (id != "") print id
+        }
+    }
+    ' "$MANIFEST"
 }
 
 installed_component() {
@@ -73,20 +109,11 @@ installed_component() {
             return 1
             ;;
         umu)
-            [ -f /usr/lib/sabyos/umu/umu-run ] || [ -x /usr/local/bin/umu-run ]
+            [ -x /usr/local/bin/umu-run ]
             return $?
             ;;
         dotnet)
-            /usr/local/bin/sabyos-wine-dotnet status 2>/dev/null | python3 -c 'import json, sys
-try:
-    data = json.load(sys.stdin)
-except Exception:
-    raise SystemExit(1)
-runtimes = data.get("runtimes") or []
-ok = (bool(runtimes) and all(r.get("cached") for r in runtimes)
-      and not data.get("homes_missing_msi")
-      and all(p.get("mono") or p.get("skipped") for p in data.get("prefixes") or []))
-raise SystemExit(0 if ok else 1)'
+            [ -x /usr/local/bin/sabyos-wine-dotnet ] && /usr/local/bin/sabyos-wine-dotnet ready >/dev/null 2>&1
             return $?
             ;;
         ge-proton)
@@ -173,8 +200,8 @@ cmd_status() {
         if engine_installed "$id"; then inst="ready"; else inst="not installed"; fi
         printf '  %-10s %s\n' "$id" "$inst"
     done
-    msg "umu-launcher: $(installed_component umu && echo included || echo missing)"
-    msg ".NET support (Wine Mono): $(installed_component dotnet && echo ready || echo not installed)"
+    msg "Proton launcher (shell, no Python launcher): $(installed_component umu && echo included || echo missing)"
+    msg ".NET support (Wine Mono; .NET 6/8 Desktop Runtime on demand): $(installed_component dotnet && echo ready || echo not installed)"
     msg "Microsoft DirectX tools: $(installed_component ms-dxheaders && echo DirectX-Headers || echo no DirectX-Headers), $(installed_component ms-dxc && echo DXC || echo no DXC)"
 }
 
@@ -199,31 +226,22 @@ extract_archive() {
     local archive="$1" dest="$2" target="$3"
     case "$archive" in
         *.zip)
-            python3 - "$archive" "$target" <<'PY'
-import os, sys, zipfile
-archive, dest = sys.argv[1], os.path.realpath(sys.argv[2])
-with zipfile.ZipFile(archive) as zf:
-    for info in zf.infolist():
-        name = info.filename.replace("\\", "/")
-        if name.startswith("/") or ".." in name.split("/"):
-            raise SystemExit("Unsafe path in archive: %s" % name)
-        path = os.path.realpath(os.path.join(dest, name))
-        if not (path == dest or path.startswith(dest + os.sep)):
-            raise SystemExit("Unsafe path in archive: %s" % name)
-        if info.is_dir():
-            os.makedirs(path, exist_ok=True)
-            continue
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with zf.open(info) as src, open(path, "wb") as out:
-            while True:
-                chunk = src.read(1024 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
-        mode = (info.external_attr >> 16) & 0o777
-        if mode:
-            os.chmod(path, mode | 0o600)
-PY
+            if ! command -v unzip >/dev/null 2>&1; then
+                err "unzip is not installed; cannot unpack $archive"
+                return 1
+            fi
+            local entry
+            while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                case "$entry" in
+                    /*|*/../*|*/..|../*|..|*\\*)
+                        err "Unsafe path in archive: $entry"
+                        return 1
+                        ;;
+                esac
+            done < <(unzip -Z1 "$archive" 2>/dev/null)
+            mkdir -p "$target"
+            unzip -q -o "$archive" -d "$target" || return 1
             ;;
         *.tar.gz|*.tgz)
             mkdir -p "$target"
@@ -278,6 +296,10 @@ install_component() {
     mkdir -p "$stage" "$unpack" || return 1
     # shellcheck disable=SC2064
     trap "rm -rf '$stage'" RETURN
+    if [ "${C_KIND:-}" = "proton" ]; then
+        # Proton is a Python script and needs the filelock module (Hotfix 66).
+        install_runtime_packages "python3-filelock" >/dev/null 2>&1 || true
+    fi
 
     msg "Downloading $C_NAME (${C_SIZE:-})..."
     msg "Source: $C_SOURCE"

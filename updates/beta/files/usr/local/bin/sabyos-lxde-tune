@@ -48,90 +48,136 @@ fi
 
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
 mkdir -p "$cfg/gtk-3.0" 2>/dev/null || true
-python3 - "$cfg/gtk-3.0/settings.ini" "$cfg/gtk-2.0/gtkrc" "$cfg/pcmanfm/LXDE/pcmanfm.conf" <<'PY'
-import configparser
-import os
-import sys
+set_gtk3() {
+    local path="$1" tmp
+    mkdir -p "$(dirname "$path")" 2>/dev/null || return 0
+    tmp="$(mktemp "${path}.XXXXXX" 2>/dev/null)" || return 0
+    if [ -f "$path" ]; then
+        awk '
+        BEGIN { n = 0; in_s = 0; found = 0; has = 0 }
+        {
+            line = $0
+            s = line
+            sub(/^[ \t]+/, "", s)
+            sub(/[ \t]+$/, "", s)
+            if (s ~ /^\[.*\]$/) {
+                if (in_s && !found) { out[++n] = "gtk-enable-animations=false"; found = 1 }
+                in_s = (s == "[Settings]")
+                if (in_s) has = 1
+                out[++n] = line
+                next
+            }
+            if (in_s && index(s, "=") > 0 && s !~ /^#/) {
+                key = s
+                sub(/=.*/, "", key)
+                sub(/^[ \t]+/, "", key)
+                sub(/[ \t]+$/, "", key)
+                if (key == "gtk-enable-animations") {
+                    out[++n] = "gtk-enable-animations=false"
+                    found = 1
+                    next
+                }
+                if (key == "gtk-menu-popup-delay") { out[++n] = line; next }
+            }
+            out[++n] = line
+        }
+        END {
+            if (in_s && !found) out[++n] = "gtk-enable-animations=false"
+            if (!has) {
+                print "[Settings]"
+                print "gtk-enable-animations=false"
+            } else {
+                last = n
+                while (last > 0 && out[last] == "") last--
+                for (i = 1; i <= last; i++) print out[i]
+                if (last == 0) print ""
+            }
+        }' "$path" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+    else
+        printf '[Settings]\ngtk-enable-animations=false\n' > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+    fi
+    cat "$tmp" > "$path" 2>/dev/null || true
+    rm -f "$tmp"
+}
 
-gtk3, gtk2, pcman = sys.argv[1:4]
+set_gtk2() {
+    local path="$1"
+    mkdir -p "$(dirname "$path")" 2>/dev/null || return 0
+    if [ -f "$path" ] && grep -q 'gtk-enable-animations' "$path" 2>/dev/null; then
+        return 0
+    fi
+    if [ -f "$path" ] && [ -s "$path" ]; then
+        if [ -n "$(tail -c 1 "$path" 2>/dev/null)" ]; then
+            printf '\n' >> "$path" 2>/dev/null || return 0
+        fi
+    fi
+    printf 'gtk-enable-animations = 0\n' >> "$path" 2>/dev/null || true
+}
 
-def set_gtk3(path):
-    lines = []
-    if os.path.isfile(path):
-        try:
-            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-        except OSError:
-            lines = []
-    out, in_settings, found = [], False, False
-    for line in lines:
-        s = line.strip()
-        if s.startswith("[") and s.endswith("]"):
-            if in_settings and not found:
-                out.append("gtk-enable-animations=false")
-                found = True
-            in_settings = s == "[Settings]"
-            out.append(line)
-            continue
-        if in_settings and "=" in s and not s.startswith("#"):
-            key = s.split("=", 1)[0].strip()
-            if key in ("gtk-enable-animations", "gtk-menu-popup-delay"):
-                if key == "gtk-enable-animations":
-                    line = "gtk-enable-animations=false"
-                    found = True
-                out.append(line)
-                continue
-        out.append(line)
-    if in_settings and not found:
-        out.append("gtk-enable-animations=false")
-    if not any(l.strip() == "[Settings]" for l in out):
-        out = ["[Settings]", "gtk-enable-animations=false"]
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(out).rstrip("\n") + "\n")
-    except OSError:
-        pass
+set_pcmanfm() {
+    local path="$1" tmp
+    [ -f "$path" ] || return 0
+    tmp="$(mktemp "${path}.XXXXXX" 2>/dev/null)" || return 0
+    awk '
+    BEGIN {
+        nk = split("show_thumbnails=0 show_preview=0 big_icon_size=48 small_icon_size=16 show_hidden=0", kv, " ")
+        for (i = 1; i <= nk; i++) {
+            p = index(kv[i], "=")
+            want[substr(kv[i], 1, p - 1)] = substr(kv[i], p + 1)
+            order[i] = substr(kv[i], 1, p - 1)
+        }
+        section = ""
+        seen_ui = 0
+    }
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+    function emit_missing(   i, k) {
+        for (i = 1; i <= nk; i++) {
+            k = order[i]
+            if (!(k in have)) print k "=" want[k]
+        }
+    }
+    {
+        line = $0
+        s = trim(line)
+        if (s ~ /^\[.*\]$/) {
+            if (section == "ui") emit_missing()
+            section = substr(s, 2, length(s) - 2)
+            if (section == "ui") seen_ui = 1
+            print line
+            next
+        }
+        if (section == "ui") {
+            t = line
+            sub(/^[ \t]+/, "", t)
+            if (t !~ /^[#;]/) {
+                p = 0
+                e = index(t, "="); c = index(t, ":")
+                if (e > 0 && (c == 0 || e < c)) p = e
+                else if (c > 0) p = c
+                if (p > 0) {
+                    k = trim(substr(t, 1, p - 1))
+                    if (k != "") have[k] = 1
+                }
+            }
+        }
+        print line
+    }
+    END {
+        if (section == "ui") {
+            emit_missing()
+        } else if (!seen_ui) {
+            if (NR > 0) print ""
+            print "[ui]"
+            emit_missing()
+        }
+    }' "$path" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+    cat "$tmp" > "$path" 2>/dev/null || true
+    rm -f "$tmp"
+}
 
-def set_gtk2(path):
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        text = ""
-        if os.path.isfile(path):
-            text = open(path, encoding="utf-8", errors="replace").read()
-        if "gtk-enable-animations" not in text:
-            with open(path, "a", encoding="utf-8") as fh:
-                if text and not text.endswith("\n"):
-                    fh.write("\n")
-                fh.write("gtk-enable-animations = 0\n")
-    except OSError:
-        pass
-
-def set_pcmanfm(path):
-    if not os.path.isfile(path):
-        return
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.optionxform = str
-    try:
-        cp.read(path, encoding="utf-8")
-    except Exception:
-        return
-    if not cp.has_section("ui"):
-        cp.add_section("ui")
-    values = {"show_thumbnails": "0", "show_preview": "0",
-              "big_icon_size": "48", "small_icon_size": "16", "show_hidden": "0"}
-    for key, val in values.items():
-        if not cp.has_option("ui", key):
-            cp.set("ui", key, val)
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            cp.write(fh, space_around_delimiters=False)
-    except OSError:
-        pass
-
-set_gtk3(gtk3)
-set_gtk2(gtk2)
-set_pcmanfm(pcman)
-PY
+set_gtk3 "$cfg/gtk-3.0/settings.ini"
+set_gtk2 "$cfg/gtk-2.0/gtkrc"
+set_pcmanfm "$cfg/pcmanfm/LXDE/pcmanfm.conf"
 
 # Openbox: no iconify animation on low-RAM laptops and VMs.
 rc="$cfg/openbox/lxde-rc.xml"

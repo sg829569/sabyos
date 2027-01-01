@@ -771,32 +771,49 @@ if [ ! -f "$WINEPREFIX/.sabyos-win10" ]; then
     touch "$WINEPREFIX/.sabyos-win10" 2>/dev/null || true
 fi
 
-# Hotfix 42/59: framework-dependent .NET 6 apps (for example Funkstrap) need
-# the Microsoft .NET 6 Desktop Runtime (x64). Wine Mono only runs .NET
-# Framework apps. A marker file next to the program asks for the runtime, and
-# Hotfix 59 also reads <app>.runtimeconfig.json of any .NET 6 desktop app;
-# sabyos-wine-dotnet6 installs it into this profile once on the first start.
+# Hotfix 42/59/66: framework-dependent .NET desktop apps need the Microsoft
+# .NET Desktop Runtime (x64). Wine Mono only runs .NET Framework apps. A
+# marker file next to the program asks for the runtime, and sabyOS also reads
+# <app>.runtimeconfig.json of any .NET 6 or .NET 8 app. The matching helper
+# (sabyos-wine-dotnet6 or sabyos-wine-dotnet8) installs it into this profile
+# once on the first start.
 NEEDS_DOTNET6=0
+NEEDS_DOTNET8=0
 if [ -n "${_overlay_target:-}" ]; then
-    if [ -f "$(dirname "$_overlay_target")/.sabyos-needs-dotnet6-desktop" ]; then
+    _dotnet_dir="$(dirname "$_overlay_target")"
+    if [ -f "$_dotnet_dir/.sabyos-needs-dotnet8-desktop" ]; then
+        NEEDS_DOTNET8=1
+    fi
+    if [ -f "$_dotnet_dir/.sabyos-needs-dotnet6-desktop" ]; then
         NEEDS_DOTNET6=1
-    elif [ -f "${_overlay_target%.*}.runtimeconfig.json" ] && \
-         grep -q '"Microsoft.WindowsDesktop.App"' "${_overlay_target%.*}.runtimeconfig.json" 2>/dev/null && \
-         grep -Eq '"tfm"[[:space:]]*:[[:space:]]*"net6\.0"' "${_overlay_target%.*}.runtimeconfig.json" 2>/dev/null; then
-        NEEDS_DOTNET6=1
+    fi
+    _runtimeconfig="${_overlay_target%.*}.runtimeconfig.json"
+    if [ -f "$_runtimeconfig" ]; then
+        if grep -Eq '"Microsoft\.(WindowsDesktop|NETCore)\.App"' "$_runtimeconfig" 2>/dev/null; then
+            if grep -Eq '"tfm"[[:space:]]*:[[:space:]]*"net8\.0"|"version"[[:space:]]*:[[:space:]]*"8\.' "$_runtimeconfig" 2>/dev/null; then
+                NEEDS_DOTNET8=1
+            elif grep -Eq '"tfm"[[:space:]]*:[[:space:]]*"net6\.0"|"version"[[:space:]]*:[[:space:]]*"6\.' "$_runtimeconfig" 2>/dev/null; then
+                NEEDS_DOTNET6=1
+            fi
+        fi
     fi
 fi
-if [ "$NEEDS_DOTNET6" = "1" ] && [ "$WINEARCH" != "win32" ]; then
-    if [ ! -x /usr/local/bin/sabyos-wine-dotnet6 ]; then
-        echo "sabyos-wine-dotnet6 is missing; cannot install the .NET 6 Desktop Runtime." >>"$LOG" 2>&1 || true
-        show_error "Windows app needs .NET 6" "This app needs the Microsoft .NET 6 Desktop Runtime, but /usr/local/bin/sabyos-wine-dotnet6 is missing. Update sabyOS and try again."
+ensure_dotnet_runtime() {
+    local major="$1" helper="/usr/local/bin/sabyos-wine-dotnet$1" label=".NET $1"
+    if [ ! -x "$helper" ]; then
+        echo "sabyos-wine-dotnet$major is missing; cannot install the $label Desktop Runtime." >>"$LOG" 2>&1 || true
+        show_error "Windows app needs $label" "This app needs the Microsoft $label Desktop Runtime, but $helper is missing. Update sabyOS and try again."
         exit 1
     fi
-    if ! /usr/local/bin/sabyos-wine-dotnet6 ensure --prefix "$WINEPREFIX" --wine "$WINE_CMD" --log "$LOG" --quiet >/dev/null 2>&1; then
-        echo "=== .NET 6 Desktop Runtime setup failed ===" >>"$LOG" 2>&1 || true
-        show_error "Windows app needs .NET 6" "This app needs the Microsoft .NET 6 Desktop Runtime. sabyOS could not install it into:\n$WINEPREFIX\n\nCheck the Internet connection and try again. Wine Mono (for .NET Framework apps) is not enough for this app.\n\nLog file:\n$LOG"
+    if ! "$helper" ensure --prefix "$WINEPREFIX" --wine "$WINE_CMD" --log "$LOG" --quiet >/dev/null 2>&1; then
+        echo "=== $label Desktop Runtime setup failed ===" >>"$LOG" 2>&1 || true
+        show_error "Windows app needs $label" "This app needs the Microsoft $label Desktop Runtime. sabyOS could not install it into:\n$WINEPREFIX\n\nCheck the Internet connection and try again. Wine Mono (for .NET Framework apps) is not enough for this app.\n\nLog file:\n$LOG"
         exit 1
     fi
+}
+if [ "$WINEARCH" != "win32" ]; then
+    if [ "$NEEDS_DOTNET8" = "1" ]; then ensure_dotnet_runtime 8; fi
+    if [ "$NEEDS_DOTNET6" = "1" ]; then ensure_dotnet_runtime 6; fi
 fi
 
 # Hotfix 47: WPF apps (.NET 6 apps such as Funkstrap) stop with "Unrecoverable
@@ -997,12 +1014,58 @@ if [ "${META:-0}" = "1" ] && [ "${MODE:-exe}" != "__msi" ] && [ "${MODE:-exe}" !
     meta_start "$WINE_CMD" wine
 fi
 
-if [ -t 1 ] || [ -t 2 ]; then
-    "$WINE_CMD" "$@" 2>&1 | tee -a "$LOG"
-    rc=${PIPESTATUS[0]}
-else
-    "$WINE_CMD" "$@" >>"$LOG" 2>&1
-    rc=$?
+LOG_START=0
+if [ -f "$LOG" ]; then
+    LOG_START="$(wc -c < "$LOG" 2>/dev/null | tr -d ' ' || echo 0)"
+fi
+run_wine_once() {
+    if [ -t 1 ] || [ -t 2 ]; then
+        "$WINE_CMD" "$@" 2>&1 | tee -a "$LOG"
+        rc=${PIPESTATUS[0]}
+    else
+        "$WINE_CMD" "$@" >>"$LOG" 2>&1
+        rc=$?
+    fi
+}
+run_wine_once "$@"
+AUTO_RETRY_LOG=0
+if [ "$rc" -ne 0 ]; then
+    _since="$(tail -c "+$((LOG_START + 1))" "$LOG" 2>/dev/null | tr -d '\r')"
+    # Hotfix 66: .NET runtime missing when the app runs (single-file apps with
+    # no runtimeconfig.json). Install the matching Desktop Runtime and retry once.
+    if printf '%s\n' "$_since" | grep -Eq 'You must install (or update )?\.NET|Microsoft\.WindowsDesktop\.App|framework.*was not found|runtimeconfig\.json'; then
+        if printf '%s\n' "$_since" | grep -Eq '8\.0|net8\.0|v8\.0|\.NET 8'; then
+            ensure_dotnet_runtime 8
+            echo "=== .NET 8 runtime installed after start failure; retrying ===" >>"$LOG" 2>&1 || true
+            LOG_START="$(wc -c < "$LOG" 2>/dev/null | tr -d ' ' || echo 0)"
+            run_wine_once "$@"
+            AUTO_RETRY_LOG=1
+        elif printf '%s\n' "$_since" | grep -Eq '6\.0|net6\.0|v6\.0|\.NET 6'; then
+            ensure_dotnet_runtime 6
+            echo "=== .NET 6 runtime installed after start failure; retrying ===" >>"$LOG" 2>&1 || true
+            LOG_START="$(wc -c < "$LOG" 2>/dev/null | tr -d ' ' || echo 0)"
+            run_wine_once "$@"
+            AUTO_RETRY_LOG=1
+        fi
+    fi
+    # Hotfix 66: missing DLL error. Run the common DLL setup once per profile
+    # (vcrun2022, d3dcompiler_47, gdiplus, msxml6, xna40) and retry once.
+    if [ "$rc" -ne 0 ] && [ "$AUTO_RETRY_LOG" = "0" ] && \
+       [ "${MODE:-exe}" != "__msi" ] && [ "${MODE:-exe}" != "__bat" ] && \
+       [ "${SABYOS_WINE_NO_DLL_AUTO:-0}" != "1" ]; then
+        _since="$(tail -c "+$((LOG_START + 1))" "$LOG" 2>/dev/null | tr -d '\r')"
+        if printf '%s\n' "$_since" | grep -Eqi 'err:module:import_dll|Library .*\(.*\) not found|import_dll Library|err:module:load_builtin_dll failed|failed to load.*\.dll'; then
+            if [ -x /usr/local/bin/sabyos-wine-dlls ] && [ ! -f "$WINEPREFIX/.sabyos-dlls-auto-v1" ]; then
+                echo "=== missing DLL detected; installing common Windows DLLs (sabyos-wine-dlls auto) ===" >>"$LOG" 2>&1 || true
+                if /usr/local/bin/sabyos-wine-dlls auto "$WINEPREFIX" >>"$LOG" 2>&1; then
+                    touch "$WINEPREFIX/.sabyos-dlls-auto-v1" 2>/dev/null || true
+                    echo "=== retrying after Windows DLL setup ===" >>"$LOG" 2>&1 || true
+                    run_wine_once "$@"
+                    AUTO_RETRY_LOG=1
+                fi
+            fi
+        fi
+    fi
 fi
 overlay_compositor_release
 meta_cleanup
@@ -1021,13 +1084,13 @@ if [ "$rc" -ne 0 ]; then
         if [ -f "$WINE_ROOT/lib/wine/i386-windows/cmd.exe" ] || \
            [ -f /opt/wine-stable/lib/wine/i386-windows/cmd.exe ] || \
            [ -d /opt/wine-devel/lib/wine/i386-windows ]; then
-            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+            text="${text}sabyOS includes combined 32-bit and 64-bit Wine support. For full 32-bit apps and games, install Wine 12 (unstable) in sabyOS Store, or use the Run 32-bit Windows App launcher. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; .NET 6/8 apps install with 'sabyos-wine-dotnet6 ensure' or 'sabyos-wine-dotnet8 ensure'; for extra DLLs run 'sabyos-wine-dlls auto' or 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         else
-            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; for extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+            text="${text}This system has only 64-bit Wine support. Install Wine 12 in sabyOS Store, or use the Run 32-bit Windows App launcher, to add 32-bit Windows support. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; .NET 6/8 apps install with 'sabyos-wine-dotnet6 ensure' or 'sabyos-wine-dotnet8 ensure'; for extra DLLs run 'sabyos-wine-dlls auto' or 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
         fi
         show_error "Windows app failed" "$text"
     else
-        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nSome apps need extra DLLs, .NET or 3D drivers. For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'. For extra DLLs run 'sabyos-wine-dlls list'.\n\nLog file:\n$LOG"
+        show_error "Windows app failed" "The Windows app closed with error code $rc.\n\nSome apps need extra DLLs, .NET or 3D drivers. sabyOS tries the common DLLs on a missing DLL error (sabyos-wine-dlls auto). For .NET Framework apps run 'sudo sabyos-wine-dotnet fix'; .NET 6/8 Desktop Runtime installs with 'sabyos-wine-dotnet6 ensure' or 'sabyos-wine-dotnet8 ensure'; for more DLLs run 'sabyos-wine-dlls list'. For apps that need real Windows, open Windows (WinBoat) from the Start menu.\n\nLog file:\n$LOG"
     fi
 fi
 exit "$rc"

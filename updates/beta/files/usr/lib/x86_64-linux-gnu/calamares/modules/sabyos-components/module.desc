@@ -3,5 +3,5 @@
 ---
 type:       "job"
 name:       "sabyos-components"
-interface:  "python"
-script:     "main.py"
+interface:  "qtplugin"
+load:       "libcalamares_job_sabyos-components.so"

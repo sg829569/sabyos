@@ -116,25 +116,65 @@ for home in /home/*; do
     fi
     pc="$home/.config/pcmanfm/LXDE/pcmanfm.conf"
     if [ -f "$pc" ]; then
-        python3 - "$pc" <<'PY'
-import configparser, sys
-path = sys.argv[1]
-cp = configparser.ConfigParser(interpolation=None)
-cp.optionxform = str
-try:
-    cp.read(path, encoding="utf-8")
-    if not cp.has_section("ui"):
-        cp.add_section("ui")
-    for key, val in (("show_thumbnails", "0"), ("show_preview", "0"),
-                     ("show_hidden", "0"), ("big_icon_size", "48"),
-                     ("small_icon_size", "16")):
-        if not cp.has_option("ui", key):
-            cp.set("ui", key, val)
-    with open(path, "w", encoding="utf-8") as fh:
-        cp.write(fh, space_around_delimiters=False)
-except Exception:
-    pass
-PY
+        tmp="$(mktemp "${pc}.XXXXXX" 2>/dev/null)" || tmp=""
+        if [ -n "$tmp" ]; then
+            if awk '
+            BEGIN {
+                nk = split("show_thumbnails=0 show_preview=0 show_hidden=0 big_icon_size=48 small_icon_size=16", kv, " ")
+                for (i = 1; i <= nk; i++) {
+                    p = index(kv[i], "=")
+                    want[substr(kv[i], 1, p - 1)] = substr(kv[i], p + 1)
+                    order[i] = substr(kv[i], 1, p - 1)
+                }
+                section = ""
+                seen_ui = 0
+            }
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            function emit_missing(   i, k) {
+                for (i = 1; i <= nk; i++) {
+                    k = order[i]
+                    if (!(k in have)) print k "=" want[k]
+                }
+            }
+            {
+                line = $0
+                s = trim(line)
+                if (s ~ /^\[.*\]$/) {
+                    if (section == "ui") emit_missing()
+                    section = substr(s, 2, length(s) - 2)
+                    if (section == "ui") seen_ui = 1
+                    print line
+                    next
+                }
+                if (section == "ui") {
+                    t = line
+                    sub(/^[ \t]+/, "", t)
+                    if (t !~ /^[#;]/) {
+                        p = 0
+                        e = index(t, "="); c = index(t, ":")
+                        if (e > 0 && (c == 0 || e < c)) p = e
+                        else if (c > 0) p = c
+                        if (p > 0) {
+                            k = trim(substr(t, 1, p - 1))
+                            if (k != "") have[k] = 1
+                        }
+                    }
+                }
+                print line
+            }
+            END {
+                if (section == "ui") {
+                    emit_missing()
+                } else if (!seen_ui) {
+                    if (NR > 0) print ""
+                    print "[ui]"
+                    emit_missing()
+                }
+            }' "$pc" > "$tmp" 2>/dev/null; then
+                cat "$tmp" > "$pc" 2>/dev/null || true
+            fi
+            rm -f "$tmp"
+        fi
     fi
 done
 
@@ -258,79 +298,108 @@ for home in /etc/skel /home/*; do
         sed -i 's/IconsOnly=0/IconsOnly=1/; s/tooltips=1/tooltips=0/' "$lxp" 2>/dev/null || true
         fix_home_owner "$home" "$lxp"
     fi
-    python3 - "$cfg/kwinrc" "${mem_kb:-0}" <<'PY'
-import configparser, os, sys
-path = sys.argv[1]
-mem_kb = int(sys.argv[2] or 0)
-cp = configparser.ConfigParser(interpolation=None)
-cp.optionxform = str
-if os.path.exists(path):
-    cp.read(path, encoding="utf-8")
-values = {
-    "Compositing": {
-        "Enabled": "true", "AnimationSpeed": "1", "AllowTearing": "true",
-        "WindowsBlockCompositing": "false",
-        "HiddenPreviews": "0", "LatencyPolicy": "0",
-        "XRenderSmoothScale": "false", "GLTextureFilter": "1",
-    },
-    "Plugins": {
-        "blurEnabled": "false", "contrastEnabled": "false",
-        "fadeEnabled": "false", "fadingpopupsEnabled": "false",
-        "kwin4_effect_scaleEnabled": "false", "slideEnabled": "false",
-        "slidingpopupsEnabled": "false",
-        "kwin4_effect_dialogparentEnabled": "false",
-        "kwin4_effect_dimscreenEnabled": "false",
-        "kwin4_effect_eyeonscreenEnabled": "false",
-        "kwin4_effect_fadeEnabled": "false",
-        "kwin4_effect_fadedesktopEnabled": "false",
-        "kwin4_effect_fadingpopupsEnabled": "false",
-        "kwin4_effect_loginEnabled": "false",
-        "kwin4_effect_logoutEnabled": "false",
-        "kwin4_effect_maximizeEnabled": "false",
-        "kwin4_effect_morphingpopupsEnabled": "false",
-        "kwin4_effect_squashEnabled": "false",
-        "kwin4_effect_translucencyEnabled": "false",
-        "kwin4_effect_windowapertureEnabled": "false",
-        "desktopgridEnabled": "false", "overviewEnabled": "false",
-        "windowviewEnabled": "false", "tileseditorEnabled": "false",
-        "outputlocatorEnabled": "false", "showfpsEnabled": "false",
-        "magiclampEnabled": "false", "wobblywindowsEnabled": "false",
-        "mouseclickEnabled": "false", "highlightwindowEnabled": "false",
-        "diminactiveEnabled": "false", "screenInversionEnabled": "false",
-    },
-    "org.kde.kdecoration2": {
-        "BorderSize": "Normal", "ButtonsOnLeft": "", "ButtonsOnRight": "IAX",
-        "CloseOnDoubleClickOnMenu": "false", "library": "org.kde.breeze",
-        "theme": "Breeze",
-    },
-    # No animation delay: window open/close/minimize changes are instant.
-    "KDE": {"AnimationDurationFactor": "0"},
-}
-# Low-RAM machines (8 GB and less): keep the compositor on, because
-# transparent windows (Unity desktop pets and overlay apps) need it, and
-# use the OpenGL backend (Hotfix 54/56). XRender painted on the CPU and made
-# Plasma slow with a low frame rate; OpenGL uses the GPU. GLCore=false is
-# KWin's default OpenGL compatibility profile (best driver support on older
-# GPUs), and UnredirectFullscreen=true lets a fullscreen game draw directly
-# for more FPS. Effects and animations stay off to keep the desktop light.
-values["Compositing"].update({
-    "Enabled": "true", "AnimationSpeed": "0", "Backend": "OpenGL",
-    "AllowTearing": "true", "WindowsBlockCompositing": "false",
-    "GLCore": "false", "OpenGLIsUnsafe": "false",
-    "UnredirectFullscreen": "true",
-})
-values["Windows"] = {
-    "FocusPolicy": "ClickToFocus", "DelayFocusInterval": "0",
-    "AutoRaise": "false", "ElectricBorders": "None",
-}
-for group, keys in values.items():
-    if not cp.has_section(group):
-        cp.add_section(group)
-    for key, value in keys.items():
-        cp.set(group, key, value)
-with open(path, "w", encoding="utf-8") as fh:
-    cp.write(fh, space_around_delimiters=False)
-PY
+    tmp="$(mktemp "${cfg}/kwinrc.XXXXXX" 2>/dev/null)" || tmp=""
+    if [ -n "$tmp" ]; then
+        if awk '
+        function add(sec, key, value,   idx) {
+            if (!(sec in wanted_section)) {
+                idx = ++nsec
+                secs[idx] = sec
+                wanted_section[sec] = 1
+            }
+            idx = ++cnt[sec]
+            keys[sec, idx] = key
+            vals[sec SUBSEP key] = value
+            wanted[sec SUBSEP key] = 1
+        }
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        function emit_missing(sec,   i, k, sk) {
+            for (i = 1; i <= cnt[sec]; i++) {
+                k = keys[sec, i]
+                sk = sec SUBSEP k
+                if (!(sk in written)) {
+                    print k "=" vals[sk]
+                    written[sk] = 1
+                }
+            }
+        }
+        BEGIN {
+            nsec = 0
+            add("Compositing", "Enabled", "true")
+            add("Compositing", "AnimationSpeed", "0")
+            add("Compositing", "AllowTearing", "true")
+            add("Compositing", "WindowsBlockCompositing", "false")
+            add("Compositing", "HiddenPreviews", "0")
+            add("Compositing", "LatencyPolicy", "0")
+            add("Compositing", "XRenderSmoothScale", "false")
+            add("Compositing", "GLTextureFilter", "1")
+            add("Compositing", "Backend", "OpenGL")
+            add("Compositing", "GLCore", "false")
+            add("Compositing", "OpenGLIsUnsafe", "false")
+            add("Compositing", "UnredirectFullscreen", "true")
+            split("blurEnabled contrastEnabled fadeEnabled fadingpopupsEnabled kwin4_effect_scaleEnabled slideEnabled slidingpopupsEnabled kwin4_effect_dialogparentEnabled kwin4_effect_dimscreenEnabled kwin4_effect_eyeonscreenEnabled kwin4_effect_fadeEnabled kwin4_effect_fadedesktopEnabled kwin4_effect_fadingpopupsEnabled kwin4_effect_loginEnabled kwin4_effect_logoutEnabled kwin4_effect_maximizeEnabled kwin4_effect_morphingpopupsEnabled kwin4_effect_squashEnabled kwin4_effect_translucencyEnabled kwin4_effect_windowapertureEnabled desktopgridEnabled overviewEnabled windowviewEnabled tileseditorEnabled outputlocatorEnabled showfpsEnabled magiclampEnabled wobblywindowsEnabled mouseclickEnabled highlightwindowEnabled diminactiveEnabled screenInversionEnabled", pk, " ")
+            for (i = 1; i <= 32; i++) add("Plugins", pk[i], "false")
+            add("org.kde.kdecoration2", "BorderSize", "Normal")
+            add("org.kde.kdecoration2", "ButtonsOnLeft", "")
+            add("org.kde.kdecoration2", "ButtonsOnRight", "IAX")
+            add("org.kde.kdecoration2", "CloseOnDoubleClickOnMenu", "false")
+            add("org.kde.kdecoration2", "library", "org.kde.breeze")
+            add("org.kde.kdecoration2", "theme", "Breeze")
+            add("KDE", "AnimationDurationFactor", "0")
+            add("Windows", "FocusPolicy", "ClickToFocus")
+            add("Windows", "DelayFocusInterval", "0")
+            add("Windows", "AutoRaise", "false")
+            add("Windows", "ElectricBorders", "None")
+            cur = ""
+        }
+        {
+            line = $0
+            s = trim(line)
+            if (s ~ /^\[.*\]$/) {
+                if (cur != "" && (cur in wanted_section)) emit_missing(cur)
+                cur = substr(s, 2, length(s) - 2)
+                if (cur in wanted_section) seen[cur] = 1
+                print line
+                next
+            }
+            if (cur != "" && (cur in wanted_section)) {
+                t = line
+                sub(/^[ \t]+/, "", t)
+                if (t !~ /^[#;]/) {
+                    p = 0
+                    e = index(t, "="); c = index(t, ":")
+                    if (e > 0 && (c == 0 || e < c)) p = e
+                    else if (c > 0) p = c
+                    if (p > 0) {
+                        k = trim(substr(t, 1, p - 1))
+                        sk = cur SUBSEP k
+                        if ((sk in wanted) && !(sk in written)) {
+                            print k "=" vals[sk]
+                            written[sk] = 1
+                            next
+                        }
+                    }
+                }
+            }
+            print line
+        }
+        END {
+            if (cur != "" && (cur in wanted_section)) emit_missing(cur)
+            for (i = 1; i <= nsec; i++) {
+                sec = secs[i]
+                if (!(sec in seen)) {
+                    if (NR > 0) print ""
+                    print "[" sec "]"
+                    emit_missing(sec)
+                }
+            }
+        }' "$cfg/kwinrc" > "$tmp" 2>/dev/null; then
+            if [ ! -f "$cfg/kwinrc" ] || ! cmp -s "$tmp" "$cfg/kwinrc"; then
+                cat "$tmp" > "$cfg/kwinrc" 2>/dev/null || true
+            fi
+        fi
+        rm -f "$tmp"
+    fi
     cat > "$cfg/baloofilerc" <<'EOF'
 [Basic Settings]
 Indexing-Enabled=false

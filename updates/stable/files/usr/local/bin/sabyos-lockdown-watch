@@ -1,5 +1,29 @@
-#!/usr/bin/python3
-"""sabyOS LOCKDOWN Protocol renderer watcher (Hotfix 59).
+#!/bin/bash
+# sabyOS LOCKDOWN Protocol renderer watcher (Hotfix 59).
+#
+# Steam Cloud, the game or a launcher can write back a saved Engine.ini with
+# DirectX 11 or DirectX 12.  The game then stops with "A D3D11-compatible GPU
+# (Feature Level 11.0, Shader Model 5.0) is required to run the engine."
+#
+# This small user service starts at login (sabyos-lockdown-watch.desktop), does
+# nothing while Steam and LOCKDOWN Protocol are not running, and calls
+# `sabyos-lockdown-fix --auto` when Steam starts, when the game starts and
+# every 15 seconds while they run.  The saved Engine.ini gets the native
+# Vulkan renderer and the low-memory settings again (Hotfix 62).
+#
+# Usage:
+#   sabyos-lockdown-watch          run in the background (autostart)
+#   sabyos-lockdown-watch --once   run the auto fix one time and exit
+set -u
+
+HELPER="/usr/local/bin/sabyos-lockdown-fix"
+CACHE="${HOME:-~}/.cache"
+LOCK="$CACHE/sabyos-lockdown-watch.lock"
+LOG="$CACHE/sabyos/lockdown-watch.log"
+
+help_text() {
+    cat <<'EOF'
+sabyOS LOCKDOWN Protocol renderer watcher (Hotfix 59).
 
 Steam Cloud, the game or a launcher can write back a saved Engine.ini with
 DirectX 11 or DirectX 12.  The game then stops with "A D3D11-compatible GPU
@@ -14,100 +38,106 @@ Vulkan renderer and the low-memory settings again (Hotfix 62).
 Usage:
   sabyos-lockdown-watch          run in the background (autostart)
   sabyos-lockdown-watch --once   run the auto fix one time and exit
-"""
-import fcntl
-import os
-import subprocess
-import sys
-import time
+EOF
+}
 
-HELPER = "/usr/local/bin/sabyos-lockdown-fix"
-CACHE = os.path.join(os.path.expanduser("~"), ".cache")
-LOCK = os.path.join(CACHE, "sabyos-lockdown-watch.lock")
-LOG = os.path.join(CACHE, "sabyos", "lockdown-watch.log")
+run_auto() {
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || return 0
+    local tmo
+    tmo="$(command -v timeout 2>/dev/null || true)"
+    [ -n "$tmo" ] || tmo=/usr/bin/timeout
+    if [ -x "$tmo" ]; then
+        "$tmo" 60 "$HELPER" --auto >> "$LOG" 2>&1 < /dev/null || true
+    else
+        "$HELPER" --auto >> "$LOG" 2>&1 < /dev/null || true
+    fi
+}
 
-
-def run_auto():
-    try:
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "ab") as log:
-            subprocess.run([HELPER, "--auto"], stdin=subprocess.DEVNULL,
-                           stdout=log, stderr=log, timeout=60)
-    except Exception:
-        pass
-
-
-def _interest():
-    """Return (steam_running, game_running) from /proc."""
-    steam = False
-    game = False
-    try:
-        pids = os.listdir("/proc")
-    except OSError:
-        return False, False
-    for name in pids:
-        if not name.isdigit():
-            continue
-        try:
-            with open("/proc/%s/comm" % name, "rb") as fh:
-                comm = fh.read(64).decode("utf-8", "replace").strip().lower()
-        except OSError:
-            continue
-        low = comm
-        if comm == "steam" or comm.startswith("steamwebhelper"):
-            steam = True
-        if "lockdown" in low:
-            game = True
-        if steam and game:
+interest() {
+    steam=0
+    game=0
+    local p name comm cmd
+    for d in /proc/[0-9]*; do
+        name="${d#/proc/}"
+        [ -r "$d/comm" ] || continue
+        comm="$(tr -d '\0\r\n' < "$d/comm" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+        case "$comm" in
+            steam|steamwebhelper*) steam=1 ;;
+        esac
+        case "$comm" in
+            *lockdown*)
+                # Do not count this watcher shell itself (comm is truncated
+                # to "sabyos-lockdow", which still contains "lockdown").
+                case "$comm" in
+                    sabyos-lockdown*) ;;
+                    *) game=1 ;;
+                esac
+                ;;
+        esac
+        if [ "$steam" -eq 1 ] && [ "$game" -eq 1 ]; then
             break
-        try:
-            with open("/proc/%s/cmdline" % name, "rb") as fh:
-                cmd = fh.read(4096).replace(b"\0", b" ").decode(
-                    "utf-8", "replace").lower()
-        except OSError:
-            continue
-        if "/steam" in cmd or "steam.sh" in cmd or "steamwebhelper" in cmd:
-            if "steamapps" in cmd or "steam.sh" in cmd or "/steam " in cmd or cmd.endswith("/steam"):
-                steam = True
-        if ("lockdown" in cmd and ("protocol" in cmd or "steamapps" in cmd)) \
-                or "appid=2780980" in cmd:
-            game = True
-        if steam and game:
+        fi
+        if [ -r "$d/cmdline" ]; then
+            cmd="$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+            case "$cmd" in
+                *"/steam"*|*steam.sh*|*steamwebhelper*)
+                    case "$cmd" in
+                        *steamapps*|*steam.sh*|*"/steam "*|*"/steam")
+                            steam=1
+                            ;;
+                    esac
+                    ;;
+            esac
+            case "$cmd" in
+                *"lockdown"*"protocol"*|*"lockdown"*steamapps*|*appid=2780980*)
+                    game=1
+                    ;;
+            esac
+        fi
+        if [ "$steam" -eq 1 ] && [ "$game" -eq 1 ]; then
             break
-    return steam, game
+        fi
+    done
+}
 
+for arg in "$@"; do
+    case "$arg" in
+        --help|-h) help_text; exit 0 ;;
+    esac
+done
+for arg in "$@"; do
+    case "$arg" in
+        --once) run_auto; exit 0 ;;
+    esac
+done
 
-def main(argv):
-    if "--help" in argv or "-h" in argv:
-        print(__doc__.strip())
-        return 0
-    if "--once" in argv:
-        run_auto()
-        return 0
-    try:
-        os.makedirs(CACHE, exist_ok=True)
-        lock = open(LOCK, "w")
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return 0
-    last_run = 0.0
-    prev_game = False
-    while True:
-        steam, game = _interest()
-        now = time.monotonic()
-        active = steam or game
-        if game and not prev_game:
-            # The game just started: put Vulkan back before it reads the file.
-            run_auto()
-            last_run = now
-        elif active and (last_run == 0.0 or now - last_run >= 15.0):
-            run_auto()
-            last_run = now
-        if not active:
-            last_run = 0.0
-        prev_game = game
-        time.sleep(1.0 if active else 4.0)
+mkdir -p "$CACHE" 2>/dev/null || exit 0
+exec 9> "$LOCK" 2>/dev/null || exit 0
+flock -n 9 || exit 0
 
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+last_run=0
+prev_game=0
+while true; do
+    interest
+    now="$(date +%s)"
+    active=0
+    if [ "$steam" -eq 1 ] || [ "$game" -eq 1 ]; then
+        active=1
+    fi
+    if [ "$game" -eq 1 ] && [ "$prev_game" -eq 0 ]; then
+        run_auto
+        last_run="$now"
+    elif [ "$active" -eq 1 ] && { [ "$last_run" -eq 0 ] || [ $((now - last_run)) -ge 15 ]; }; then
+        run_auto
+        last_run="$now"
+    fi
+    if [ "$active" -eq 0 ]; then
+        last_run=0
+    fi
+    prev_game="$game"
+    if [ "$active" -eq 1 ]; then
+        sleep 1
+    else
+        sleep 4
+    fi
+done

@@ -1,511 +1,709 @@
-#!/usr/bin/python3
-"""sabyOS KDE Plasma repair helper (Hotfix 43).
+#!/bin/bash
+# sabyOS KDE Plasma repair helper (Hotfix 43). Shell version (no Python).
+#
+# Usage:
+#   sabyos-plasma-fix fix       Install missing KDE Plasma packages now (root).
+#   sabyos-plasma-fix status    JSON: Plasma packages, session file, timer, log.
+#   sabyos-plasma-fix report    Short text report for support.
+#   sabyos-plasma-fix help
+#
+# Logs what it does to /var/lib/sabyos/plasma-fix.log, keeps trying through
+# sabyos-plasma-fix.timer until the packages are installed, and turns the
+# timer off when Plasma is complete. Runs "dpkg --configure -a" first when an
+# earlier install was interrupted. SABYOS_ROOT is used by host tests only.
+
+PREFIX="${SABYOS_ROOT:-}"
+PREFIX="${PREFIX%/}"
+LOG="/var/lib/sabyos/plasma-fix.log"
+STATE="/var/lib/sabyos/plasma-fix-status.json"
+MARKER="/var/lib/sabyos/plasma-fix-tried"
+LOCK="/run/sabyos-plasma-fix.lock"
+TIMER_LINK="/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
+TIMER_UNIT="/etc/systemd/system/sabyos-plasma-fix.timer"
+SERVICE_UNIT="/etc/systemd/system/sabyos-plasma-fix.service"
+HELPER="/usr/local/bin/sabyos-plasma-fix"
+MAX_LOG=65536
+
+PLASMA_SESSION_WRAPPER="/usr/local/bin/sabyos-plasma-session"
+PLASMA_FALLBACK_EXEC="/usr/bin/startplasma-x11"
+
+PLASMA_CORE_PACKAGES=("plasma-desktop" "plasma-workspace" "kwin-x11" "kactivitymanagerd")
+PLASMA_PACKAGES=(
+    "plasma-desktop" "plasma-workspace" "kwin-x11" "kactivitymanagerd" "systemsettings"
+    "kscreen" "plasma-nm" "plasma-pa" "polkit-kde-agent-1"
+    "breeze" "breeze-gtk-theme" "kde-style-breeze" "kwin-style-breeze" "powerdevil"
+    "libpam-systemd" "dbus-user-session" "dbus-x11"
+    "xdg-user-dirs" "locales"
+    "kde-config-screenlocker" "kde-cli-tools" "ksystemstats"
+    "qml-module-org-kde-pipewire" "kio-extras" "kwin-addons"
+    "plasma-workspace-wallpapers" "xdg-desktop-portal-kde"
+    "upower" "udisks2" "fonts-noto-core"
+    "qml-module-qt-labs-platform" "qml-module-qt-labs-settings"
+    "qml-module-qt-labs-folderlistmodel" "qml-module-qtquick-controls2"
+    "qml-module-qtquick-templates2" "qml-module-qtquick-shapes"
+    "qml-module-qtquick-xmllistmodel" "qml-module-qtgraphicaleffects"
+    "qml-module-org-kde-kirigami2" "qml-module-org-kde-kquickcontrolsaddons"
+    "qml-module-org-kde-qqc2desktopstyle"
+    "pipewire" "pipewire-pulse" "wireplumber" "pulseaudio-utils" "rtkit"
+)
+PLASMA_OPTIONAL_PACKAGES=()
+for _pkg in "${PLASMA_PACKAGES[@]}"; do
+    _core=0
+    for _c in "${PLASMA_CORE_PACKAGES[@]}"; do
+        [ "$_pkg" = "$_c" ] && _core=1
+    done
+    [ "$_core" = 0 ] && PLASMA_OPTIONAL_PACKAGES+=("$_pkg")
+done
+unset _pkg _core _c
+
+MISSING_PKGS=()
+MISSING_OPT_PKGS=()
+LOG_TAIL=()
+RUN_OUT=""
+
+rpath() {
+    printf '%s%s' "$PREFIX" "$1"
+}
+
+now_text() {
+    date '+%Y-%m-%d %H:%M:%S'
+}
+
+usage() {
+    cat <<'EOF'
+sabyOS KDE Plasma repair helper (Hotfix 43).
 
 Usage:
   sabyos-plasma-fix fix       Install missing KDE Plasma packages now (root).
   sabyos-plasma-fix status    JSON: Plasma packages, session file, timer, log.
   sabyos-plasma-fix report    Short text report for support.
   sabyos-plasma-fix help
+EOF
+}
 
-The old boot repair started apt-get in the background with short timeouts.
-At boot the Wi-Fi is often not connected yet, so the install failed, and a
-fresh "tried" marker stopped all retries for 10 minutes.  This helper logs
-what it does, keeps trying through sabyos-plasma-fix.timer until the
-packages are installed, and turns the timer off when Plasma is complete.
-It also runs "dpkg --configure -a" first when an earlier install was
-interrupted.  SABYOS_ROOT is used by host tests only.
-"""
-import fcntl
-import json
-import os
-import re
-import subprocess
-import sys
-import time
+json_str() {
+    printf '%s' "${1:-}" | tr '\t\r' '  ' | awk '
+        BEGIN { ORS = ""; first = 1 }
+        {
+            line = $0
+            gsub(/\\/, "\\\\", line)
+            gsub(/"/, "\\\"", line)
+            if (!first) printf "\\n"
+            printf "%s", line
+            first = 0
+        }'
+}
 
-PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
-LOG = "/var/lib/sabyos/plasma-fix.log"
-STATE = "/var/lib/sabyos/plasma-fix-status.json"
-MARKER = "/var/lib/sabyos/plasma-fix-tried"
-LOCK = "/run/sabyos-plasma-fix.lock"
-TIMER_LINK = "/etc/systemd/system/timers.target.wants/sabyos-plasma-fix.timer"
-TIMER_UNIT = "/etc/systemd/system/sabyos-plasma-fix.timer"
-SERVICE_UNIT = "/etc/systemd/system/sabyos-plasma-fix.service"
-HELPER = "/usr/local/bin/sabyos-plasma-fix"
-MAX_LOG = 65536
+json_array() {
+    local first=1 item
+    printf '['
+    for item in "$@"; do
+        if [ "$first" = 1 ]; then
+            printf '"%s"' "$(json_str "$item")"
+            first=0
+        else
+            printf ', "%s"' "$(json_str "$item")"
+        fi
+    done
+    printf ']'
+}
 
-PLASMA_SESSION_WRAPPER = "/usr/local/bin/sabyos-plasma-session"
-PLASMA_FALLBACK_EXEC = "/usr/bin/startplasma-x11"
-PLASMA_SESSION_TEMPLATE = """[Desktop Entry]
-Type=XSession
-Exec=%s
-TryExec=%s
-DesktopNames=KDE
-Name=KDE Plasma (X11)
-Comment=KDE Plasma 5.27 (X11)
-"""
+log() {
+    local line path
+    line="$(now_text) $*"
+    path="$(rpath "$LOG")"
+    mkdir -p "$(dirname "$path")" 2>/dev/null || true
+    if [ -f "$path" ]; then
+        local size
+        size="$(stat -c %s "$path" 2>/dev/null || echo 0)"
+        if [ "$size" -gt "$MAX_LOG" ] 2>/dev/null; then
+            mv -f "$path" "$path.1" 2>/dev/null || true
+        fi
+    fi
+    printf '%s\n' "$line" >> "$path" 2>/dev/null || true
+}
 
-PLASMA_CORE_PACKAGES = ("plasma-desktop", "plasma-workspace", "kwin-x11",
-                        "kactivitymanagerd")
-PLASMA_PACKAGES = (
-    "plasma-desktop", "plasma-workspace", "kwin-x11", "kactivitymanagerd",
-    "systemsettings",
-    "kscreen", "plasma-nm", "plasma-pa", "polkit-kde-agent-1",
-    "breeze", "breeze-gtk-theme", "kde-style-breeze", "kwin-style-breeze",
-    "powerdevil",
-    # Hotfix 48: login and desktop helpers that --no-install-recommends left out.
-    "libpam-systemd", "dbus-user-session", "dbus-x11",
-    "xdg-user-dirs", "locales",
-    "kde-config-screenlocker", "kde-cli-tools", "ksystemstats",
-    "qml-module-org-kde-pipewire", "kio-extras", "kwin-addons",
-    "plasma-workspace-wallpapers", "xdg-desktop-portal-kde",
-    "upower", "udisks2", "fonts-noto-core",
-    # Hotfix 50: QML modules for Plasma applets and dialogs (Qt.labs.platform,
-    # QtQuick.Controls 2, Kirigami, KDE QQC2 style).
-    "qml-module-qt-labs-platform", "qml-module-qt-labs-settings",
-    "qml-module-qt-labs-folderlistmodel", "qml-module-qtquick-controls2",
-    "qml-module-qtquick-templates2", "qml-module-qtquick-shapes",
-    "qml-module-qtquick-xmllistmodel", "qml-module-qtgraphicaleffects",
-    "qml-module-org-kde-kirigami2", "qml-module-org-kde-kquickcontrolsaddons",
-    "qml-module-org-kde-qqc2desktopstyle",
-    # Hotfix 53/54: PipeWire sound stack (no PulseAudio daemon) and rtkit.
-    "pipewire", "pipewire-pulse", "wireplumber", "pulseaudio-utils", "rtkit",
-)
-PLASMA_OPTIONAL_PACKAGES = tuple(p for p in PLASMA_PACKAGES
-                                 if p not in PLASMA_CORE_PACKAGES)
+read_text() {
+    [ -r "$1" ] || return 0
+    cat "$1" 2>/dev/null || true
+}
 
-
-def session_exec():
-    path = rpath(PLASMA_SESSION_WRAPPER)
-    if os.path.isfile(path) and os.access(path, os.X_OK):
-        return PLASMA_SESSION_WRAPPER
-    return PLASMA_FALLBACK_EXEC
-
-
-def plasma_session_desktop():
-    exe = session_exec()
-    return PLASMA_SESSION_TEMPLATE % (exe, exe)
-
-
-def rpath(path):
-    return PREFIX + path
-
-
-def now_text():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def emit(obj):
-    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
-    sys.stdout.flush()
-
-
-def log(text):
-    line = "%s %s\n" % (now_text(), text)
-    path = rpath(LOG)
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        if os.path.exists(path) and os.path.getsize(path) > MAX_LOG:
-            os.replace(path, path + ".1")
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(line)
-    except OSError:
-        pass
-
-
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read()
-    except OSError:
-        return ""
-
-
-def write_text(path, text, mode=0o644):
-    try:
-        folder = os.path.dirname(path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        tmp = path + ".sabyos-tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
-
-
-def dpkg_installed(package):
-    text = read_text(rpath("/var/lib/dpkg/status"))
-    if not text:
-        return False
-    pat = re.compile(r"(?m)^Package: %s$" % re.escape(package))
-    for stanza in text.split("\n\n"):
-        if pat.search(stanza) and re.search(r"(?m)^Status: install ok installed$", stanza):
-            return True
-    return False
-
-
-def plasma_present():
-    return (dpkg_installed("plasma-desktop")
-            or os.path.isfile(rpath("/usr/bin/startplasma-x11")))
-
-
-def missing_packages():
-    """Return the core Plasma packages/files that are missing."""
-    if not plasma_present():
-        return []
-    missing = []
-    for pkg in PLASMA_CORE_PACKAGES:
-        if not dpkg_installed(pkg):
-            missing.append(pkg)
-    if not os.path.isfile(rpath("/usr/bin/startplasma-x11")) and "plasma-workspace" not in missing:
-        missing.append("plasma-workspace")
-    if not os.path.isfile(rpath("/usr/bin/kwin_x11")) and "kwin-x11" not in missing:
-        missing.append("kwin-x11")
-    return missing
-
-
-def missing_optional():
-    if not plasma_present():
-        return []
-    return [pkg for pkg in PLASMA_OPTIONAL_PACKAGES if not dpkg_installed(pkg)]
-
-
-def session_file_ok():
-    text = read_text(rpath("/usr/share/xsessions/plasma.desktop"))
-    exe = session_exec()
-    return ("Exec=" + exe) in text and ("TryExec=" + exe) in text
-
-
-def fix_session_file():
-    xsessions = rpath("/usr/share/xsessions")
-    session_file = xsessions + "/plasma.desktop"
-    try:
-        os.makedirs(xsessions, exist_ok=True)
-        os.chmod(xsessions, 0o755)
-        text = read_text(session_file)
-        if not session_file_ok():
-            write_text(session_file, plasma_session_desktop(), 0o644)
-            if os.path.isfile(rpath(PLASMA_SESSION_WRAPPER)):
-                try:
-                    os.chmod(rpath(PLASMA_SESSION_WRAPPER), 0o755)
-                except OSError:
-                    pass
-        else:
-            os.chmod(session_file, 0o644)
-    except OSError:
-        pass
-
-
-def timer_enabled():
-    return os.path.lexists(rpath(TIMER_LINK))
-
-
-def systemd_live():
-    return not PREFIX and os.path.isdir("/run/systemd/system")
-
-
-def run_systemctl(args, timeout=20):
-    if not systemd_live():
-        return
-    try:
-        subprocess.run(["systemctl"] + args, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=timeout)
-    except Exception:
-        pass
-
-
-def start_systemctl(args):
-    if not systemd_live():
-        return
-    try:
-        subprocess.Popen(["systemctl"] + args, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-    except Exception:
-        pass
-
-
-def enable_timer(start_now=True):
-    try:
-        os.makedirs(os.path.dirname(rpath(TIMER_LINK)), exist_ok=True)
-        if not os.path.lexists(rpath(TIMER_LINK)):
-            os.symlink(TIMER_UNIT, rpath(TIMER_LINK))
-    except OSError:
-        pass
-    if start_now and systemd_live():
-        run_systemctl(["daemon-reload"], 25)
-        start_systemctl(["start", "--no-block", "sabyos-plasma-fix.timer"])
-
-
-def disable_timer():
-    if not timer_enabled():
-        return
-    try:
-        os.unlink(rpath(TIMER_LINK))
-    except OSError:
-        pass
-    if systemd_live():
-        run_systemctl(["daemon-reload"], 25)
-        run_systemctl(["stop", "sabyos-plasma-fix.timer"], 15)
-
-
-def read_state():
-    try:
-        data = json.loads(read_text(rpath(STATE)) or "{}")
-    except ValueError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    return data
-
-
-def write_state(**values):
-    state = read_state()
-    state.update(values)
-    state["updated"] = now_text()
-    write_text(rpath(STATE), json.dumps(state, indent=2, sort_keys=True) + "\n", 0o644)
-
-
-def log_tail(lines=25):
-    text = read_text(rpath(LOG))
-    if not text:
-        return []
-    return text.rstrip("\n").splitlines()[-lines:]
-
-
-def status_obj():
-    present = plasma_present()
-    missing = missing_packages()
-    complete = bool(present and not missing and session_file_ok())
-    state = read_state()
-    return {
-        "ok": True,
-        "installed": bool(present),
-        "complete": complete,
-        "missing": missing,
-        "missing_optional": missing_optional(),
-        "kwin_x11": os.path.isfile(rpath("/usr/bin/kwin_x11")),
-        "startplasma_x11": os.path.isfile(rpath("/usr/bin/startplasma-x11")),
-        "session_file": rpath("/usr/share/xsessions/plasma.desktop"),
-        "session_ok": session_file_ok(),
-        "session_exec": session_exec(),
-        "session_wrapper": os.path.isfile(rpath(PLASMA_SESSION_WRAPPER)),
-        "timer_enabled": timer_enabled(),
-        "helper": os.path.isfile(rpath(HELPER)),
-        "attempts": int(state.get("attempts") or 0),
-        "last_try": state.get("last_try") or "",
-        "last_error": state.get("last_error") or "",
-        "last_ok": state.get("ok"),
-        "log_tail": log_tail(),
-    }
-
-
-def apt_base(apt):
-    return [apt,
-            "-o", "APT::Sandbox::User=root",
-            "-o", "Acquire::Check-Date=false",
-            "-o", "Acquire::http::Timeout=20",
-            "-o", "Acquire::https::Timeout=20",
-            "-o", "Acquire::Retries=1",
-            "-o", "DPkg::Lock::Timeout=180",
-            "-o", "Dpkg::Options::=--force-confdef",
-            "-o", "Dpkg::Options::=--force-confold"]
-
-
-def apt_tail(out):
-    lines = [line for line in (out or "").strip().splitlines() if line.strip()]
-    return " | ".join(lines[-3:]) if lines else ""
-
-
-def run_cmd(cmd, timeout=300, env=None):
-    try:
-        p = subprocess.run(cmd, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           text=True, errors="replace", timeout=timeout, env=env)
-        return p.returncode, p.stdout or ""
-    except subprocess.TimeoutExpired:
-        return -1, "timed out"
-    except OSError as exc:
-        return -1, str(exc)
-
-
-def find_tool(name, fallbacks):
-    for cand in fallbacks:
-        if os.path.isfile(rpath(cand)) and os.access(rpath(cand), os.X_OK):
-            if PREFIX:
-                return rpath(cand)
-            return cand
-    return None
-
-
-def repair():
-    """Repair missing Plasma packages. Returns 0 when complete, 1 on retry."""
-    fix_session_file()
-    if not plasma_present():
-        state = read_state()
-        if state.get("installed") is not False or timer_enabled():
-            log("KDE Plasma is not installed; nothing to repair.")
-        write_state(ok=True, installed=False, missing=[], last_error="")
-        disable_timer()
-        return 0
-    missing = missing_packages()
-    optional = missing_optional()
-    if not missing and not optional:
-        if session_file_ok():
-            log("KDE Plasma is complete.")
-        write_state(ok=True, installed=True, missing=[], last_error="")
-        try:
-            os.unlink(rpath(MARKER))
-        except OSError:
-            pass
-        disable_timer()
-        return 0
-    if os.environ.get("SABYOS_PLASMA_NO_APT") == "1":
-        log("Plasma packages are missing (%s); apt is disabled for this run."
-            % " ".join(missing + optional))
-        return 0
-    lock_path = rpath(LOCK if not PREFIX else "/tmp/sabyos-plasma-fix.lock")
-    try:
-        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-        lock_fh = open(lock_path, "w")
-        fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        log("Another Plasma repair is already running.")
-        return 0
-    apt = find_tool("apt-get", ("/usr/bin/apt-get", "/bin/apt-get"))
-    dpkg = find_tool("dpkg", ("/usr/bin/dpkg", "/bin/dpkg"))
-    if not apt:
-        log("apt-get was not found.")
+write_text() {
+    local path="$1" text="$2" mode="${3:-644}" folder tmp
+    folder="$(dirname "$path")"
+    mkdir -p "$folder" 2>/dev/null || return 1
+    tmp="$path.sabyos-tmp"
+    if ! printf '%s' "$text" > "$tmp" 2>/dev/null; then
+        rm -f "$tmp" 2>/dev/null || true
         return 1
-    state = read_state()
-    attempts = int(state.get("attempts") or 0) + 1
-    write_state(ok=False, installed=True, missing=missing, attempts=attempts,
-                last_try=now_text(), last_error="")
-    log("Plasma repair attempt %d: installing %s (missing: %s)"
-        % (attempts, " ".join(PLASMA_PACKAGES), " ".join(missing + optional)))
-    env = dict(os.environ)
-    env["DEBIAN_FRONTEND"] = "noninteractive"
-    env["LC_ALL"] = "C"
-    env["APT_LISTCHANGES_FRONTEND"] = "none"
-    env.pop("SABYOS_ROOT", None)
-    if not PREFIX:
-        clock = find_tool("sabyos-clock", ("/usr/local/bin/sabyos-clock",))
-        if clock:
-            run_cmd([clock, "fix"], 60, env)
-    # A stopped update can leave dpkg half configured; apt then fails on
-    # every try until dpkg --configure -a has run.
-    if dpkg:
-        rc, out = run_cmd([dpkg, "--configure", "-a"], 300, env)
-        # An apt background job (packagekit, unattended-upgrades) or a
-        # previous sabyos-plasma-fix run can hold the dpkg lock at login.
-        # Wait for the lock instead of logging a failed configure step.
-        waited = 0
-        while (rc != 0 and waited < 180
-               and re.search(r"locked by another process|Could not get lock|lock was locked|is locked|Another process", out, re.I)):
-            time.sleep(5)
-            waited += 5
-            rc, out = run_cmd([dpkg, "--configure", "-a"], 300, env)
-        if rc != 0:
-            log("dpkg --configure -a rc=%s: %s" % (rc, apt_tail(out)))
-    base = apt_base(apt)
-    rc, out = run_cmd(base + ["update"], 300, env)
-    if rc != 0:
-        err = "Could not download the package list (network not ready yet?)"
-        log("apt-get update rc=%s: %s" % (rc, apt_tail(out)))
-        write_state(ok=False, last_error=err,
-                    missing=missing_packages() or missing)
-        return 1
-    log("Installing KDE Plasma packages with apt-get...")
-    rc, out = run_cmd(base + ["-y", "--no-install-recommends", "install"]
-                      + list(PLASMA_PACKAGES), 1200, env)
-    if rc != 0:
-        err = "The KDE Plasma packages could not be installed."
-        log("apt-get install rc=%s: %s" % (rc, apt_tail(out)))
-        write_state(ok=False, last_error=err,
-                    missing=missing_packages() or missing)
-        return 1
-    fix_session_file()
-    missing = missing_packages()
-    optional = missing_optional()
-    if missing:
-        err = "Packages are still missing: " + " ".join(missing)
-        log(err)
-        write_state(ok=False, last_error=err, missing=missing)
-        return 1
-    if optional:
-        log("Plasma core is complete; optional packages still missing: "
-            + " ".join(optional))
-    log("KDE Plasma repair complete.")
-    write_state(ok=True, installed=True, missing=[], last_error="")
-    try:
-        os.unlink(rpath(MARKER))
-    except OSError:
-        pass
-    disable_timer()
+    fi
+    chmod "$mode" "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$path" 2>/dev/null || return 1
     return 0
+}
 
+dpkg_installed() {
+    local pkg="$1" status
+    status="$(rpath /var/lib/dpkg/status)"
+    [ -r "$status" ] || return 1
+    awk -v pkg="$pkg" '
+        BEGIN { RS = ""; found = 0 }
+        {
+            has_pkg = 0
+            installed = 0
+            n = split($0, lines, "\n")
+            for (i = 1; i <= n; i++) {
+                if (lines[i] == "Package: " pkg) has_pkg = 1
+                if (lines[i] == "Status: install ok installed") installed = 1
+            }
+            if (has_pkg && installed) { found = 1; exit }
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$status"
+}
 
-def cmd_report():
-    info = status_obj()
-    lines = []
-    lines.append("KDE Plasma repair status")
-    lines.append("  installed: %s" % ("yes" if info["installed"] else "no"))
-    if info["installed"]:
-        lines.append("  complete: %s" % ("yes" if info["complete"] else "no"))
-        lines.append("  missing core packages: %s"
-                     % (", ".join(info["missing"]) or "none"))
-        if info["missing_optional"]:
-            lines.append("  missing optional packages: %s"
-                         % ", ".join(info["missing_optional"]))
-        lines.append("  /usr/bin/startplasma-x11: %s"
-                     % ("yes" if info["startplasma_x11"] else "no"))
-        lines.append("  /usr/bin/kwin_x11: %s"
-                     % ("yes" if info["kwin_x11"] else "no"))
-        lines.append("  session file ok: %s" % ("yes" if info["session_ok"] else "no"))
-        lines.append("  session exec: %s" % info["session_exec"])
-        lines.append("  session wrapper installed: %s" % ("yes" if info["session_wrapper"] else "no"))
-        lines.append("  retry timer enabled: %s" % ("yes" if info["timer_enabled"] else "no"))
-        lines.append("  repair attempts: %s" % info["attempts"])
-        if info["last_try"]:
-            lines.append("  last try: %s" % info["last_try"])
-        if info["last_error"]:
-            lines.append("  last error: %s" % info["last_error"])
-    lines.append("  log: %s" % (", ".join(log_tail(12)) or "(empty)"))
-    print("\n".join(lines))
+plasma_present() {
+    if dpkg_installed "plasma-desktop"; then
+        return 0
+    fi
+    [ -f "$(rpath /usr/bin/startplasma-x11)" ]
+}
+
+session_exec() {
+    local path
+    path="$(rpath "$PLASMA_SESSION_WRAPPER")"
+    if [ -f "$path" ] && [ -x "$path" ]; then
+        printf '%s' "$PLASMA_SESSION_WRAPPER"
+    else
+        printf '%s' "$PLASMA_FALLBACK_EXEC"
+    fi
+}
+
+plasma_session_desktop() {
+    local exe
+    exe="$(session_exec)"
+    printf '[Desktop Entry]\nType=XSession\nExec=%s\nTryExec=%s\nDesktopNames=KDE\nName=KDE Plasma (X11)\nComment=KDE Plasma 5.27 (X11)\n' "$exe" "$exe"
+}
+
+fill_missing_packages() {
+    MISSING_PKGS=()
+    plasma_present || return 0
+    local pkg
+    for pkg in "${PLASMA_CORE_PACKAGES[@]}"; do
+        dpkg_installed "$pkg" || MISSING_PKGS+=("$pkg")
+    done
+    if [ ! -f "$(rpath /usr/bin/startplasma-x11)" ]; then
+        local have=0
+        for pkg in "${MISSING_PKGS[@]}"; do
+            [ "$pkg" = "plasma-workspace" ] && have=1
+        done
+        [ "$have" = 1 ] || MISSING_PKGS+=("plasma-workspace")
+    fi
+    if [ ! -f "$(rpath /usr/bin/kwin_x11)" ]; then
+        local have=0
+        for pkg in "${MISSING_PKGS[@]}"; do
+            [ "$pkg" = "kwin-x11" ] && have=1
+        done
+        [ "$have" = 1 ] || MISSING_PKGS+=("kwin-x11")
+    fi
+}
+
+fill_missing_optional() {
+    MISSING_OPT_PKGS=()
+    plasma_present || return 0
+    local pkg
+    for pkg in "${PLASMA_OPTIONAL_PACKAGES[@]}"; do
+        dpkg_installed "$pkg" || MISSING_OPT_PKGS+=("$pkg")
+    done
+}
+
+session_file_ok() {
+    local text exe
+    text="$(read_text "$(rpath /usr/share/xsessions/plasma.desktop)")"
+    exe="$(session_exec)"
+    case "$text" in *"Exec=$exe"*) ;; *) return 1 ;; esac
+    case "$text" in *"TryExec=$exe"*) ;; *) return 1 ;; esac
     return 0
+}
 
+fix_session_file() {
+    local xsessions session_file
+    xsessions="$(rpath /usr/share/xsessions)"
+    session_file="$xsessions/plasma.desktop"
+    mkdir -p "$xsessions" 2>/dev/null || return 0
+    chmod 755 "$xsessions" 2>/dev/null || true
+    if ! session_file_ok; then
+        write_text "$session_file" "$(plasma_session_desktop)
+" 644 || true
+        if [ -f "$(rpath "$PLASMA_SESSION_WRAPPER")" ]; then
+            chmod 755 "$(rpath "$PLASMA_SESSION_WRAPPER")" 2>/dev/null || true
+        fi
+    else
+        chmod 644 "$session_file" 2>/dev/null || true
+    fi
+}
 
-def main():
-    args = sys.argv[1:]
-    cmd = args[0] if args else "fix"
-    if cmd in ("help", "-h", "--help"):
-        print(__doc__.strip())
+timer_enabled() {
+    local link
+    link="$(rpath "$TIMER_LINK")"
+    [ -L "$link" ] || [ -e "$link" ]
+}
+
+systemd_live() {
+    [ -z "$PREFIX" ] && [ -d /run/systemd/system ]
+}
+
+run_systemctl() {
+    systemd_live || return 0
+    timeout "${SABYOS_SYSTEMCTL_TIMEOUT:-20}" systemctl "$@" >/dev/null 2>&1 || true
+}
+
+start_systemctl() {
+    systemd_live || return 0
+    setsid systemctl "$@" >/dev/null 2>&1 </dev/null &
+}
+
+enable_timer() {
+    local start_now="${1:-1}" link
+    link="$(rpath "$TIMER_LINK")"
+    mkdir -p "$(dirname "$link")" 2>/dev/null || true
+    if [ ! -L "$link" ] && [ ! -e "$link" ]; then
+        ln -s "$TIMER_UNIT" "$link" 2>/dev/null || true
+    fi
+    if [ "$start_now" = 1 ] && systemd_live; then
+        timeout 25 systemctl daemon-reload >/dev/null 2>&1 || true
+        start_systemctl start --no-block sabyos-plasma-fix.timer
+    fi
+}
+
+disable_timer() {
+    timer_enabled || return 0
+    rm -f "$(rpath "$TIMER_LINK")" 2>/dev/null || true
+    if systemd_live; then
+        timeout 25 systemctl daemon-reload >/dev/null 2>&1 || true
+        timeout 15 systemctl stop sabyos-plasma-fix.timer >/dev/null 2>&1 || true
+    fi
+}
+
+state_value() {
+    local file="$1" key="$2" line
+    [ -r "$file" ] || return 0
+    line="$(grep -m1 -E "^[[:space:]]*\"$key\"[[:space:]]*:" "$file" 2>/dev/null)" || return 0
+    line="${line#*:}"
+    line="${line%,}"
+    line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$line" in
+        \"*\")
+            line="${line#\"}"
+            line="${line%\"}"
+            ;;
+    esac
+    printf '%s' "$line"
+}
+
+write_state() {
+    local file attempts last_try last_error last_ok installed missing_json arg
+    file="$(rpath "$STATE")"
+    attempts="$(state_value "$file" attempts)"
+    [ -n "$attempts" ] || attempts=0
+    last_try="$(state_value "$file" last_try)"
+    last_error="$(state_value "$file" last_error)"
+    last_ok="$(state_value "$file" ok)"
+    [ -n "$last_ok" ] || last_ok=null
+    installed="$(state_value "$file" installed)"
+    [ -n "$installed" ] || installed=null
+    missing_json="[]"
+    for arg in "$@"; do
+        case "$arg" in
+            ok=*) last_ok="${arg#ok=}" ;;
+            installed=*) installed="${arg#installed=}" ;;
+            missing_json=*) missing_json="${arg#missing_json=}" ;;
+            attempts=*) attempts="${arg#attempts=}" ;;
+            last_try=*) last_try="${arg#last_try=}" ;;
+            last_error=*) last_error="${arg#last_error=}" ;;
+        esac
+    done
+    local json
+    json="$(printf '{\n  "attempts": %s,\n  "installed": %s,\n  "last_error": "%s",\n  "last_try": "%s",\n  "missing": %s,\n  "ok": %s,\n  "updated": "%s"\n}\n' \
+        "$attempts" "$installed" "$(json_str "$last_error")" "$(json_str "$last_try")" \
+        "$missing_json" "$last_ok" "$(now_text)")"
+    write_text "$file" "$json
+" 644 || true
+}
+
+fill_log_tail() {
+    local n="${1:-25}" path line
+    LOG_TAIL=()
+    path="$(rpath "$LOG")"
+    [ -r "$path" ] || return 0
+    while IFS= read -r line; do
+        LOG_TAIL+=("$line")
+    done < <(tail -n "$n" "$path" 2>/dev/null)
+}
+
+status_obj() {
+    local present=false complete=false session_ok=false kwin=false startp=false wrapper=false helper=false timer=false
+    local exe file attempts last_try last_error last_ok
+    local missing_json opt_json first item
+    if plasma_present; then present=true; fi
+    fill_missing_packages
+    fill_missing_optional
+    if session_file_ok; then session_ok=true; fi
+    if [ "$present" = true ] && [ "${#MISSING_PKGS[@]}" -eq 0 ] && [ "$session_ok" = true ]; then
+        complete=true
+    fi
+    [ -f "$(rpath /usr/bin/kwin_x11)" ] && kwin=true
+    [ -f "$(rpath /usr/bin/startplasma-x11)" ] && startp=true
+    [ -f "$(rpath "$PLASMA_SESSION_WRAPPER")" ] && wrapper=true
+    [ -f "$(rpath "$HELPER")" ] && helper=true
+    timer_enabled && timer=true
+    exe="$(session_exec)"
+    file="$(rpath "$STATE")"
+    attempts="$(state_value "$file" attempts)"
+    [ -n "$attempts" ] || attempts=0
+    last_try="$(state_value "$file" last_try)"
+    last_error="$(state_value "$file" last_error)"
+    last_ok="$(state_value "$file" ok)"
+    [ -n "$last_ok" ] || last_ok=null
+    missing_json="$(json_array "${MISSING_PKGS[@]}")"
+    opt_json="$(json_array "${MISSING_OPT_PKGS[@]}")"
+    fill_log_tail 25
+    printf '{\n'
+    printf '  "attempts": %s,\n' "$attempts"
+    printf '  "complete": %s,\n' "$complete"
+    printf '  "helper": %s,\n' "$helper"
+    printf '  "installed": %s,\n' "$present"
+    printf '  "kwin_x11": %s,\n' "$kwin"
+    printf '  "last_error": "%s",\n' "$(json_str "$last_error")"
+    printf '  "last_ok": %s,\n' "$last_ok"
+    printf '  "last_try": "%s",\n' "$(json_str "$last_try")"
+    printf '  "log_tail": ['
+    first=1
+    for item in "${LOG_TAIL[@]}"; do
+        if [ "$first" = 1 ]; then
+            printf '\n    "%s"' "$(json_str "$item")"
+            first=0
+        else
+            printf ',\n    "%s"' "$(json_str "$item")"
+        fi
+    done
+    if [ "$first" = 0 ]; then printf '\n  '; fi
+    printf '],\n'
+    printf '  "missing": %s,\n' "$missing_json"
+    printf '  "missing_optional": %s,\n' "$opt_json"
+    printf '  "ok": true,\n'
+    printf '  "session_exec": "%s",\n' "$(json_str "$exe")"
+    printf '  "session_file": "%s",\n' "$(json_str "$(rpath /usr/share/xsessions/plasma.desktop)")"
+    printf '  "session_ok": %s,\n' "$session_ok"
+    printf '  "session_wrapper": %s,\n' "$wrapper"
+    printf '  "startplasma_x11": %s,\n' "$startp"
+    printf '  "timer_enabled": %s\n' "$timer"
+    printf '}\n'
+}
+
+apt_tail() {
+    printf '%s\n' "${1:-}" | awk '
+        {
+            line = $0
+            sub(/^[ \t\r]+/, "", line)
+            sub(/[ \t\r]+$/, "", line)
+            if (line != "") { n++; lines[n] = line }
+        }
+        END {
+            start = (n > 3) ? n - 2 : 1
+            for (i = start; i <= n; i++) {
+                if (i > start) printf " | "
+                printf "%s", lines[i]
+            }
+        }'
+}
+
+run_cmd() {
+    local t="$1"
+    shift
+    RUN_OUT="$(timeout "$t" "$@" 2>&1)"
+    local rc=$?
+    RUN_OUT="$(printf '%s' "$RUN_OUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    return $rc
+}
+
+find_tool() {
+    local name="$1" cand
+    shift
+    for cand in "$@"; do
+        if [ -f "$(rpath "$cand")" ] && [ -x "$(rpath "$cand")" ]; then
+            if [ -n "$PREFIX" ]; then
+                printf '%s' "$(rpath "$cand")"
+            else
+                printf '%s' "$cand"
+            fi
+            return 0
+        fi
+    done
+    return 1
+}
+
+join_spaces() {
+    local out="" item
+    for item in "$@"; do
+        if [ -n "$out" ]; then out="$out "; fi
+        out="$out$item"
+    done
+    printf '%s' "$out"
+}
+
+join_comma() {
+    local out="" item
+    for item in "$@"; do
+        if [ -n "$out" ]; then out="$out, "; fi
+        out="$out$item"
+    done
+    printf '%s' "$out"
+}
+
+current_missing_json() {
+    local orig=("$@")
+    fill_missing_packages
+    if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+        json_array "${MISSING_PKGS[@]}"
+    else
+        json_array "${orig[@]}"
+    fi
+}
+
+repair() {
+    fix_session_file
+    if ! plasma_present; then
+        local prev_installed
+        prev_installed="$(state_value "$(rpath "$STATE")" installed)"
+        if [ "$prev_installed" != "false" ] || timer_enabled; then
+            log "KDE Plasma is not installed; nothing to repair."
+        fi
+        write_state "ok=true" "installed=false" "missing_json=[]" "last_error="
+        disable_timer
         return 0
-    if cmd == "status":
-        emit(status_obj())
+    fi
+    fill_missing_packages
+    fill_missing_optional
+    local missing_orig=("${MISSING_PKGS[@]}")
+    if [ "${#MISSING_PKGS[@]}" -eq 0 ] && [ "${#MISSING_OPT_PKGS[@]}" -eq 0 ]; then
+        if session_file_ok; then
+            log "KDE Plasma is complete."
+        fi
+        write_state "ok=true" "installed=true" "missing_json=[]" "last_error="
+        rm -f "$(rpath "$MARKER")" 2>/dev/null || true
+        disable_timer
         return 0
-    if cmd in ("report", "log"):
-        return cmd_report()
-    if cmd in ("fix", "--systemd", "repair"):
-        if os.geteuid() != 0 and not PREFIX:
-            admin = find_tool("sabyos-admin-run", ("/usr/local/bin/sabyos-admin-run",))
-            if admin and cmd != "--systemd":
-                os.execv(admin, [admin, HELPER, "fix"])
-            print("Administrator rights are needed. Run: sudo sabyos-plasma-fix", file=sys.stderr)
-            return 1
-        try:
-            return repair()
-        except Exception as exc:
-            log("error: %s" % exc)
-            write_state(ok=False, last_error=str(exc))
-            return 1
-    print(__doc__.strip())
-    return 2
+    fi
+    local all_missing=("${MISSING_PKGS[@]}" "${MISSING_OPT_PKGS[@]}")
+    if [ "${SABYOS_PLASMA_NO_APT:-0}" = "1" ]; then
+        log "Plasma packages are missing ($(join_spaces "${all_missing[@]}")); apt is disabled for this run."
+        return 0
+    fi
+    local lock_suffix lock_path
+    if [ -z "$PREFIX" ]; then lock_suffix="$LOCK"; else lock_suffix="/tmp/sabyos-plasma-fix.lock"; fi
+    lock_path="$(rpath "$lock_suffix")"
+    mkdir -p "$(dirname "$lock_path")" 2>/dev/null || true
+    if ! ( : >> "$lock_path" ) 2>/dev/null; then
+        log "Another Plasma repair is already running."
+        return 0
+    fi
+    exec 9>"$lock_path"
+    if ! flock -n 9; then
+        log "Another Plasma repair is already running."
+        return 0
+    fi
+    local apt dpkg clock
+    apt="$(find_tool apt-get /usr/bin/apt-get /bin/apt-get)" || apt=""
+    dpkg="$(find_tool dpkg /usr/bin/dpkg /bin/dpkg)" || dpkg=""
+    if [ -z "$apt" ]; then
+        log "apt-get was not found."
+        return 1
+    fi
+    local prev_attempts attempts
+    prev_attempts="$(state_value "$(rpath "$STATE")" attempts)"
+    [ -n "$prev_attempts" ] || prev_attempts=0
+    attempts=$((prev_attempts + 1))
+    write_state "ok=false" "installed=true" "missing_json=$(json_array "${missing_orig[@]}")" \
+        "attempts=$attempts" "last_try=$(now_text)" "last_error="
+    log "Plasma repair attempt $attempts: installing $(join_spaces "${PLASMA_PACKAGES[@]}") (missing: $(join_spaces "${all_missing[@]}"))"
+    export DEBIAN_FRONTEND=noninteractive
+    export LC_ALL=C
+    export APT_LISTCHANGES_FRONTEND=none
+    unset SABYOS_ROOT 2>/dev/null || true
+    if [ -z "$PREFIX" ]; then
+        clock="$(find_tool sabyos-clock /usr/local/bin/sabyos-clock)" || clock=""
+        if [ -n "$clock" ]; then
+            run_cmd 60 "$clock" fix
+        fi
+    fi
+    if [ -n "$dpkg" ]; then
+        run_cmd 300 "$dpkg" --configure -a
+        local rc=$?
+        local waited=0
+        while [ "$rc" != 0 ] && [ "$waited" -lt 180 ] && \
+              printf '%s' "$RUN_OUT" | grep -Eiq 'locked by another process|Could not get lock|lock was locked|is locked|Another process'; do
+            sleep 5
+            waited=$((waited + 5))
+            run_cmd 300 "$dpkg" --configure -a
+            rc=$?
+        done
+        if [ "$rc" != 0 ]; then
+            log "dpkg --configure -a rc=$rc: $(apt_tail "$RUN_OUT")"
+        fi
+    fi
+    local base=("$apt"
+        -o APT::Sandbox::User=root
+        -o Acquire::Check-Date=false
+        -o Acquire::http::Timeout=20
+        -o Acquire::https::Timeout=20
+        -o Acquire::Retries=1
+        -o DPkg::Lock::Timeout=180
+        -o Dpkg::Options::=--force-confdef
+        -o Dpkg::Options::=--force-confold)
+    run_cmd 300 "${base[@]}" update
+    local rc=$?
+    if [ "$rc" != 0 ]; then
+        local err="Could not download the package list (network not ready yet?)"
+        log "apt-get update rc=$rc: $(apt_tail "$RUN_OUT")"
+        write_state "ok=false" "last_error=$err" \
+            "missing_json=$(current_missing_json "${missing_orig[@]}")"
+        return 1
+    fi
+    log "Installing KDE Plasma packages with apt-get..."
+    run_cmd 1200 "${base[@]}" -y --no-install-recommends install "${PLASMA_PACKAGES[@]}"
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        local err="The KDE Plasma packages could not be installed."
+        log "apt-get install rc=$rc: $(apt_tail "$RUN_OUT")"
+        write_state "ok=false" "last_error=$err" \
+            "missing_json=$(current_missing_json "${missing_orig[@]}")"
+        return 1
+    fi
+    fix_session_file
+    fill_missing_packages
+    fill_missing_optional
+    if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+        err="Packages are still missing: $(join_spaces "${MISSING_PKGS[@]}")"
+        log "$err"
+        write_state "ok=false" "last_error=$err" "missing_json=$(json_array "${MISSING_PKGS[@]}")"
+        return 1
+    fi
+    if [ "${#MISSING_OPT_PKGS[@]}" -gt 0 ]; then
+        log "Plasma core is complete; optional packages still missing: $(join_spaces "${MISSING_OPT_PKGS[@]}")"
+    fi
+    log "KDE Plasma repair complete."
+    write_state "ok=true" "installed=true" "missing_json=[]" "last_error="
+    rm -f "$(rpath "$MARKER")" 2>/dev/null || true
+    disable_timer
+    return 0
+}
 
+cmd_report() {
+    local present=false complete=false session_ok=false exe
+    local file attempts last_try last_error last_ok logline
+    if plasma_present; then present=true; fi
+    fill_missing_packages
+    fill_missing_optional
+    if session_file_ok; then session_ok=true; fi
+    if [ "$present" = true ] && [ "${#MISSING_PKGS[@]}" -eq 0 ] && [ "$session_ok" = true ]; then
+        complete=true
+    fi
+    file="$(rpath "$STATE")"
+    attempts="$(state_value "$file" attempts)"
+    [ -n "$attempts" ] || attempts=0
+    last_try="$(state_value "$file" last_try)"
+    last_error="$(state_value "$file" last_error)"
+    exe="$(session_exec)"
+    fill_log_tail 12
+    echo "KDE Plasma repair status"
+    if [ "$present" = true ]; then echo "  installed: yes"; else echo "  installed: no"; fi
+    if [ "$present" = true ]; then
+        if [ "$complete" = true ]; then echo "  complete: yes"; else echo "  complete: no"; fi
+        if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+            echo "  missing core packages: $(join_comma "${MISSING_PKGS[@]}")"
+        else
+            echo "  missing core packages: none"
+        fi
+        if [ "${#MISSING_OPT_PKGS[@]}" -gt 0 ]; then
+            echo "  missing optional packages: $(join_comma "${MISSING_OPT_PKGS[@]}")"
+        fi
+        if [ -f "$(rpath /usr/bin/startplasma-x11)" ]; then
+            echo "  /usr/bin/startplasma-x11: yes"
+        else
+            echo "  /usr/bin/startplasma-x11: no"
+        fi
+        if [ -f "$(rpath /usr/bin/kwin_x11)" ]; then
+            echo "  /usr/bin/kwin_x11: yes"
+        else
+            echo "  /usr/bin/kwin_x11: no"
+        fi
+        if [ "$session_ok" = true ]; then
+            echo "  session file ok: yes"
+        else
+            echo "  session file ok: no"
+        fi
+        echo "  session exec: $exe"
+        if [ -f "$(rpath "$PLASMA_SESSION_WRAPPER")" ]; then
+            echo "  session wrapper installed: yes"
+        else
+            echo "  session wrapper installed: no"
+        fi
+        if timer_enabled; then
+            echo "  retry timer enabled: yes"
+        else
+            echo "  retry timer enabled: no"
+        fi
+        echo "  repair attempts: $attempts"
+        if [ -n "$last_try" ]; then
+            echo "  last try: $last_try"
+        fi
+        if [ -n "$last_error" ]; then
+            echo "  last error: $last_error"
+        fi
+    fi
+    if [ "${#LOG_TAIL[@]}" -gt 0 ]; then
+        echo "  log: $(join_comma "${LOG_TAIL[@]}")"
+    else
+        echo "  log: (empty)"
+    fi
+    return 0
+}
 
-if __name__ == "__main__":
-    sys.exit(main())
+main() {
+    local cmd="${1:-fix}"
+    case "$cmd" in
+        help|-h|--help)
+            usage
+            return 0
+            ;;
+        status)
+            status_obj
+            return 0
+            ;;
+        report|log)
+            cmd_report
+            return $?
+            ;;
+        fix|--systemd|repair)
+            if [ "$(id -u)" != 0 ] && [ -z "$PREFIX" ]; then
+                local admin
+                admin="$(find_tool sabyos-admin-run /usr/local/bin/sabyos-admin-run)" || admin=""
+                if [ -n "$admin" ] && [ "$cmd" != "--systemd" ]; then
+                    exec "$admin" "$HELPER" fix
+                fi
+                echo "Administrator rights are needed. Run: sudo sabyos-plasma-fix" >&2
+                return 1
+            fi
+            repair
+            return $?
+            ;;
+        *)
+            usage
+            return 2
+            ;;
+    esac
+}
+
+main "$@"
+exit $?

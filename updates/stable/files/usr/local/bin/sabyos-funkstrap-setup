@@ -1,58 +1,45 @@
-#!/usr/bin/python3
-"""sabyOS Funkstrap extension setup (Hotfix 50).
+#!/bin/bash
+# sabyOS Funkstrap extension setup (Hotfix 50, 66) - POSIX shell, no Python.
+#
+# Installs and starts the parts that turn the official Froststrap package into
+# the sabyOS Funkstrap for Linux:
+#   * the bridge autostart entry (/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop),
+#   * a default settings file in every user home,
+#   * the Froststrap menu launcher override (starts the bridge before Froststrap),
+#   * the running bridge for the current graphical user.
+#
+# Usage (root):
+#   sabyos-funkstrap-setup install [--user NAME | --all-users] [--no-start]
+#   sabyos-funkstrap-setup remove  [--user NAME | --all-users]
+#   sabyos-funkstrap-setup status
+set -u
 
-Installs and starts the parts that turn the official Froststrap package into
-the sabyOS Funkstrap for Linux:
-  * the bridge autostart entry (/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop),
-  * a default settings file in every user home,
-  * the Froststrap menu launcher override (starts the bridge before Froststrap),
-  * the running bridge for the current graphical user.
+BRIDGE=/usr/local/bin/sabyos-funkstrap-bridge
+WRAPPER=/usr/local/bin/sabyos-funkstrap-launch
+AUTOSTART=/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop
+ORIGINAL_DESKTOP=/usr/share/applications/froststrap.desktop
+DESKTOP_OVERRIDE=/usr/local/share/applications/froststrap.desktop
+SETTINGS_DESKTOP=/usr/share/applications/sabyos-funkstrap.desktop
+LOG_PATH=/var/lib/sabyos/funkstrap-setup.log
+LOCK_PATH=/run/sabyos-funkstrap-setup.lock
 
-Usage (root):
-  sabyos-funkstrap-setup install [--user NAME | --all-users] [--no-start]
-  sabyos-funkstrap-setup remove  [--user NAME | --all-users]
-  sabyos-funkstrap-setup status
-"""
-import sys
+DEFAULT_CONFIG='{
+  "can_game_change_color": false,
+  "desktop_control": false,
+  "enabled": true,
+  "move_window_allowed": true,
+  "title_control_allowed": true,
+  "use_window_control": true,
+  "wallpaper_control": false,
+  "window_allow_all": false,
+  "window_allowed_universes": [],
+  "window_blocked_universes": [],
+  "window_read_fps": 60,
+  "window_transparency_allowed": true
+}'
 
-if "/usr/lib/python3/dist-packages" not in sys.path:
-    sys.path.insert(0, "/usr/lib/python3/dist-packages")
-
-import argparse
-import json
-import os
-import pwd
-import re
-import shutil
-import signal
-import subprocess
-import time
-
-BRIDGE = "/usr/local/bin/sabyos-funkstrap-bridge"
-WRAPPER = "/usr/local/bin/sabyos-funkstrap-launch"
-AUTOSTART = "/etc/xdg/autostart/sabyos-funkstrap-bridge.desktop"
-ORIGINAL_DESKTOP = "/usr/share/applications/froststrap.desktop"
-DESKTOP_OVERRIDE = "/usr/local/share/applications/froststrap.desktop"
-SETTINGS_DESKTOP = "/usr/share/applications/sabyos-funkstrap.desktop"
-LOG_PATH = "/var/lib/sabyos/funkstrap-setup.log"
-LOCK_PATH = "/run/sabyos-funkstrap-setup.lock"
-
-DEFAULT_CONFIG = {
-    "enabled": True,
-    "use_window_control": True,
-    "move_window_allowed": True,
-    "title_control_allowed": True,
-    "window_transparency_allowed": True,
-    "can_game_change_color": False,
-    "wallpaper_control": False,
-    "desktop_control": False,
-    "window_allow_all": False,
-    "window_allowed_universes": [],
-    "window_blocked_universes": [],
-    "window_read_fps": 60,
-}
-
-AUTOSTART_TEXT = """[Desktop Entry]
+read -r -d '' AUTOSTART_TEXT <<'EOF'
+[Desktop Entry]
 Type=Application
 Name=sabyOS Funkstrap bridge
 Comment=Writes the Funkstrap identity files for Roblox (Froststrap) and handles Funkstrap window commands
@@ -62,9 +49,10 @@ Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 OnlyShowIn=KDE;LXDE;
-"""
+EOF
 
-DESKTOP_TEXT = """[Desktop Entry]
+read -r -d '' DESKTOP_TEXT <<'EOF'
+[Desktop Entry]
 Type=Application
 Name=Funkstrap settings
 Comment=Funkstrap window control, game permissions and Funkstrap identity for Roblox (Froststrap)
@@ -72,370 +60,431 @@ Exec=/usr/local/bin/sabyos-funkstrap
 Icon=preferences-system-windows
 Terminal=false
 Categories=Settings;Game;Utility;
-"""
+EOF
 
+usage() {
+    cat <<'EOF'
+usage: sabyos-funkstrap-setup [-h] {install,remove,status} ...
 
-def log(message):
-    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
-    try:
-        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
-        try:
-            if os.path.getsize(LOG_PATH) > 65536:
-                os.replace(LOG_PATH, LOG_PATH + ".1")
-        except OSError:
-            pass
-        with open(LOG_PATH, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError:
-        pass
-    try:
-        sys.stderr.write(line + "\n")
-    except OSError:
-        pass
+sabyOS Funkstrap extension setup
 
+positional arguments:
+  {install,remove,status}
 
-def write_file(path, text, mode=0o644):
-    folder = os.path.dirname(path)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    tmp = path + ".sabyos-tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
-    return True
+options:
+  -h, --help            show this help message and exit
+EOF
+}
 
+log() {
+    local line
+    line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+    if mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null; then
+        local size
+        size="$(stat -c %s "$LOG_PATH" 2>/dev/null || echo 0)"
+        if [ "${size:-0}" -gt 65536 ] 2>/dev/null; then
+            mv -f "$LOG_PATH" "$LOG_PATH.1" 2>/dev/null || true
+        fi
+        printf '%s\n' "$line" >>"$LOG_PATH" 2>/dev/null || true
+    fi
+    printf '%s\n' "$line" >&2
+}
 
-def read_text(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read()
-    except OSError:
-        return ""
+write_file() {
+    local path="$1" text="$2" mode="${3:-644}"
+    mkdir -p "$(dirname "$path")" 2>/dev/null || return 1
+    local tmp="$path.sabyos-tmp"
+    if ! printf '%s' "$text" >"$tmp" 2>/dev/null; then
+        return 1
+    fi
+    chmod "$mode" "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$path" 2>/dev/null
+}
 
+read_text() {
+    [ -r "$1" ] || return 0
+    cat "$1" 2>/dev/null || true
+}
 
-def froststrap_installed():
-    return os.path.isfile("/usr/bin/froststrap") or os.path.isfile(
-        "/var/lib/dpkg/info/froststrap.list")
+froststrap_installed() {
+    [ -f /usr/bin/froststrap ] || [ -f /var/lib/dpkg/info/froststrap.list ]
+}
 
+user_info() {
+    # Sets U_NAME U_UID U_GID U_HOME from passwd for a user name.
+    local name="$1" line
+    line="$(getent passwd "$name" 2>/dev/null | head -n 1)" || return 1
+    [ -n "$line" ] || return 1
+    U_NAME="${line%%:*}"
+    local rest="${line#*:}"
+    rest="${rest#*:}"
+    U_UID="${rest%%:*}"
+    rest="${rest#*:}"
+    U_GID="${rest%%:*}"
+    rest="${rest#*:}"
+    rest="${rest#*:}"
+    U_HOME="${rest%%:*}"
+    [ -n "$U_HOME" ] || return 1
+}
 
-def users_from_args(args):
-    users = []
-    if args.user:
-        users = [args.user]
-    elif args.all_users or os.geteuid() != 0:
-        if os.geteuid() != 0:
-            users = [pwd.getpwuid(os.geteuid()).pw_name]
-        else:
-            users = [name for name in sorted(os.listdir("/home"))
-                     if os.path.isdir("/home/" + name)]
-    else:
-        candidates = []
-        if os.environ.get("SUDO_USER") and os.environ.get("SUDO_USER") != "root":
-            candidates.append(os.environ["SUDO_USER"])
-        pkexec_uid = os.environ.get("PKEXEC_UID", "")
-        if pkexec_uid.isdigit():
-            try:
-                candidates.append(pwd.getpwuid(int(pkexec_uid)).pw_name)
-            except KeyError:
-                pass
-        candidates += [name for name in sorted(os.listdir("/home"))
-                       if os.path.isdir("/home/" + name)]
-        for name in candidates:
-            if name not in users:
-                users.append(name)
-    out = []
-    for name in users:
-        try:
-            entry = pwd.getpwnam(name)
-        except KeyError:
-            continue
-        if entry.pw_uid >= 1000 and os.path.isdir(entry.pw_dir) and name not in out:
-            out.append(name)
-    return out
+# Build the sorted, filtered user list into the USERS array.
+build_users() {
+    local want_user="$1" all_users="$2"
+    local -a candidates=()
+    local euid
+    euid="$(id -u)"
+    if [ -n "$want_user" ]; then
+        candidates=("$want_user")
+    elif [ "$all_users" = "1" ] || [ "$euid" != "0" ]; then
+        if [ "$euid" != "0" ]; then
+            candidates=("$(id -un)")
+        else
+            local d
+            for d in /home/*; do
+                [ -d "$d" ] || continue
+                candidates+=("${d##*/}")
+            done
+        fi
+    else
+        if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER:-}" != "root" ]; then
+            candidates+=("$SUDO_USER")
+        fi
+        if [ -n "${PKEXEC_UID:-}" ] && [ "${PKEXEC_UID}" -eq "${PKEXEC_UID}" ] 2>/dev/null; then
+            local pname
+            pname="$(getent passwd "$PKEXEC_UID" 2>/dev/null | head -n 1 | cut -d: -f1)"
+            [ -n "$pname" ] && candidates+=("$pname")
+        fi
+        local d
+        for d in /home/*; do
+            [ -d "$d" ] || continue
+            candidates+=("${d##*/}")
+        done
+    fi
+    USERS=()
+    local name
+    for name in "${candidates[@]}"; do
+        [ -n "$name" ] || continue
+        user_info "$name" || continue
+        [ "$U_UID" -ge 1000 ] 2>/dev/null || continue
+        [ -d "$U_HOME" ] || continue
+        local seen=0 u
+        for u in "${USERS[@]}"; do
+            [ "$u" = "$name" ] && seen=1 && break
+        done
+        [ "$seen" = "0" ] && USERS+=("$name")
+    done
+}
 
+ensure_user_config() {
+    # Sets CREATED=1 when the config file was written now, else CREATED=0.
+    local name="$1"
+    CREATED=0
+    user_info "$name" || return 0
+    local folder="$U_HOME/.config/sabyos-funkstrap"
+    local path="$folder/config.json"
+    mkdir -p "$folder" 2>/dev/null || { log "could not write settings for $name: mkdir failed"; return 0; }
+    chown "$U_UID:$U_GID" "$folder" 2>/dev/null || true
+    chmod 700 "$folder" 2>/dev/null || true
+    [ -e "$path" ] && return 0
+    write_file "$path" "$DEFAULT_CONFIG"$'\n' 600 || { log "could not write settings for $name"; return 0; }
+    chown "$U_UID:$U_GID" "$path" 2>/dev/null || true
+    CREATED=1
+    return 0
+}
 
-def user_entry(name):
-    try:
-        return pwd.getpwnam(name)
-    except KeyError:
-        return None
+bridge_pid() {
+    local name="$1" pid path
+    user_info "$name" || { echo 0; return; }
+    path="$U_HOME/.local/state/sabyos/funkstrap-bridge.pid"
+    pid="$(read_text "$path" | tr -d '[:space:]')"
+    case "$pid" in
+        ''|*[!0-9]*) echo 0; return ;;
+    esac
+    if [ "$pid" -gt 1 ] 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+        echo "$pid"
+    else
+        echo 0
+    fi
+}
 
+# Sets SESS_DISPLAY SESS_XAUTH SESS_DBUS for a user's X11 session.
+session_display_env() {
+    local name="$1" uid="$2" home="$3" runtime="$4"
+    local systemctl runuser euid display="" xauth="" dbus=""
+    euid="$(id -u)"
+    systemctl="$(command -v systemctl 2>/dev/null || echo /usr/bin/systemctl)"
+    runuser="$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)"
+    local out=""
+    if [ "$euid" = "$uid" ]; then
+        out="$(timeout 8 "$systemctl" --user show-environment 2>/dev/null || true)"
+    elif [ "$euid" = "0" ]; then
+        out="$(timeout 8 "$runuser" -u "$name" -- "$systemctl" --user show-environment 2>/dev/null || true)"
+    fi
+    local line key value
+    while IFS= read -r line; do
+        case "$line" in
+            *=*) ;;
+            *) continue ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "$key" in
+            DISPLAY) display="$value" ;;
+            XAUTHORITY) xauth="$value" ;;
+            DBUS_SESSION_BUS_ADDRESS) dbus="$value" ;;
+        esac
+    done <<<"$out"
+    [ -n "$display" ] || display="${DISPLAY:-:0}"
+    [ -n "$xauth" ] || xauth="${XAUTHORITY:-}"
+    if [ -z "$xauth" ] || [ ! -f "$xauth" ]; then
+        xauth=""
+        local cand
+        if [ -f "$home/.Xauthority" ]; then
+            xauth="$home/.Xauthority"
+        else
+            for cand in "$runtime"/xauth_* "$runtime/Xauthority"; do
+                [ -f "$cand" ] || continue
+                xauth="$cand"
+                break
+            done
+        fi
+    fi
+    [ -n "$dbus" ] || dbus="unix:path=$runtime/bus"
+    SESS_DISPLAY="$display"
+    SESS_XAUTH="$xauth"
+    SESS_DBUS="$dbus"
+}
 
-def ensure_user_config(name):
-    """Create the default settings file for a user when it is missing."""
-    entry = user_entry(name)
-    if not entry:
-        return False
-    folder = os.path.join(entry.pw_dir, ".config", "sabyos-funkstrap")
-    path = os.path.join(folder, "config.json")
-    try:
-        os.makedirs(folder, exist_ok=True)
-        os.chown(folder, entry.pw_uid, entry.pw_gid)
-        os.chmod(folder, 0o700)
-        if os.path.exists(path):
-            return False
-        write_file(path, json.dumps(DEFAULT_CONFIG, indent=2, sort_keys=True) + "\n", 0o600)
-        os.chown(path, entry.pw_uid, entry.pw_gid)
-        return True
-    except OSError as exc:
-        log("could not write settings for %s: %s" % (name, exc))
-        return False
-
-
-def bridge_pid(name):
-    entry = user_entry(name)
-    if not entry:
+start_bridge() {
+    local name="$1" euid runtime pid
+    user_info "$name" || return 1
+    pid="$(bridge_pid "$name")"
+    [ "$pid" != "0" ] && return 0
+    runtime="/run/user/$U_UID"
+    [ -d "$runtime" ] || return 1
+    session_display_env "$name" "$U_UID" "$U_HOME" "$runtime"
+    euid="$(id -u)"
+    local setsid_cmd="setsid"
+    command -v setsid >/dev/null 2>&1 || setsid_cmd=""
+    if [ "$euid" = "$U_UID" ]; then
+        if [ -n "$setsid_cmd" ]; then
+            setsid "$BRIDGE" --daemon --background </dev/null >/dev/null 2>&1 &
+        else
+            nohup "$BRIDGE" --daemon --background </dev/null >/dev/null 2>&1 &
+        fi
         return 0
-    path = os.path.join(entry.pw_dir, ".local", "state", "sabyos", "funkstrap-bridge.pid")
-    try:
-        pid = int(read_text(path).strip() or 0)
-    except ValueError:
-        pid = 0
-    if pid > 1:
-        try:
-            os.kill(pid, 0)
-            return pid
-        except OSError:
-            return 0
+    fi
+    if [ "$euid" = "0" ]; then
+        local runuser
+        runuser="$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)"
+        if [ -n "$setsid_cmd" ]; then
+            setsid "$runuser" -u "$name" -- /usr/bin/env \
+                "HOME=$U_HOME" "USER=$name" "LOGNAME=$name" \
+                "DISPLAY=$SESS_DISPLAY" "XAUTHORITY=$SESS_XAUTH" \
+                "XDG_RUNTIME_DIR=$runtime" "DBUS_SESSION_BUS_ADDRESS=$SESS_DBUS" \
+                "PATH=/usr/local/bin:/usr/bin:/bin" \
+                "$BRIDGE" --daemon --background </dev/null >/dev/null 2>&1 &
+        else
+            nohup "$runuser" -u "$name" -- /usr/bin/env \
+                "HOME=$U_HOME" "USER=$name" "LOGNAME=$name" \
+                "DISPLAY=$SESS_DISPLAY" "XAUTHORITY=$SESS_XAUTH" \
+                "XDG_RUNTIME_DIR=$runtime" "DBUS_SESSION_BUS_ADDRESS=$SESS_DBUS" \
+                "PATH=/usr/local/bin:/usr/bin:/bin" \
+                "$BRIDGE" --daemon --background </dev/null >/dev/null 2>&1 &
+        fi
+        return 0
+    fi
+    return 1
+}
+
+stop_bridge() {
+    local name="$1" pid
+    pid="$(bridge_pid "$name")"
+    if [ "$pid" != "0" ]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        sleep 0.3
+    fi
+}
+
+clear_identity_files() {
+    local name="$1" sober dir f bn
+    user_info "$name" || return 0
+    sober="$U_HOME/.var/app/org.vinegarhq.Sober/data/sober"
+    for dir in \
+        "$sober/asset_overlay/content/bloxstrap" \
+        "$sober/assets/content/bloxstrap" \
+        "$sober/assets/asset_overlay/content/bloxstrap"; do
+        [ -d "$dir" ] || continue
+        for f in "$dir"/*; do
+            [ -e "$f" ] || continue
+            bn="${f##*/}"
+            if [ "$bn" = "enabled.png" ] || [[ "$bn" =~ ^[0-9]+\.png$ ]]; then
+                rm -f "$f" 2>/dev/null || true
+            fi
+        done
+    done
+}
+
+install_launcher_override() {
+    local text line new="" changed=0
+    if [ ! -r "$ORIGINAL_DESKTOP" ]; then
+        rm -f "$DESKTOP_OVERRIDE" 2>/dev/null || true
+        return 0
+    fi
+    text="$(read_text "$ORIGINAL_DESKTOP")"
+    if [ -z "$text" ]; then
+        rm -f "$DESKTOP_OVERRIDE" 2>/dev/null || true
+        return 0
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            Exec=*)
+                new+="Exec=$WRAPPER %u"$'\n'
+                changed=1
+                ;;
+            *)
+                new+="$line"$'\n'
+                ;;
+        esac
+    done <<<"$text"
+    if [ "$changed" = "0" ]; then
+        new+="Exec=$WRAPPER %u"$'\n'
+    fi
+    while [[ "$new" == *$'\n\n' ]]; do
+        new="${new%$'\n'}"
+    done
+    if [ "$(read_text "$DESKTOP_OVERRIDE")" != "${new%$'\n'}" ]; then
+        write_file "$DESKTOP_OVERRIDE" "$new" 644 || true
+    fi
+}
+
+desktop_database() {
+    local tool
+    tool="$(command -v update-desktop-database 2>/dev/null || true)"
+    if [ -n "$tool" ]; then
+        timeout 15 "$tool" -q "$(dirname "$DESKTOP_OVERRIDE")" >/dev/null 2>&1 || true
+    fi
+}
+
+cmd_install() {
+    local want_user="$1" all_users="$2" no_start="$3"
+    mkdir -p "$(dirname "$AUTOSTART")" 2>/dev/null || true
+    if [ "$(read_text "$AUTOSTART")" != "$AUTOSTART_TEXT" ]; then
+        write_file "$AUTOSTART" "$AUTOSTART_TEXT"$'\n' 644 || log "could not write $AUTOSTART"
+    else
+        chmod 644 "$AUTOSTART" 2>/dev/null || true
+    fi
+    local path
+    for path in "$BRIDGE" "$WRAPPER"; do
+        [ -f "$path" ] && chmod 755 "$path" 2>/dev/null || true
+    done
+    if [ "$(read_text "$SETTINGS_DESKTOP")" != "$DESKTOP_TEXT" ]; then
+        write_file "$SETTINGS_DESKTOP" "$DESKTOP_TEXT"$'\n' 644 || log "could not write $SETTINGS_DESKTOP"
+    fi
+    install_launcher_override
+    desktop_database
+    build_users "$want_user" "$all_users"
+    local name created started
+    for name in "${USERS[@]}"; do
+        ensure_user_config "$name"
+        if [ "$CREATED" = "1" ]; then created=true; else created=false; fi
+        started=false
+        if [ "$no_start" != "1" ]; then
+            start_bridge "$name" && started=true
+        fi
+        log "install: user=$name settings_created=$created bridge_started=$started"
+    done
+    [ "${#USERS[@]}" -eq 0 ] && log "install: no normal users found yet"
     return 0
+}
 
-
-def session_display_env(name, entry, runtime):
-    """Return (DISPLAY, XAUTHORITY, DBUS address) of the user's X11 session.
-
-    pkexec and sudo do not pass the XAUTHORITY file of the Plasma session
-    (SDDM uses /run/user/<uid>/xauth_*), so ask the user's systemd manager
-    for the graphical session variables and fall back to the usual files.
-    """
-    info = {}
-    systemctl = shutil.which("systemctl") or "/usr/bin/systemctl"
-    argv = None
-    if os.geteuid() == entry.pw_uid:
-        argv = [systemctl, "--user", "show-environment"]
-    elif os.geteuid() == 0:
-        runuser = shutil.which("runuser") or "/usr/sbin/runuser"
-        argv = [runuser, "-u", name, "--", systemctl, "--user", "show-environment"]
-    if argv:
-        try:
-            res = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, text=True, timeout=8)
-            for line in (res.stdout or "").splitlines():
-                if "=" not in line:
-                    continue
-                key, value = line.split("=", 1)
-                if key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
-                    info[key] = value.strip()
-        except Exception:
-            pass
-    display = info.get("DISPLAY") or os.environ.get("DISPLAY") or ":0"
-    xauth = info.get("XAUTHORITY") or os.environ.get("XAUTHORITY") or ""
-    if not xauth or not os.path.isfile(xauth):
-        candidates = [os.path.join(entry.pw_dir, ".Xauthority")]
-        try:
-            for item in sorted(os.listdir(runtime)):
-                if item.startswith("xauth_"):
-                    candidates.append(os.path.join(runtime, item))
-        except OSError:
-            pass
-        candidates.append(os.path.join(runtime, "Xauthority"))
-        xauth = next((path for path in candidates if os.path.isfile(path)), "")
-    dbus = info.get("DBUS_SESSION_BUS_ADDRESS") or ("unix:path=%s/bus" % runtime)
-    return display, xauth, dbus
-
-
-def start_bridge(name):
-    """Start the bridge in the user's graphical session (best effort)."""
-    entry = user_entry(name)
-    if not entry:
-        return False
-    if bridge_pid(name):
-        return True
-    runtime = "/run/user/%d" % entry.pw_uid
-    if not os.path.isdir(runtime):
-        return False  # no active login session; the autostart entry starts it next time
-    display, xauth, dbus = session_display_env(name, entry, runtime)
-    env = {
-        "HOME": entry.pw_dir,
-        "USER": name,
-        "LOGNAME": name,
-        "DISPLAY": display,
-        "XAUTHORITY": xauth,
-        "XDG_RUNTIME_DIR": runtime,
-        "DBUS_SESSION_BUS_ADDRESS": dbus,
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-    }
-    if os.geteuid() == entry.pw_uid:
-        argv = [BRIDGE, "--daemon", "--background"]
-        kwargs = {}
-    elif os.geteuid() == 0:
-        runuser = shutil.which("runuser") or "/usr/sbin/runuser"
-        argv = [runuser, "-u", name, "--", "/usr/bin/env"]
-        argv += ["%s=%s" % (k, v) for k, v in env.items()]
-        argv += [BRIDGE, "--daemon", "--background"]
-        kwargs = {}
-    else:
-        return False
-    try:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, **kwargs)
-        return True
-    except OSError as exc:
-        log("could not start the bridge for %s: %s" % (name, exc))
-        return False
-
-
-def stop_bridge(name):
-    pid = bridge_pid(name)
-    if pid:
-        try:
-            os.kill(pid, signal.SIGTERM)
-            time.sleep(0.3)
-        except OSError:
-            pass
-
-
-def clear_identity_files(name):
-    """Remove enabled.png and <universeId>.png from the user's Sober folders."""
-    entry = user_entry(name)
-    if not entry:
-        return
-    sober = os.path.join(entry.pw_dir, ".var", "app", "org.vinegarhq.Sober", "data", "sober")
-    for folder in (os.path.join(sober, "asset_overlay", "content", "bloxstrap"),
-                   os.path.join(sober, "assets", "content", "bloxstrap")):
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            continue
-        for item in names:
-            if item == "enabled.png" or re.fullmatch(r"\d+\.png", item):
-                try:
-                    os.unlink(os.path.join(folder, item))
-                except OSError:
-                    pass
-
-
-def install_launcher_override():
-    """Use the sabyOS launcher (bridge first) in the Froststrap menu entry."""
-    text = read_text(ORIGINAL_DESKTOP)
-    if not text:
-        try:
-            os.unlink(DESKTOP_OVERRIDE)
-        except OSError:
-            pass
-        return
-    out = []
-    changed = False
-    for line in text.splitlines():
-        if line.startswith("Exec="):
-            out.append("Exec=%s %%u" % WRAPPER)
-            changed = True
-        else:
-            out.append(line)
-    if not changed:
-        out.append("Exec=%s %%u" % WRAPPER)
-    new = "\n".join(out).rstrip("\n") + "\n"
-    if read_text(DESKTOP_OVERRIDE) != new:
-        write_file(DESKTOP_OVERRIDE, new, 0o644)
-
-
-def desktop_database():
-    tool = shutil.which("update-desktop-database")
-    if tool:
-        try:
-            subprocess.run([tool, "-q", os.path.dirname(DESKTOP_OVERRIDE)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-
-def cmd_install(args):
-    os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
-    if read_text(AUTOSTART) != AUTOSTART_TEXT:
-        write_file(AUTOSTART, AUTOSTART_TEXT, 0o644)
-    else:
-        try:
-            os.chmod(AUTOSTART, 0o644)
-        except OSError:
-            pass
-    for path in (BRIDGE, WRAPPER):
-        if os.path.isfile(path):
-            try:
-                os.chmod(path, 0o755)
-            except OSError:
-                pass
-    if read_text(SETTINGS_DESKTOP) != DESKTOP_TEXT:
-        write_file(SETTINGS_DESKTOP, DESKTOP_TEXT, 0o644)
-    install_launcher_override()
-    desktop_database()
-    users = users_from_args(args)
-    for name in users:
-        created = ensure_user_config(name)
-        started = False
-        if not args.no_start:
-            started = start_bridge(name)
-        log("install: user=%s settings_created=%s bridge_started=%s" % (name, created, started))
-    if not users:
-        log("install: no normal users found yet")
+cmd_remove() {
+    local want_user="$1" all_users="$2"
+    local path
+    for path in "$AUTOSTART" "$DESKTOP_OVERRIDE" "$SETTINGS_DESKTOP"; do
+        if [ "$path" != "$SETTINGS_DESKTOP" ] || ! froststrap_installed; then
+            rm -f "$path" 2>/dev/null || true
+        fi
+    done
+    desktop_database
+    build_users "$want_user" "$all_users"
+    local name
+    for name in "${USERS[@]}"; do
+        stop_bridge "$name"
+        clear_identity_files "$name"
+        log "remove: user=$name"
+    done
     return 0
+}
 
+bool_json() { [ "$1" = "1" ] && echo true || echo false; }
 
-def cmd_remove(args):
-    for path in (AUTOSTART, DESKTOP_OVERRIDE, SETTINGS_DESKTOP):
-        try:
-            if path != SETTINGS_DESKTOP or not froststrap_installed():
-                os.unlink(path)
-        except OSError:
-            pass
-    desktop_database()
-    for name in users_from_args(args):
-        stop_bridge(name)
-        clear_identity_files(name)
-        log("remove: user=%s" % name)
+cmd_status() {
+    build_users "" "1"
+    local autostart=false autostart_mode="" bridge=false launcher=false desktop=false frost=false
+    [ -f "$AUTOSTART" ] && autostart=true
+    if [ -f "$AUTOSTART" ]; then
+        autostart_mode="0o$(stat -c %a "$AUTOSTART" 2>/dev/null || echo 644)"
+    fi
+    [ -f "$BRIDGE" ] && [ -x "$BRIDGE" ] && bridge=true
+    [ -f "$WRAPPER" ] && [ -x "$WRAPPER" ] && launcher=true
+    [ -f "$DESKTOP_OVERRIDE" ] && desktop=true
+    froststrap_installed && frost=true
+    printf '{\n'
+    printf '  "autostart": %s,\n' "$autostart"
+    printf '  "autostart_mode": "%s",\n' "$autostart_mode"
+    printf '  "bridge": %s,\n' "$bridge"
+    printf '  "desktop_override": %s,\n' "$desktop"
+    printf '  "froststrap_installed": %s,\n' "$frost"
+    printf '  "launcher": %s,\n' "$launcher"
+    if [ "${#USERS[@]}" -eq 0 ]; then
+        printf '  "users": {}\n'
+    else
+        printf '  "users": {\n'
+        local i=0 name pid cfg home
+        for name in "${USERS[@]}"; do
+            i=$((i + 1))
+            user_info "$name"
+            home="$U_HOME"
+            pid="$(bridge_pid "$name")"
+            if [ -f "$home/.config/sabyos-funkstrap/config.json" ]; then cfg=true; else cfg=false; fi
+            printf '    "%s": {\n' "$name"
+            printf '      "bridge_pid": %s,\n' "${pid:-0}"
+            printf '      "config": %s\n' "$cfg"
+            if [ "$i" -lt "${#USERS[@]}" ]; then
+                printf '    },\n'
+            else
+                printf '    }\n'
+            fi
+        done
+        printf '  }\n'
+    fi
+    printf '}\n'
     return 0
+}
 
-
-def cmd_status(_args):
-    users = users_from_args(argparse.Namespace(user=None, all_users=True))
-    info = {
-        "froststrap_installed": froststrap_installed(),
-        "bridge": os.path.isfile(BRIDGE) and os.access(BRIDGE, os.X_OK),
-        "launcher": os.path.isfile(WRAPPER) and os.access(WRAPPER, os.X_OK),
-        "autostart": os.path.isfile(AUTOSTART),
-        "autostart_mode": oct(os.stat(AUTOSTART).st_mode & 0o777) if os.path.isfile(AUTOSTART) else "",
-        "desktop_override": os.path.isfile(DESKTOP_OVERRIDE),
-        "users": {},
-    }
-    for name in users:
-        entry = user_entry(name)
-        home = entry.pw_dir if entry else ""
-        info["users"][name] = {
-            "config": os.path.isfile(os.path.join(home, ".config", "sabyos-funkstrap", "config.json")),
-            "bridge_pid": bridge_pid(name),
-        }
-    print(json.dumps(info, indent=2, sort_keys=True))
-    return 0
-
-
-def main():
-    parser = argparse.ArgumentParser(description="sabyOS Funkstrap extension setup")
-    sub = parser.add_subparsers(dest="command")
-    for name in ("install", "remove"):
-        part = sub.add_parser(name)
-        part.add_argument("--user", default="")
-        part.add_argument("--all-users", action="store_true")
-        part.add_argument("--no-start", action="store_true")
-    sub.add_parser("status")
-    args = parser.parse_args()
-    if args.command == "install":
-        return cmd_install(args)
-    if args.command == "remove":
-        return cmd_remove(args)
-    if args.command == "status":
-        return cmd_status(args)
-    parser.print_help()
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+CMD=""
+WANT_USER=""
+ALL_USERS=0
+NO_START=0
+if [ "$#" -lt 1 ]; then usage; exit 2; fi
+case "$1" in
+    -h|--help|help) usage; exit 0 ;;
+    install|remove|status) CMD="$1"; shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+while [ "$#" -ge 1 ]; do
+    case "$1" in
+        --user) WANT_USER="${2:-}"; shift 2 || shift ;;
+        --all-users) ALL_USERS=1; shift ;;
+        --no-start) NO_START=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "unrecognized arguments: $1" >&2; exit 2 ;;
+    esac
+done
+case "$CMD" in
+    install) cmd_install "$WANT_USER" "$ALL_USERS" "$NO_START" ;;
+    remove) cmd_remove "$WANT_USER" "$ALL_USERS" ;;
+    status) cmd_status ;;
+esac
+exit $?

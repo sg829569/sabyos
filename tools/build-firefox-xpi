@@ -1,0 +1,22 @@
+#!/bin/bash
+# Build the sabyOS Video Downloader XPI from the overlay extension folder.
+#
+# Run: tools/build-firefox-xpi
+# It writes overlay/usr/share/sabyos/firefox-extension/sabyos-video-downloader.xpi
+# with manifest.json, background.js and the two icons. Run it after every
+# change to those files so the installed extension matches the source.
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+SRC="$ROOT/overlay/usr/share/sabyos/firefox-extension"
+OUT="$SRC/sabyos-video-downloader.xpi"
+TMP="$OUT.tmp"
+rm -f "$TMP"
+(
+    cd "$SRC"
+    zip -q -X -9 "$TMP" manifest.json background.js icons/icon48.png icons/icon96.png
+)
+mv -f "$TMP" "$OUT"
+SIZE="$(stat -c %s "$OUT")"
+REL="${OUT#"$ROOT"/}"
+echo "built $REL ($SIZE bytes)"

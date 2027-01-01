@@ -1,5 +1,5 @@
 #!/bin/bash
-# sabyOS Windows DLL helper (Hotfix 32).
+# sabyOS Windows DLL and runtime helper (Hotfix 32, extended).
 # Installs common Microsoft DLLs and runtimes into Wine prefixes with the
 # bundled winetricks. cabextract and xz-utils are included for winetricks
 # (new ISOs and installed systems after the update).
@@ -8,39 +8,71 @@
 #        sabyos-wine-dlls install [VERBS...]
 #        sabyos-wine-dlls install --all [VERBS...]
 #        sabyos-wine-dlls install --prefix PREFIX [VERBS...]
+#        sabyos-wine-dlls auto [PREFIX]
 #        sabyos-wine-dlls [--prefix PREFIX] VERB [VERB...]
 #
 # Without a list of verbs, "install" uses vcrun2022 and vb6run. Without
 # --prefix or --all, the existing Wine prefixes of the current user
 # (~/.wine, ~/.wine32, ~/.wine-sabyos, ~/.wine-sabyos32, ~/.wine-sabywine,
 # ~/.wine-sabywine32) are updated. Log: ~/.cache/sabyos-wine-dlls.log.
+# "auto [PREFIX]" installs only the common DLLs that are not recorded in
+# PREFIX/winetricks.log (vcrun2022, d3dcompiler_47, gdiplus, msxml6, xna40).
 # .NET Framework apps use Wine Mono: "sudo sabyos-wine-dotnet fix".
+# .NET 6/8 apps: "sabyos-wine-dotnet6 ensure" / "sabyos-wine-dotnet8 ensure".
 set -u
 
 ROOT="${SABYOS_ROOT:-}"
 ROOT="${ROOT%/}"
 WINETRICKS="${SABYOS_WINETRICKS:-/usr/local/bin/winetricks}"
 DEFAULT_VERBS=(vcrun2022 vb6run)
-COMMON_VERBS="vcrun2022 vcrun2019 vb6run d3dx9 gdiplus msxml6 riched20 mfc42"
+AUTO_VERBS=(vcrun2022 d3dcompiler_47 gdiplus msxml6 xna40)
 PREFIX_NAMES=(".wine" ".wine32" ".wine-proton" ".wine-sabyos" ".wine-sabyos32" ".wine-sabywine" ".wine-sabywine32")
 
 usage() {
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 show_list() {
     cat <<'EOF'
 Common Windows DLL and runtime verbs for sabyos-wine-dlls install:
+  Visual C++ runtimes:
   vcrun2022   Visual C++ 2015-2022 runtime (msvcp140, vcruntime140 and more)
   vcrun2019   Visual C++ 2015-2019 runtime
+  vcrun2017   Visual C++ 2017 runtime
+  vcrun2015   Visual C++ 2015 runtime
+  vcrun2013   Visual C++ 2013 runtime
+  vcrun2012   Visual C++ 2012 runtime
+  vcrun2010   Visual C++ 2010 runtime
+  vcrun2008   Visual C++ 2008 runtime
+  vcrun2005   Visual C++ 2005 runtime
+  vcrun6      Visual C++ 6 runtime
+  Visual Basic:
   vb6run      Visual Basic 6 runtime
+  .NET Framework (Wine Mono is installed by "sudo sabyos-wine-dotnet fix"):
+  dotnet40    Microsoft .NET Framework 4.0
+  dotnet48    Microsoft .NET Framework 4.8
+  DirectX:
   d3dx9       DirectX 9 d3dx9 DLLs (d3dx9_24 to d3dx9_43)
+  d3dx11_43   DirectX 11 D3DX DLLs
+  d3dcompiler_43  Direct3D shader compiler 43
+  d3dcompiler_47  Direct3D shader compiler 47
+  xna40       Microsoft XNA Framework 4.0
+  Other:
   gdiplus     GDI+ (gdiplus.dll)
+  msxml3      MSXML 3
+  msxml4      MSXML 4
   msxml6      MSXML 6
   riched20    RichEdit 2.0/3.0 (riched20, msftedit)
+  riched30    RichEdit 3.0
   mfc42       Microsoft Foundation Classes 4.2
+  wmp10       Windows Media Player 10
 Any other winetricks verb is accepted too.
+
+"sabyos-wine-dlls auto [PREFIX]" installs only the missing common DLLs
+(vcrun2022, d3dcompiler_47, gdiplus, msxml6, xna40) in that prefix.
 .NET Framework apps use Wine Mono: "sudo sabyos-wine-dotnet fix" installs it.
+Modern .NET 6/8 Desktop apps: "sabyos-wine-dotnet6 ensure" or
+"sabyos-wine-dotnet8 ensure" (sabyOS runs them for .NET apps).
 EOF
 }
 
@@ -53,8 +85,12 @@ case "${1:-}" in
     list|--list|verbs) show_list; exit 0 ;;
 esac
 
-ACTION="install"
+AUTO=0
 if [ "${1:-}" = "install" ] || [ "${1:-}" = "add" ]; then
+    shift
+fi
+if [ "${1:-}" = "auto" ]; then
+    AUTO=1
     shift
 fi
 PREFIX=""
@@ -63,6 +99,7 @@ VERBS=()
 while [ "$#" -ge 1 ]; do
     case "$1" in
         --all) ALL=1; shift ;;
+        --auto) AUTO=1; shift ;;
         --prefix)
             PREFIX="${2:-}"
             shift 2 || shift
@@ -84,25 +121,29 @@ while [ "$#" -ge 1 ]; do
     VERBS+=("$1")
     shift
 done
-if [ "${#VERBS[@]}" -eq 0 ]; then
-    VERBS=("${DEFAULT_VERBS[@]}")
+
+if [ "$AUTO" = "1" ] && [ -z "$PREFIX" ] && [ "${#VERBS[@]}" -ge 1 ]; then
+    PREFIX="${VERBS[0]}"
+    VERBS=("${VERBS[@]:1}")
 fi
 
-if [ ! -x "$WINETRICKS" ]; then
-    echo "winetricks is not installed ($WINETRICKS)." >&2
-    exit 1
-fi
-if ! command -v cabextract >/dev/null 2>&1; then
-    echo "cabextract is missing. Winetricks needs it for Windows DLL installers." >&2
-    echo "Install it with: sudo apt-get install -y cabextract xz-utils" >&2
-    echo "On an installed sabyOS system it is installed automatically at boot." >&2
-    exit 1
-fi
-for tool in curl wget; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "Warning: $tool is missing; winetricks may fail to download files." >&2
+check_tools() {
+    if [ ! -x "$WINETRICKS" ]; then
+        echo "winetricks is not installed ($WINETRICKS)." >&2
+        exit 1
     fi
-done
+    if ! command -v cabextract >/dev/null 2>&1; then
+        echo "cabextract is missing. Winetricks needs it for Windows DLL installers." >&2
+        echo "Install it with: sudo apt-get install -y cabextract xz-utils" >&2
+        echo "On an installed sabyOS system it is installed automatically at boot." >&2
+        exit 1
+    fi
+    for tool in curl wget; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "Warning: $tool is missing; winetricks may fail to download files." >&2
+        fi
+    done
+}
 
 sabywine_wine() {
     if [ -x "$ROOT/opt/sabyos-wine/bin/wine" ]; then
@@ -147,6 +188,8 @@ run_winetricks() {
         return 1
     }
     log="${XDG_CACHE_HOME:-$home/.cache}/sabyos-wine-dlls.log"
+    mkdir -p "$(dirname "$log")" 2>/dev/null || true
+    printf '%s ==> %s: winetricks -q %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$prefix" "${VERBS[*]}" >>"$log" 2>/dev/null || true
     echo "==> $prefix ($(basename "$wine")): winetricks -q ${VERBS[*]}"
     if [ "$(id -u)" = "0" ] && [ -n "$user" ]; then
         runuser -u "$user" -- env HOME="$home" WINEPREFIX="$prefix" WINE="$wine" \
@@ -161,36 +204,76 @@ run_winetricks() {
     else
         echo "FAIL $prefix (winetricks exit code $rc)"
     fi
+    printf '%s <== %s (exit code %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$prefix" "$rc" >>"$log" 2>/dev/null || true
     return "$rc"
 }
 
 declare -a TARGETS=()
-if [ -n "$PREFIX" ]; then
+if [ "$AUTO" = "1" ]; then
+    if [ -z "$PREFIX" ]; then
+        if [ -n "${WINEPREFIX:-}" ]; then
+            PREFIX="$WINEPREFIX"
+        else
+            HOME_DIR="${HOME:-}"
+            if [ -z "$HOME_DIR" ]; then
+                echo "HOME is not set." >&2
+                exit 1
+            fi
+            PREFIX="$HOME_DIR/.wine"
+        fi
+    fi
     PREFIX="${PREFIX%/}"
+    if [ ! -f "$PREFIX/system.reg" ] || [ ! -d "$PREFIX/drive_c" ]; then
+        echo "No existing Wine prefix at $PREFIX. Start a Windows app once or give a prefix path." >&2
+        exit 1
+    fi
+    if [ "${#VERBS[@]}" -eq 0 ]; then
+        for verb in "${AUTO_VERBS[@]}"; do
+            if [ ! -f "$PREFIX/winetricks.log" ] || ! grep -qxF "$verb" "$PREFIX/winetricks.log" 2>/dev/null; then
+                VERBS+=("$verb")
+            fi
+        done
+    fi
+    if [ "${#VERBS[@]}" -eq 0 ]; then
+        echo "OK   $PREFIX (common DLLs already installed: ${AUTO_VERBS[*]})"
+        exit 0
+    fi
+    echo "Missing common DLLs in $PREFIX: ${VERBS[*]}"
+    check_tools
     TARGETS+=("$PREFIX")
-elif [ "$ALL" = "1" ]; then
-    for home in "$ROOT"/home/*; do
-        [ -d "$home" ] || continue
+else
+    if [ "${#VERBS[@]}" -eq 0 ]; then
+        VERBS=("${DEFAULT_VERBS[@]}")
+    fi
+    check_tools
+    if [ -n "$PREFIX" ]; then
+        PREFIX="${PREFIX%/}"
+        TARGETS+=("$PREFIX")
+    elif [ "$ALL" = "1" ]; then
+        for home in "$ROOT"/home/*; do
+            [ -d "$home" ] || continue
+            for name in "${PREFIX_NAMES[@]}"; do
+                p="$home/$name"
+                if [ -f "$p/system.reg" ] && [ -d "$p/drive_c" ]; then
+                    TARGETS+=("$p")
+                fi
+            done
+        done
+    else
+        HOME_DIR="${HOME:-}"
+        if [ -z "$HOME_DIR" ]; then
+            echo "HOME is not set." >&2
+            exit 1
+        fi
         for name in "${PREFIX_NAMES[@]}"; do
-            p="$home/$name"
+            p="$HOME_DIR/$name"
             if [ -f "$p/system.reg" ] && [ -d "$p/drive_c" ]; then
                 TARGETS+=("$p")
             fi
         done
-    done
-else
-    HOME_DIR="${HOME:-}"
-    if [ -z "$HOME_DIR" ]; then
-        echo "HOME is not set." >&2
-        exit 1
     fi
-    for name in "${PREFIX_NAMES[@]}"; do
-        p="$HOME_DIR/$name"
-        if [ -f "$p/system.reg" ] && [ -d "$p/drive_c" ]; then
-            TARGETS+=("$p")
-        fi
-    done
 fi
+
 if [ "${#TARGETS[@]}" -eq 0 ]; then
     echo "No existing Wine prefix found. Start a Windows app once or use --prefix PATH." >&2
     exit 1

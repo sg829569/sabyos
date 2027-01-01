@@ -1,5 +1,42 @@
-#!/usr/bin/python3
-"""sabyOS Expert Linux switch (Hotfix 60).
+#!/bin/bash
+# sabyOS Expert Linux switch (Hotfix 60).
+#
+# Simple mode (the default) keeps sabyOS easy: there is no terminal. The
+# terminal programs are hidden from the menus and pinned icons, and
+# sabyos-terminal shows a friendly message instead of a shell.
+#
+# Turn on Expert Linux in sabyOS Settings > System to get the terminal,
+# Konsole, LXTerminal and the Linux tools back.
+#
+# Usage:
+#   sabyos-expert-linux status       show the state (last line: on or off)
+#   sabyos-expert-linux set on|off   save the setting for this user and apply
+#   sabyos-expert-linux apply        hide or show the terminal entries
+#   sabyos-expert-linux check        exit 0 when Expert Linux is on, else 1
+set -u
+
+MARKER="# sabyOS Expert Linux"
+CONFIG_REL=".config/sabyos/expert-linux"
+APPLETS_REL=".config/plasma-org.kde.plasma.desktop-appletsrc"
+TERMINAL_IDS=(
+    "sabyos-terminal.desktop|Terminal"
+    "lxterminal.desktop|LXTerminal"
+    "org.kde.konsole.desktop|Konsole"
+    "konsole.desktop|Konsole"
+    "qterminal.desktop|QTerminal"
+    "xfce4-terminal.desktop|Xfce Terminal"
+    "xterm.desktop|XTerm"
+    "sabyos-live-persist.desktop|Live USB persistence"
+    "sabyos-debian13.desktop|Debian 13 tools"
+    "sabyos-chromebook.desktop|Chromebook install check"
+)
+KONSOLE_ENTRY="applications:org.kde.konsole.desktop"
+TERMINAL_ENTRY="applications:sabyos-terminal.desktop"
+DOLPHIN_ENTRY="applications:org.kde.dolphin.desktop"
+
+help_text() {
+    cat <<'EOF'
+sabyOS Expert Linux switch (Hotfix 60).
 
 Simple mode (the default) keeps sabyOS easy: there is no terminal. The
 terminal programs are hidden from the menus and pinned icons, and
@@ -13,193 +50,234 @@ Usage:
   sabyos-expert-linux set on|off   save the setting for this user and apply
   sabyos-expert-linux apply        hide or show the terminal entries
   sabyos-expert-linux check        exit 0 when Expert Linux is on, else 1
-"""
-import os
-import sys
+EOF
+}
 
-MARKER = "# sabyOS Expert Linux"
-CONFIG_REL = os.path.join(".config", "sabyos", "expert-linux")
-APPLETS_REL = os.path.join(".config", "plasma-org.kde.plasma.desktop-appletsrc")
-TERMINAL_IDS = (
-    ("sabyos-terminal.desktop", "Terminal"),
-    ("lxterminal.desktop", "LXTerminal"),
-    ("org.kde.konsole.desktop", "Konsole"),
-    ("konsole.desktop", "Konsole"),
-    ("qterminal.desktop", "QTerminal"),
-    ("xfce4-terminal.desktop", "Xfce Terminal"),
-    ("xterm.desktop", "XTerm"),
-    # These Linux tools run inside a terminal window.
-    ("sabyos-live-persist.desktop", "Live USB persistence"),
-    ("sabyos-debian13.desktop", "Debian 13 tools"),
-    ("sabyos-chromebook.desktop", "Chromebook install check"),
-)
-KONSOLE_ENTRY = "applications:org.kde.konsole.desktop"
-TERMINAL_ENTRY = "applications:sabyos-terminal.desktop"
-DOLPHIN_ENTRY = "applications:org.kde.dolphin.desktop"
+home_dir() {
+    if [ -n "${SABYOS_EXPERT_LINUX_HOME:-}" ]; then
+        printf '%s' "$SABYOS_EXPERT_LINUX_HOME"
+    else
+        printf '%s' "${HOME:-~}"
+    fi
+}
 
+config_path() {
+    printf '%s/%s' "$(home_dir)" "$CONFIG_REL"
+}
 
-def home_dir():
-    return os.environ.get("SABYOS_EXPERT_LINUX_HOME") or os.path.expanduser("~")
-
-
-def config_path():
-    return os.path.join(home_dir(), CONFIG_REL)
-
-
-def read_state():
-    try:
-        with open(config_path(), encoding="utf-8", errors="replace") as fh:
-            text = fh.read().strip().lower()
-    except OSError:
-        return "off"
-    return "on" if text in ("on", "1", "true", "yes", "expert") else "off"
-
-
-def write_state(state):
-    path = config_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("on\n" if state == "on" else "off\n")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
-
-
-def override_text(name):
-    return ("[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=%s\n"
-            "Exec=/usr/local/bin/sabyos-terminal\n"
-            "NoDisplay=true\n"
-            "Hidden=true\n"
-            "%s\n" % (name, MARKER))
-
-
-def _update_appletsrc(home, on):
-    """Keep the Plasma taskbar launcher icons in line with the setting."""
-    path = os.path.join(home, APPLETS_REL)
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return False
-    changed = False
-    out = []
-    for line in lines:
-        if line.startswith(("launchers=", "favorites=")) and "applications:" in line:
-            key, value = line.split("=", 1)
-            items = [item for item in value.split(",") if item]
-            if on:
-                if (key == "launchers" and KONSOLE_ENTRY not in items
-                        and TERMINAL_ENTRY not in items):
-                    if DOLPHIN_ENTRY in items:
-                        items.insert(items.index(DOLPHIN_ENTRY) + 1, KONSOLE_ENTRY)
-                    else:
-                        items.append(KONSOLE_ENTRY)
-            else:
-                items = [item for item in items
-                         if item not in (KONSOLE_ENTRY, TERMINAL_ENTRY)]
-            new_line = key + "=" + ",".join(items)
-            if new_line != line:
-                changed = True
-            line = new_line
-        out.append(line)
-    if changed:
-        try:
-            tmp = path + ".sabyos-tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(out) + "\n")
-            os.replace(tmp, path)
-        except OSError:
-            return False
-    return changed
-
-
-def apply_state(home=None, on=None):
-    home = home or home_dir()
-    if on is None:
-        on = read_state() == "on"
-    overrides = os.path.join(home, ".local", "share", "applications")
-    hidden = 0
-    for desktop_id, name in TERMINAL_IDS:
-        path = os.path.join(overrides, desktop_id)
-        if on:
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    ours = MARKER in fh.read()
-                if ours:
-                    os.unlink(path)
-            except OSError:
-                pass
-        else:
-            try:
-                os.makedirs(overrides, exist_ok=True)
-                tmp = path + ".sabyos-tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    fh.write(override_text(name))
-                os.chmod(tmp, 0o644)
-                os.replace(tmp, path)
-                hidden += 1
-            except OSError:
-                pass
-    _update_appletsrc(home, on)
-    return hidden
-
-
-def hidden_count(home=None):
-    home = home or home_dir()
-    overrides = os.path.join(home, ".local", "share", "applications")
-    count = 0
-    for desktop_id, _name in TERMINAL_IDS:
-        path = os.path.join(overrides, desktop_id)
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                if MARKER in fh.read():
-                    count += 1
-        except OSError:
-            pass
-    return count
-
-
-def status_text():
-    state = read_state()
-    hidden = hidden_count()
-    if state == "on":
-        head = "Expert Linux: On - the terminal and Linux tools are shown"
-    else:
-        head = "Expert Linux: Off - the terminal is hidden (simple mode)"
-    return "\n".join([
-        head,
-        "Terminal entries hidden: %s (%d)" % ("yes" if hidden else "no", hidden),
-        state,
-    ])
-
-
-def main(argv):
-    cmd = argv[0] if argv else "status"
-    if cmd in ("-h", "--help", "help"):
-        print(__doc__.strip())
+read_state() {
+    local path text
+    path="$(config_path)"
+    if [ ! -r "$path" ]; then
+        echo off
         return 0
-    if cmd == "check":
-        return 0 if read_state() == "on" else 1
-    if cmd == "status":
-        print(status_text())
-        return 0
-    if cmd == "apply":
-        apply_state()
-        return 0
-    if cmd == "set":
-        if len(argv) < 2 or argv[1] not in ("on", "off"):
-            print("Usage: sabyos-expert-linux set on|off", file=sys.stderr)
-            return 2
-        write_state(argv[1])
-        apply_state()
-        print(status_text())
-        return 0
-    print("Usage: sabyos-expert-linux status | set on|off | apply | check",
-          file=sys.stderr)
-    return 2
+    fi
+    text="$(tr -d '\r' < "$path" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$text" in
+        on|1|true|yes|expert) echo on ;;
+        *) echo off ;;
+    esac
+}
 
+write_state() {
+    local state="$1" path tmp
+    path="$(config_path)"
+    mkdir -p "$(dirname "$path")" 2>/dev/null || true
+    tmp="${path}.tmp"
+    if [ "$state" = "on" ]; then
+        printf 'on\n' > "$tmp" 2>/dev/null || return 1
+    else
+        printf 'off\n' > "$tmp" 2>/dev/null || return 1
+    fi
+    chmod 644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$path" 2>/dev/null || return 1
+    return 0
+}
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+override_text() {
+    local name="$1"
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/sabyos-terminal\nNoDisplay=true\nHidden=true\n%s\n' "$name" "$MARKER"
+}
+
+update_appletsrc() {
+    local home="$1" on="$2" path tmp changed=0
+    path="$home/$APPLETS_REL"
+    [ -r "$path" ] || return 0
+    local -a lines out
+    mapfile -t lines < "$path" || return 0
+    out=()
+    local line key value item
+    local -a items new_items
+    for line in "${lines[@]}"; do
+        case "$line" in
+            launchers=*|favorites=*)
+                if [[ "$line" == *"applications:"* ]]; then
+                    key="${line%%=*}"
+                    value="${line#*=}"
+                    items=()
+                    local IFS_OLD="$IFS"
+                    IFS=','
+                    read -r -a items <<< "$value"
+                    IFS="$IFS_OLD"
+                    new_items=()
+                    for item in "${items[@]}"; do
+                        [ -n "$item" ] || continue
+                        new_items+=("$item")
+                    done
+                    items=("${new_items[@]}")
+                    if [ "$on" = "1" ]; then
+                        if [ "$key" = "launchers" ]; then
+                            local has_k=0 has_t=0
+                            for item in "${items[@]}"; do
+                                [ "$item" = "$KONSOLE_ENTRY" ] && has_k=1
+                                [ "$item" = "$TERMINAL_ENTRY" ] && has_t=1
+                            done
+                            if [ "$has_k" -eq 0 ] && [ "$has_t" -eq 0 ]; then
+                                new_items=()
+                                local inserted=0
+                                for item in "${items[@]}"; do
+                                    new_items+=("$item")
+                                    if [ "$inserted" -eq 0 ] && [ "$item" = "$DOLPHIN_ENTRY" ]; then
+                                        new_items+=("$KONSOLE_ENTRY")
+                                        inserted=1
+                                    fi
+                                done
+                                if [ "$inserted" -eq 0 ]; then
+                                    new_items+=("$KONSOLE_ENTRY")
+                                fi
+                                items=("${new_items[@]}")
+                            fi
+                        fi
+                    else
+                        new_items=()
+                        for item in "${items[@]}"; do
+                            if [ "$item" = "$KONSOLE_ENTRY" ] || [ "$item" = "$TERMINAL_ENTRY" ]; then
+                                continue
+                            fi
+                            new_items+=("$item")
+                        done
+                        items=("${new_items[@]}")
+                    fi
+                    local joined="" first=1
+                    for item in "${items[@]}"; do
+                        if [ "$first" -eq 1 ]; then
+                            joined="$item"
+                            first=0
+                        else
+                            joined="$joined,$item"
+                        fi
+                    done
+                    local new_line="$key=$joined"
+                    if [ "$new_line" != "$line" ]; then
+                        changed=1
+                    fi
+                    line="$new_line"
+                fi
+                ;;
+        esac
+        out+=("$line")
+    done
+    if [ "$changed" -eq 1 ]; then
+        tmp="${path}.sabyos-tmp"
+        local text=""
+        for line in "${out[@]}"; do
+            text+="$line"$'\n'
+        done
+        if ! printf '%s' "$text" > "$tmp" 2>/dev/null; then
+            return 0
+        fi
+        mv -f "$tmp" "$path" 2>/dev/null || return 0
+    fi
+    return 0
+}
+
+apply_state() {
+    local home="${1:-$(home_dir)}" on="${2:-}"
+    if [ -z "$on" ]; then
+        if [ "$(read_state)" = "on" ]; then on=1; else on=0; fi
+    fi
+    local overrides="$home/.local/share/applications"
+    local entry id name path
+    for entry in "${TERMINAL_IDS[@]}"; do
+        id="${entry%%|*}"
+        name="${entry#*|}"
+        path="$overrides/$id"
+        if [ "$on" -eq 1 ]; then
+            if [ -r "$path" ] && grep -qF "$MARKER" "$path" 2>/dev/null; then
+                rm -f "$path" 2>/dev/null || true
+            fi
+        else
+            if mkdir -p "$overrides" 2>/dev/null; then
+                local tmp="${path}.sabyos-tmp"
+                if override_text "$name" > "$tmp" 2>/dev/null; then
+                    chmod 644 "$tmp" 2>/dev/null || true
+                    mv -f "$tmp" "$path" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+                fi
+            fi
+        fi
+    done
+    update_appletsrc "$home" "$on"
+    return 0
+}
+
+hidden_count() {
+    local home="${1:-$(home_dir)}" overrides count=0 entry id path
+    overrides="$home/.local/share/applications"
+    for entry in "${TERMINAL_IDS[@]}"; do
+        id="${entry%%|*}"
+        path="$overrides/$id"
+        if [ -r "$path" ] && grep -qF "$MARKER" "$path" 2>/dev/null; then
+            count=$((count + 1))
+        fi
+    done
+    echo "$count"
+}
+
+status_text() {
+    local state hidden head
+    state="$(read_state)"
+    hidden="$(hidden_count)"
+    if [ "$state" = "on" ]; then
+        head="Expert Linux: On - the terminal and Linux tools are shown"
+    else
+        head="Expert Linux: Off - the terminal is hidden (simple mode)"
+    fi
+    if [ "$hidden" -gt 0 ]; then
+        printf '%s\nTerminal entries hidden: yes (%d)\n%s\n' "$head" "$hidden" "$state"
+    else
+        printf '%s\nTerminal entries hidden: no (%d)\n%s\n' "$head" "$hidden" "$state"
+    fi
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+    -h|--help|help)
+        help_text
+        exit 0
+        ;;
+    check)
+        if [ "$(read_state)" = "on" ]; then exit 0; else exit 1; fi
+        ;;
+    status)
+        status_text
+        exit 0
+        ;;
+    apply)
+        apply_state
+        exit 0
+        ;;
+    set)
+        if [ "$#" -lt 2 ] || { [ "$2" != "on" ] && [ "$2" != "off" ]; }; then
+            echo "Usage: sabyos-expert-linux set on|off" >&2
+            exit 2
+        fi
+        write_state "$2"
+        apply_state
+        status_text
+        exit 0
+        ;;
+    *)
+        echo "Usage: sabyos-expert-linux status | set on|off | apply | check" >&2
+        exit 2
+        ;;
+esac

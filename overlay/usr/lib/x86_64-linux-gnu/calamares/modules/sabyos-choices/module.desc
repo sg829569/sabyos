@@ -3,5 +3,5 @@
 ---
 type:       "job"
 name:       "sabyos-choices"
-interface:  "python"
-script:     "main.py"
+interface:  "qtplugin"
+load:       "libcalamares_job_sabyos-choices.so"

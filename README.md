@@ -315,6 +315,71 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 66 (sabyOS 1.6.0.65):** **Windows apps with WinBoat (host files
+only), Steam Games fallback chain with Open Steam, .NET 8 and more DLLs,
+Funkstrap window fixes with Sober, and shell or C++ only.**
+
+- **Windows support with WinBoat (no Windows image).** The new
+  `sabyos-winboat` helper and the Start menu entry **Windows (WinBoat)**
+  install only the WinBoat 0.9.2 host files
+  (`winboat-0.9.2-amd64.deb`, SHA-256 checked) and their prerequisites:
+  Podman 4 with `podman-compose` (or Docker with Compose v2), FreeRDP 3
+  (`xfreerdp3` or the FreeRDP Flatpak), KVM, and the 4 GB RAM / 32 GB disk
+  checks. Commands: `sabyos-winboat status [--json]`,
+  `sudo sabyos-winboat install`, `sabyos-winboat launch` and
+  `sabyos-winboat gui`. sabyOS does not download or ship Windows, a
+  Windows ISO or a license; WinBoat runs Windows in a KVM virtual machine
+  inside a container with the user's own ISO. Wine apps stay in the
+  existing Windows app launchers. Windows `.sys`/`.inf` drivers still
+  cannot load in Linux.
+- **Steam Games (no Steam needed).** The app now tries the launchers in
+  order: Steam Linux Runtime, Proton directly, then Wine as the last
+  fallback (Linux games: runtime, then direct). It creates
+  `steamapps/compatdata/<appid>/pfx` and
+  `steamapps/shadercache/<appid>` before the first start, runs
+  `sabyos-lockdown-fix --auto` only for LOCKDOWN Protocol, and logs each
+  attempt with its exit code. When all launchers close at once, the error
+  shows each attempt and the last log lines. If the log or game files show
+  Steam DRM or the Steam API, the window shows a clear Steam DRM message
+  and a new **Open Steam** button (`sabyos-steam-free steam` opens Steam
+  or the Steam Flatpak). Steam DRM and online multiplayer games still
+  need Steam signed in.
+- **.NET 8 and more Windows DLLs.** `sabyos-win-runner` detects .NET 8
+  desktop apps (`.sabyos-needs-dotnet8-desktop` marker,
+  `<app>.runtimeconfig.json` with `net8.0` / `Microsoft.WindowsDesktop.App`
+  / `Microsoft.NETCore.App`, or a runtime error at start) and installs the
+  new Microsoft .NET 8 Desktop Runtime 8.0.12 x64 helper
+  `sabyos-wine-dotnet8` once per profile, like .NET 6. On a missing DLL
+  error it runs `sabyos-wine-dlls auto` once per profile (vcrun2022,
+  d3dcompiler_47, gdiplus, msxml6, xna40) and retries once.
+  `sabyos-wine-dlls` has more verbs and `auto [PREFIX]`.
+  `python3-filelock` is installed with the game packages for Proton.
+- **Funkstrap window mods with Sober.** The C++/Qt5
+  `sabyos-funkstrap-bridge` writes the Bloxstrap identity PNGs to the old
+  overlay folder, the live `assets/content/bloxstrap` folder and the Sober
+  1.8+ `assets/asset_overlay/content/bloxstrap` folder, so the Project
+  Afternight move, transparency and fullscreen mods find the identity
+  files in Sober. Window move and resize remove `_NET_WM_STATE_FULLSCREEN`
+  and the maximized states; `SetWindow` handles the reset flag; borderless
+  is applied to the client window and the WM frame; transparency acquires
+  the sabyOS compositor (`xcompmgr` on LXDE) and sets
+  `_NET_WM_WINDOW_OPACITY` on the client and the frame; window lookup
+  retries for about 3 seconds. Roblox games still need Sober.
+- **Shell and C++ only.** All sabyOS Python programs, modules, tools and
+  Calamares modules are replaced by shell, C++/Qt5 or Calamares Qt
+  plugins. `sabyos-win-layer` and `sabyos-store-helper` no longer call
+  Python to read JSON; `umu-run` is a shell Proton launcher and the Python
+  umu-launcher is removed; the `pyfilelock` and `sabyos_theme.py` files are
+  removed; the `yt_dlp_ejs` `.py` files are removed and `yt-dlp` downloads
+  the official release file with `sabyos-ytdlp-update` on demand;
+  `tools/build-update-feed`, `tools/verify-update-feed` and
+  `scripts/make-update` are C++ binaries. The validate workflow checks for
+  no Python files and runs `tools/verify-update-feed`. Proton and yt-dlp
+  themselves are upstream Python programs and still use the Python
+  runtime.
+- Not verified on the laptop hardware or in a real WinBoat VM. Checked
+  with host tests and fake tools only. The ISO is not rebuilt.
+
 **Hotfix 65 (sabyOS 1.6.0.64):** **Sound volume persists, the lock screen
 accepts the keyboard, Bluetooth support installs, Steam Games passes the
 Steam environment, and Plug and Play has a Linux driver fallback.**

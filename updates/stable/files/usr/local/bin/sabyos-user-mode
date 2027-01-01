@@ -103,7 +103,6 @@ install_missing_tools() {
     local missing=()
     [ -x /usr/bin/sudo ] || missing+=(sudo)
     [ -x /usr/bin/pkexec ] || missing+=(pkexec polkitd)
-    [ -d /usr/lib/python3/dist-packages/PyQt5 ] || missing+=(python3-pyqt5)
     [ -x /usr/bin/konsole ] || missing+=(konsole)
     if [ "${#missing[@]}" -gt 0 ] && command -v apt-get >/dev/null 2>&1; then
         echo "Installing missing tools: ${missing[*]}"

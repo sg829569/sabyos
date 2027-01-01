@@ -1,5 +1,33 @@
-#!/usr/bin/python3
-"""Install the AMD GPU IP discovery firmware that Debian does not ship (Hotfix 50).
+#!/bin/bash
+# Install the AMD GPU IP discovery firmware that Debian does not ship (Hotfix 50).
+#
+# Kernel 6.12 amdgpu asks for amdgpu/<gpu>_ip_discovery.bin at boot. Debian's
+# firmware-amd-graphics (20250410) does not include the Raven/Picasso files,
+# so update-initramfs warns "Possible missing firmware" and the kernel falls
+# back to hardcoded defaults (and logs the missing file). The files are part
+# of the official linux-firmware repository (git.kernel.org); this helper
+# downloads them with pinned SHA-256 values, installs them in
+# /lib/firmware/amdgpu and updates the initramfs once.
+#
+# Usage:
+#   sabyos-amd-ip-firmware            install missing files (root)
+#   sabyos-amd-ip-firmware --check    show the state (any user)
+set -u
+
+PREFIX="${SABYOS_ROOT:-}"
+while [ "${PREFIX%/}" != "$PREFIX" ]; do PREFIX="${PREFIX%/}"; done
+LOG_PATH="$PREFIX/var/lib/sabyos/amd-ip-firmware.log"
+MARKER="$PREFIX/var/lib/sabyos/amd-ip-firmware-v1"
+BASE_URL="${SABYOS_AMD_IP_URL:-https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdgpu/}"
+FILES=(
+    "picasso_ip_discovery.bin|b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"
+    "raven_ip_discovery.bin|b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"
+    "raven2_ip_discovery.bin|3686618ca031c4284d22227a99454a28dc42e7371505a70c994c09d6e45f5c6e"
+)
+
+help_text() {
+    cat <<'EOF'
+Install the AMD GPU IP discovery firmware that Debian does not ship (Hotfix 50).
 
 Kernel 6.12 amdgpu asks for amdgpu/<gpu>_ip_discovery.bin at boot. Debian's
 firmware-amd-graphics (20250410) does not include the Raven/Picasso files,
@@ -12,190 +40,232 @@ downloads them with pinned SHA-256 values, installs them in
 Usage:
   sabyos-amd-ip-firmware            install missing files (root)
   sabyos-amd-ip-firmware --check    show the state (any user)
-"""
-import os
-import hashlib
-import json
-import shutil
-import subprocess
-import sys
-import time
-import urllib.request
 
-PREFIX = os.environ.get("SABYOS_ROOT", "").rstrip("/")
-LOG_PATH = PREFIX + "/var/lib/sabyos/amd-ip-firmware.log"
-MARKER = PREFIX + "/var/lib/sabyos/amd-ip-firmware-v1"
-BASE_URL = ("https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
-            "linux-firmware.git/plain/amdgpu/")
-FILES = (
-    ("picasso_ip_discovery.bin",
-     "b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"),
-    ("raven_ip_discovery.bin",
-     "b783460daf796f3a545824f4b7a65ff2255f8542e5f46232d5eece6725e69b41"),
-    ("raven2_ip_discovery.bin",
-     "3686618ca031c4284d22227a99454a28dc42e7371505a70c994c09d6e45f5c6e"),
-)
+EOF
+}
 
+now_text() { date '+%Y-%m-%d %H:%M:%S'; }
 
-def root_path(path):
-    return PREFIX + path
+log() {
+    local message="$1" line
+    line="$(now_text) $message"
+    if mkdir -p "$(dirname "$LOG_PATH")" 2>/dev/null; then
+        if [ -f "$LOG_PATH" ]; then
+            local sz
+            sz="$(stat -c %s "$LOG_PATH" 2>/dev/null || echo 0)"
+            if [ "$sz" -gt 32768 ]; then
+                mv -f "$LOG_PATH" "$LOG_PATH.1" 2>/dev/null || true
+            fi
+        fi
+        printf '%s\n' "$line" >> "$LOG_PATH" 2>/dev/null || true
+    fi
+    printf '%s\n' "$line" >&2 || true
+}
 
+sha256_file() {
+    if [ -r "$1" ]; then
+        sha256sum "$1" 2>/dev/null | awk '{print $1}'
+    else
+        printf ''
+    fi
+}
 
-def now_text():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+firmware_dir() { printf '%s/lib/firmware/amdgpu' "$PREFIX"; }
 
-
-def log(message):
-    line = "%s %s" % (now_text(), message)
-    try:
-        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
-        try:
-            if os.path.getsize(LOG_PATH) > 32768:
-                os.replace(LOG_PATH, LOG_PATH + ".1")
-        except OSError:
-            pass
-        with open(LOG_PATH, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError:
-        pass
-    try:
-        sys.stderr.write(line + "\n")
-    except OSError:
-        pass
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    try:
-        with open(path, "rb") as fh:
-            for block in iter(lambda: fh.read(65536), b""):
-                digest.update(block)
-        return digest.hexdigest()
-    except OSError:
-        return ""
-
-
-def firmware_dir():
-    return root_path("/lib/firmware/amdgpu")
-
-
-def amd_gpu_present():
-    if PREFIX:
-        return True
-    try:
-        for name in os.listdir("/sys/class/drm"):
-            if not name.startswith("card") or not name[4:].isdigit():
-                continue
-            try:
-                with open("/sys/class/drm/%s/device/vendor" % name,
-                          encoding="utf-8", errors="replace") as fh:
-                    vendor = fh.read().strip().lower()
-            except OSError:
-                continue
-            if vendor in ("0x1002", "1002"):
-                return True
-    except OSError:
-        pass
-    return False
-
-
-def state():
-    folder = firmware_dir()
-    items = []
-    for name, expected in FILES:
-        path = os.path.join(folder, name)
-        actual = sha256_file(path)
-        items.append({"name": name, "path": path, "present": actual == expected,
-                      "exists": os.path.isfile(path), "sha256": actual})
-    return {"firmware": items, "marker": os.path.isfile(MARKER),
-            "amd_gpu": amd_gpu_present()}
-
-
-def fetch(name, expected):
-    url = BASE_URL + name
-    request = urllib.request.Request(url, headers={"User-Agent": "sabyOS-firmware/1.0"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        data = response.read(262144)
-    if not data or len(data) > 65536:
-        raise ValueError("unexpected size %d" % len(data))
-    actual = hashlib.sha256(data).hexdigest()
-    if actual != expected:
-        raise ValueError("SHA-256 mismatch (%s)" % actual)
-    return data
-
-
-def install():
-    if not amd_gpu_present():
-        print("No AMD GPU found; nothing to install.")
+amd_gpu_present() {
+    if [ -n "$PREFIX" ]; then
         return 0
-    folder = firmware_dir()
-    todo = [(name, expected) for name, expected in FILES
-            if sha256_file(os.path.join(folder, name)) != expected]
-    if not todo:
-        write_marker(["already installed"])
-        print("AMD IP discovery firmware is already installed.")
-        return 0
-    try:
-        os.makedirs(folder, exist_ok=True)
-    except OSError as exc:
-        log("cannot create %s: %s" % (folder, exc))
+    fi
+    local d name vendor
+    if [ -d /sys/class/drm ]; then
+        for d in /sys/class/drm/card*; do
+            [ -e "$d" ] || continue
+            name="${d##*/}"
+            case "${name#card}" in
+                ''|*[!0-9]*) continue ;;
+            esac
+            [ -r "$d/device/vendor" ] || continue
+            vendor="$(tr -d '\r\n ' < "$d/device/vendor" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+            if [ "$vendor" = "0x1002" ] || [ "$vendor" = "1002" ]; then
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+json_escape() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+print_state() {
+    local folder amd=false marker=false
+    folder="$(firmware_dir)"
+    if amd_gpu_present; then amd=true; fi
+    if [ -f "$MARKER" ]; then marker=true; fi
+    echo "{"
+    echo "  \"amd_gpu\": $amd,"
+    echo "  \"firmware\": ["
+    local entry name expected path actual exists present sep=","
+    local idx=0
+    local last=$(( ${#FILES[@]} - 1 ))
+    for entry in "${FILES[@]}"; do
+        name="${entry%%|*}"
+        expected="${entry#*|}"
+        path="$folder/$name"
+        actual="$(sha256_file "$path")"
+        if [ -f "$path" ]; then exists=true; else exists=false; fi
+        if [ "$actual" = "$expected" ]; then present=true; else present=false; fi
+        [ "$idx" -eq "$last" ] && sep=""
+        echo "    {"
+        echo "      \"exists\": $exists,"
+        echo "      \"name\": \"$name\","
+        echo "      \"path\": \"$(json_escape "$path")\","
+        echo "      \"present\": $present,"
+        echo "      \"sha256\": \"$actual\""
+        echo "    }$sep"
+        idx=$((idx + 1))
+    done
+    echo "  ],"
+    echo "  \"marker\": $marker"
+    echo "}"
+}
+
+fetch() {
+    local name="$1" expected="$2" url tmp actual size
+    url="${BASE_URL}${name}"
+    tmp="$(mktemp 2>/dev/null || echo /tmp/sabyos-fw.$$)"
+    if command -v curl >/dev/null 2>&1; then
+        if ! curl -fsSL --max-time 30 -A "sabyOS-firmware/1.0" "$url" -o "$tmp" 2>/dev/null; then
+            rm -f "$tmp"
+            echo "download failed"
+            return 1
+        fi
+    elif command -v wget >/dev/null 2>&1; then
+        if ! wget -q -T 30 --user-agent="sabyOS-firmware/1.0" -O "$tmp" "$url" 2>/dev/null; then
+            rm -f "$tmp"
+            echo "download failed"
+            return 1
+        fi
+    else
+        rm -f "$tmp"
+        echo "no curl or wget"
         return 1
-    added = []
-    for name, expected in todo:
-        target = os.path.join(folder, name)
-        try:
-            data = fetch(name, expected)
-        except Exception as exc:
-            log("download %s failed: %s" % (name, exc))
-            continue
-        try:
-            tmp = target + ".sabyos-tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.chmod(tmp, 0o644)
-            os.replace(tmp, target)
-            added.append(name)
-            log("installed %s (%d bytes, sha256 ok)" % (target, len(data)))
-        except OSError as exc:
-            log("write %s failed: %s" % (target, exc))
-    if not added:
+    fi
+    size="$(stat -c %s "$tmp" 2>/dev/null || echo 0)"
+    if [ "$size" -eq 0 ] || [ "$size" -gt 65536 ]; then
+        rm -f "$tmp"
+        echo "unexpected size $size"
         return 1
-    if not PREFIX and os.path.isdir("/run/systemd/system"):
-        initramfs = shutil.which("update-initramfs") or "/usr/sbin/update-initramfs"
-        if os.path.isfile(initramfs):
-            log("update-initramfs -u -k all")
-            try:
-                res = subprocess.run([initramfs, "-u", "-k", "all"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, errors="replace", timeout=600)
-                tail = " | ".join((res.stdout or "").strip().splitlines()[-2:])
-                log("update-initramfs rc=%s: %s" % (res.returncode, tail))
-            except (OSError, subprocess.SubprocessError) as exc:
-                log("update-initramfs failed: %s" % exc)
-    write_marker(added)
-    print("Installed AMD IP discovery firmware: %s" % ", ".join(added))
+    fi
+    actual="$(sha256_file "$tmp")"
+    if [ "$actual" != "$expected" ]; then
+        rm -f "$tmp"
+        echo "SHA-256 mismatch ($actual)"
+        return 1
+    fi
+    printf '%s' "$tmp"
     return 0
+}
 
+write_marker() {
+    local names="$1"
+    mkdir -p "$(dirname "$MARKER")" 2>/dev/null || return 0
+    printf '%s %s\n' "$(now_text)" "$names" > "$MARKER" 2>/dev/null || true
+}
 
-def write_marker(names):
-    try:
-        os.makedirs(os.path.dirname(MARKER), exist_ok=True)
-        with open(MARKER, "w", encoding="utf-8") as fh:
-            fh.write("%s %s\n" % (now_text(), ", ".join(names)))
-    except OSError:
-        pass
-
-
-def main(argv):
-    args = argv[1:]
-    if "--check" in args or "--status" in args:
-        print(json.dumps(state(), indent=2, sort_keys=True))
+install_fw() {
+    if ! amd_gpu_present; then
+        echo "No AMD GPU found; nothing to install."
         return 0
-    if "--help" in args or "-h" in args:
-        print(__doc__)
+    fi
+    local folder todo=() entry name expected path actual
+    folder="$(firmware_dir)"
+    for entry in "${FILES[@]}"; do
+        name="${entry%%|*}"
+        expected="${entry#*|}"
+        path="$folder/$name"
+        actual="$(sha256_file "$path")"
+        if [ "$actual" != "$expected" ]; then
+            todo+=("$entry")
+        fi
+    done
+    if [ "${#todo[@]}" -eq 0 ]; then
+        write_marker "already installed"
+        echo "AMD IP discovery firmware is already installed."
         return 0
-    return install()
+    fi
+    if ! mkdir -p "$folder" 2>/dev/null; then
+        log "cannot create $folder: Permission denied"
+        return 1
+    fi
+    local added=() tmp target size err
+    for entry in "${todo[@]}"; do
+        name="${entry%%|*}"
+        expected="${entry#*|}"
+        target="$folder/$name"
+        if ! tmp="$(fetch "$name" "$expected")"; then
+            err="$tmp"
+            log "download $name failed: $err"
+            continue
+        fi
+        if [ -z "$tmp" ] || [ ! -f "$tmp" ]; then
+            log "download $name failed: download failed"
+            continue
+        fi
+        size="$(stat -c %s "$tmp" 2>/dev/null || echo 0)"
+        if cp -f "$tmp" "$target.sabyos-tmp" 2>/dev/null; then
+            chmod 644 "$target.sabyos-tmp" 2>/dev/null || true
+            mv -f "$target.sabyos-tmp" "$target" 2>/dev/null || rm -f "$target.sabyos-tmp" 2>/dev/null
+            if [ -f "$target" ]; then
+                added+=("$name")
+                log "installed $target ($size bytes, sha256 ok)"
+            fi
+        else
+            log "write $target failed: Permission denied"
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+    done
+    if [ "${#added[@]}" -eq 0 ]; then
+        return 1
+    fi
+    if [ -z "$PREFIX" ] && [ -d /run/systemd/system ]; then
+        local initramfs
+        initramfs="$(command -v update-initramfs 2>/dev/null || true)"
+        [ -n "$initramfs" ] || initramfs="/usr/sbin/update-initramfs"
+        if [ -x "$initramfs" ]; then
+            log "update-initramfs -u -k all"
+            local out rc tail
+            out="$(timeout 600 "$initramfs" -u -k all 2>&1 </dev/null)"
+            rc=$?
+            tail="$(printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | tail -n 2 | paste -sd '|' - | sed 's/|/ | /g')"
+            log "update-initramfs rc=$rc: $tail"
+        fi
+    fi
+    local joined="" first=1 name
+    for name in "${added[@]}"; do
+        if [ "$first" -eq 1 ]; then joined="$name"; first=0; else joined="$joined, $name"; fi
+    done
+    write_marker "$joined"
+    echo "Installed AMD IP discovery firmware: $joined"
+    return 0
+}
 
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+for arg in "$@"; do
+    case "$arg" in
+        --check|--status)
+            print_state
+            exit 0
+            ;;
+    esac
+done
+for arg in "$@"; do
+    case "$arg" in
+        --help|-h)
+            help_text
+            exit 0
+            ;;
+    esac
+done
+install_fw
+exit $?

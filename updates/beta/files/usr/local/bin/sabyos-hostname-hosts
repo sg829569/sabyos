@@ -1,67 +1,88 @@
-#!/usr/bin/python3
-"""sabyos-hostname-hosts - put the current hostname in /etc/hosts.
+#!/bin/bash
+# sabyos-hostname-hosts - put the current hostname in /etc/hosts.
+#
+# Sets the 127.0.1.1 line to the computer name from /etc/hostname so sudo and
+# other tools can resolve the computer name (for example after a hostname
+# change with hostnamectl).
+set -u
 
-Sets the 127.0.1.1 line to the computer name from /etc/hostname so sudo and
-other tools can resolve the computer name (for example after a hostname
-change with hostnamectl).
-"""
-import os
-import sys
+HOSTS="${SABYOS_HOSTS:-/etc/hosts}"
+HOSTNAME_FILE="${SABYOS_HOSTNAME:-/etc/hostname}"
 
-HOSTS = os.environ.get("SABYOS_HOSTS", "/etc/hosts")
-HOSTNAME = os.environ.get("SABYOS_HOSTNAME", "/etc/hostname")
+host=""
+if [ -r "$HOSTNAME_FILE" ]; then
+    read -r host _ < "$HOSTNAME_FILE" || true
+fi
+[ -n "${host:-}" ] || exit 0
+lower="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+case "$lower" in
+    localhost|localhost.localdomain|"(none)") exit 0 ;;
+esac
 
+if [ -r "$HOSTS" ]; then
+    mapfile -t lines < "$HOSTS" || lines=()
+else
+    lines=("127.0.0.1"$'\t'"localhost")
+fi
 
-def main():
-    try:
-        with open(HOSTNAME, encoding="utf-8", errors="replace") as fh:
-            parts = fh.read().split()
-    except OSError:
-        return 0
-    if not parts:
-        return 0
-    host = parts[0].strip()
-    if not host or host.lower() in ("localhost", "localhost.localdomain", "(none)"):
-        return 0
-    try:
-        with open(HOSTS, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        text = "127.0.0.1\tlocalhost\n"
-    lines = text.splitlines()
-    out = []
-    done = False
-    for line in lines:
-        fields = line.split()
-        if not done and fields and not fields[0].startswith("#") and fields[0] == "127.0.1.1":
-            out.append("127.0.1.1\t" + host)
-            done = True
-        else:
-            out.append(line)
-    if not done:
-        insert_at = len(out)
-        for i, line in enumerate(out):
-            fields = line.split()
-            if fields and fields[0] == "127.0.0.1":
-                insert_at = i + 1
-                break
-        out.insert(insert_at, "127.0.1.1\t" + host)
-    new_text = "\n".join(out).rstrip("\n") + "\n"
-    if new_text == text:
-        return 0
-    tmp = HOSTS + ".sabyos-tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(new_text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, HOSTS)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-    return 0
+out=()
+done_line=0
+for line in "${lines[@]}"; do
+    first=""
+    if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+) ]]; then
+        first="${BASH_REMATCH[1]}"
+    fi
+    if [ "$done_line" -eq 0 ] && [ -n "$first" ] && [ "${first#\#}" = "$first" ] && [ "$first" = "127.0.1.1" ]; then
+        out+=("127.0.1.1"$'\t'"$host")
+        done_line=1
+    else
+        out+=("$line")
+    fi
+done
 
+if [ "$done_line" -eq 0 ]; then
+    insert_at=${#out[@]}
+    i=0
+    for line in "${out[@]}"; do
+        first=""
+        if [[ "$line" =~ ^[[:space:]]*([^[:space:]]+) ]]; then
+            first="${BASH_REMATCH[1]}"
+        fi
+        if [ "$first" = "127.0.0.1" ]; then
+            insert_at=$((i + 1))
+            break
+        fi
+        i=$((i + 1))
+    done
+    new_out=()
+    i=0
+    for line in "${out[@]}"; do
+        if [ "$i" -eq "$insert_at" ]; then
+            new_out+=("127.0.1.1"$'\t'"$host")
+        fi
+        new_out+=("$line")
+        i=$((i + 1))
+    done
+    if [ "$insert_at" -ge "${#out[@]}" ]; then
+        new_out+=("127.0.1.1"$'\t'"$host")
+    fi
+    out=("${new_out[@]}")
+fi
 
-if __name__ == "__main__":
-    sys.exit(main())
+new_text=""
+for line in "${out[@]}"; do
+    new_text+="$line"$'\n'
+done
+
+tmp="${HOSTS}.sabyos-tmp"
+if ! { printf '%s' "$new_text" > "$tmp"; } 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    exit 0
+fi
+if [ -f "$HOSTS" ] && cmp -s "$tmp" "$HOSTS"; then
+    rm -f "$tmp" 2>/dev/null
+    exit 0
+fi
+chmod 644 "$tmp" 2>/dev/null || true
+mv -f "$tmp" "$HOSTS" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+exit 0

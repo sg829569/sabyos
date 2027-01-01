@@ -1,14 +1,21 @@
-// sabyOS Steam Games (no Steam needed) - Hotfix 60, 61, 62, 63, 65.
+// sabyOS Steam Games (no Steam needed) - Hotfix 60, 61, 62, 63, 65, 66.
 //
 // Play the games in your Steam library on sabyOS without starting the Steam
 // app. sabyOS reads the Steam library folders and starts each game directly:
 //
-//   * Windows games: with Proton through the Steam Linux Runtime (sniper /
-//     Steam Linux Runtime 4) and GE-Proton, exactly like the Steam client, or
-//     with umu-launcher, or with the Proton script directly, or with Wine.
+//   * Windows games: first with Proton through the Steam Linux Runtime
+//     (sniper / Steam Linux Runtime 4) and GE-Proton, exactly like the Steam
+//     client; if that closes at once, Proton directly; then Wine as the last
+//     fallback. Hotfix 66 adds the automatic fallback chain, creates the
+//     compat/shader folders first, and shows an Open Steam button with a clear
+//     Steam DRM message when a game needs the Steam app.
 //   * Linux games: directly, with SteamAppId set, or through the installed
 //     Steam Linux Runtime when the game needs it (Portal 2: Community
-//     Edition and other 64-bit games).
+//     Edition and other 64-bit games); if the runtime fails, the direct
+//     start is tried next.
+//
+// Commands:
+//   sabyos-steam-free steam            open the Steam app (for DRM games)
 //
 // Commands:
 //   sabyos-steam-free                 open the game window
@@ -26,6 +33,7 @@
 #include <QtWidgets>
 #include <QtCore>
 #include <QtGui>
+#include <QDirIterator>
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -37,7 +45,7 @@
 #include <unistd.h>
 
 static const QString APP_TITLE = QStringLiteral("Steam Games (no Steam needed)");
-static const QString VERSION = QStringLiteral("1.6.0.64");
+static const QString VERSION = QStringLiteral("1.6.0.65");
 static const QString LOCKDOWN_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-fix");
 
 // Steam runtime and compatibility tools are in steamapps like games, but
@@ -737,22 +745,24 @@ static bool nativeNeedsRuntime(const Game &game, const QStringList &roots,
     return false;
 }
 
-static Launch buildLaunch(const Game &game, const QStringList &args,
-                          const QStringList &roots, const QList<Runtime> &runtimes) {
-    Launch l;
+static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
+                                   const QStringList &roots, const QList<Runtime> &runtimes) {
+    QList<Launch> out;
     if (game.exe.isEmpty() || !isRegular(game.exe)) {
+        Launch l;
         l.kind = "missing";
         l.error = QStringLiteral(
             "The game files were not found. The game is not installed, or "
             "its drive is not connected. Use Steam once to install it.");
-        return l;
+        out.append(l);
+        return out;
     }
     const QString root = game.root;
     const QString compat = root + "/steamapps/compatdata/" + game.appid;
-    l.env.insert("SteamAppId", game.appid);
-    l.env.insert("SteamGameId", game.appid);
-    l.env.insert("SteamClientLaunch", "1");
-    auto addCompatEnv = [&]() {
+    auto baseEnv = [&](Launch &l) {
+        l.env.insert("SteamAppId", game.appid);
+        l.env.insert("SteamGameId", game.appid);
+        l.env.insert("SteamClientLaunch", "1");
         l.env.insert("STEAM_COMPAT_CLIENT_INSTALL_PATH", root);
         l.env.insert("STEAM_COMPAT_DATA_PATH", compat);
         l.env.insert("STEAM_COMPAT_INSTALL_PATH", game.dir);
@@ -763,33 +773,22 @@ static Launch buildLaunch(const Game &game, const QStringList &args,
         QStringList libPaths;
         for (const QString &r : roots) libPaths.append(r + "/steamapps");
         l.env.insert("STEAM_COMPAT_LIBRARY_PATHS", libPaths.join(':'));
-    };
-    if (game.appid == "2780980") {
-        // LOCKDOWN Protocol: less RAM and log overhead (Hotfix 62).
-        l.env.insert("WINEDEBUG", "-all");
-        l.env.insert("PROTON_LOG", "0");
-        l.env.insert("DXVK_LOG_LEVEL", "none");
-        l.env.insert("VKD3D_DEBUG", "none");
-        l.env.insert("MALLOC_ARENA_MAX", "2");
-    }
-    // Proton's Python script needs the filelock module. Debian 12 without
-    // python3-filelock made direct Proton starts die at the import line
-    // (Hotfix 63). sabyOS ships a small shim; the Steam Linux Runtime keeps
-    // its own copy and ignores a path that is not inside the container.
-    auto addFilelockShim = [&]() {
-        const QString shim = QStringLiteral("/usr/lib/sabyos/pyfilelock");
-        QStringList parts{shim};
-        const QString prev = QString::fromLocal8Bit(qgetenv("PYTHONPATH"));
-        if (!prev.isEmpty()) parts += prev.split(':', Qt::SkipEmptyParts);
-        l.env.insert("PYTHONPATH", parts.join(':'));
+        if (game.appid == "2780980") {
+            // LOCKDOWN Protocol: less RAM and log overhead (Hotfix 62).
+            l.env.insert("WINEDEBUG", "-all");
+            l.env.insert("PROTON_LOG", "0");
+            l.env.insert("DXVK_LOG_LEVEL", "none");
+            l.env.insert("VKD3D_DEBUG", "none");
+            l.env.insert("MALLOC_ARENA_MAX", "2");
+        }
     };
     if (game.kind == "linux") {
         const Runtime rt = pickRuntime(runtimes, false);
         const bool useRt = !rt.entry.isEmpty() && nativeNeedsRuntime(game, roots, runtimes);
-        if (useRt) {
-            // Run inside the Steam Linux Runtime, like the Steam client does:
-            // _v2-entry-point --verb=waitforexitandrun -- <game> [args]
-            addCompatEnv();
+        auto addRuntime = [&]() {
+            if (rt.entry.isEmpty()) return;
+            Launch l;
+            baseEnv(l);
             if (game.exe.toLower().endsWith(".sh") && !isExecutable(game.exe)) {
                 l.argv << rt.entry << "--verb=waitforexitandrun" << "--" << "/bin/sh" << game.exe;
             } else {
@@ -798,103 +797,99 @@ static Launch buildLaunch(const Game &game, const QStringList &args,
             l.argv += args;
             l.kind = "linux";
             l.detail = rt.name;
-            return l;
-        }
-        // Direct Linux launch: keep the game libraries in LD_LIBRARY_PATH
-        // (Portal/HL2: bin/libmimalloc.so).
-        const QString gameDir = QFileInfo(game.exe).absolutePath();
-        QStringList libDirs;
-        for (const QString &d : QStringList{gameDir + "/bin", gameDir + "/bin/linux64",
-                                            gameDir + "/bin/x64", gameDir + "/lib",
-                                            gameDir + "/lib64", gameDir + "/libs"}) {
-            if (isDir(d)) libDirs.append(d);
-        }
-        const QString prev = QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH"));
-        if (!libDirs.isEmpty()) {
-            libDirs += [&]() { QStringList x; if (!prev.isEmpty()) x << prev; return x; }();
-            l.env.insert("LD_LIBRARY_PATH", libDirs.join(':'));
-        }
-        if (game.exe.toLower().endsWith(".sh") && !isExecutable(game.exe)) {
-            l.argv << "/bin/sh" << game.exe;
+            out.append(l);
+        };
+        auto addDirect = [&]() {
+            Launch l;
+            baseEnv(l);
+            const QString gameDir = QFileInfo(game.exe).absolutePath();
+            QStringList libDirs;
+            for (const QString &d : QStringList{gameDir + "/bin", gameDir + "/bin/linux64",
+                                                gameDir + "/bin/x64", gameDir + "/lib",
+                                                gameDir + "/lib64", gameDir + "/libs"}) {
+                if (isDir(d)) libDirs.append(d);
+            }
+            const QString prev = QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH"));
+            if (!libDirs.isEmpty()) {
+                if (!prev.isEmpty()) libDirs << prev;
+                l.env.insert("LD_LIBRARY_PATH", libDirs.join(':'));
+            }
+            if (game.exe.toLower().endsWith(".sh") && !isExecutable(game.exe)) {
+                l.argv << "/bin/sh" << game.exe;
+            } else {
+                l.argv << game.exe;
+            }
+            l.argv += args;
+            l.kind = "linux";
+            l.detail = baseName(game.exe);
+            out.append(l);
+        };
+        if (useRt) {
+            // Primary: inside the Steam Linux Runtime, like the Steam client.
+            addRuntime();
+            // Fallback: start the Linux game directly when bubblewrap fails.
+            addDirect();
         } else {
-            l.argv << game.exe;
+            addDirect();
+            if (!rt.entry.isEmpty()) addRuntime();
         }
-        l.argv += args;
-        l.kind = "linux";
-        l.detail = baseName(game.exe);
-        return l;
+        return out;
     }
-    // Windows game.
-    addCompatEnv();
-    l.env.insert("STEAM_COMPAT_PROTON", "1");
+    // Windows game: Steam Linux Runtime first, then Proton directly, then
+    // Wine as the last fallback. Every launcher gets all Steam compat vars.
     QString toolDir, script;
     chooseProton(roots, game.appid, toolDir, script);
+    const Runtime rt = pickRuntime(runtimes, true);
     if (!script.isEmpty()) {
-        const Runtime rt = pickRuntime(runtimes, true);
-        // Hotfix 65: Steam always sets STEAM_COMPAT_TOOL_PATHS. The Steam
-        // Linux Runtime container needs it to mount Proton (and the game's
-        // library) inside the container. Without it a Windows game can show
-        // a window and then close when it cannot load Proton's files.
-        QStringList toolPaths;
-        if (!toolDir.isEmpty()) toolPaths << toolDir;
         if (!rt.entry.isEmpty()) {
+            Launch l;
+            baseEnv(l);
+            l.env.insert("STEAM_COMPAT_PROTON", "1");
+            QStringList toolPaths;
+            if (!toolDir.isEmpty()) toolPaths << toolDir;
             const QString rtDir = QFileInfo(rt.entry).absolutePath();
             if (!rtDir.isEmpty() && !toolPaths.contains(rtDir))
                 toolPaths << rtDir;
-        }
-        if (!toolPaths.isEmpty())
             l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolPaths.join(':'));
-        if (!rt.entry.isEmpty()) {
-            // Same command line as the Steam client with a compatibility tool:
-            // runtime --verb=waitforexitandrun -- proton waitforexitandrun game.exe
-            addFilelockShim();
             l.argv << rt.entry << "--verb=waitforexitandrun" << "--" << script
                    << "waitforexitandrun" << game.exe;
             l.argv += args;
             l.kind = "proton";
-            l.detail = baseName(toolDir);
-            return l;
+            l.detail = baseName(toolDir) + " with " + rt.name;
+            out.append(l);
         }
-        const QString umu = qEnvironmentVariable("SABYOS_STEAM_FREE_UMU",
-                                                 QStringLiteral("/usr/local/bin/umu-run"));
-        if (isExecutable(umu)) {
-            // umu-launcher runs Proton in the Steam Linux Runtime snapshot
-            // outside Steam (it bundles Steam's runtime tools).
-            l.env.insert("PROTONPATH", toolDir);
-            l.env.insert("WINEPREFIX", compat + "/pfx");
-            l.env.insert("GAMEID", "umu-" + game.appid);
-            l.env.insert("STORE", "");
-            l.argv << umu << game.exe;
+        {
+            Launch l;
+            baseEnv(l);
+            l.env.insert("STEAM_COMPAT_PROTON", "1");
+            if (!toolDir.isEmpty()) l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolDir);
+            l.argv << script << "run" << game.exe;
             l.argv += args;
             l.kind = "proton";
-            l.detail = baseName(toolDir) + " with umu-launcher";
-            return l;
+            l.detail = baseName(toolDir) + " directly";
+            out.append(l);
         }
-        // Direct Proton (needs the filelock module; sabyOS adds the shim
-        // with PYTHONPATH).
-        addFilelockShim();
-        if (!toolPaths.isEmpty())
-            l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolPaths.join(':'));
-        l.argv << script << "run" << game.exe;
-        l.argv += args;
-        l.kind = "proton";
-        l.detail = baseName(toolDir);
-        return l;
     }
     const QString wine = findWine();
     if (!wine.isEmpty()) {
+        Launch l;
+        baseEnv(l);
         l.env.insert("WINEPREFIX", compat + "/pfx");
         l.argv << wine << game.exe;
         l.argv += args;
         l.kind = "wine";
-        l.detail = baseName(wine);
-        return l;
+        l.detail = baseName(wine) + " fallback";
+        out.append(l);
     }
-    l.kind = "missing";
-    l.error = QStringLiteral(
-        "No Proton or Wine was found. Run Steam and Proton Setup from the "
-        "Start menu, or install a Proton version in Steam.");
-    return l;
+    if (out.isEmpty()) {
+        Launch l;
+        l.kind = "missing";
+        l.error = QStringLiteral(
+            "No Proton or Wine was found. Run Steam and Proton Setup from the "
+            "Start menu, or install a Proton version in Steam.");
+        out.append(l);
+    }
+    return out;
 }
 
 static QString launchLogPath() {
@@ -925,20 +920,93 @@ static QString tailText(const QString &text, int maxLines = 15) {
 
 struct LaunchResult {
     bool ok = false;
+    bool needsSteam = false;
     QString message;
     Launch info;
     QString logTail;
 };
 
+static QString readLogFrom(const QString &log, qint64 offset) {
+    QFile f(log);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    if (offset > 0 && offset <= f.size()) f.seek(offset);
+    return QString::fromUtf8(f.readAll());
+}
+
+static QString steamDrmHint() {
+    return QStringLiteral(
+        "This game uses Steam DRM or Steam networking. It needs the Steam app "
+        "running and signed in. Press Open Steam (or run: sabyos-steam-free steam), "
+        "sign in, and start the game from Steam.");
+}
+
+static bool looksLikeSteamDrm(const QString &text) {
+    static const QRegularExpression re(QStringLiteral(
+        "steam_api|SteamAPI|Steam must be running|Steam is not running|"
+        "steamclient|SteamError|Steam DRM|No Steam|failed to initialize Steam|"
+        "Steamworks|steam_appid"),
+        QRegularExpression::CaseInsensitiveOption);
+    return re.match(text).hasMatch();
+}
+
+static bool gameHasSteamApi(const Game &game) {
+    QDirIterator it(game.dir, QStringList{"steam_api64.dll", "steam_api.dll", "STEAM_API64.DLL",
+                                          "Steam_API64.dll", "STEAM_API.DLL", "Steam_API.dll"},
+                    QDir::Files, QDirIterator::Subdirectories);
+    int seen = 0;
+    while (it.hasNext() && seen < 2000) {
+        it.next();
+        ++seen;
+        const QString name = it.fileName().toLower();
+        if (name == "steam_api64.dll" || name == "steam_api.dll") return true;
+    }
+    return false;
+}
+
+static bool openSteamApp() {
+    QString exe = QStandardPaths::findExecutable("steam");
+    if (exe.isEmpty()) {
+        for (const QString &p : QStringList{"/usr/bin/steam", "/usr/games/steam", "/usr/local/bin/steam"}) {
+            if (isExecutable(p)) { exe = p; break; }
+        }
+    }
+    if (exe.isEmpty()) {
+        const QString flatpak = QStandardPaths::findExecutable("flatpak");
+        if (!flatpak.isEmpty()) {
+            QProcess test;
+            test.start(flatpak, {"info", "com.valvesoftware.Steam"});
+            if (test.waitForFinished(1500) && test.exitCode() == 0) {
+                QProcess p;
+                p.setProgram(flatpak);
+                p.setArguments({"run", "com.valvesoftware.Steam"});
+                p.setStandardInputFile(QProcess::nullDevice());
+                p.setStandardOutputFile(QProcess::nullDevice());
+                p.setStandardErrorFile(QProcess::nullDevice());
+                return p.startDetached();
+            }
+        }
+        return false;
+    }
+    QProcess p;
+    p.setProgram(exe);
+    p.setStandardInputFile(QProcess::nullDevice());
+    p.setStandardOutputFile(QProcess::nullDevice());
+    p.setStandardErrorFile(QProcess::nullDevice());
+    return p.startDetached();
+}
+
 static LaunchResult launchGame(const Game &game, const QStringList &args, bool dryRun,
                                const QStringList &roots) {
     LaunchResult res;
     const QList<Runtime> runtimes = findRuntimes(roots);
-    res.info = buildLaunch(game, args, roots, runtimes);
-    if (res.info.argv.isEmpty()) {
-        res.message = res.info.error;
+    const QList<Launch> candidates = buildLaunches(game, args, roots, runtimes);
+    if (candidates.isEmpty() || candidates.first().argv.isEmpty()) {
+        res.message = candidates.isEmpty()
+            ? QStringLiteral("The game could not be started.")
+            : candidates.first().error;
         return res;
     }
+    res.info = candidates.first();
     if (dryRun) {
         res.ok = true;
         res.message = "dry run";
@@ -946,7 +1014,8 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
     }
     QString lockdown = qEnvironmentVariable("SABYOS_STEAM_FREE_LOCKDOWN_FIX");
     if (lockdown.isEmpty()) lockdown = LOCKDOWN_FIX;
-    if (isExecutable(lockdown)) {
+    // The LOCKDOWN Protocol helper is only for LOCKDOWN Protocol (appid 2780980).
+    if (game.appid == "2780980" && isExecutable(lockdown)) {
         QProcess fix;
         fix.setStandardInputFile(QProcess::nullDevice());
         fix.setStandardOutputFile(QProcess::nullDevice());
@@ -959,8 +1028,11 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
             }
         }
     }
-    if (res.info.kind == "proton" || res.info.kind == "wine")
-        QDir().mkpath(res.info.env.value("STEAM_COMPAT_DATA_PATH"));
+    // Hotfix 66: create the Proton/Steam compat and shader folders first.
+    if (game.kind == "windows" || game.kind == "linux") {
+        QDir().mkpath(game.root + "/steamapps/compatdata/" + game.appid + "/pfx");
+        QDir().mkpath(game.root + "/steamapps/shadercache/" + game.appid);
+    }
     const QString log = launchLogPath();
     QDir().mkpath(QFileInfo(log).absolutePath());
     // Status file for the small wrapper that starts the game and records the
@@ -968,23 +1040,6 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
     const QString statusFile = QDir::tempPath() +
         QStringLiteral("/sabyos-steam-free.%1.rc").arg(QCoreApplication::applicationPid());
     QFile::remove(statusFile);
-    {
-        QFile out(log);
-        if (!out.open(QIODevice::WriteOnly | QIODevice::Append)) {
-            res.message = QStringLiteral("Could not open the game log: %1").arg(log);
-            return res;
-        }
-        const QString head = QStringLiteral("\n=== %1 launch %2 (%3: %4) ===\n%5\n")
-            .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"),
-                 game.name, res.info.kind, res.info.detail,
-                 quotedCmd(res.info.argv));
-        out.write(head.toUtf8());
-        out.close();
-    }
-    QProcessEnvironment penv = QProcessEnvironment::systemEnvironment();
-    for (auto it = res.info.env.constBegin(); it != res.info.env.constEnd(); ++it)
-        penv.insert(it.key(), it.value());
-    const QString cwd = QFileInfo(game.exe).absolutePath();
     const QString wrapper = QStringLiteral(
         "log=\"$1\"; st=\"$2\"; shift 2\n"
         "\"$@\" >>\"$log\" 2>&1 </dev/null\n"
@@ -992,27 +1047,9 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
         "printf '%s\\n' \"$rc\" > \"$st\"\n"
         "printf '=== exit code %s at %s ===\\n' \"$rc\" \"$(date '+%Y-%m-%d %H:%M:%S')\" >>\"$log\"\n"
         "exit $rc\n");
-    QProcess proc;
-    proc.setProcessEnvironment(penv);
-    proc.setWorkingDirectory(cwd);
-    proc.setProgram("/bin/sh");
-    QStringList wrapArgs;
-    wrapArgs << "-c" << wrapper << "sabyos-steam-free" << log << statusFile;
-    wrapArgs += res.info.argv;
-    proc.setArguments(wrapArgs);
-    qint64 pid = 0;
-    if (!proc.startDetached(&pid)) {
-        res.message = QStringLiteral("Could not start the game: %1").arg(proc.errorString());
-        return res;
-    }
-    bool quick = true;
     int delay = 1200;
     const QString quickEnv = qEnvironmentVariable("SABYOS_STEAM_FREE_QUICK_MS").trimmed();
     if (!quickEnv.isEmpty()) delay = quickEnv.toInt() > 0 ? quickEnv.toInt() : 1200;
-    for (int waited = 0; waited < delay; waited += 100) {
-        QThread::msleep(100);
-        if (!pidAlive(pid)) { quick = false; break; }
-    }
     auto exitCode = [&]() -> int {
         for (int i = 0; i < 10; ++i) {
             if (QFile::exists(statusFile)) {
@@ -1026,41 +1063,111 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
         QFile::remove(statusFile);
         return -999;
     };
-    if (!quick || !pidAlive(pid)) {
-        const int code = exitCode();
-        if (code == 0) {
-            // A short helper program that finished cleanly is still a start.
-        } else {
-            QFile lf(log);
-            QString tail;
-            if (lf.open(QIODevice::ReadOnly)) {
-                const QByteArray all = lf.readAll();
-                tail = tailText(QString::fromUtf8(all.right(4000)));
+    QStringList failures;
+    QStringList tails;
+    bool drmSeen = false;
+    int attempted = 0;
+    for (int ci = 0; ci < candidates.size(); ++ci) {
+        const Launch &cand = candidates.at(ci);
+        if (cand.argv.isEmpty()) continue;
+        ++attempted;
+        QFile::remove(statusFile);
+        qint64 startOffset = 0;
+        {
+            QFile out(log);
+            if (!out.open(QIODevice::WriteOnly | QIODevice::Append)) {
+                res.message = QStringLiteral("Could not open the game log: %1").arg(log);
+                return res;
             }
-            res.logTail = tail;
-            res.message = code == -999
-                ? QStringLiteral("The game closed right after the start. Run it again from Steam to see the full error.")
-                : QStringLiteral("The game closed right after the start (exit code %1).").arg(code);
-            if (!tail.isEmpty()) res.message += "\n\n" + tail;
+            const QString head = QStringLiteral("\n=== %1 launch %2 (%3: %4; attempt %5/%6) ===\n%7\n")
+                .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"),
+                     game.name, cand.kind, cand.detail)
+                .arg(attempted).arg(candidates.size())
+                .arg(quotedCmd(cand.argv));
+            out.write(head.toUtf8());
+            out.flush();
+            startOffset = out.size();
+            out.close();
+        }
+        QProcessEnvironment penv = QProcessEnvironment::systemEnvironment();
+        for (auto it = cand.env.constBegin(); it != cand.env.constEnd(); ++it)
+            penv.insert(it.key(), it.value());
+        const QString cwd = QFileInfo(game.exe).absolutePath();
+        QProcess proc;
+        proc.setProcessEnvironment(penv);
+        proc.setWorkingDirectory(cwd);
+        proc.setProgram("/bin/sh");
+        QStringList wrapArgs;
+        wrapArgs << "-c" << wrapper << "sabyos-steam-free" << log << statusFile;
+        wrapArgs += cand.argv;
+        proc.setArguments(wrapArgs);
+        qint64 pid = 0;
+        if (!proc.startDetached(&pid)) {
+            failures << QStringLiteral("%1 (%2): %3").arg(cand.kind, cand.detail, proc.errorString());
+            continue;
+        }
+        for (int waited = 0; waited < delay; waited += 100) {
+            QThread::msleep(100);
+            if (!pidAlive(pid)) break;
+        }
+        if (pidAlive(pid)) {
+            // The game is still running after the quick-exit check: start OK.
+            res.info = cand;
+            res.ok = true;
+            if (cand.kind == "proton")
+                res.message = QStringLiteral("Started %1 with Proton (%2).").arg(game.name, cand.detail);
+            else if (cand.kind == "wine")
+                res.message = QStringLiteral("Started %1 with Wine (%2).").arg(game.name, cand.detail);
+            else
+                res.message = QStringLiteral("Started %1 with the Linux program (%2).").arg(game.name, cand.detail);
             return res;
         }
+        const int code = exitCode();
+        const QString since = readLogFrom(log, startOffset);
+        if (looksLikeSteamDrm(since)) drmSeen = true;
+        if (code == 0) {
+            // A short helper program that finished cleanly is still a start.
+            res.info = cand;
+            res.ok = true;
+            res.message = QStringLiteral("Started %1 (%2).").arg(game.name, cand.detail);
+            return res;
+        }
+        const QString reason = code == -999
+            ? QStringLiteral("closed right after the start")
+            : QStringLiteral("exit code %1").arg(code);
+        failures << QStringLiteral("%1 (%2): %3").arg(cand.kind, cand.detail, reason);
+        const QString tail = tailText(since, 12);
+        if (!tail.isEmpty()) tails << tail;
     }
-    if (res.info.kind == "proton")
-        res.message = QStringLiteral("Started %1 with Proton (%2).").arg(game.name, res.info.detail);
-    else if (res.info.kind == "wine")
-        res.message = QStringLiteral("Started %1 with Wine (%2).").arg(game.name, res.info.detail);
-    else
-        res.message = QStringLiteral("Started %1 with the Linux program.").arg(game.name);
-    res.ok = true;
+    if (failures.size() > 1) {
+        res.message = QStringLiteral("The game closed right after the start with all launchers:\n  - %1")
+            .arg(failures.join("\n  - "));
+    } else if (!failures.isEmpty()) {
+        res.message = QStringLiteral("The game closed right after the start (%1).").arg(failures.first());
+    } else {
+        res.message = QStringLiteral("The game could not be started.");
+    }
+    if (!tails.isEmpty()) res.message += "\n\n" + tails.last();
+    const bool steamApi = game.kind == "windows" && gameHasSteamApi(game);
+    if (drmSeen || steamApi) {
+        res.needsSteam = true;
+        res.message += "\n\n" + steamDrmHint();
+    }
+    res.info = candidates.last();
+    res.logTail = tails.isEmpty() ? QString() : tails.last();
     return res;
 }
 
-static QString dryRunText(const Game &game, const Launch &l) {
+static QString dryRunText(const Game &game, const QList<Launch> &launches) {
     QStringList lines;
-    lines << QStringLiteral("dry-run: appid=%1 kind=%2 tool=%3").arg(game.appid, l.kind, l.detail);
-    for (auto it = l.env.constBegin(); it != l.env.constEnd(); ++it)
-        lines << QStringLiteral("  env %1=%2").arg(it.key(), it.value());
-    lines << QStringLiteral("  exec ") + quotedCmd(l.argv);
+    lines << QStringLiteral("dry-run: appid=%1 candidates=%2").arg(game.appid).arg(launches.size());
+    int i = 1;
+    for (const Launch &l : launches) {
+        lines << QStringLiteral("candidate %1: kind=%2 tool=%3").arg(i++).arg(l.kind, l.detail);
+        for (auto it = l.env.constBegin(); it != l.env.constEnd(); ++it)
+            lines << QStringLiteral("  env %1=%2").arg(it.key(), it.value());
+        lines << QStringLiteral("  exec ") + quotedCmd(l.argv);
+    }
     return lines.join('\n');
 }
 
@@ -1104,6 +1211,7 @@ static QString statusText() {
     lines << QStringLiteral("  Wine fallback: %1").arg(wine.isEmpty() ? QStringLiteral("not found") : wine);
     lines << QStringLiteral("  Lockdown fix helper: %1")
                  .arg(isRegular(LOCKDOWN_FIX) ? QStringLiteral("present") : QStringLiteral("not present"));
+    lines << QStringLiteral("  Launch order: Steam Linux Runtime, Proton directly, Wine fallback.");
     lines << QStringLiteral("  Note: Steam DRM and online multiplayer games still need Steam.");
     return lines.join('\n');
 }
@@ -1152,8 +1260,11 @@ static int runGui(const QString &screenshot = QString()) {
     playBtn->setEnabled(false);
     auto *refresh = new QPushButton("Refresh");
     refresh->setObjectName("secondary");
+    auto *steamBtn = new QPushButton("Open Steam");
+    steamBtn->setObjectName("secondary");
     row->addWidget(playBtn);
     row->addWidget(refresh);
+    row->addWidget(steamBtn);
     row->addStretch(1);
     layout->addLayout(row);
     auto *status = new QLabel();
@@ -1161,7 +1272,9 @@ static int runGui(const QString &screenshot = QString()) {
     status->setWordWrap(true);
     layout->addWidget(status);
     auto *note = new QLabel("Note: games that use Steam DRM or online multiplayer still "
-                            "need Steam. The first start of a Windows game can take a minute.");
+                            "need Steam. Press Open Steam and sign in. Proton starts use the "
+                            "Steam Linux Runtime first, then Proton directly, then Wine. The "
+                            "first start of a Windows game can take a minute.");
     note->setObjectName("note");
     note->setWordWrap(true);
     layout->addWidget(note);
@@ -1227,6 +1340,8 @@ static int runGui(const QString &screenshot = QString()) {
         if (res.ok) {
             status->setText(res.message);
         } else {
+            if (res.needsSteam)
+                status->setText("This game needs Steam. Press Open Steam and sign in.");
             QMessageBox::warning(&win, APP_TITLE, res.message);
         }
     };
@@ -1235,6 +1350,13 @@ static int runGui(const QString &screenshot = QString()) {
                      [&](QListWidgetItem *) { playFn(); });
     QObject::connect(playBtn, &QPushButton::clicked, &win, [&]() { playFn(); });
     QObject::connect(refresh, &QPushButton::clicked, &win, [&]() { refreshFn(); });
+    QObject::connect(steamBtn, &QPushButton::clicked, &win, [&]() {
+        if (openSteamApp())
+            status->setText("Starting Steam... Sign in, then start the game from Steam.");
+        else
+            QMessageBox::information(&win, APP_TITLE,
+                "Steam is not installed.\n\nRun Steam Setup from the Start menu to install the official Steam app.");
+    });
     refreshFn();
     win.show();
     if (!screenshot.isEmpty()) {
@@ -1272,13 +1394,14 @@ static QString usageText() {
         "  sabyos-steam-free                 open the game window\n"
         "  sabyos-steam-free list            list the games that were found\n"
         "  sabyos-steam-free launch <appid>  start a game\n"
-        "  sabyos-steam-free launch <appid> --dry-run   show the command only\n"
+        "  sabyos-steam-free launch <appid> --dry-run   show the launch plan only\n"
+        "  sabyos-steam-free steam           open the Steam app (for Steam DRM games)\n"
         "  sabyos-steam-free --status        show libraries, Proton and Wine\n"
         "  sabyos-steam-free --screenshot FILE          save a picture of the window\n"
         "  sabyos-steam-free --version\n\n"
+        "Launch order: Steam Linux Runtime, then Proton directly, then Wine.\n"
         "Games that use Steam DRM or Steam networking (most online multiplayer\n"
-        "games) still need Steam. Single-player games with no Steam DRM start\n"
-        "without it.\n");
+        "games) still need Steam. Use 'sabyos-steam-free steam' to open Steam.\n");
 }
 
 static int cmdLaunch(const QStringList &argv) {
@@ -1311,11 +1434,13 @@ static int cmdLaunch(const QStringList &argv) {
     }
     const LaunchResult res = launchGame(game, extra, dryRun, roots);
     if (dryRun) {
-        if (res.ok) {
-            out << dryRunText(game, res.info) << "\n";
+        const QList<Launch> candidates = buildLaunches(game, extra, roots, findRuntimes(roots));
+        if (!candidates.isEmpty() && !candidates.first().argv.isEmpty()) {
+            out << dryRunText(game, candidates) << "\n";
             return 0;
         }
-        err << "dry-run error: " << res.message << "\n";
+        err << "dry-run error: "
+            << (candidates.isEmpty() ? res.message : candidates.first().error) << "\n";
         return 1;
     }
     if (res.ok) {
@@ -1366,6 +1491,14 @@ int main(int argc, char **argv) {
     }
     if (cmd == "list") return cmdList();
     if (cmd == "launch") return cmdLaunch(rest);
+    if (cmd == "steam" || cmd == "open-steam") {
+        if (openSteamApp()) {
+            out << "Starting Steam... Sign in, then start the game from Steam.\n";
+            return 0;
+        }
+        err << "Steam is not installed. Run Steam Setup from the Start menu.\n";
+        return 1;
+    }
     err << "Usage: sabyos-steam-free [list | launch <appid> [--dry-run] | --status]\n";
     return 2;
 }

@@ -1,0 +1,248 @@
+#!/bin/bash
+# Make a sabyOS image for the Chromebook Recovery Utility (CRU).
+#
+# The Chromebook Recovery Utility writes raw disk images to a USB stick. Its
+# "Use local image" menu (gear icon, top right) only shows files that end in
+# .bin (or a .zip that has one image file inside). It does not read .iso files
+# by their name.
+#
+# A sabyOS ISO is already a raw hybrid disk image: the same bytes boot on BIOS
+# (ISOLINUX) and UEFI (GRUB) when they are written to a USB stick. This tool
+# makes a .bin copy of the ISO for the Recovery Utility, or a .zip with the
+# .bin inside. The bytes are never changed, so the .bin file has the same
+# SHA-256 as the ISO.
+#
+# Usage:
+#   tools/make-cru-image sabyOS-1.6.0-amd64.iso
+#       Write sabyOS-1.6.0-amd64.bin next to the ISO.
+#   tools/make-cru-image sabyOS-1.6.0-amd64.iso --zip
+#       Also write sabyOS-1.6.0-amd64-cru.zip with the .bin inside
+#       (no compression: the ISO is already compressed, so this is fast).
+#   tools/make-cru-image sabyOS-1.6.0-amd64.iso --link
+#       Make a hard link or symbolic link instead of a copy (same disk, fast).
+#   tools/make-cru-image sabyOS-1.6.0-amd64.iso --out DIR
+#       Put the new files in DIR.
+#   tools/make-cru-image --check sabyOS-1.6.0-amd64.bin
+#       Check that a file is a sabyOS hybrid BIOS/UEFI image.
+set -u
+
+ISO_SIG_OFFSET=32769
+
+usage() {
+    sed -n '2,/^set -u$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+sha256_file() {
+    sha256sum "$1" | awk '{print $1}'
+}
+
+inspect_image() {
+    local path="$1"
+    INFO_SIZE="$(stat -c %s "$path")"
+    INFO_MBR=0
+    INFO_ISO=0
+    INFO_GPT=0
+    if [ "$(dd if="$path" bs=1 skip=510 count=2 status=none 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "55aa" ]; then
+        INFO_MBR=1
+    fi
+    if [ "$(dd if="$path" bs=1 skip=$ISO_SIG_OFFSET count=5 status=none 2>/dev/null)" = "CD001" ]; then
+        INFO_ISO=1
+    fi
+    local skip=$((INFO_SIZE - 1048576))
+    if [ "$skip" -lt 0 ]; then skip=0; fi
+    if tail -c +$((skip + 1)) "$path" 2>/dev/null | grep -aq 'EFI PART'; then
+        INFO_GPT=1
+    fi
+}
+
+report() {
+    local path="$1"
+    local pretty gb
+    pretty="$(numfmt --grouping "$INFO_SIZE" 2>/dev/null || echo "$INFO_SIZE")"
+    gb="$(awk -v n="$INFO_SIZE" 'BEGIN { printf "%.2f", n / 1000000000 }')"
+    echo "File:      $path"
+    echo "Size:      $pretty bytes ($gb GB)"
+    if [ "$INFO_MBR" = 1 ]; then
+        echo "BIOS boot: yes (MBR boot signature)"
+    else
+        echo "BIOS boot: no (MBR boot signature)"
+    fi
+    if [ "$INFO_ISO" = 1 ]; then echo "ISO 9660:  yes"; else echo "ISO 9660:  no"; fi
+    if [ "$INFO_GPT" = 1 ]; then
+        echo "GPT/UEFI:  yes, GPT header found"
+    else
+        echo "GPT/UEFI:  not found in the last 1 MB"
+    fi
+    echo "SHA-256:   $(sha256_file "$path")"
+}
+
+is_hybrid_image() {
+    [ "$INFO_SIZE" -gt 0 ] && [ "$INFO_ISO" = 1 ] && [ "$INFO_MBR" = 1 ] && [ "$INFO_GPT" = 1 ]
+}
+
+write_progress() {
+    local src="$1" dst="$2"
+    local total done_kb
+    total="$(stat -c %s "$src")"
+    dd if="$src" of="$dst" bs=8M status=none
+    local rc=$?
+    [ "$rc" = 0 ] || return "$rc"
+    done_kb=$((total / 1024))
+    if [ "$total" -gt 0 ]; then
+        printf '\r  100%%  %d.%02d / %d.%02d GB\n' \
+            $((total / 1000000000)) $(((total % 1000000000) / 10000000)) \
+            $((total / 1000000000)) $(((total % 1000000000) / 10000000))
+    else
+        echo
+    fi
+    : "$done_kb"
+}
+
+make_bin() {
+    local iso="$1" out_dir="$2" use_link="$3"
+    local base="${iso##*/}" root target
+    root="${base%.[Ii][Ss][Oo]}"
+    if [ -z "$out_dir" ]; then
+        local abs
+        abs="$(realpath "$iso")"
+        out_dir="${abs%/*}"
+        [ -n "$out_dir" ] || out_dir="/"
+    fi
+    mkdir -p "$out_dir" || return 1
+    target="$out_dir/$root.bin"
+    local abs_iso abs_target
+    abs_iso="$(realpath "$iso")"
+    abs_target="$(realpath -m "$target")"
+    if [ "$abs_target" = "$abs_iso" ]; then
+        echo "The file already ends in .bin: $iso"
+        MAKE_BIN_PATH="$target"
+        return 0
+    fi
+    if [ -e "$target" ]; then
+        echo "Already exists: $target"
+        if [ "$(stat -c %s "$target")" = "$(stat -c %s "$iso")" ] && \
+           [ "$(sha256_file "$target")" = "$(sha256_file "$iso")" ]; then
+            echo "It has the same bytes as the ISO. Keeping it."
+            MAKE_BIN_PATH="$target"
+            return 0
+        fi
+        echo "It is different from the ISO. Replacing it."
+        rm -f "$target"
+    fi
+    if [ "$use_link" = 1 ]; then
+        echo "Linking $target -> ${iso##*/}"
+        if ln "$iso" "$target" 2>/dev/null; then
+            echo "Hard link made (no extra disk space used)."
+            MAKE_BIN_PATH="$target"
+            return 0
+        fi
+        if ln -s "$abs_iso" "$target" 2>/dev/null; then
+            echo "Symbolic link made. Copy the real file to another PC if you move it."
+            MAKE_BIN_PATH="$target"
+            return 0
+        fi
+    fi
+    local tmp="$target.part"
+    echo "Writing ${target##*/} from the ISO (the same bytes, no changes)..."
+    if ! write_progress "$iso" "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv -f "$tmp" "$target"
+    MAKE_BIN_PATH="$target"
+    return 0
+}
+
+make_zip() {
+    local bin_path="$1" base root zip_path tmp
+    base="${bin_path##*/}"
+    root="${base%.[Bb][Ii][Nn]}"
+    local bin_dir="${bin_path%/*}"
+    [ -n "$bin_dir" ] || bin_dir="/"
+    zip_path="$bin_dir/$root-cru.zip"
+    rm -f "$zip_path"
+    tmp="$zip_path.part"
+    echo "Writing ${zip_path##*/} (no compression)..."
+    if ! (cd "$(dirname "$bin_path")" && zip -q -0 -X "$tmp" "$base"); then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv -f "$tmp" "$zip_path"
+    MAKE_ZIP_PATH="$zip_path"
+    return 0
+}
+
+CHECK=""
+DO_ZIP=0
+DO_LINK=0
+OUT_DIR=""
+ISO=""
+while [ "$#" -ge 1 ]; do
+    case "$1" in
+        --zip) DO_ZIP=1; shift ;;
+        --link) DO_LINK=1; shift ;;
+        --out)
+            [ "$#" -ge 2 ] || { echo "--out needs a folder" >&2; exit 2; }
+            OUT_DIR="$2"; shift 2 ;;
+        --out=*) OUT_DIR="${1#--out=}"; shift ;;
+        --check)
+            [ "$#" -ge 2 ] || { echo "--check needs a file" >&2; exit 2; }
+            CHECK="$2"; shift 2 ;;
+        --check=*) CHECK="${1#--check=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+        *)
+            if [ -z "$ISO" ]; then ISO="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi
+            shift ;;
+    esac
+done
+
+if [ -n "$CHECK" ]; then
+    if [ ! -f "$CHECK" ]; then
+        echo "File not found: $CHECK"
+        exit 1
+    fi
+    inspect_image "$CHECK"
+    report "$CHECK"
+    case "${CHECK,,}" in
+        *.bin) ;;
+        *) echo "Note: the Recovery Utility only shows .bin files. Rename it or run this tool to make a .bin copy." ;;
+    esac
+    if ! is_hybrid_image; then
+        echo "This is not a sabyOS hybrid BIOS/UEFI image (ISO 9660 + MBR + GPT were not all found)."
+        exit 1
+    fi
+    echo "OK: this is a sabyOS hybrid BIOS/UEFI image. It works as a CRU .bin file."
+    exit 0
+fi
+
+if [ -z "$ISO" ]; then
+    usage >&2
+    exit 2
+fi
+if [ ! -f "$ISO" ]; then
+    echo "File not found: $ISO"
+    exit 1
+fi
+inspect_image "$ISO"
+report "$ISO"
+if ! is_hybrid_image; then
+    echo "This file is not a sabyOS hybrid BIOS/UEFI ISO (ISO 9660 + MBR + GPT were not all found)."
+    exit 1
+fi
+MAKE_BIN_PATH=""
+if ! make_bin "$ISO" "$OUT_DIR" "$DO_LINK"; then
+    exit 1
+fi
+echo "CRU image ready: $MAKE_BIN_PATH"
+if [ "$DO_ZIP" = 1 ]; then
+    MAKE_ZIP_PATH=""
+    if ! make_zip "$MAKE_BIN_PATH"; then
+        exit 1
+    fi
+    echo "CRU zip ready:   $MAKE_ZIP_PATH"
+fi
+echo
+echo "In the Chromebook Recovery Utility: gear icon > Use local image > choose the .bin file"
+echo "(or the .zip) > choose the USB stick > Continue > Create now."
+exit 0

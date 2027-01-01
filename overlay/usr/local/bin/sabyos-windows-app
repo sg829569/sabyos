@@ -14,6 +14,64 @@
 # 32-bit or 64-bit profile automatically (Wine 12 runs both in one profile).
 set -u
 
+# Decode a file:// URL to a local path (percent escapes, drop query/fragment).
+url_decode_path() {
+    local url="$1" rest path out c hex dec i len
+    case "$url" in
+        *://*) rest="${url#*://}" ;;
+        *) rest="$url" ;;
+    esac
+    case "$rest" in
+        /*) path="$rest" ;;
+        */*) path="/${rest#*/}" ;;
+        *) path="" ;;
+    esac
+    path="${path%%#*}"
+    path="${path%%\?*}"
+    out=""
+    i=0
+    len=${#path}
+    while [ "$i" -lt "$len" ]; do
+        c="${path:$i:1}"
+        if [ "$c" = "%" ] && [ $((i + 2)) -lt "$len" ]; then
+            hex="${path:$((i + 1)):2}"
+            case "$hex" in
+                [0-9A-Fa-f][0-9A-Fa-f])
+                    printf -v dec '%b' "\\x$hex"
+                    out+="$dec"
+                    i=$((i + 3))
+                    continue
+                    ;;
+            esac
+        fi
+        out+="$c"
+        i=$((i + 1))
+    done
+    printf '%s' "$out"
+}
+
+# Read the PE header machine type: 0x14c = x86 (win32), 0x8664/0xaa64 = x64/arm64.
+pe_arch() {
+    local file="$1" mz b0 b1 b2 b3 off sig
+    [ -r "$file" ] || return 1
+    mz="$(od -An -v -tx1 -N2 "$file" 2>/dev/null | tr -d ' \n')"
+    [ "$mz" = "4d5a" ] || return 1
+    read -r b0 b1 b2 b3 <<<"$(od -An -v -tu1 -j60 -N4 "$file" 2>/dev/null)" || return 1
+    case "${b0:-}:${b1:-}:${b2:-}:${b3:-}" in
+        *[!0-9:]*) return 1 ;;
+    esac
+    [ -n "${b0:-}" ] && [ -n "${b1:-}" ] && [ -n "${b2:-}" ] && [ -n "${b3:-}" ] || return 1
+    off=$((b0 + b1 * 256 + b2 * 65536 + b3 * 16777216))
+    [ "$off" -gt 0 ] || return 1
+    sig="$(od -An -v -tx1 -j"$off" -N6 "$file" 2>/dev/null | tr -d ' \n')"
+    [ "${#sig}" -eq 12 ] || return 1
+    [ "${sig:0:8}" = "50450000" ] || return 1
+    case "${sig:8:4}" in
+        4c01) echo "win32" ;;
+        6486|64aa) echo "win64" ;;
+    esac
+}
+
 RUNNER=""
 ARCH=""
 ENGINE=""
@@ -48,7 +106,7 @@ if [ -z "$FILE" ]; then
 fi
 # Some file managers pass a file:// URL. Convert it to a normal path.
 if [ "${FILE#file://}" != "$FILE" ]; then
-    FILE="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path))' "$FILE" 2>/dev/null || echo "$FILE")"
+    FILE="$(url_decode_path "$FILE")"
 fi
 
 if [ ! -f "$FILE" ]; then
@@ -68,28 +126,7 @@ fi
 # Read the PE header machine type so a 32-bit .exe starts in the 32-bit
 # profile on Wine 11 (Wine 12 WoW64 uses one combined 64-bit profile).
 if [ -z "$ARCH" ] && [ "${FILE,,}" != *.msi ]; then
-    PE_ARCH="$(python3 - "$FILE" <<'PY' 2>/dev/null || true
-import struct
-import sys
-try:
-    with open(sys.argv[1], "rb") as fh:
-        head = fh.read(0x40)
-        if len(head) < 0x40 or head[:2] != b"MZ":
-            raise SystemExit(0)
-        off = struct.unpack_from("<I", head, 0x3c)[0]
-        fh.seek(off)
-        sig = fh.read(6)
-        if len(sig) < 6 or sig[:4] != b"PE\\0\\0":
-            raise SystemExit(0)
-        machine = struct.unpack_from("<H", sig, 4)[0]
-    if machine == 0x14c:
-        print("win32")
-    elif machine in (0x8664, 0xaa64):
-        print("win64")
-except Exception:
-    pass
-PY
-)"
+    PE_ARCH="$(pe_arch "$FILE" 2>/dev/null || true)"
     case "$PE_ARCH" in
         win32|win64) ARCH="$PE_ARCH" ;;
     esac

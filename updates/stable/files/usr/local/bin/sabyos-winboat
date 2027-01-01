@@ -1,0 +1,523 @@
+#!/bin/bash
+# sabyOS Windows support helper: WinBoat host files only.
+#
+# WinBoat runs Windows in a container VM (QEMU/KVM inside Docker or Podman)
+# and shows Windows apps as Linux windows with FreeRDP RemoteApp.
+# sabyOS installs only the WinBoat host files and their prerequisites. It does
+# NOT include a Windows image, ISO or license. Use your own Windows ISO in
+# WinBoat.
+#
+# Usage:
+#   sabyos-winboat status [--json]
+#   sabyos-winboat install          install WinBoat host files (admin rights)
+#   sabyos-winboat launch [ARGS]    start WinBoat
+#   sabyos-winboat gui              menu (Start menu launcher)
+#   sabyos-winboat help | --version
+set -u
+
+VERSION="1.6.0.65"
+WINBOAT_VERSION="0.9.2"
+WINBOAT_DEB="winboat-${WINBOAT_VERSION}-amd64.deb"
+WINBOAT_URL="https://github.com/winboat-org/winboat/releases/download/v${WINBOAT_VERSION}/${WINBOAT_DEB}"
+WINBOAT_SHA256="${SABYOS_WINBOAT_SHA256:-c01bfbabef6c1c57895dfb3165d4ca7c6912d2f63c67f61b2c2dd3e69449f0ba}"
+FREERDP_FLATPAK="com.freerdp.FreeRDP"
+CACHE="${SABYOS_WINBOAT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sabyos/winboat}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
+LOG="$STATE_DIR/winboat.log"
+
+msg() { printf '%s\n' "$*"; }
+err() { printf '%s\n' "$*" >&2; }
+
+json_escape() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+log_line() {
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG" 2>/dev/null || true
+}
+
+winboat_bin() {
+    local p
+    for p in "${SABYOS_WINBOAT_BIN:-}" "$(command -v winboat 2>/dev/null || true)" \
+             /usr/bin/winboat /usr/local/bin/winboat /opt/winboat/winboat; do
+        [ -n "$p" ] || continue
+        if [ -x "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+winboat_version() {
+    local v
+    v="$(dpkg-query -W -f='${Version}' winboat 2>/dev/null || true)"
+    if [ -n "$v" ]; then
+        printf '%s\n' "$v"
+    else
+        printf '%s\n' "$WINBOAT_VERSION"
+    fi
+}
+
+kvm_ready() {
+    [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]
+}
+
+cpu_virt() {
+    grep -Eqm1 '(vmx|svm)' /proc/cpuinfo 2>/dev/null
+}
+
+kvm_text() {
+    if kvm_ready; then
+        printf 'ready (/dev/kvm)\n'
+    elif [ -e /dev/kvm ]; then
+        printf 'not ready (no permission for /dev/kvm; add your user to the kvm group)\n'
+    elif cpu_virt; then
+        printf 'not ready (/dev/kvm is missing; start the kvm module or check BIOS virtualization)\n'
+    else
+        printf 'not ready (virtualization is off in BIOS/UEFI or not supported)\n'
+    fi
+}
+
+podman_major() {
+    podman --version 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+(\.[0-9]+)*$/) {split($i, a, "."); print a[1]; exit}}'
+}
+
+runtime_name() {
+    local pm pver out
+    if command -v podman >/dev/null 2>&1; then
+        pm="$(podman_major)"
+        if [ "${pm:-0}" -ge 4 ] 2>/dev/null; then
+            pver="$(podman --version 2>/dev/null | awk '{print $3}')"
+            if command -v podman-compose >/dev/null 2>&1; then
+                printf 'podman %s + podman-compose\n' "${pver:-4.x}"
+                return 0
+            fi
+            if podman compose version >/dev/null 2>&1; then
+                printf 'podman %s + podman compose\n' "${pver:-4.x}"
+                return 0
+            fi
+        fi
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        if docker compose version >/dev/null 2>&1; then
+            printf 'docker + docker compose v2\n'
+            return 0
+        fi
+    fi
+    if command -v docker-compose >/dev/null 2>&1; then
+        out="$(docker-compose version 2>/dev/null || true)"
+        if printf '%s\n' "$out" | grep -Eq 'v2\.|version 2\.'; then
+            printf 'docker-compose v2\n'
+            return 0
+        fi
+    fi
+    return 1
+}
+
+freerdp_name() {
+    local out
+    if command -v xfreerdp3 >/dev/null 2>&1; then
+        out="$(xfreerdp3 --version 2>&1 || true)"
+        if printf '%s\n' "$out" | grep -qi 'version 3\.'; then
+            printf 'xfreerdp3\n'
+            return 0
+        fi
+    fi
+    if command -v xfreerdp >/dev/null 2>&1; then
+        out="$(xfreerdp --version 2>&1 || true)"
+        if printf '%s\n' "$out" | grep -qi 'version 3\.'; then
+            printf 'xfreerdp (version 3)\n'
+            return 0
+        fi
+    fi
+    if command -v flatpak >/dev/null 2>&1 && flatpak info "$FREERDP_FLATPAK" >/dev/null 2>&1; then
+        out="$(flatpak run --command=xfreerdp "$FREERDP_FLATPAK" --version 2>&1 || true)"
+        if printf '%s\n' "$out" | grep -qi 'version 3\.'; then
+            printf 'flatpak %s\n' "$FREERDP_FLATPAK"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+ram_mb() {
+    awk '/^MemTotal:/ {print int($2 / 1024); found = 1} END {if (!found) print 0}' /proc/meminfo 2>/dev/null
+}
+
+free_gb() {
+    df -Pk "${1:-$HOME}" 2>/dev/null | awk 'NR == 2 {print int($4 / 1048576); found = 1} END {if (!found) print 0}'
+}
+
+status_text() {
+    local bin bver rt fr ram disk
+    msg "sabyOS Windows support (WinBoat host files, version $VERSION)"
+    if bin="$(winboat_bin)"; then
+        bver="$(winboat_version)"
+        msg "  WinBoat: installed ($bin, version $bver)"
+    else
+        msg "  WinBoat: not installed (run: sudo sabyos-winboat install)"
+    fi
+    msg "  Virtualization (KVM): $(kvm_text)"
+    if rt="$(runtime_name)"; then
+        msg "  Container runtime: $rt"
+    else
+        msg "  Container runtime: missing (Podman 4+ with podman-compose, or Docker with Compose v2)"
+    fi
+    if fr="$(freerdp_name)"; then
+        msg "  FreeRDP 3: $fr"
+    else
+        msg "  FreeRDP 3: missing (xfreerdp3 or the FreeRDP Flatpak)"
+    fi
+    ram="$(ram_mb)"; ram="${ram:-0}"
+    disk="$(free_gb "$HOME")"; disk="${disk:-0}"
+    if [ "$ram" -ge 4096 ]; then
+        msg "  Memory: $((ram / 1024)) GB (enough, WinBoat needs 4 GB)"
+    else
+        msg "  Memory: $ram MB (too low, WinBoat needs 4 GB)"
+    fi
+    if [ "$disk" -ge 32 ]; then
+        msg "  Free disk in home: $disk GB (enough, WinBoat needs 32 GB)"
+    else
+        msg "  Free disk in home: $disk GB (too low, WinBoat needs 32 GB)"
+    fi
+    msg "  Windows: NOT included. WinBoat needs your own Windows ISO."
+    msg "  WinBoat starts Windows in a KVM virtual machine inside a container."
+    msg "  Wine apps keep using the sabyOS Windows app launchers."
+}
+
+status_json() {
+    local bin="" installed=false kvm=false cpu=false rt="" rt_ok=false fr="" fr_ok=false
+    local ram disk ready=false
+    if bin="$(winboat_bin)"; then installed=true; fi
+    if kvm_ready; then kvm=true; fi
+    if cpu_virt; then cpu=true; fi
+    if rt="$(runtime_name)"; then rt_ok=true; fi
+    if fr="$(freerdp_name)"; then fr_ok=true; fi
+    ram="$(ram_mb)"; ram="${ram:-0}"
+    disk="$(free_gb "$HOME")"; disk="${disk:-0}"
+    if [ "$installed" = "true" ] && [ "$kvm" = "true" ] && [ "$rt_ok" = "true" ] && \
+       [ "$fr_ok" = "true" ] && [ "$ram" -ge 4096 ] && [ "$disk" -ge 32 ]; then
+        ready=true
+    fi
+    printf '{\n'
+    printf '  "version": "%s",\n' "$VERSION"
+    printf '  "winboat_version": "%s",\n' "$WINBOAT_VERSION"
+    printf '  "installed": %s,\n' "$installed"
+    printf '  "winboat_path": "%s",\n' "$(json_escape "$bin")"
+    printf '  "kvm": %s,\n' "$kvm"
+    printf '  "cpu_virtualization": %s,\n' "$cpu"
+    printf '  "runtime": "%s",\n' "$(json_escape "$rt")"
+    printf '  "runtime_ready": %s,\n' "$rt_ok"
+    printf '  "freerdp": "%s",\n' "$(json_escape "$fr")"
+    printf '  "freerdp_ready": %s,\n' "$fr_ok"
+    printf '  "ram_mb": %s,\n' "$ram"
+    if [ "$ram" -ge 4096 ]; then printf '  "ram_ready": true,\n'; else printf '  "ram_ready": false,\n'; fi
+    printf '  "free_gb": %s,\n' "$disk"
+    if [ "$disk" -ge 32 ]; then printf '  "disk_ready": true,\n'; else printf '  "disk_ready": false,\n'; fi
+    printf '  "windows_included": false,\n'
+    printf '  "ready": %s\n' "$ready"
+    printf '}\n'
+}
+
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 3 --connect-timeout 20 --max-time 600 -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -O "$2" "$1"
+    else
+        return 1
+    fi
+}
+
+install_winboat() {
+    if [ "$(id -u)" != "0" ] && [ "${SABYOS_WINBOAT_NO_ADMIN:-0}" != "1" ]; then
+        if [ -x /usr/local/bin/sabyos-admin-run ]; then
+            exec /usr/local/bin/sabyos-admin-run /usr/local/bin/sabyos-winboat install "$@"
+        fi
+        if command -v pkexec >/dev/null 2>&1; then
+            exec pkexec "$0" install "$@"
+        fi
+        err "This needs administrator rights. Run: sudo sabyos-winboat install"
+        return 1
+    fi
+    export DEBIAN_FRONTEND=noninteractive
+    export LC_ALL=C
+    local apt=(apt-get -o APT::Sandbox::User=root -o DPkg::Lock::Timeout=180
+               -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+               -y --no-install-recommends)
+    local deb actual rt fr user
+    msg "sabyOS Windows support: install WinBoat host files only (no Windows image)"
+    log_line "install start"
+    if [ "${SABYOS_WINBOAT_NO_ADMIN:-0}" != "1" ]; then
+        dpkg --configure -a >/dev/null 2>&1 || true
+    fi
+    if ! kvm_ready; then
+        msg "Note: $(kvm_text)"
+        msg "      WinBoat needs KVM. Enable virtualization in BIOS/UEFI and add your user to the kvm group."
+    fi
+    if rt="$(runtime_name)"; then
+        msg "Container runtime ready: $rt"
+    else
+        msg "Installing Podman 4 and Podman Compose (container runtime)..."
+        "${apt[@]}" update || err "Warning: apt-get update failed; trying the package install anyway."
+        if ! "${apt[@]}" install podman podman-compose; then
+            msg "Podman Compose is not in this Debian repository; trying Docker..."
+            "${apt[@]}" install docker.io docker-compose || true
+        fi
+        if ! runtime_name >/dev/null 2>&1; then
+            "${apt[@]}" install docker.io docker-compose || true
+        fi
+        rt="$(runtime_name || true)"
+        if [ -n "$rt" ]; then
+            msg "Container runtime ready: $rt"
+            if [ "${rt#docker}" != "$rt" ]; then
+                user="${SABYOS_WINBOAT_USER:-${SUDO_USER:-}}"
+                if [ -n "$user" ] && [ "$user" != "root" ] && getent group docker >/dev/null 2>&1; then
+                    if usermod -aG docker "$user" >/dev/null 2>&1; then
+                        msg "Added $user to the docker group. Log out and back in before the first start."
+                    fi
+                fi
+            fi
+        else
+            err "Warning: no container runtime (Podman 4+ or Docker with Compose v2) was installed."
+        fi
+    fi
+    if fr="$(freerdp_name)"; then
+        msg "FreeRDP ready: $fr"
+    else
+        msg "Installing FreeRDP 3..."
+        "${apt[@]}" install freerdp3-x11 >/dev/null 2>&1 || true
+        if ! freerdp_name >/dev/null 2>&1; then
+            msg "FreeRDP 3 is not in Debian 12 packages. Installing the Flatpak FreeRDP 3..."
+            command -v flatpak >/dev/null 2>&1 || "${apt[@]}" install flatpak || true
+            if command -v flatpak >/dev/null 2>&1; then
+                if [ -f /usr/share/sabyos/flathub.flatpakrepo ]; then
+                    flatpak remote-add --if-not-exists flathub /usr/share/sabyos/flathub.flatpakrepo >/dev/null 2>&1 || true
+                else
+                    flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+                fi
+                flatpak install -y --noninteractive flathub "$FREERDP_FLATPAK" || \
+                    flatpak install -y --noninteractive --system flathub "$FREERDP_FLATPAK" || true
+            fi
+        fi
+        fr="$(freerdp_name || true)"
+        if [ -n "$fr" ]; then
+            msg "FreeRDP ready: $fr"
+        else
+            err "Warning: FreeRDP 3 was not installed. WinBoat needs FreeRDP 3."
+        fi
+    fi
+    if winboat_bin >/dev/null 2>&1; then
+        msg "WinBoat is already installed: $(winboat_bin)"
+    else
+        mkdir -p "$CACHE" || { err "Could not create the download folder: $CACHE"; return 1; }
+        deb="$CACHE/$WINBOAT_DEB"
+        actual=""
+        if [ -f "$deb" ]; then
+            actual="$(sha256sum "$deb" 2>/dev/null | awk '{print $1}')"
+        fi
+        if [ "$actual" != "$WINBOAT_SHA256" ]; then
+            msg "Downloading WinBoat $WINBOAT_VERSION host files (127 MB; no Windows image)..."
+            rm -f "$deb"
+            if ! fetch "$WINBOAT_URL" "$deb"; then
+                err "Could not download WinBoat. Check the Internet connection and try again."
+                return 1
+            fi
+            actual="$(sha256sum "$deb" 2>/dev/null | awk '{print $1}')"
+        fi
+        if [ "$actual" != "$WINBOAT_SHA256" ]; then
+            err "The WinBoat download is damaged or changed (SHA-256 does not match)."
+            err "Expected: $WINBOAT_SHA256"
+            err "Got:      ${actual:-missing}"
+            rm -f "$deb"
+            return 1
+        fi
+        msg "Installing WinBoat host files..."
+        if ! "${apt[@]}" "$deb"; then
+            msg "apt-get could not install the package; unpacking the WinBoat files directly..."
+            if command -v dpkg-deb >/dev/null 2>&1 && dpkg-deb -x "$deb" /; then
+                ln -sf /opt/winboat/winboat /usr/bin/winboat 2>/dev/null || true
+                if [ -f /opt/winboat/winboat ]; then
+                    chmod 755 /opt/winboat/winboat 2>/dev/null || true
+                fi
+                if command -v update-desktop-database >/dev/null 2>&1; then
+                    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+                fi
+            else
+                err "WinBoat could not be installed."
+                return 1
+            fi
+        fi
+        if [ -x /opt/winboat/winboat ] && [ ! -e /usr/bin/winboat ]; then
+            ln -sf /opt/winboat/winboat /usr/bin/winboat 2>/dev/null || true
+        fi
+    fi
+    if winboat_bin >/dev/null 2>&1; then
+        msg "WinBoat host files are installed: $(winboat_bin)"
+    else
+        err "WinBoat is still not installed."
+        return 1
+    fi
+    msg ""
+    msg "No Windows image was downloaded or installed."
+    msg "To use WinBoat:"
+    msg "  1. Open Windows (WinBoat) from the Start menu."
+    msg "  2. Select your own Windows ISO file and an install folder with 32 GB free."
+    msg "  3. WinBoat starts Windows in a KVM virtual machine and adds Windows apps to your desktop."
+    log_line "install done"
+    return 0
+}
+
+launch_winboat() {
+    local bin
+    if ! bin="$(winboat_bin)"; then
+        err "WinBoat is not installed. Run: sudo sabyos-winboat install"
+        return 1
+    fi
+    if ! kvm_ready; then
+        err "WinBoat needs KVM. $(kvm_text)"
+        return 1
+    fi
+    if ! runtime_name >/dev/null 2>&1; then
+        err "WinBoat needs a container runtime (Podman 4+ with Compose, or Docker with Compose v2)."
+        err "Run: sudo sabyos-winboat install"
+        return 1
+    fi
+    log_line "launch $*"
+    exec "$bin" "$@"
+}
+
+help_text() {
+    cat <<'EOF'
+sabyOS Windows support uses WinBoat (host files only).
+
+WinBoat runs Windows in a KVM virtual machine inside a Docker or Podman
+container and shows Windows apps as Linux windows with FreeRDP RemoteApp.
+sabyOS does not include Windows, a Windows ISO or a Windows license.
+
+Commands:
+  sabyos-winboat status [--json]   show requirements and state
+  sudo sabyos-winboat install      install WinBoat host files only
+  sabyos-winboat launch [ARGS]     start WinBoat
+  sabyos-winboat gui               menu (Start menu launcher)
+  sabyos-winboat help              show this text
+
+Requirements:
+  - KVM (virtualization enabled in BIOS/UEFI; user in the kvm group)
+  - 4 GB RAM or more and 32 GB free disk for the Windows VM
+  - Podman 4+ with podman-compose, or Docker with Compose v2
+  - FreeRDP 3 (xfreerdp3 or the FreeRDP Flatpak)
+
+WinBoat is for Windows-only apps that cannot run in Wine. The sabyOS Windows
+app launchers (Wine, sabyWine, GE-Proton) stay separate.
+EOF
+}
+
+start_gui_winboat() {
+    local bin
+    if bin="$(winboat_bin)"; then
+        nohup "$bin" >/dev/null 2>&1 &
+        return 0
+    fi
+    return 1
+}
+
+start_install_for_gui() {
+    local term
+    for term in konsole x-terminal-emulator lxterminal xfce4-terminal xterm; do
+        if command -v "$term" >/dev/null 2>&1; then
+            "$term" -e /usr/local/bin/sabyos-winboat install >/dev/null 2>&1 &
+            return 0
+        fi
+    done
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "Windows support (WinBoat)" --msgbox "Open a terminal and run:\n\nsudo sabyos-winboat install"
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --info --title="Windows support (WinBoat)" --text="Open a terminal and run:\n\nsudo sabyos-winboat install"
+    else
+        msg "Open a terminal and run: sudo sabyos-winboat install"
+    fi
+    return 0
+}
+
+gui() {
+    local summary choice
+    summary="$(status_text)"
+    if command -v kdialog >/dev/null 2>&1; then
+        choice="$(kdialog --title "Windows support (WinBoat)" --menu "$summary" \
+            status "Show status and requirements" \
+            install "Install WinBoat host files (no Windows image)" \
+            launch "Start WinBoat" \
+            help "How to use WinBoat" 3>&1 1>&2 2>&3)" || return 0
+        case "$choice" in
+            status) kdialog --title "Windows support (WinBoat)" --msgbox "$(status_text)" ;;
+            install) start_install_for_gui ;;
+            launch)
+                if ! start_gui_winboat; then
+                    kdialog --title "Windows support (WinBoat)" --error "WinBoat is not installed yet.\n\nChoose 'Install WinBoat host files' first."
+                fi
+                ;;
+            help) kdialog --title "Windows support (WinBoat)" --msgbox "$(help_text)" ;;
+        esac
+        return 0
+    fi
+    if command -v zenity >/dev/null 2>&1; then
+        choice="$(zenity --list --title="Windows support (WinBoat)" --text="$summary" \
+            --column="Action" --hide-header status install launch help 2>/dev/null)" || return 0
+        case "$choice" in
+            status) zenity --info --title="Windows support (WinBoat)" --text="$(status_text)" ;;
+            install) start_install_for_gui ;;
+            launch)
+                if ! start_gui_winboat; then
+                    zenity --error --title="Windows support (WinBoat)" --text="WinBoat is not installed yet. Install WinBoat host files first."
+                fi
+                ;;
+            help) zenity --info --title="Windows support (WinBoat)" --text="$(help_text)" ;;
+        esac
+        return 0
+    fi
+    status_text
+}
+
+case "${1:-}" in
+    --version|-V)
+        msg "sabyos-winboat $VERSION (WinBoat host files only; Windows not included)"
+        ;;
+    help|-h|--help)
+        help_text
+        ;;
+    status)
+        shift
+        if [ "${1:-}" = "--json" ]; then
+            status_json
+        else
+            status_text
+        fi
+        ;;
+    install|setup)
+        shift
+        install_winboat "$@"
+        ;;
+    launch|start)
+        shift
+        launch_winboat "$@"
+        ;;
+    gui|menu)
+        gui
+        ;;
+    "")
+        if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && \
+           { command -v kdialog >/dev/null 2>&1 || command -v zenity >/dev/null 2>&1; }; then
+            gui
+        else
+            status_text
+        fi
+        ;;
+    *)
+        err "Unknown command: $1"
+        err "Usage: sabyos-winboat [status [--json] | install | launch | gui | help | --version]"
+        exit 2
+        ;;
+esac

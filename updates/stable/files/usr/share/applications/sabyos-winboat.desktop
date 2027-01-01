@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Windows (WinBoat)
+Comment=Run Windows apps in a Windows VM container (WinBoat host files only; Windows image not included)
+Exec=/usr/local/bin/sabyos-winboat gui
+Icon=winboat
+Terminal=false
+Categories=System;Utility;
+Keywords=Windows;WinBoat;Docker;Podman;KVM;VM;
+StartupNotify=true

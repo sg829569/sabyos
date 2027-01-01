@@ -11,15 +11,15 @@
 # IDs: 12.0-rc2 (aliases 12, devel), 11.23, 11.0 (aliases 11, stable), 10.0
 set -u
 
-CONF=/etc/sabyos/wine-version
-MANIFEST=/usr/share/sabyos/wine-versions.json
+CONF="${SABYOS_WINE_VERSION_CONF:-/etc/sabyos/wine-version}"
+MANIFEST="${SABYOS_WINE_MANIFEST:-/usr/share/sabyos/wine-versions.json}"
 
 norm() {
     case "${1:-}" in
         ""|auto) echo "" ;;
         stable|11|11.0) echo "11.0" ;;
         12|12.0|devel|unstable|12.0-rc2) echo "12.0-rc2" ;;
-        sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0|sabywine-1.6.0|sabywine-1.6.0) echo "sabywine" ;;
+        sabywine|saby|sabyos-wine|sabywine-1.5|sabywine-1.5.0|sabywine-1.6.0) echo "sabywine" ;;
         *) echo "$1" ;;
     esac
 }
@@ -52,55 +52,126 @@ dir_for() {
     return 1
 }
 
+# Read the versions array of wine-versions.json with awk (no interpreter).
+# Mode field: print one field of one version; shell: print M_* shell
+# assignments; list: print id|name; ids: print every version id.
+versions_awk() {
+    [ -r "$MANIFEST" ] || return 1
+    awk -v mode="$1" -v want="${2:-}" -v key="${3:-}" '
+    function shq(s,   r, i, c) {
+        r = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (c == "\047") r = r "\047\\\047\047"
+            else r = r c
+        }
+        return "\047" r "\047"
+    }
+    function strfield(obj, name,   pat, s, n, i, c, out, code, v, k, d) {
+        pat = "\"" name "\"[ \t\r\n]*:[ \t\r\n]*\""
+        if (!match(obj, pat)) return ""
+        s = substr(obj, RSTART + RLENGTH)
+        n = length(s); out = ""; i = 1
+        while (i <= n) {
+            c = substr(s, i, 1)
+            if (c == "\\") {
+                i++
+                if (i > n) break
+                c = substr(s, i, 1)
+                if (c == "n") out = out "\n"
+                else if (c == "r") out = out "\r"
+                else if (c == "t") out = out "\t"
+                else if (c == "b") out = out "\b"
+                else if (c == "f") out = out "\f"
+                else if (c == "u") {
+                    code = substr(s, i + 1, 4); i += 4
+                    if (code ~ /^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/) {
+                        v = 0
+                        for (k = 1; k <= 4; k++) {
+                            d = index("0123456789abcdef", tolower(substr(code, k, 1))) - 1
+                            v = v * 16 + (d < 0 ? 0 : d)
+                        }
+                        if (v >= 32 && v < 127) out = out sprintf("%c", v)
+                    }
+                }
+                else out = out c
+            } else if (c == "\"") {
+                break
+            } else out = out c
+            i++
+        }
+        return out
+    }
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    END {
+        if (!match(buf, /"versions"[ \t\r\n]*:[ \t\r\n]*\[/)) exit 1
+        rest = substr(buf, RSTART + RLENGTH)
+        n = 0; started = 0; depth = 0; instr = 0; esc = 0; obj = ""
+        for (i = 1; i <= length(rest); i++) {
+            c = substr(rest, i, 1)
+            if (!started) {
+                if (c == "{") { started = 1; depth = 1; obj = "{" }
+                else if (c == "]") break
+                continue
+            }
+            if (instr) {
+                obj = obj c
+                if (esc) esc = 0
+                else if (c == "\\") esc = 1
+                else if (c == "\"") instr = 0
+                continue
+            }
+            obj = obj c
+            if (c == "\"") instr = 1
+            else if (c == "{") depth++
+            else if (c == "}") {
+                depth--
+                if (depth == 0) { items[++n] = obj; obj = ""; started = 0 }
+            }
+        }
+        found = 0; last = ""
+        for (j = 1; j <= n; j++) {
+            id = strfield(items[j], "id")
+            if (mode == "list") print id "|" strfield(items[j], "name")
+            else if (mode == "ids") print id
+            if (id == want) { found = 1; last = items[j] }
+        }
+        if (mode == "field") {
+            if (!found) exit 1
+            printf "%s", strfield(last, key)
+            exit 0
+        }
+        if (mode == "shell") {
+            if (!found) exit 1
+            print "M_ID=" shq(strfield(last, "id"))
+            print "M_NAME=" shq(strfield(last, "name"))
+            print "M_KIND=" shq(strfield(last, "kind"))
+            print "M_DEST=" shq(strfield(last, "dest"))
+            print "M_URL=" shq(strfield(last, "url"))
+            print "M_SHA256=" shq(strfield(last, "sha256"))
+            print "M_SIZE=" shq(strfield(last, "size"))
+            print "M_NOTE=" shq(strfield(last, "note"))
+            exit 0
+        }
+        exit 0
+    }' "$MANIFEST"
+}
+
 meta_field() {
     [ -r "$MANIFEST" ] || return 1
-    python3 - "$MANIFEST" "$(norm "$1")" "$2" <<'PY'
-import json, sys
-path, want, field = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for item in data.get("versions", []):
-    if str(item.get("id", "")) == want:
-        sys.stdout.write(str(item.get(field, "")))
-        sys.exit(0)
-sys.exit(1)
-PY
+    versions_awk field "$(norm "$1")" "$2"
 }
 
 meta_shell() {
     [ -r "$MANIFEST" ] || return 1
-    python3 - "$MANIFEST" "$(norm "$1")" <<'PY'
-import json, shlex, sys
-path, want = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for item in data.get("versions", []):
-    if str(item.get("id", "")) == want:
-        for key, var in (("id", "M_ID"), ("name", "M_NAME"), ("kind", "M_KIND"),
-                         ("dest", "M_DEST"), ("url", "M_URL"), ("sha256", "M_SHA256"),
-                         ("size", "M_SIZE"), ("note", "M_NOTE")):
-            print("%s=%s" % (var, shlex.quote(str(item.get(key, "")))))
-        sys.exit(0)
-sys.exit(1)
-PY
+    versions_awk shell "$(norm "$1")"
 }
 
 list_versions() {
     [ -r "$MANIFEST" ] || { echo "No Wine version list is installed." >&2; return 1; }
     active="$(read_choice)"
-    python3 - "$MANIFEST" <<'PY' | while IFS='|' read -r id name; do
-import json, sys
-try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for item in data.get("versions", []):
-    print("%s|%s" % (item.get("id", ""), item.get("name", "")))
-PY
+    versions_awk list | while IFS='|' read -r id name; do
         [ -n "$id" ] || continue
         if dir_for "$id" >/dev/null 2>&1; then inst="yes"; else inst="no"; fi
         if [ "$(norm "$id")" = "$active" ]; then act="yes"; else act="no"; fi
@@ -109,7 +180,7 @@ PY
 }
 
 read_choice() {
-    local value=""
+    local value="" id
     if [ -r "$CONF" ]; then
         value="$(tr -d '[:space:]' < "$CONF")"
     fi
@@ -123,18 +194,10 @@ read_choice() {
     elif dir_for 12.0-rc2 >/dev/null 2>&1; then
         echo "12.0-rc2"
     elif [ -r "$MANIFEST" ]; then
-        local id
-        for id in $(python3 - "$MANIFEST" <<'PY'
-import json, sys
-try:
-    for item in json.load(open(sys.argv[1], encoding="utf-8")).get("versions", []):
-        print(item.get("id", ""))
-except Exception:
-    pass
-PY
-        ); do
+        for id in $(versions_awk ids); do
             if dir_for "$id" >/dev/null 2>&1; then echo "$id"; return 0; fi
         done
+        echo ""
     else
         echo ""
     fi

@@ -1,16 +1,17 @@
 #!/bin/sh
 # sabyOS yt-dlp wrapper.
 #
-# Uses the user-local copy from sabyos-ytdlp-update when it exists (the
-# official yt-dlp release file with the yt-dlp-ejs scripts inside). Else
-# it uses the system copy in /opt/sabyos/yt-dlp. YouTube needs the QuickJS
-# JavaScript runtime; --js-runtimes quickjs:<path> is added to every call.
+# Uses the user-local official yt-dlp release file from sabyos-ytdlp-update
+# when it exists (the file has the yt-dlp-ejs scripts inside). When it is
+# missing, the wrapper runs the updater once. No Python files are bundled in
+# sabyOS; yt-dlp itself is an upstream Python program.
+# YouTube needs the QuickJS JavaScript runtime; --js-runtimes quickjs:<path>
+# is added to every call.
 if [ -n "$SABYOS_YTDLP_DATA" ]; then
     DATA="$SABYOS_YTDLP_DATA"
 else
     DATA="${XDG_DATA_HOME:-$HOME/.local/share}/sabyos/yt-dlp"
 fi
-SYS_DIR="${SABYOS_YTDLP_SYSTEM:-/opt/sabyos/yt-dlp}"
 SYS_QJS="${SABYOS_YTDLP_QJS_SYSTEM:-/usr/local/lib/sabyos/qjs}"
 QJS=""
 if [ -x "$DATA/qjs" ]; then
@@ -18,14 +19,20 @@ if [ -x "$DATA/qjs" ]; then
 elif [ -x "$SYS_QJS" ]; then
     QJS="$SYS_QJS"
 fi
+if [ ! -f "$DATA/yt-dlp" ] && [ -x /usr/local/bin/sabyos-ytdlp-update ]; then
+    /usr/local/bin/sabyos-ytdlp-update --quiet >/dev/null 2>&1 || true
+fi
 if [ -f "$DATA/yt-dlp" ]; then
     if [ -n "$QJS" ]; then
         exec /usr/bin/python3 "$DATA/yt-dlp" --js-runtimes "quickjs:$QJS" "$@"
     fi
     exec /usr/bin/python3 "$DATA/yt-dlp" "$@"
 fi
-export PYTHONPATH="$SYS_DIR${PYTHONPATH:+:$PYTHONPATH}"
-if [ -n "$QJS" ]; then
-    exec /usr/bin/python3 -m yt_dlp --js-runtimes "quickjs:$QJS" "$@"
+if /usr/bin/python3 -c 'import yt_dlp' >/dev/null 2>&1; then
+    if [ -n "$QJS" ]; then
+        exec /usr/bin/python3 -m yt_dlp --js-runtimes "quickjs:$QJS" "$@"
+    fi
+    exec /usr/bin/python3 -m yt_dlp "$@"
 fi
-exec /usr/bin/python3 -m yt_dlp "$@"
+echo "yt-dlp is not installed. Run sabyos-ytdlp-update (needs Internet), then try again." >&2
+exit 127

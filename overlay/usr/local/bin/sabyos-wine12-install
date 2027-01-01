@@ -56,49 +56,63 @@ fi
 
 echo "Unpacking Wine $WINE12_VERSION..."
 mkdir -p "$STAGE/extract"
-# Python lzma+tarfile extracts the .tar.xz archive. The Debian sabyOS image
-# does not always have the xz command line tool installed, and Python 3
-# already has lzma built in.
-if ! python3 - "$ARCHIVE" "$STAGE/extract" <<'PY'
-import os
-import sys
-import tarfile
-
-archive, dest = sys.argv[1], sys.argv[2]
-dest = os.path.realpath(dest)
-with tarfile.open(archive, "r:xz") as tf:
-    for member in tf.getmembers():
-        name = member.name.lstrip("./")
-        target = os.path.realpath(os.path.join(dest, name))
-        if not (target == dest or target.startswith(dest + os.sep)):
-            raise SystemExit("Unsafe path in Wine archive: %s" % member.name)
-        if member.issym() or member.islnk():
-            link = member.linkname
-            if os.path.isabs(link):
-                raise SystemExit("Absolute link in Wine archive: %s" % member.name)
-            link_target = os.path.realpath(os.path.join(os.path.dirname(target), link))
-            if not (link_target == dest or link_target.startswith(dest + os.sep)):
-                raise SystemExit("Unsafe link in Wine archive: %s" % member.name)
-    tf.extractall(dest)
-# Make sure the execute bits from the archive are set. Some container and
-# user-namespace filesystems ignore the chmod that tarfile does itself.
-with tarfile.open(archive, "r:xz") as tf:
-    for member in tf.getmembers():
-        name = member.name.lstrip("./")
-        target = os.path.join(dest, name)
-        if not member.isdir() and not member.isreg():
-            continue
-        mode = member.mode & 0o777
-        if member.isdir():
-            mode |= 0o700
-        elif mode & 0o111:
-            mode |= 0o100
-        try:
-            os.chmod(target, mode)
-        except OSError:
-            pass
-PY
-then
+# Extract the .tar.xz archive with tar/xz (7z fallback). The Debian sabyOS
+# image can also use 7z when xz is not installed yet.
+extract_wine_tar() {
+    local archive="$1" dest="$2" list="$STAGE/tar-names.txt" verbose="$STAGE/tar-list.txt"
+    local name line target ps
+    mkdir -p "$dest" || return 1
+    if command -v xz >/dev/null 2>&1; then
+        tar -tJf "$archive" > "$list" 2>/dev/null || return 1
+        tar -tvJf "$archive" > "$verbose" 2>/dev/null || return 1
+        XZ_TAR=1
+    elif command -v 7z >/dev/null 2>&1; then
+        XZ_TAR=0
+        7z x -so "$archive" 2>/dev/null | tar -tf - > "$list" 2>/dev/null
+        ps=("${PIPESTATUS[@]}")
+        [ "${ps[0]:-1}" -eq 0 ] && [ "${ps[1]:-1}" -eq 0 ] || return 1
+        7z x -so "$archive" 2>/dev/null | tar -tvf - > "$verbose" 2>/dev/null
+        ps=("${PIPESTATUS[@]}")
+        [ "${ps[0]:-1}" -eq 0 ] && [ "${ps[1]:-1}" -eq 0 ] || return 1
+    else
+        echo "xz or 7z is needed to unpack the Wine archive. Install xz-utils." >&2
+        return 1
+    fi
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        case "$name" in
+            /*) echo "Unsafe path in Wine archive: $name" >&2; return 1 ;;
+        esac
+        case "/$name/" in
+            */../*) echo "Unsafe path in Wine archive: $name" >&2; return 1 ;;
+        esac
+    done < "$list"
+    while IFS= read -r line; do
+        target=""
+        case "$line" in
+            *" -> "*) target="${line##* -> }" ;;
+            *" link to "*) target="${line##* link to }" ;;
+        esac
+        [ -n "$target" ] || continue
+        case "$target" in
+            /*) echo "Unsafe link in Wine archive: $target" >&2; return 1 ;;
+        esac
+        case "/$target/" in
+            */../*) echo "Unsafe link in Wine archive: $target" >&2; return 1 ;;
+        esac
+    done < "$verbose"
+    if [ "${XZ_TAR:-0}" = "1" ]; then
+        tar -xJf "$archive" -C "$dest" --no-same-owner || return 1
+    else
+        7z x -so "$archive" 2>/dev/null | tar -xf - -C "$dest" --no-same-owner
+        ps=("${PIPESTATUS[@]}")
+        [ "${ps[0]:-1}" -eq 0 ] && [ "${ps[1]:-1}" -eq 0 ] || return 1
+    fi
+    find "$dest" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+    find "$dest" -type f -perm /111 -exec chmod u+x {} + 2>/dev/null || true
+    return 0
+}
+if ! extract_wine_tar "$ARCHIVE" "$STAGE/extract"; then
     echo "Could not unpack the Wine 12 archive." >&2
     exit 1
 fi

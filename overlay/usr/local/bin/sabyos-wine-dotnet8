@@ -1,0 +1,419 @@
+#!/bin/bash
+# sabyOS Wine .NET 8 Desktop Runtime helper (Hotfix 42, shell rewrite).
+#
+# Installs the official Microsoft .NET 8 Desktop Runtime 8.0.12 (x64) into
+# a 64-bit Wine profile. The installer URL and SHA-256 are the same values
+# as in the Winetricks dotnetdesktop8 verb. Run as the normal user.
+#
+# Usage: sabyos-wine-dotnet8 ensure [--prefix PATH] [--wine PATH] [--log PATH] [--quiet]
+#        sabyos-wine-dotnet8 status [--prefix PATH]
+set -u
+
+VERSION="8.0.12"
+MAJOR="8"
+URL="https://download.visualstudio.microsoft.com/download/pr/f1e7ffc8-c278-4339-b460-517420724524/f36bb75b2e86a52338c4d3a90f8dac9b/windowsdesktop-runtime-8.0.12-win-x64.exe"
+SHA256="cb51b559f343cb56e23cad2e5af8c4d1701e221a0a2a4116193a2a9375568814"
+EXE_NAME="windowsdesktop-runtime-8.0.12-win-x64.exe"
+MONO_CACHE_DIR="/var/lib/sabyos/wine-mono"
+HELPER_NAME="sabyos-wine-dotnet8"
+
+home_dir() {
+    if [ -n "${HOME:-}" ]; then
+        printf '%s\n' "$HOME"
+    else
+        getent passwd "$(id -u)" | cut -d: -f6
+    fi
+}
+
+default_log() {
+    local state="${XDG_STATE_HOME:-$(home_dir)/.local/state}"
+    printf '%s/sabyos/wine-dotnet8.log\n' "$state"
+}
+
+cache_dir() {
+    local base="${XDG_CACHE_HOME:-$(home_dir)/.cache}"
+    printf '%s/sabyos/wine-dotnet8\n' "$base"
+}
+
+log_line() {
+    local message="$1" log_path="${2:-}" path line
+    path="$log_path"
+    [ -n "$path" ] || path="$(default_log)"
+    line="$(date '+%Y-%m-%d %H:%M:%S') $message"
+    mkdir -p "$(dirname "$path")" 2>/dev/null || true
+    printf '%s\n' "$line" >>"$path" 2>/dev/null || true
+}
+
+sha256_file() {
+    local path="$1"
+    [ -f "$path" ] || return 1
+    sha256sum "$path" 2>/dev/null | cut -d' ' -f1
+}
+
+file_ok() {
+    local path="$1" want="$2" got
+    [ -f "$path" ] && [ -s "$path" ] || return 1
+    got="$(sha256_file "$path")" || return 1
+    [ "$got" = "$want" ]
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+prefix_arch() {
+    local prefix="$1" reg="$1/system.reg"
+    [ -f "$reg" ] || return 0
+    head -c 4096 "$reg" 2>/dev/null | tr -d '\r' | \
+        grep -m1 -E '^#arch=(win32|win64)[[:space:]]*$' | cut -d= -f2 | tr -d '[:space:]'
+    return 0
+}
+
+runtime_installed() {
+    local prefix="$1"
+    local base="$prefix/drive_c/Program Files/dotnet"
+    local name folder entry found
+    [ -f "$base/dotnet.exe" ] || return 1
+    for name in "Microsoft.WindowsDesktop.App" "Microsoft.NETCore.App"; do
+        folder="$base/shared/$name"
+        found=0
+        [ -d "$folder" ] || return 1
+        for entry in "$folder/$MAJOR".*; do
+            [ -d "$entry" ] || continue
+            if [ -n "$(ls -A "$entry" 2>/dev/null)" ]; then
+                found=1
+                break
+            fi
+        done
+        [ "$found" = "1" ] || return 1
+    done
+    return 0
+}
+
+find_wine() {
+    local wine_arg="${1:-}" path line env_wine helper
+    if [ -n "$wine_arg" ]; then
+        path="${wine_arg/#\~/$HOME}"
+        [ -x "$path" ] && { printf '%s\n' "$path"; return 0; }
+    fi
+    env_wine="${SABYOS_WINE_CMD:-}"
+    if [ -n "$env_wine" ] && [ -x "$env_wine" ]; then
+        printf '%s\n' "$env_wine"
+        return 0
+    fi
+    helper="/usr/local/bin/sabyos-wine-version"
+    if [ -x "$helper" ]; then
+        line="$(timeout 15 "$helper" path 2>/dev/null | awk 'NF{gsub(/^[ \t\r]+|[ \t\r]+$/,""); if(length($0)){print; exit}}')"
+        if [ -n "$line" ] && [ -x "$line" ]; then
+            printf '%s\n' "$line"
+            return 0
+        fi
+    fi
+    for path in "/opt/sabyos-wine/bin/wine" "/opt/wine-stable/bin/wine" \
+                "/opt/wine-devel/bin/wine" "/opt/wine-staging/bin/wine"; do
+        [ -x "$path" ] && { printf '%s\n' "$path"; return 0; }
+    done
+    return 1
+}
+
+wait_wineserver() {
+    local wine="$1" ws
+    ws="$(dirname "$(dirname "$wine")")/bin/wineserver"
+    [ -x "$ws" ] || return 0
+    (
+        cd "$(home_dir)" 2>/dev/null || cd /
+        env -u WINEARCH HOME="$(home_dir)" WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
+            PATH=/usr/local/bin:/usr/bin:/bin LANG=C LC_ALL=C \
+            timeout 20 "$ws" -w >/dev/null 2>&1 </dev/null
+    ) || true
+    return 0
+}
+
+copy_mono_cache() {
+    local home="$1" dst src target cached=0
+    dst="$home/.cache/wine"
+    mkdir -p "$dst" 2>/dev/null || return 1
+    for src in "$MONO_CACHE_DIR"/wine-mono-*-x86.msi; do
+        [ -f "$src" ] || continue
+        target="$dst/$(basename "$src")"
+        if [ ! -f "$target" ]; then
+            cp -f "$src" "$target" 2>/dev/null || continue
+        fi
+        cached=1
+    done
+    if [ "$cached" = "1" ]; then
+        return 0
+    fi
+    for target in "$dst"/wine-mono-*.msi; do
+        [ -f "$target" ] && return 0
+    done
+    return 1
+}
+
+ensure_prefix() {
+    local prefix="$1" wine="$2" log_path="$3"
+    local system_reg="$prefix/system.reg" user_reg="$prefix/user.reg"
+    local fresh=0 home ovr rc
+    if [ ! -f "$system_reg" ] || [ ! -f "$user_reg" ]; then
+        fresh=1
+    fi
+    home="$(home_dir)"
+    if [ "$fresh" = "1" ]; then
+        if ! mkdir -p "$prefix" 2>/dev/null; then
+            log_line "Could not create prefix folder $prefix: cannot create directory" "$log_path"
+            return 1
+        fi
+        log_line "Creating Wine profile $prefix" "$log_path"
+        if copy_mono_cache "$home"; then
+            ovr="mshtml="
+        else
+            ovr="mscoree,mshtml="
+        fi
+        (
+            cd "$home" 2>/dev/null || cd /
+            env -u WINEARCH WINEARCH=win64 HOME="$home" WINEPREFIX="$prefix" \
+                WINEDEBUG=-all PATH=/usr/local/bin:/usr/bin:/bin LANG=C LC_ALL=C \
+                WINEDLLOVERRIDES="$ovr" \
+                timeout 240 "$wine" wineboot -u >/dev/null 2>&1 </dev/null
+        )
+        rc=$?
+        if [ "$rc" -eq 124 ]; then
+            log_line "wineboot failed: timed out" "$log_path"
+            return 1
+        fi
+        WINEPREFIX="$prefix" wait_wineserver "$wine"
+        if [ ! -f "$system_reg" ] || [ ! -f "$user_reg" ]; then
+            log_line "Wine prefix setup failed: $prefix" "$log_path"
+            return 1
+        fi
+        : >>"$prefix/.sabyos-prefix-ready" 2>/dev/null || true
+        if [ -d "$prefix/drive_c/windows/mono" ]; then
+            : >>"$prefix/.sabyos-mono-ready" 2>/dev/null || true
+        fi
+    fi
+    if [ ! -f "$prefix/.sabyos-win10" ]; then
+        (
+            cd "$home" 2>/dev/null || cd /
+            env -u WINEARCH HOME="$home" WINEPREFIX="$prefix" WINEDEBUG=-all \
+                PATH=/usr/local/bin:/usr/bin:/bin LANG=C LC_ALL=C \
+                WINEDLLOVERRIDES="mshtml=" \
+                timeout 60 "$wine" reg add 'HKCU\Software\Wine' /v Version /d win10 /f \
+                >/dev/null 2>&1 </dev/null
+        )
+        if [ "$?" -eq 0 ]; then
+            : >>"$prefix/.sabyos-win10" 2>/dev/null || true
+        fi
+    fi
+    return 0
+}
+
+download_file() {
+    local url="$1" out="$2"
+    if command -v curl >/dev/null 2>&1; then
+        rm -f "$out"
+        if timeout 960 curl -fsSL --retry 2 --connect-timeout 15 --max-time 900 \
+                -o "$out" "$url" >/dev/null 2>&1 </dev/null && \
+           [ -f "$out" ] && [ -s "$out" ]; then
+            return 0
+        fi
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        rm -f "$out"
+        if timeout 960 wget -q -T 30 -O "$out" "$url" >/dev/null 2>&1 </dev/null && \
+           [ -f "$out" ] && [ -s "$out" ]; then
+            return 0
+        fi
+    fi
+    rm -f "$out" 2>/dev/null || true
+    return 1
+}
+
+ensure_installer() {
+    local log_path="$1" folder path tmp got
+    folder="$(cache_dir)"
+    if ! mkdir -p "$folder" 2>/dev/null; then
+        log_line "Could not create cache folder $folder: cannot create directory" "$log_path"
+        return 1
+    fi
+    path="$folder/$EXE_NAME"
+    if file_ok "$path" "$SHA256"; then
+        printf '%s\n' "$path"
+        return 0
+    fi
+    tmp="$path.part"
+    log_line "Downloading Microsoft .NET $MAJOR Desktop Runtime $VERSION" "$log_path"
+    if ! download_file "$URL" "$tmp"; then
+        log_line "Download failed for $EXE_NAME" "$log_path"
+        return 1
+    fi
+    got="$(sha256_file "$tmp")"
+    if [ "$got" != "$SHA256" ]; then
+        log_line "SHA-256 mismatch for $EXE_NAME: got $got, expected $SHA256" "$log_path"
+        rm -f "$tmp" 2>/dev/null || true
+        return 1
+    fi
+    chmod 644 "$tmp" 2>/dev/null || true
+    if ! mv -f "$tmp" "$path" 2>/dev/null; then
+        log_line "Could not save $path: cannot rename file" "$log_path"
+        return 1
+    fi
+    printf '%s\n' "$path"
+    return 0
+}
+
+show_popup() {
+    local text="$1" kdialog
+    [ -n "${DISPLAY:-}" ] || return 0
+    kdialog="$(command -v kdialog 2>/dev/null || true)"
+    [ -n "$kdialog" ] || return 0
+    setsid "$kdialog" --title "Windows app setup" --passivepopup "$text" 20 \
+        >/dev/null 2>&1 </dev/null &
+    return 0
+}
+
+cmd_ensure() {
+    local prefix="$1" wine_arg="$2" log_path="$3" quiet="$4"
+    local arch wine installer rc home message
+    if [ "$(id -u)" = "0" ]; then
+        printf 'Run %s as your normal user, without sudo.\n' "$HELPER_NAME" >&2
+        return 2
+    fi
+    case "$prefix" in
+        "~") prefix="$HOME" ;;
+        "~/"*) prefix="$HOME/${prefix#\~/}" ;;
+    esac
+    prefix="$(realpath -m -- "$prefix" 2>/dev/null || printf '%s' "$prefix")"
+    if runtime_installed "$prefix"; then
+        if [ "$quiet" != "1" ]; then
+            printf 'Microsoft .NET %s Desktop Runtime %s is already installed in %s.\n' \
+                "$MAJOR" "$VERSION" "$prefix"
+        fi
+        return 0
+    fi
+    arch="$(prefix_arch "$prefix")"
+    if [ "$arch" = "win32" ]; then
+        message="The .NET $MAJOR Desktop Runtime needs a 64-bit Wine profile, but $prefix is a legacy 32-bit profile."
+        log_line "$message" "$log_path"
+        printf '%s\n' "$message" >&2
+        return 1
+    fi
+    wine="$(find_wine "$wine_arg")" || true
+    if [ -z "$wine" ]; then
+        message="Wine was not found. Install Wine 11 in sabyOS Store first."
+        log_line "$message" "$log_path"
+        printf '%s\n' "$message" >&2
+        return 1
+    fi
+    if ! ensure_prefix "$prefix" "$wine" "$log_path"; then
+        printf 'Could not create the Wine profile at %s.\n' "$prefix" >&2
+        return 1
+    fi
+    show_popup "Installing the Microsoft .NET $MAJOR Desktop Runtime for this app..."
+    installer="$(ensure_installer "$log_path")" || installer=""
+    if [ -z "$installer" ]; then
+        printf 'Could not download the Microsoft .NET %s Desktop Runtime. Check the Internet connection and try again.\n' "$MAJOR" >&2
+        return 1
+    fi
+    log_line "Installing Microsoft .NET $MAJOR Desktop Runtime $VERSION into $prefix" "$log_path"
+    if [ "$quiet" != "1" ]; then
+        printf 'Installing Microsoft .NET %s Desktop Runtime %s...\n' "$MAJOR" "$VERSION"
+    fi
+    home="$(home_dir)"
+    (
+        cd "$home" 2>/dev/null || cd /
+        env -u WINEARCH HOME="$home" WINEPREFIX="$prefix" WINEDEBUG=-all \
+            PATH=/usr/local/bin:/usr/bin:/bin LANG=C LC_ALL=C \
+            WINEDLLOVERRIDES="mshtml=" \
+            timeout 600 "$wine" "$installer" /quiet /norestart >/dev/null 2>&1 </dev/null
+    )
+    rc=$?
+    if [ "$rc" -eq 124 ]; then
+        log_line "Timeout installing Microsoft .NET $MAJOR Desktop Runtime $VERSION" "$log_path"
+        printf 'Microsoft .NET %s Desktop Runtime setup timed out.\n' "$MAJOR" >&2
+        return 1
+    fi
+    if ! runtime_installed "$prefix"; then
+        log_line "Microsoft .NET $MAJOR Desktop Runtime setup failed (exit code $rc)." "$log_path"
+        printf 'Microsoft .NET %s Desktop Runtime setup failed (exit code %s).\n' "$MAJOR" "$rc" >&2
+        return 1
+    fi
+    log_line "Microsoft .NET $MAJOR Desktop Runtime $VERSION installed in $prefix" "$log_path"
+    if [ "$quiet" != "1" ]; then
+        printf 'Microsoft .NET %s Desktop Runtime %s is installed in %s.\n' "$MAJOR" "$VERSION" "$prefix"
+    fi
+    return 0
+}
+
+cmd_status() {
+    local prefix="$1" arch installed=false cached=false cache_file
+    case "$prefix" in
+        "~") prefix="$HOME" ;;
+        "~/"*) prefix="$HOME/${prefix#\~/}" ;;
+    esac
+    prefix="$(realpath -m -- "$prefix" 2>/dev/null || printf '%s' "$prefix")"
+    arch="$(prefix_arch "$prefix")"
+    [ -n "$arch" ] || arch="unknown"
+    runtime_installed "$prefix" && installed=true
+    cache_file="$(cache_dir)/$EXE_NAME"
+    file_ok "$cache_file" "$SHA256" && cached=true
+    printf '{\n'
+    printf '  "prefix": "%s",\n' "$(json_escape "$prefix")"
+    printf '  "version": "%s",\n' "$VERSION"
+    printf '  "installed": %s,\n' "$installed"
+    printf '  "arch": "%s",\n' "$(json_escape "$arch")"
+    printf '  "url": "%s",\n' "$(json_escape "$URL")"
+    printf '  "sha256": "%s",\n' "$SHA256"
+    printf '  "cache_file": "%s",\n' "$(json_escape "$cache_file")"
+    printf '  "cached": %s\n' "$cached"
+    printf '}\n'
+    return 0
+}
+
+main() {
+    local mode="ensure" prefix wine_arg="" log_path="" quiet=0
+    local arg
+    prefix="${WINEPREFIX:-$(home_dir)/.wine}"
+    while [ "$#" -ge 1 ]; do
+        arg="$1"
+        shift
+        case "$arg" in
+            ensure|install|fix) mode="ensure" ;;
+            status|--status) mode="status" ;;
+            --prefix)
+                if [ "$#" -ge 1 ]; then prefix="$1"; shift; else prefix=""; fi
+                ;;
+            --wine)
+                if [ "$#" -ge 1 ]; then wine_arg="$1"; shift; else wine_arg=""; fi
+                ;;
+            --log)
+                if [ "$#" -ge 1 ]; then log_path="$1"; shift; else log_path=""; fi
+                ;;
+            -q|--quiet) quiet=1 ;;
+            -h|--help)
+                printf 'Usage: %s [ensure|status] [--prefix PATH] [--wine PATH] [--log PATH] [--quiet]\n' "$HELPER_NAME"
+                return 0
+                ;;
+            *)
+                printf 'Unknown option: %s\n' "$arg" >&2
+                return 2
+                ;;
+        esac
+    done
+    if [ -z "$prefix" ]; then
+        printf 'No Wine prefix given.\n' >&2
+        return 2
+    fi
+    if [ "$mode" = "status" ]; then
+        cmd_status "$prefix"
+        return $?
+    fi
+    cmd_ensure "$prefix" "$wine_arg" "$log_path" "$quiet"
+}
+
+main "$@"

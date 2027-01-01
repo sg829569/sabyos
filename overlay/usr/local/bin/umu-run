@@ -1,16 +1,144 @@
 #!/bin/bash
-# sabyOS umu-launcher wrapper: runs GE-Proton and Proton outside Steam.
+# sabyOS Proton launcher (shell only; replaces the Python umu-launcher).
+#
 # Usage: umu-run [ARGS...]
 # Set PROTONPATH to a GE-Proton or Proton folder, for example:
 #   PROTONPATH=/opt/sabyos-proton/GE-Proton11-20 umu-run game.exe
+#
+# It runs Proton directly, inside the Steam Linux Runtime when it is installed.
+# No Python launcher is shipped or used. Proton itself is a Python script.
 set -u
-UMU=/usr/lib/sabyos/umu/umu-run
-if [ ! -f "$UMU" ]; then
-    echo "umu-launcher is not installed. Run: sudo sabyos-win-layer install umu" >&2
+
+VERSION="1.6.0.65"
+
+msg() { printf '%s\n' "$*"; }
+err() { printf '%s\n' "$*" >&2; }
+
+if [ "${1:-}" = "--version" ] || [ "${1:-}" = "-V" ]; then
+    msg "sabyOS Proton launcher $VERSION (shell, no Python launcher)"
+    exit 0
+fi
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+fi
+if [ "$#" -lt 1 ]; then
+    err "Usage: PROTONPATH=/path/to/GE-Proton umu-run GAME.exe [ARGS...]"
+    exit 2
+fi
+
+find_proton() {
+    local cand dir
+    for cand in "${PROTONPATH:-}" \
+                /opt/sabyos-proton/GE-Proton11-20 \
+                /opt/sabyos-proton/GE-Proton11-19 \
+                /opt/sabyos-proton/UMU-Proton-11.0-2e; do
+        [ -n "$cand" ] || continue
+        if [ -f "$cand" ] && [ -x "$cand" ]; then
+            printf '%s\n' "$(dirname "$cand")"
+            return 0
+        fi
+        if [ -d "$cand" ] && [ -x "$cand/proton" ]; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+    done
+    if [ -n "${PROTONPATH:-}" ] && [ -d "$PROTONPATH/files/bin" ] && [ -x "$PROTONPATH/files/bin/wine" ]; then
+        dir="$PROTONPATH"
+        if [ -x "$dir/proton" ]; then
+            printf '%s\n' "$dir"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+find_runtime() {
+    local cand base found=""
+    if [ -n "${SABYOS_UMU_RUNTIME:-}" ] && [ -x "${SABYOS_UMU_RUNTIME}/_v2-entry-point" ]; then
+        printf '%s\n' "${SABYOS_UMU_RUNTIME}"
+        return 0
+    fi
+    for base in "$HOME/.steam/steam/steamapps/common" \
+                "$HOME/.local/share/Steam/steamapps/common" \
+                "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common"; do
+        [ -d "$base" ] || continue
+        for cand in "$base"/SteamLinuxRuntime*; do
+            [ -x "$cand/_v2-entry-point" ] || continue
+            case "${cand##*/}" in
+                *sniper*) printf '%s\n' "$cand"; return 0 ;;
+                *_4*|*Runtime4*|*steamrt4*) found="$cand" ;;
+                *soldier*) [ -n "$found" ] || found="$cand" ;;
+                *) [ -n "$found" ] || found="$cand" ;;
+            esac
+        done
+        if [ -n "$found" ]; then
+            printf '%s\n' "$found"
+            return 0
+        fi
+    done
+    return 1
+}
+
+PROTON_DIR="$(find_proton || true)"
+if [ -z "$PROTON_DIR" ]; then
+    err "No Proton engine was found. Set PROTONPATH to a GE-Proton or Proton folder,"
+    err "or install one in sabyOS Store > Extensions > Windows Compatibility Layer."
     exit 127
 fi
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "Python 3 is needed for umu-launcher." >&2
-    exit 127
+
+GAME="$1"
+case "$GAME" in
+    /*) ;;
+    *) GAME="$(pwd)/$GAME" ;;
+esac
+GAME_DIR="$(dirname "$GAME")"
+[ -d "$GAME_DIR" ] || GAME_DIR="$(pwd)"
+APP="${SteamAppId:-${STEAM_COMPAT_APP_ID:-${GAMEID:-sabyos}}}"
+export SteamAppId="${SteamAppId:-$APP}"
+export SteamGameId="${SteamGameId:-$APP}"
+export STEAM_COMPAT_APP_ID="${STEAM_COMPAT_APP_ID:-$SteamAppId}"
+export STEAM_COMPAT_PROTON="1"
+export STEAM_COMPAT_INSTALL_PATH="${STEAM_COMPAT_INSTALL_PATH:-$GAME_DIR}"
+
+if [ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]; then
+    :
+elif [ -d "$HOME/.steam/steam" ]; then
+    export STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.steam/steam"
+elif [ -d "$HOME/.local/share/Steam" ]; then
+    export STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam"
+else
+    export STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME"
 fi
-exec python3 "$UMU" "$@"
+
+if [ -n "${WINEPREFIX:-}" ] && [ -z "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    case "$WINEPREFIX" in
+        */pfx) export STEAM_COMPAT_DATA_PATH="${WINEPREFIX%/pfx}" ;;
+        *) export STEAM_COMPAT_DATA_PATH="$WINEPREFIX" ;;
+    esac
+elif [ -z "${WINEPREFIX:-}" ] && [ -n "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
+elif [ -z "${WINEPREFIX:-}" ] && [ -z "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    export STEAM_COMPAT_DATA_PATH="${XDG_DATA_HOME:-$HOME/.local/share}/sabyos/umu/${SteamAppId}"
+    export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
+fi
+if [ -n "${WINEPREFIX:-}" ] && [ -z "${STEAM_COMPAT_DATA_PATH:-}" ]; then
+    case "$WINEPREFIX" in
+        */pfx) export STEAM_COMPAT_DATA_PATH="${WINEPREFIX%/pfx}" ;;
+        *) export STEAM_COMPAT_DATA_PATH="$WINEPREFIX" ;;
+    esac
+fi
+
+mkdir -p "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH" 2>/dev/null || true
+export STEAM_COMPAT_SHADER_PATH="${STEAM_COMPAT_SHADER_PATH:-$STEAM_COMPAT_DATA_PATH/../shadercache/$SteamAppId}"
+export STEAM_COMPAT_MOUNTS="${STEAM_COMPAT_MOUNTS:-$GAME_DIR}"
+
+RUNTIME_DIR="$(find_runtime || true)"
+if [ -n "$RUNTIME_DIR" ]; then
+    export STEAM_COMPAT_TOOL_PATHS="$PROTON_DIR:$RUNTIME_DIR"
+    exec "$RUNTIME_DIR/_v2-entry-point" --verb=waitforexitandrun -- \
+        "$PROTON_DIR/proton" waitforexitandrun "$@"
+fi
+
+export STEAM_COMPAT_TOOL_PATHS="${STEAM_COMPAT_TOOL_PATHS:-$PROTON_DIR}"
+exec "$PROTON_DIR/proton" run "$@"

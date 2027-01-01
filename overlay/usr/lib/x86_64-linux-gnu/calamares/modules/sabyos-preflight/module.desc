@@ -3,5 +3,5 @@
 ---
 type:       "job"
 name:       "sabyos-preflight"
-interface:  "python"
-script:     "main.py"
+interface:  "qtplugin"
+load:       "libcalamares_job_sabyos-preflight.so"

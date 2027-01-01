@@ -94,7 +94,7 @@ fi
 
 # Steam libraries from the Valve repository. Extra packages are best effort.
 apt-get install -y --no-install-recommends -o APT::Sandbox::User=root \
-    steam-libs-amd64 steam-libs-i386 >/dev/null 2>&1 || true
+    steam-libs-amd64 steam-libs-i386 python3-filelock >/dev/null 2>&1 || true
 
 echo
 if command -v steam >/dev/null 2>&1 || [ -x /usr/bin/steam ] || [ -x /usr/games/steam ]; then

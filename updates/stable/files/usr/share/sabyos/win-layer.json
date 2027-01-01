@@ -18,7 +18,7 @@
       "dest": "/var/lib/sabyos/wine-mono",
       "size": "About 85 MB download",
       "source": "WineHQ Wine Mono",
-      "note": "Downloads and checks Wine Mono for every Wine install, copies it to every user and updates existing Wine profiles so .NET Framework apps run in sabyWine, Wine, GE-Proton and Proton. Installed systems also install it at boot. Wine Mono is for .NET Framework apps; Windows .NET 6 apps, such as Funkstrap, get the Microsoft .NET 6 Desktop Runtime automatically on first start."
+      "note": "Downloads and checks Wine Mono for every Wine install, copies it to every user and updates existing Wine profiles so .NET Framework apps run in sabyWine, Wine, GE-Proton and Proton. Installed systems also install it at boot. Wine Mono is for .NET Framework apps; Windows .NET 6 and .NET 8 desktop apps get the Microsoft .NET Desktop Runtime automatically on first start."
     },
     {
       "id": "ge-proton",
@@ -45,11 +45,11 @@
     {
       "id": "umu",
       "kind": "bundled",
-      "name": "umu-launcher 1.4.4 (included)",
-      "dest": "/usr/lib/sabyos/umu/umu-run",
-      "size": "420 KB (included in sabyOS)",
-      "source": "Open-Wine-Components/umu-launcher (GPL-3.0)",
-      "note": "Runs GE-Proton and Proton outside Steam with Valve's container runtime. It is already included in sabyOS."
+      "name": "Proton launcher (shell, included)",
+      "dest": "/usr/local/bin/umu-run",
+      "size": "Included in sabyOS",
+      "source": "sabyOS shell Proton launcher (no Python launcher)",
+      "note": "Runs GE-Proton and Proton outside Steam with Valve's container runtime when it is installed. It is a shell script included in sabyOS; no Python umu-launcher files are shipped."
     },
     {
       "id": "libernt",

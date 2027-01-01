@@ -1,106 +1,127 @@
-#!/usr/bin/python3
-"""sabyOS Chromebook check: show what this computer is and how to install sabyOS.
+#!/bin/bash
+# sabyOS Chromebook check: show what this computer is and how to install sabyOS.
+#
+# The Chromebook Recovery Utility only writes a USB stick or SD card. It cannot
+# write to a Chromebook's internal disk. This tool shows the board, the CPU type
+# and the firmware mode, and prints the steps that work for this computer.
+set -u
 
-The Chromebook Recovery Utility only writes a USB stick or SD card. It cannot
-write to a Chromebook's internal disk. This tool shows the board, the CPU type
-and the firmware mode, and prints the steps that work for this computer.
-"""
-import os
-import platform
-import sys
-
-USAGE = """Usage: sabyos-chromebook [--help]
+usage() {
+    cat <<'EOF'
+Usage: sabyos-chromebook [--help]
 
 Shows if this computer is a Chromebook and the steps to install sabyOS on it.
 The Chromebook Recovery Utility makes the sabyOS USB stick. To install sabyOS
 on the Chromebook's own disk, the Chromebook needs x86_64 (Intel or AMD) and
 MrChromebox firmware: RW_LEGACY (keep ChromeOS, Ctrl+L at boot) or UEFI Full
 ROM (removes ChromeOS, turns the Chromebook into a normal UEFI PC).
-"""
+EOF
+}
 
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) usage; exit 0 ;;
+    esac
+done
 
-def _read(path):
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read().strip()
-    except OSError:
-        return ""
+read_file() {
+    if [ -r "$1" ]; then
+        tr -d '\r' < "$1" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+    fi
+}
 
+base="${SABYOS_CHROMEBOOK_SYSFS:-/sys}"
+base="${base%/}"
+dmi="$base/class/dmi/id/"
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if any(arg in ("-h", "--help") for arg in argv):
-        sys.stdout.write(USAGE)
-        return 0
-    base = os.environ.get("SABYOS_CHROMEBOOK_SYSFS", "/sys").rstrip("/")
-    dmi = base + "/class/dmi/id/"
+vendor="$(read_file "$dmi/sys_vendor")"
+product="$(read_file "$dmi/product_name")"
+board="$(read_file "$dmi/board_name")"
+bios_vendor="$(read_file "$dmi/bios_vendor")"
+bios_version="$(read_file "$dmi/bios_version")"
+arch="$(uname -m)"
+is_x86=0
+case "$arch" in x86_64|amd64) is_x86=1 ;; esac
+uefi=0
+[ -d "$base/firmware/efi" ] && uefi=1
 
-    vendor = _read(dmi + "sys_vendor")
-    product = _read(dmi + "product_name")
-    board = _read(dmi + "board_name")
-    bios_vendor = _read(dmi + "bios_vendor")
-    bios_version = _read(dmi + "bios_version")
-    arch = platform.machine()
-    is_x86 = arch in ("x86_64", "amd64")
-    uefi = os.path.isdir(base + "/firmware/efi")
-    text = " ".join((vendor, product, board)).lower()
-    chromebook = any(word in text for word in
-                     ("google", "chromebook", "chromebox", "chromebit", "chromeos"))
+text="$(printf '%s %s %s' "$vendor" "$product" "$board" | tr '[:upper:]' '[:lower:]')"
+chromebook=0
+case "$text" in
+    *google*|*chromebook*|*chromebox*|*chromebit*|*chromeos*) chromebook=1 ;;
+esac
 
-    print("sabyOS Chromebook check")
-    print("Computer   : %s" % ((" ".join((vendor, product))).strip() or "unknown"))
-    print("Board      : %s" % (board or "unknown"))
-    print("Firmware   : %s" % (bios_vendor or "unknown") +
-          (" (%s)" % bios_version if bios_version else ""))
-    print("Boot mode  : %s" % ("UEFI" if uefi else "Legacy BIOS"))
-    print("CPU type   : %s%s" % (arch, "" if is_x86 else "  (sabyOS needs x86_64)"))
-    print("Chromebook : %s" % ("yes" if chromebook else "no"))
-    print("")
+computer="$(printf '%s %s' "$vendor" "$product" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+[ -n "$computer" ] || computer="unknown"
 
-    if not is_x86:
-        print("sabyOS is for Intel and AMD x86_64 computers only.")
-        print("This computer has a %s CPU, so sabyOS cannot run on it." % arch)
-        return 0
+echo "sabyOS Chromebook check"
+echo "Computer   : $computer"
+echo "Board      : ${board:-unknown}"
+printf 'Firmware   : %s' "${bios_vendor:-unknown}"
+if [ -n "$bios_version" ]; then
+    printf ' (%s)' "$bios_version"
+fi
+printf '\n'
+if [ "$uefi" -eq 1 ]; then
+    echo "Boot mode  : UEFI"
+else
+    echo "Boot mode  : Legacy BIOS"
+fi
+if [ "$is_x86" -eq 1 ]; then
+    echo "CPU type   : $arch"
+else
+    echo "CPU type   : $arch  (sabyOS needs x86_64)"
+fi
+if [ "$chromebook" -eq 1 ]; then
+    echo "Chromebook : yes"
+else
+    echo "Chromebook : no"
+fi
+echo ""
 
-    if not chromebook:
-        print("This does not look like a Chromebook. The same install steps work:")
-        print("write the sabyOS USB stick (use sabyOS-1.6.0-amd64.bin with the")
-        print("Chromebook Recovery Utility), start from the USB stick and open")
-        print("'Install sabyOS'.")
-        return 0
+if [ "$is_x86" -ne 1 ]; then
+    echo "sabyOS is for Intel and AMD x86_64 computers only."
+    echo "This computer has a $arch CPU, so sabyOS cannot run on it."
+    exit 0
+fi
 
-    print("How to install sabyOS on a Chromebook")
-    print("--------------------------------------")
-    print("1. Make the USB stick: download sabyOS-1.6.0-amd64.bin from the release")
-    print("   page. Open Chromebook Recovery Utility, click the gear icon, choose")
-    print("   'Use local image', pick the .bin file, pick the USB stick (4 GB or")
-    print("   more) and click 'Create now'. The Utility only writes the USB stick;")
-    print("   it cannot write to the Chromebook's internal disk.")
-    print("2. Firmware (MrChromebox Firmware Utility Script, mrchromebox.tech):")
-    print("   - RW_LEGACY (AltFW): keeps ChromeOS and adds Linux boot. No")
-    print("     write-protect change. Press Ctrl+L at the Developer Mode screen.")
-    print("     Some hardware (for example touchscreens) may not work.")
-    print("   - UEFI Full ROM: removes ChromeOS and turns the Chromebook into a")
-    print("     normal UEFI PC. Needs the firmware write-protect disabled. Best")
-    print("     choice when sabyOS should be the only system on the disk.")
-    print("3. Start from the sabyOS USB stick:")
-    if uefi:
-        print("   This Chromebook is already booting in UEFI mode. Press Esc at the")
-        print("   boot screen and pick the USB stick.")
-    else:
-        print("   Turn on the Chromebook, press Ctrl+L at the Developer Mode screen")
-        print("   (or Esc at the coreboot screen), then pick the USB stick.")
-    print("4. In sabyOS, open 'Install sabyOS' and choose the internal disk as the")
-    print("   target. The installer saves the partition table first.")
-    print("5. Sound and extra keys: many Chromebooks need the audio setup script")
-    print("   from docs.chrultrabook.com (chromebook-linux-audio). sabyOS has")
-    print("   Linux kernel 6.12; the chrultrabook guide recommends kernel 6.19 or")
-    print("   newer, so some Chromebook hardware may not work yet.")
-    print("")
-    print("Back up your files and the stock firmware before you change the disk.")
-    print("With RW_LEGACY, the Chromebook Recovery Utility can put ChromeOS back.")
-    return 0
+if [ "$chromebook" -ne 1 ]; then
+    echo "This does not look like a Chromebook. The same install steps work:"
+    echo "write the sabyOS USB stick (use sabyOS-1.6.0-amd64.bin with the"
+    echo "Chromebook Recovery Utility), start from the USB stick and open"
+    echo "'Install sabyOS'."
+    exit 0
+fi
 
-
-if __name__ == "__main__":
-    sys.exit(main())
+echo "How to install sabyOS on a Chromebook"
+echo "--------------------------------------"
+echo "1. Make the USB stick: download sabyOS-1.6.0-amd64.bin from the release"
+echo "   page. Open Chromebook Recovery Utility, click the gear icon, choose"
+echo "   'Use local image', pick the .bin file, pick the USB stick (4 GB or"
+echo "   more) and click 'Create now'. The Utility only writes the USB stick;"
+echo "   it cannot write to the Chromebook's internal disk."
+echo "2. Firmware (MrChromebox Firmware Utility Script, mrchromebox.tech):"
+echo "   - RW_LEGACY (AltFW): keeps ChromeOS and adds Linux boot. No"
+echo "     write-protect change. Press Ctrl+L at the Developer Mode screen."
+echo "     Some hardware (for example touchscreens) may not work."
+echo "   - UEFI Full ROM: removes ChromeOS and turns the Chromebook into a"
+echo "     normal UEFI PC. Needs the firmware write-protect disabled. Best"
+echo "     choice when sabyOS should be the only system on the disk."
+echo "3. Start from the sabyOS USB stick:"
+if [ "$uefi" -eq 1 ]; then
+    echo "   This Chromebook is already booting in UEFI mode. Press Esc at the"
+    echo "   boot screen and pick the USB stick."
+else
+    echo "   Turn on the Chromebook, press Ctrl+L at the Developer Mode screen"
+    echo "   (or Esc at the coreboot screen), then pick the USB stick."
+fi
+echo "4. In sabyOS, open 'Install sabyOS' and choose the internal disk as the"
+echo "   target. The installer saves the partition table first."
+echo "5. Sound and extra keys: many Chromebooks need the audio setup script"
+echo "   from docs.chrultrabook.com (chromebook-linux-audio). sabyOS has"
+echo "   Linux kernel 6.12; the chrultrabook guide recommends kernel 6.19 or"
+echo "   newer, so some Chromebook hardware may not work yet."
+echo ""
+echo "Back up your files and the stock firmware before you change the disk."
+echo "With RW_LEGACY, the Chromebook Recovery Utility can put ChromeOS back."
+exit 0

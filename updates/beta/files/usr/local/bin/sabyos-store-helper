@@ -564,6 +564,114 @@ DESK
     return 0
 }
 
+# Read one string field from a flat JSON object file.
+community_json_get() {
+    local file="$1" key="$2"
+    awk -v key="$key" '
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    END {
+        pat = "\"" key "\"[ \t\r\n]*:[ \t\r\n]*\""
+        if (!match(buf, pat)) exit 1
+        s = substr(buf, RSTART + RLENGTH)
+        n = length(s); out = ""; i = 1
+        while (i <= n) {
+            c = substr(s, i, 1)
+            if (c == "\\") {
+                i++
+                if (i > n) break
+                c = substr(s, i, 1)
+                if (c == "n") out = out "\n"
+                else if (c == "r") out = out "\r"
+                else if (c == "t") out = out "\t"
+                else if (c == "b") out = out "\b"
+                else if (c == "f") out = out "\f"
+                else if (c == "u") {
+                    code = substr(s, i + 1, 4); i += 4
+                    if (code ~ /^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/) {
+                        v = 0
+                        for (k = 1; k <= 4; k++) {
+                            d = index("0123456789abcdef", tolower(substr(code, k, 1))) - 1
+                            v = v * 16 + (d < 0 ? 0 : d)
+                        }
+                        if (v >= 32 && v < 127) out = out sprintf("%c", v)
+                    }
+                }
+                else out = out c
+            } else if (c == "\"") {
+                break
+            } else out = out c
+            i++
+        }
+        printf "%s", out
+        exit 0
+    }' "$file" 2>/dev/null
+}
+
+# Check a community app JSON entry and print the shell-quoted C_* fields.
+parse_community_entry() {
+    local file="$1" kind appid name raw url sha icon runtime
+    [ -f "$file" ] || { echo "Bad community app file: no such file" >&2; exit 2; }
+    local compact
+    compact="$(tr -d '\n\r\t ' < "$file" 2>/dev/null || true)"
+    case "$compact" in
+        \{*\}) ;;
+        *) echo "Bad community app file: invalid JSON" >&2; exit 2 ;;
+    esac
+    kind="$(community_json_get "$file" kind)"
+    kind="$(printf '%s' "$kind" | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$kind" in
+        deb|appimage|ssf2|ssf2-linux|windows) ;;
+        *) echo "Bad community app kind: must be deb, appimage, ssf2, ssf2-linux or windows" >&2; exit 2 ;;
+    esac
+    appid="$(community_json_get "$file" id)"
+    appid="$(printf '%s' "$appid" | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    if ! printf '%s' "$appid" | grep -Eq '^[a-z0-9][a-z0-9._+-]{1,80}$'; then
+        printf "Bad community app id: '%s'\n" "$appid" >&2
+        exit 2
+    fi
+    raw="$(community_json_get "$file" name 2>/dev/null || true)"
+    name="$(printf '%s' "$raw" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+    name="${name:0:120}"
+    [ -n "$name" ] || name="$appid"
+    url="$(community_json_get "$file" ref)"
+    url="$(printf '%s' "$url" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$url" in
+        https://*) ;;
+        *) echo "Community app URL must use https://" >&2; exit 2 ;;
+    esac
+    if printf '%s' "$url" | grep -q '[[:space:]]'; then
+        echo "Community app URL must use https://" >&2
+        exit 2
+    fi
+    sha="$(community_json_get "$file" sha256)"
+    sha="$(printf '%s' "$sha" | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
+        echo "Community app needs a valid SHA-256 value" >&2
+        exit 2
+    fi
+    icon="$(community_json_get "$file" icon 2>/dev/null || true)"
+    icon="$(printf '%s' "$icon" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [ -n "$icon" ] || icon="application-x-executable"
+    icon="${icon:0:60}"
+    if ! printf '%s' "$icon" | grep -Eq '^[A-Za-z0-9._+-]+$'; then
+        icon="application-x-executable"
+    fi
+    runtime="$(community_json_get "$file" windows_runtime 2>/dev/null || true)"
+    runtime="$(printf '%s' "$runtime" | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$runtime" in
+        ""|dotnet6-desktop) ;;
+        *) echo "Bad community app windows_runtime: must be dotnet6-desktop" >&2; exit 2 ;;
+    esac
+    printf 'C_KIND=%q\n' "$kind"
+    printf 'C_ID=%q\n' "$appid"
+    printf 'C_NAME=%q\n' "$name"
+    printf 'C_URL=%q\n' "$url"
+    printf 'C_SHA=%q\n' "$sha"
+    printf 'C_ICON=%q\n' "$icon"
+    printf 'C_RUNTIME=%q\n' "$runtime"
+}
+
 install_community_file() {
     ENTRY="$1"
     case "$ENTRY" in
@@ -571,42 +679,7 @@ install_community_file() {
         *) echo "Bad community app file: $ENTRY" >&2; exit 2 ;;
     esac
     [ -f "$ENTRY" ] || { echo "Community app file not found: $ENTRY" >&2; exit 2; }
-    FIELDS="$(python3 - "$ENTRY" <<'PY'
-import json
-import re
-import shlex
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        e = json.load(fh)
-except Exception as exc:
-    raise SystemExit("Bad community app file: %s" % exc)
-kind = str(e.get("kind", "")).strip().lower()
-if kind not in ("deb", "appimage", "ssf2", "ssf2-linux", "windows"):
-    raise SystemExit("Bad community app kind: must be deb, appimage, ssf2, ssf2-linux or windows")
-appid = str(e.get("id", "")).strip().lower()
-if not re.match(r"^[a-z0-9][a-z0-9._+-]{1,80}$", appid):
-    raise SystemExit("Bad community app id: %r" % appid)
-name = " ".join(str(e.get("name", appid)).split())[:120] or appid
-url = str(e.get("ref", "")).strip()
-if not url.startswith("https://") or any(c.isspace() for c in url):
-    raise SystemExit("Community app URL must use https://")
-sha = str(e.get("sha256", "")).strip().lower()
-if not re.match(r"^[0-9a-f]{64}$", sha):
-    raise SystemExit("Community app needs a valid SHA-256 value")
-icon = str(e.get("icon") or "application-x-executable").strip()[:60]
-if not re.match(r"^[A-Za-z0-9._+-]+$", icon):
-    icon = "application-x-executable"
-runtime = str(e.get("windows_runtime") or "").strip().lower()
-if runtime not in ("", "dotnet6-desktop"):
-    raise SystemExit("Bad community app windows_runtime: must be dotnet6-desktop")
-for key, val in (("C_KIND", kind), ("C_ID", appid), ("C_NAME", name),
-                 ("C_URL", url), ("C_SHA", sha), ("C_ICON", icon),
-                 ("C_RUNTIME", runtime)):
-    print("%s=%s" % (key, shlex.quote(val)))
-PY
-)" || exit 2
+    FIELDS="$(parse_community_entry "$ENTRY")" || exit 2
     eval "$FIELDS"
 
     ensure_hostname_hosts

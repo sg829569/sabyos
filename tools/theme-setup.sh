@@ -13,29 +13,30 @@ if [ -d /usr/share/plasma/desktoptheme/default ]; then
     cp -a /usr/share/plasma/desktoptheme/breeze-dark/metadata.json "$THEME/metadata.json"
     cp -a /usr/share/plasma/desktoptheme/breeze-dark/plasmarc "$THEME/plasmarc"
     cp /usr/share/color-schemes/SabyDarkGreen.colors "$THEME/colors"
-    python3 - "$THEME" <<'PY'
-import glob, gzip, os, re, sys
-root = sys.argv[1]
-# Breeze blue accents -> sabyOS green, light grays -> green-tinted darks/lights.
-recolor = {
-    '#3daee9': '#2be879', '#3daee6': '#2be879', '#2980b9': '#21c66b',
-    '#1d99f3': '#2be879', '#1e92ff': '#27d86c', '#93cee9': '#7cf2ae',
-    '#31363b': '#0d1a14', '#232629': '#07110c', '#eff0f1': '#e8f6ee',
-    '#fcfcfc': '#f0faf4', '#e4e6e8': '#cfe6da', '#7b7c7e': '#6f8f7e',
-    '#1b1e20': '#07110c',
-}
-pat = re.compile('|'.join(re.escape(k) for k in recolor), re.I)
-for path in glob.glob(os.path.join(root, '**', '*.svgz'), recursive=True):
-    try:
-        with gzip.open(path, 'rt', encoding='utf-8', errors='replace') as fh:
-            data = fh.read()
-        new = pat.sub(lambda m: recolor[m.group(0).lower()], data)
-        if new != data:
-            with gzip.open(path, 'wt', encoding='utf-8', compresslevel=9, mtime=0) as fh:
-                fh.write(new)
-    except Exception:
-        pass
-PY
+    find "$THEME" -type f -name '*.svgz' -print0 2>/dev/null | while IFS= read -r -d '' f; do
+        raw="$(mktemp)" || continue
+        out="$(mktemp)" || { rm -f "$raw"; continue; }
+        if gzip -dc "$f" > "$raw" 2>/dev/null; then
+            if sed -e 's/#3daee9/#2be879/gI' \
+                   -e 's/#3daee6/#2be879/gI' \
+                   -e 's/#2980b9/#21c66b/gI' \
+                   -e 's/#1d99f3/#2be879/gI' \
+                   -e 's/#1e92ff/#27d86c/gI' \
+                   -e 's/#93cee9/#7cf2ae/gI' \
+                   -e 's/#31363b/#0d1a14/gI' \
+                   -e 's/#232629/#07110c/gI' \
+                   -e 's/#eff0f1/#e8f6ee/gI' \
+                   -e 's/#fcfcfc/#f0faf4/gI' \
+                   -e 's/#e4e6e8/#cfe6da/gI' \
+                   -e 's/#7b7c7e/#6f8f7e/gI' \
+                   -e 's/#1b1e20/#07110c/gI' "$raw" > "$out" 2>/dev/null; then
+                if ! cmp -s "$raw" "$out"; then
+                    gzip -n -9 -c "$out" > "$f" 2>/dev/null || true
+                fi
+            fi
+        fi
+        rm -f "$raw" "$out"
+    done
     # Metadata edited separately so translations are not carried over.
     cat > "$THEME/metadata.json" <<'JSON'
 {

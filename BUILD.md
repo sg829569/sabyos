@@ -45,7 +45,7 @@ apt-get install -y --no-install-recommends \
   firmware-amd-graphics firmware-iwlwifi firmware-realtek \
   firmware-brcm80211 firmware-sof-signed firmware-intel-sound \
   alsa-utils usbutils libnotify-bin xdg-utils ffmpeg \
-  python3-pyqt5 python3-psutil \
+  python3-filelock unzip \
   lxde-core lxpanel pcmanfm lxsession openbox lxde-common lxde-icon-theme \
   lxterminal lxrandr lxsession-logout lxmenu-data suckless-tools \
   winehq-stable wine-stable wine-stable-amd64 wine-stable-i386 \
@@ -85,7 +85,7 @@ Notes:
   The `wine-stable` wrapper package provides `/usr/bin/wine*`. Bookworm's
   WineHQ packages are not WoW64, so the 64-bit loader needs the 32-bit
   DLLs and unix modules from `wine-stable-i386` to run 32-bit helpers and
-  programs. To keep the ISO small, `python3 tools/trim-wine32.py /path/to/chroot`
+  programs. To keep the ISO small, `tools/trim-wine32 /path/to/chroot`
   keeps a compact basic 32-bit runtime (about 90 files, 180 MB) from
   `i386-windows`: the core Windows programs and services, command tools,
   MSI installer, MSVC runtimes, MSXML, common controls v6, VBScript/JScript
@@ -182,8 +182,8 @@ Notes:
 ## 2. Apply the overlay and theme
 
 ```bash
-# Build the classic green wallpaper files (needs python3-pil and Pillow).
-python3 tools/make-wallpaper.py
+# Build the classic green wallpaper files.
+tools/make-wallpaper
 cp -a overlay/. /path/to/chroot/
 chmod +x /path/to/chroot/usr/local/bin/sabyos-* \
          /path/to/chroot/usr/local/bin/yt-dlp \
@@ -191,10 +191,10 @@ chmod +x /path/to/chroot/usr/local/bin/sabyos-* \
          /path/to/chroot/usr/share/sabyos/gaming-setup.sh
 ```
 
-`tools/make-wallpaper.py` reads `artwork/wallpaper.jpg` and writes the
+`tools/make-wallpaper` reads `artwork/wallpaper.jpg` and writes the
 1920x1080 and 3840x2160 wallpapers, the Plasma previews, the login background,
 the Calamares welcome and slide pictures and the GRUB background.
-`tools/make-xbox-installer.py` builds the Xbox 360 style Calamares orb,
+`tools/make-xbox-installer` builds the Xbox 360 style Calamares orb,
 welcome, slide pictures and the sabyOS Installer icons. Run it before copying
 the overlay.
 
@@ -450,7 +450,7 @@ boot menu change. Copy the overlay as before. New file
 mode 0644) gives windows square corners. It is patched from the Debian 12
 `kwin-style-breeze` 5.27.5-2 plugin (original sha256
 `faa2dd2abc85b8ad5d80f1d44e8fb227d8e36fe6c47b488836e6ceaefb5b59a5`)
-with `tools/patch-breeze-corners.py` (two `addsd %xmm0,%xmm0` instructions
+with `tools/patch-breeze-corners` (two `addsd %xmm0,%xmm0` instructions
 at 0x18fd4 and 0x1c379 become `pxor %xmm0,%xmm0`). Changed files:
 `usr/local/bin/sabyos-lowram` (stamp `lowram-1.6.0.29`, background package
 timers masked on all low-RAM machines, Plasma env file
@@ -571,6 +571,44 @@ stable-per-network texts), `etc/sabyos-release` and the release notes. The
 update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
+
+**Hotfix 66 (1.6.0.65) files for a rebuild:** two new files and the new
+package `python3-filelock` (712 files in the update feed). New files:
+`usr/local/bin/sabyos-winboat` (0755, shell, WinBoat host files only;
+`status [--json]`, `install`, `launch`, `gui`; no Windows image, ISO or
+license), `usr/share/applications/sabyos-winboat.desktop` (Start menu entry
+"Windows (WinBoat)"; also added to the Plasma favorites). Changed files:
+`usr/local/bin/sabyos-steam-free` (0755, 306,016 B, rebuilt from
+`src/steam-free/steam-free.cpp`, 1.6.0.65: launch fallback chain runtime ->
+Proton -> Wine, compat/shader folders, LOCKDOWN fix only for appid 2780980,
+Steam DRM message and Open Steam button, `steam` command, no pyfilelock
+shim), `usr/local/bin/sabyos-win-runner` (.NET 8 runtime auto-install,
+missing DLL auto setup with `sabyos-wine-dlls auto` and one retry),
+`usr/local/bin/sabyos-wine-dotnet` (new `ready` subcommand),
+`usr/local/bin/sabyos-wine-dotnet8` (Microsoft .NET 8 Desktop Runtime
+8.0.12 x64), `usr/local/bin/sabyos-wine-dlls` (more verbs and `auto`),
+`usr/local/bin/umu-run` (shell Proton launcher, no Python launcher),
+`usr/local/bin/yt-dlp` (official user-local release via
+`sabyos-ytdlp-update`), `usr/local/bin/sabyos-win-layer` (shell JSON reads,
+unzip extraction, `sabyos-wine-dotnet ready`), `usr/local/bin/sabyos-steam-install`
+and `sabyos-gaming-optimize` (`python3-filelock`), `sabyos-check-deps`
+(.NET 8 + WinBoat checks, no PyQt5 requirement, flags Python scripts),
+`usr/local/bin/sabyos-store-helper`, `sabyos-lxde-tune`, `sabyos-lowram`,
+`sabyos-user-mode`, `sabyos-wine-install-version`, `sabyos-wine12-install`,
+`sabyos-wine-version`, `sabyos-windows-app` and `tools/theme-setup.sh` (no
+inline Python), `usr/share/sabyos/win-layer.json`,
+`usr/share/plasma/.../org.kde.plasma.desktop-layout.js`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `.github/workflows/validate-overrides.yml`
+(no Python; uses `jq` and `tools/verify-update-feed`), `etc/sabyos-release`
+(1.6.0.65), `tools/release-feed-notes.txt`, README.md and BUILD.md. The
+Python-to-shell/C++ rebuild from Hotfix 66 also replaces every other
+sabyOS Python program, module, tool and Calamares module (sources in
+`src/`; removed `overlay/usr/lib/python3/dist-packages/sabyos_theme.py`,
+`overlay/usr/lib/sabyos/pyfilelock/filelock.py`,
+`overlay/usr/lib/sabyos/umu/umu-run` and
+`overlay/opt/sabyos/yt-dlp/yt_dlp_ejs/*.py`); rebuild the C++ apps with
+their `src/*/build.sh` when changing them. Feeds rebuilt stable/beta
+1.6.0.65 with 712 files. The ISO is not rebuilt.
 
 **Hotfix 65 (1.6.0.64) files for a rebuild:** no new files and no new
 packages (722 total in the update feed). Changed files:
@@ -1351,7 +1389,7 @@ The Chromebook Recovery Utility only shows `.bin` files (and `.zip` files with
 one image inside). After `build-iso.sh` makes the ISO, make the `.bin` copy:
 
 ```bash
-python3 tools/make-cru-image.py sabyOS-1.6.0-amd64.iso --zip
+tools/make-cru-image sabyOS-1.6.0-amd64.iso --zip
 ```
 
 The tool checks that the ISO is a hybrid BIOS/UEFI image (ISO 9660, MBR boot
@@ -1370,12 +1408,12 @@ then promote to stable.
 
 ```bash
 # 1. Test hotfix on beta
-python3 scripts/make-update.py --channel beta 1.1.1-beta1 \
+scripts/make-update --channel beta 1.1.1-beta1 \
     "Fix notes for testers" overlay/usr/local/bin/some-file
 git add updates/beta && git commit -m "Beta hotfix 1.1.1-beta1" && git push
 
 # 2. After testing, publish to stable
-python3 scripts/make-update.py --channel stable 1.1.1 \
+scripts/make-update --channel stable 1.1.1 \
     "Fix notes for all users" overlay/usr/local/bin/some-file
 git add updates/stable && git commit -m "Release 1.1.1" && git push
 ```

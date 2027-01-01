@@ -1,5 +1,33 @@
-#!/usr/bin/python3
-"""Prepare VRoid Studio first-run files in a Wine prefix (Hotfix 58).
+#!/bin/bash
+# Prepare VRoid Studio first-run files in a Wine prefix (Hotfix 58).
+#
+# VRoid Studio 2.x is a Windows app. Its first start shows a "Get Started"
+# welcome screen. The next windows accept the Terms of Use, the Privacy
+# Policy and the tutorial. Under Wine the button on this screen can stop the
+# app, so VRoid never writes its preferences file and every start returns to
+# the same screen.
+#
+# When VRoid finds its preferences file, it skips the first-run windows and
+# opens the editor. The file is:
+#
+#   <prefix>/drive_c/users/<user>/AppData/LocalLow/pixiv/VRoid Studio/
+#       preferences/editoroption.xml
+#
+# This helper writes the file (only when it does not exist) with the three
+# accepted flags for every Wine user in the prefix, and creates the
+# custom_items folder. VRoid's custom-item watcher stops when this folder is
+# missing at start.
+#
+# Usage:
+#   sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]
+#
+# The default prefix is $WINEPREFIX or ~/.wine. SABYOS_VROID_LOG names the
+# log file (host tests use it).
+set -u
+
+help_text() {
+    cat <<'EOF'
+Prepare VRoid Studio first-run files in a Wine prefix (Hotfix 58).
 
 VRoid Studio 2.x is a Windows app. Its first start shows a "Get Started"
 welcome screen. The next windows accept the Terms of Use, the Privacy
@@ -23,109 +51,104 @@ Usage:
 
 The default prefix is $WINEPREFIX or ~/.wine. SABYOS_VROID_LOG names the
 log file (host tests use it).
-"""
-import os
-import sys
-import time
+EOF
+}
 
-PREF_REL = os.path.join("AppData", "LocalLow", "pixiv", "VRoid Studio")
-PREFS_TEXT = (
-    "\ufeff<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-    "<EditorOption>\n"
-    "  <Preference>\n"
-    "    <AllAgreementsAreAccepted>Yes</AllAgreementsAreAccepted>\n"
-    "    <UpdatedPrivacyPolicyAreAccepted>Yes</UpdatedPrivacyPolicyAreAccepted>\n"
-    "    <tutorialIsRead>true</tutorialIsRead>\n"
-    "  </Preference>\n"
-    "</EditorOption>\n"
-)
+log() {
+    local message="$1" path line
+    line="$(date '+%Y-%m-%d %H:%M:%S') $message"
+    path="${SABYOS_VROID_LOG:-}"
+    if [ -z "$path" ]; then
+        path="${HOME:-~}/.local/state/sabyos/wine.log"
+    fi
+    mkdir -p "$(dirname "$path")" 2>/dev/null || return 0
+    printf '%s\n' "$line" >> "$path" 2>/dev/null || true
+}
 
+prefix="${WINEPREFIX:-${HOME:-~}/.wine}"
+check=0
+quiet=0
+args=("$@")
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+    arg="${args[$i]}"
+    case "$arg" in
+        --prefix)
+            if [ $((i + 1)) -lt "${#args[@]}" ]; then
+                prefix="${args[$((i + 1))]}"
+                i=$((i + 2))
+            else
+                echo "Usage: sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]" >&2
+                exit 2
+            fi
+            ;;
+        --check) check=1; i=$((i + 1)) ;;
+        --quiet|-q) quiet=1; i=$((i + 1)) ;;
+        -h|--help) help_text; exit 0 ;;
+        *)
+            echo "Usage: sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]" >&2
+            exit 2
+            ;;
+    esac
+done
 
-def log(message, log_path=""):
-    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
-    path = os.environ.get("SABYOS_VROID_LOG") or log_path
-    if not path:
-        home = os.path.expanduser("~")
-        path = os.path.join(home, ".local", "state", "sabyos", "wine.log")
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(line)
-    except OSError:
-        pass
+users_base="$prefix/drive_c/users"
+users=()
+users_count=0
+prefs=0
+items=0
+written=0
 
+if [ -d "$users_base" ]; then
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        [ -d "$users_base/$name" ] || continue
+        users+=("$users_base/$name")
+        users_count=$((users_count + 1))
+    done < <(ls -1 "$users_base" 2>/dev/null | LC_ALL=C sort)
+fi
 
-def wine_users(prefix):
-    base = os.path.join(prefix, "drive_c", "users")
-    try:
-        names = sorted(name for name in os.listdir(base)
-                       if os.path.isdir(os.path.join(base, name)))
-    except OSError:
-        return []
-    return [os.path.join(base, name) for name in names]
+prefs_text=$'\xef\xbb\xbf''<?xml version="1.0" encoding="utf-8"?>
+<EditorOption>
+  <Preference>
+    <AllAgreementsAreAccepted>Yes</AllAgreementsAreAccepted>
+    <UpdatedPrivacyPolicyAreAccepted>Yes</UpdatedPrivacyPolicyAreAccepted>
+    <tutorialIsRead>true</tutorialIsRead>
+  </Preference>
+</EditorOption>
+'
 
+for user in "${users[@]}"; do
+    root="$user/AppData/LocalLow/pixiv/VRoid Studio"
+    prefs_dir="$root/preferences"
+    path="$prefs_dir/editoroption.xml"
+    if [ ! -e "$path" ]; then
+        if mkdir -p "$prefs_dir" 2>/dev/null; then
+            if printf '%s' "$prefs_text" > "$path" 2>/dev/null; then
+                chmod 644 "$path" 2>/dev/null || true
+                written=$((written + 1))
+            fi
+        fi
+    fi
+    [ -f "$path" ] && prefs=$((prefs + 1))
+    if mkdir -p "$root/custom_items" 2>/dev/null; then
+        items=$((items + 1))
+    fi
+done
 
-def prepare(prefix):
-    users = wine_users(prefix)
-    written = prefs = items = 0
-    for user in users:
-        root = os.path.join(user, PREF_REL)
-        prefs_dir = os.path.join(root, "preferences")
-        path = os.path.join(prefs_dir, "editoroption.xml")
-        try:
-            if not os.path.exists(path):
-                os.makedirs(prefs_dir, exist_ok=True)
-                with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(PREFS_TEXT)
-                os.chmod(path, 0o644)
-                written += 1
-        except OSError:
-            pass
-        if os.path.isfile(path):
-            prefs += 1
-        try:
-            os.makedirs(os.path.join(root, "custom_items"), exist_ok=True)
-            items += 1
-        except OSError:
-            pass
-    return users, prefs, items, written
+if [ "$check" -eq 1 ]; then
+    echo "prefix=$prefix users=$users_count prefs=$prefs custom_items=$items"
+    if [ "$prefs" -gt 0 ] && [ "$items" -gt 0 ]; then
+        exit 0
+    fi
+    exit 1
+fi
 
-
-def main():
-    args = sys.argv[1:]
-    prefix = os.environ.get("WINEPREFIX") or os.path.expanduser("~/.wine")
-    check = False
-    quiet = False
-    i = 0
-    while i < len(args):
-        if args[i] == "--prefix" and i + 1 < len(args):
-            prefix = args[i + 1]
-            i += 2
-        elif args[i] == "--check":
-            check = True
-            i += 1
-        elif args[i] in ("--quiet", "-q"):
-            quiet = True
-            i += 1
-        elif args[i] in ("-h", "--help"):
-            print(__doc__.strip())
-            return 0
-        else:
-            sys.stderr.write("Usage: sabyos-vroid-prep [--prefix DIR] [--check] [--quiet]\n")
-            return 2
-    users, prefs, items, written = prepare(prefix)
-    if check:
-        print("prefix=%s users=%d prefs=%d custom_items=%d"
-              % (prefix, len(users), prefs, items))
-        return 0 if prefs and items else 1
-    if not quiet:
-        if not users:
-            log("no Wine user folder yet in %s; VRoid prefs not written" % prefix)
-        else:
-            log("VRoid first-run prefs in %s: users=%d prefs=%d custom_items=%d new_prefs=%d"
-                % (prefix, len(users), prefs, items, written))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+if [ "$quiet" -eq 0 ]; then
+    if [ "$users_count" -eq 0 ]; then
+        log "no Wine user folder yet in $prefix; VRoid prefs not written"
+    else
+        log "VRoid first-run prefs in $prefix: users=$users_count prefs=$prefs custom_items=$items new_prefs=$written"
+    fi
+fi
+exit 0

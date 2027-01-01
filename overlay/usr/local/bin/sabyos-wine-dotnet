@@ -1,627 +1,744 @@
-#!/usr/bin/python3
-"""sabyOS Wine .NET support: Wine Mono for every Wine install (Hotfix 32).
+#!/bin/bash
+# sabyOS Wine .NET support: Wine Mono for every Wine install (Hotfix 32).
+# Shell rewrite: finds every Wine install, reads the Wine Mono version and
+# SHA-256 from appwiz.cpl, caches the MSI in /var/lib/sabyos/wine-mono,
+# copies it to every user's ~/.cache/wine and updates existing prefixes.
+#
+# Usage: sabyos-wine-dotnet status   JSON report
+#        sabyos-wine-dotnet ready    quiet check: exit 0 when all is ready
+#        sabyos-wine-dotnet fix      install Wine Mono now (exit 1 on failure)
+#        sabyos-wine-dotnet --auto   boot service: quiet exit when nothing is
+#                                    needed; failures retry at the next boot
+set -u
 
-Wine installs Wine Mono (the Wine .NET Framework replacement) from
-~/.cache/wine/wine-mono-<version>-x86.msi during wineboot. Each Wine build
-expects one exact Wine Mono version and SHA-256; both are stored as strings
-in lib/wine/x86_64-windows/appwiz.cpl. This helper:
+ROOT="${SABYOS_ROOT:-}"
+ROOT="${ROOT%/}"
+CACHE_DIR="$ROOT/var/lib/sabyos/wine-mono"
+LOG="$ROOT/var/log/sabyos-wine-dotnet.log"
+WINE_DIRS=("/opt/wine-stable" "/opt/sabyos-wine" "/opt/wine-devel" "/opt/wine-staging" "/opt/sabywine" "/opt/sabyos-wine12")
 
-  1. finds every Wine install (/opt/wine-stable, /opt/sabyos-wine, other
-     /opt/wine* folders, GE-Proton/UMU-Proton files folders and the Wine
-     selected by sabyos-wine-version),
-  2. reads the expected Wine Mono version and SHA-256 from appwiz.cpl,
-  3. downloads the MSI from dl.winehq.org, checks the SHA-256 and keeps it in
-     /var/lib/sabyos/wine-mono/ (the ISO has no room for the 85 MB MSIs),
-  4. copies the MSI to /home/*/.cache/wine/ and /etc/skel/.cache/wine/,
-  5. runs "wineboot -u" (as the prefix owner, with mshtml hidden) for every
-     existing Wine prefix that has no Mono yet: .wine, .wine32, .wine-proton,
-     .wine-sabyos, .wine-sabyos32, .wine-sabywine, .wine-sabywine32.
+RT_LINES=()
+HOMES=()
+PREFIX_LINES=()
+_dr_seen=""
+_dr_roots=()
 
-Hotfix 42: Wine 11/12 on sabyOS are WoW64 builds that run 32-bit and
-64-bit apps in the shared 64-bit profile and refuse old #arch=win32
-prefixes such as ~/.wine32. A legacy 32-bit prefix is skipped (with one
-log line) when no installed Wine build can run it, so it no longer makes
-"sudo sabyos-wine-dotnet fix" fail.
+log() {
+    local message="$1" line
+    line="$(date '+%Y-%m-%d %H:%M:%S') $message"
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+    printf '%s\n' "$line" >>"$LOG" 2>/dev/null || true
+}
 
-Usage: sabyos-wine-dotnet status   JSON report
-       sabyos-wine-dotnet fix      install Wine Mono now (exit 1 on failure)
-       sabyos-wine-dotnet --auto   boot service: quiet exit when nothing is
-                                   needed; failures retry at the next boot
-"""
-import hashlib
-import json
-import os
-import pwd
-import re
-import shutil
-import socket
-import subprocess
-import sys
-import time
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
 
-ROOT = os.environ.get("SABYOS_ROOT", "").rstrip("/")
-CACHE_DIR = ROOT + "/var/lib/sabyos/wine-mono"
-LOG = ROOT + "/var/log/sabyos-wine-dotnet.log"
-WINE_DIRS = ("/opt/wine-stable", "/opt/sabyos-wine", "/opt/wine-devel",
-             "/opt/wine-staging", "/opt/sabywine", "/opt/sabyos-wine12")
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-VERSION_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*$")
+sha256_file() {
+    local path="$1"
+    [ -f "$path" ] || return 1
+    sha256sum "$path" 2>/dev/null | cut -d' ' -f1
+}
 
+file_ok() {
+    local path="$1" want="$2" got
+    [ -f "$path" ] && [ -s "$path" ] || return 1
+    got="$(sha256_file "$path")" || return 1
+    [ "$got" = "$want" ]
+}
 
-def log(message):
-    line = "%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
-    try:
-        os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError:
-        pass
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    try:
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(chunk)
-    except OSError:
-        return None
-    return digest.hexdigest()
-
-
-def file_ok(path, sha256):
-    try:
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            return False
-    except OSError:
-        return False
-    return sha256_file(path) == sha256
-
-
-def parse_mono(cpl_path):
-    """Return (version, sha256) for Wine Mono from appwiz.cpl strings."""
-    try:
-        with open(cpl_path, "rb") as fh:
-            data = fh.read()
-    except OSError:
-        return None
-    strings = [s.decode("ascii", "ignore")
-               for s in re.findall(rb"[\x20-\x7e]{3,}", data)]
-    for index, text in enumerate(strings):
-        if "winemono.php" not in text:
-            continue
-        version = None
-        sha = None
-        for prev in reversed(strings[max(0, index - 8):index]):
-            item = prev.strip()
-            if sha is None and HEX64_RE.match(item):
-                sha = item
+parse_mono() {
+    local cpl="$1" i j n version sha item line
+    local -a strs=()
+    [ -f "$cpl" ] || return 1
+    mapfile -t strs < <(LC_ALL=C tr -c '\040-\176' '\n' <"$cpl" 2>/dev/null | awk 'length($0) >= 3')
+    n=${#strs[@]}
+    for ((i = 0; i < n; i++)); do
+        line="${strs[i]}"
+        [[ "$line" == *winemono.php* ]] || continue
+        version=""
+        sha=""
+        for ((j = i - 1; j >= 0 && j >= i - 8; j--)); do
+            item="${strs[j]}"
+            item="${item#"${item%%[![:space:]]*}"}"
+            item="${item%"${item##*[![:space:]]}"}"
+            if [ -z "$sha" ] && [[ "$item" =~ ^[0-9a-f]{64}$ ]]; then
+                sha="$item"
                 continue
-            if version is None and VERSION_RE.match(item):
-                version = item
+            fi
+            if [ -z "$version" ] && [[ "$item" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+                version="$item"
                 break
-        if version and sha:
-            return version, sha
-    return None
-
-
-def discover_runtimes(root):
-    """Find Wine installs and the Wine Mono version each one expects."""
-    seen = set()
-    roots = []
-
-    def add(path):
-        if not path:
-            return
-        path = os.path.normpath(path)
-        if path in seen:
-            return
-        seen.add(path)
-        wine = os.path.join(path, "bin", "wine")
-        if os.path.isfile(wine) and os.access(wine, os.X_OK):
-            roots.append(path)
-
-    for name in WINE_DIRS:
-        add(root + name)
-    opt = root + "/opt"
-    try:
-        for name in sorted(os.listdir(opt)):
-            if "wine" in name.lower():
-                add(os.path.join(opt, name))
-    except OSError:
-        pass
-    # Proton builds (GE-Proton, UMU-Proton) keep Wine in a files folder.
-    for base in (root + "/opt/sabyos-proton", root + "/opt/wine-versions"):
-        try:
-            for name in sorted(os.listdir(base)):
-                item = os.path.join(base, name)
-                if os.path.isdir(item):
-                    add(item)
-                    add(os.path.join(item, "files"))
-        except OSError:
-            pass
-    if os.path.isfile(root + "/usr/lib/wine/x86_64-windows/appwiz.cpl"):
-        add(root + "/usr")
-    for path in list(roots):
-        cpl = os.path.join(path, "lib", "wine", "x86_64-windows", "appwiz.cpl")
-        if not os.path.isfile(cpl):
-            cpl = os.path.join(path, "lib", "wine", "i386-windows", "appwiz.cpl")
-        if not os.path.isfile(cpl):
-            # A Wine folder below /opt without appwiz.cpl is not a full install.
-            roots.remove(path)
-    runtimes = []
-    for path in roots:
-        info = None
-        for arch in ("x86_64-windows", "i386-windows"):
-            cpl = os.path.join(path, "lib", "wine", arch, "appwiz.cpl")
-            if os.path.isfile(cpl):
-                info = parse_mono(cpl)
-                if info:
-                    break
-        if not info:
-            log("Wine at %s: no Wine Mono version in appwiz.cpl; skipped." % path)
-            continue
-        version, sha = info
-        msi = "wine-mono-%s-x86.msi" % version
-        runtimes.append({
-            "root": path,
-            "wine": os.path.join(path, "bin", "wine"),
-            "mono": version,
-            "sha256": sha.lower(),
-            "msi": msi,
-            "url": "https://dl.winehq.org/wine/wine-mono/%s/%s" % (version, msi),
-            "cache_file": os.path.join(CACHE_DIR, msi),
-        })
-    return runtimes
-
-
-def selected_wine(root, runtimes):
-    helper = root + "/usr/local/bin/sabyos-wine-version"
-    if os.path.isfile(helper) and os.access(helper, os.X_OK):
-        try:
-            res = subprocess.run([helper, "path"], stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, timeout=15,
-                                 text=True)
-            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
-            if lines and os.access(lines[0], os.X_OK):
-                return lines[0]
-        except Exception:
-            pass
-    for rt in runtimes:
-        if os.access(rt["wine"], os.X_OK):
-            return rt["wine"]
-    return None
-
-
-def home_dirs(root):
-    homes = []
-    base = root + "/home"
-    try:
-        names = sorted(os.listdir(base))
-    except OSError:
-        names = []
-    for name in names:
-        path = os.path.join(base, name)
-        if os.path.isdir(path):
-            homes.append(path)
-    skel = root + "/etc/skel"
-    if os.path.isdir(skel):
-        homes.append(skel)
-    return homes
-
-
-def find_prefixes(homes):
-    prefixes = []
-    for home in homes:
-        if home.endswith("/etc/skel"):
-            continue
-        try:
-            names = sorted(os.listdir(home))
-        except OSError:
-            continue
-        for name in names:
-            if not name.startswith(".wine"):
-                continue
-            prefix = os.path.join(home, name)
-            if (os.path.isdir(prefix)
-                    and os.path.isfile(os.path.join(prefix, "system.reg"))
-                    and os.path.isdir(os.path.join(prefix, "drive_c"))):
-                prefixes.append((home, prefix))
-    return prefixes
-
-
-def mono_installed(prefix):
-    mono = os.path.join(prefix, "drive_c", "windows", "mono")
-    try:
-        return os.path.isdir(mono) and bool(os.listdir(mono))
-    except OSError:
-        return False
-
-
-def prefix_arch(prefix):
-    """Return 'win32' or 'win64' from the prefix system.reg, or None."""
-    try:
-        with open(os.path.join(prefix, "system.reg"), "rb") as fh:
-            head = fh.read(4096)
-    except OSError:
-        return None
-    match = re.search(rb"^#arch=(win32|win64)\s*$", head, re.M)
-    if match:
-        return match.group(1).decode("ascii")
-    return None
-
-
-def wine_supports_win32(wine):
-    """True when a Wine build can run a pure 32-bit (#arch=win32) prefix."""
-    if not wine:
-        return False
-    root = os.path.dirname(os.path.dirname(wine))
-    folder = os.path.join(root, "lib", "wine", "i386-unix")
-    try:
-        return os.path.isdir(folder) and bool(os.listdir(folder))
-    except OSError:
-        return False
-
-
-def win32_wine_available(runtimes, default_wine):
-    """True when an installed Wine build can run a legacy 32-bit prefix."""
-    wines = [default_wine] + [rt.get("wine") for rt in runtimes]
-    for wine in wines:
-        if wine and os.access(wine, os.X_OK) and wine_supports_win32(wine):
-            return True
-    return False
-
-
-def prefix_skipped(prefix, runtimes, default_wine):
-    """A legacy pure 32-bit prefix is obsolete when no Wine can run it.
-
-    Wine 11/12 WoW64 builds (amd64-wow64) run 32-bit and 64-bit apps in the
-    shared 64-bit profile and refuse #arch=win32 prefixes at once. The
-    sabyOS Windows runner uses the shared profile for 32-bit apps too, so
-    such old prefixes are skipped instead of reported as a Mono failure.
-    """
-    return (prefix_arch(prefix) == "win32"
-            and not win32_wine_available(runtimes, default_wine))
-
-
-def network_ready():
-    for host in ("dl.winehq.org", "winehq.org"):
-        try:
-            with socket.create_connection((host, 443), timeout=5):
-                return True
-        except OSError:
-            continue
-    return False
-
-
-def wait_for_network(max_wait=90):
-    if os.environ.get("SABYOS_WINE_DOTNET_WAIT") == "0":
-        return network_ready()
-    deadline = time.time() + max_wait
-    while True:
-        if network_ready():
-            return True
-        if time.time() >= deadline:
-            return False
-        time.sleep(4)
-
-
-def download_file(url, out):
-    tools = []
-    curl = shutil.which("curl")
-    wget = shutil.which("wget")
-    if curl:
-        tools.append([curl, "-fsSL", "--retry", "2", "--connect-timeout", "15",
-                      "--max-time", "900", "-o", out, url])
-    if wget:
-        tools.append([wget, "-q", "-T", "30", "-O", out, url])
-    for cmd in tools:
-        try:
-            if os.path.exists(out):
-                os.unlink(out)
-        except OSError:
-            pass
-        try:
-            res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, timeout=960)
-        except Exception:
-            continue
-        if res.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
-            return True
-    try:
-        if os.path.exists(out):
-            os.unlink(out)
-    except OSError:
-        pass
-    return False
-
-
-def ensure_cached(rt):
-    """Make sure the verified MSI is in the system cache. Return True on ok."""
-    dst = rt["cache_file"]
-    if file_ok(dst, rt["sha256"]):
-        return True
-    try:
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-    except OSError:
-        pass
-    tmp = dst + ".part"
-    log("Downloading Wine Mono %s from %s" % (rt["mono"], rt["url"]))
-    if not download_file(rt["url"], tmp):
-        log("Download failed for " + rt["msi"])
-        return False
-    got = sha256_file(tmp)
-    if got != rt["sha256"]:
-        log("SHA-256 mismatch for %s: got %s, expected %s"
-            % (rt["msi"], got, rt["sha256"]))
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return False
-    try:
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, dst)
-    except OSError as exc:
-        log("Could not save %s: %s" % (dst, exc))
-        return False
-    log("Wine Mono %s saved to %s" % (rt["mono"], dst))
-    return True
-
-
-def install_home_msi(home, rt):
-    """Copy the cached MSI into <home>/.cache/wine for Wine to find it."""
-    src = rt["cache_file"]
-    dst_dir = os.path.join(home, ".cache", "wine")
-    dst = os.path.join(dst_dir, rt["msi"])
-    if file_ok(dst, rt["sha256"]):
-        return True
-    if not file_ok(src, rt["sha256"]):
-        return False
-    try:
-        os.makedirs(dst_dir, exist_ok=True)
-        tmp = dst + ".sabyos-tmp"
-        shutil.copyfile(src, tmp)
-        os.chmod(tmp, 0o644)
-        if os.geteuid() == 0:
-            st = os.stat(home)
-            if st.st_uid != 0:
-                for path in (os.path.join(home, ".cache"), dst_dir, tmp):
-                    try:
-                        os.chown(path, st.st_uid, st.st_gid)
-                    except OSError:
-                        pass
-        os.replace(tmp, dst)
-    except OSError as exc:
-        log("Could not copy %s to %s: %s" % (rt["msi"], home, exc))
-        return False
-    return True
-
-
-def wine_candidates(prefix, runtimes, default_wine, root):
-    cands = []
-    need_win32 = prefix_arch(prefix) == "win32"
-
-    def add(path):
-        if (path and os.access(path, os.X_OK) and path not in cands
-                and (not need_win32 or wine_supports_win32(path))):
-            cands.append(path)
-
-    if "sabywine" in os.path.basename(prefix):
-        add(root + "/opt/sabyos-wine/bin/wine")
-    add(default_wine)
-    for rt in runtimes:
-        if file_ok(rt["cache_file"], rt["sha256"]):
-            add(rt["wine"])
-    return cands
-
-
-def update_prefix(home, prefix, runtimes, default_wine):
-    """Run wineboot -u so Wine installs Wine Mono into the prefix.
-
-    Returns True when Mono is installed (or the prefix is gone or belongs
-    to another user), False when the update failed, and None when this is
-    a legacy pure 32-bit prefix that the installed Wine builds cannot run.
-    """
-    if mono_installed(prefix):
-        return True
-    if prefix_skipped(prefix, runtimes, default_wine):
-        log("Wine Mono: skipping legacy 32-bit prefix %s "
-            "(current Wine runs 32-bit apps in the shared 64-bit profile)." % prefix)
-        return None
-    try:
-        st = os.stat(prefix)
-    except OSError:
-        return True
-    euid = os.geteuid()
-    if euid != 0 and st.st_uid != euid:
-        log("Skip prefix owned by another user: " + prefix)
-        return False
-    cands = wine_candidates(prefix, runtimes, default_wine, ROOT)
-    if not cands:
-        log("No Wine binary found for prefix " + prefix)
-        return False
-    for wine in cands:
-        wine_root = os.path.dirname(os.path.dirname(wine))
-        wineboot = os.path.join(wine_root, "bin", "wineboot")
-        if os.access(wineboot, os.X_OK):
-            cmd = [wineboot, "-u"]
-        else:
-            cmd = [wine, "wineboot", "-u"]
-        env = dict(os.environ)
-        env.update({"HOME": home, "WINEPREFIX": prefix,
-                    "WINEDLLOVERRIDES": "mshtml=", "WINEDEBUG": "-all",
-                    "PATH": "/usr/local/bin:/usr/bin:/bin",
-                    "LANG": "C", "LC_ALL": "C"})
-        use_env = env
-        if euid == 0 and st.st_uid != 0:
-            try:
-                user = pwd.getpwuid(st.st_uid).pw_name
-            except KeyError:
-                log("Skip prefix (no user for uid %d): %s" % (st.st_uid, prefix))
-                return False
-            runuser = shutil.which("runuser") or "/usr/sbin/runuser"
-            cmd = [runuser, "-u", user, "--", "env", "HOME=" + home,
-                   "WINEPREFIX=" + prefix, "WINEDLLOVERRIDES=mshtml=",
-                   "WINEDEBUG=-all", "PATH=/usr/local/bin:/usr/bin:/bin",
-                   "LANG=C", "LC_ALL=C"] + cmd
-            use_env = dict(os.environ)
-        log("Wine Mono: updating prefix %s with %s" % (prefix, wine))
-        try:
-            subprocess.run(cmd, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=300, cwd=home, env=use_env, check=False)
-        except subprocess.TimeoutExpired:
-            log("Timeout updating prefix " + prefix)
-            continue
-        except Exception as exc:
-            log("Error updating prefix %s: %s" % (prefix, exc))
-            continue
-        if mono_installed(prefix):
-            log("Wine Mono installed in " + prefix)
-            return True
-    log("Wine Mono was not installed in " + prefix)
-    return False
-
-
-def collect_state(root):
-    runtimes = discover_runtimes(root)
-    homes = home_dirs(root)
-    prefixes = find_prefixes(homes)
-    return runtimes, homes, prefixes
-
-
-def cmd_status(root):
-    runtimes, homes, prefixes = collect_state(root)
-    data = {
-        "cache": CACHE_DIR,
-        "log": LOG,
-        "runtimes": [],
-        "prefixes": [],
-        "homes_missing_msi": [],
-    }
-    for rt in runtimes:
-        data["runtimes"].append({
-            "root": rt["root"],
-            "mono": rt["mono"],
-            "sha256": rt["sha256"],
-            "msi": rt["msi"],
-            "url": rt["url"],
-            "cache_file": rt["cache_file"],
-            "cached": file_ok(rt["cache_file"], rt["sha256"]),
-        })
-    default_wine = selected_wine(root, runtimes)
-    for home, prefix in prefixes:
-        arch = prefix_arch(prefix)
-        data["prefixes"].append({
-            "home": home,
-            "path": prefix,
-            "arch": arch or "unknown",
-            "mono": mono_installed(prefix),
-            "skipped": prefix_skipped(prefix, runtimes, default_wine),
-        })
-    for home in homes:
-        for rt in runtimes:
-            path = os.path.join(home, ".cache", "wine", rt["msi"])
-            if not file_ok(path, rt["sha256"]):
-                data["homes_missing_msi"].append(path)
-    print(json.dumps(data, indent=2))
-    return 0
-
-
-def cmd_run(root, auto=False):
-    runtimes, homes, prefixes = collect_state(root)
-    if not runtimes:
-        if not auto:
-            print("No Wine install found. Nothing to do.")
-        log("No Wine install found; nothing to do.")
-        return 0
-    default_wine = selected_wine(root, runtimes)
-    cache_missing = [rt for rt in runtimes
-                     if not file_ok(rt["cache_file"], rt["sha256"])]
-    home_missing = any(
-        not file_ok(os.path.join(home, ".cache", "wine", rt["msi"]), rt["sha256"])
-        for rt in runtimes for home in homes)
-    pending = []
-    skipped = []
-    for home, prefix in prefixes:
-        if mono_installed(prefix):
-            continue
-        if prefix_skipped(prefix, runtimes, default_wine):
-            skipped.append((home, prefix))
-        else:
-            pending.append((home, prefix))
-    for home, prefix in skipped:
-        log("Wine Mono: skipping legacy 32-bit prefix %s "
-            "(current Wine runs 32-bit apps in the shared 64-bit profile)." % prefix)
-    if not cache_missing and not home_missing and not pending:
-        if not auto:
-            for home, prefix in skipped:
-                print("Legacy 32-bit Wine prefix skipped: %s "
-                      "(32-bit apps use the shared 64-bit profile)." % prefix)
-            print("Wine Mono is ready for all Wine installs and prefixes.")
-        return 0
-    failed = False
-    if cache_missing:
-        wait_for_network(90 if auto else 60)
-        for rt in cache_missing:
-            if not ensure_cached(rt):
-                failed = True
-    any_cached = False
-    for rt in runtimes:
-        if not file_ok(rt["cache_file"], rt["sha256"]):
-            failed = True
-            continue
-        any_cached = True
-        for home in homes:
-            if not install_home_msi(home, rt):
-                failed = True
-                log("Could not copy %s to %s" % (rt["msi"], home))
-    if pending and not any_cached:
-        log("No cached Wine Mono MSI; prefixes wait for the next try.")
-        failed = True
-    elif pending:
-        for home, prefix in pending:
-            if update_prefix(home, prefix, runtimes, default_wine) is False:
-                failed = True
-    if failed:
-        if auto:
-            log("Wine Mono setup is not complete; it will try again at the next boot.")
+            fi
+        done
+        if [ -n "$version" ] && [ -n "$sha" ]; then
+            printf '%s %s\n' "$version" "$sha"
             return 0
-        print("Wine Mono setup is not complete. See %s" % LOG, file=sys.stderr)
+        fi
+    done
+    return 1
+}
+
+_dr_add() {
+    local path="${1:-}" norm wine
+    [ -n "$path" ] || return 0
+    norm="$path"
+    while [[ "$norm" == *//* ]]; do
+        norm="${norm//\/\//\/}"
+    done
+    [ "$norm" = "/" ] || norm="${norm%/}"
+    case "|$_dr_seen|" in
+        *"|$norm|"*) return 0 ;;
+    esac
+    _dr_seen="$_dr_seen|$norm"
+    wine="$norm/bin/wine"
+    if [ -f "$wine" ] && [ -x "$wine" ]; then
+        _dr_roots+=("$norm")
+    fi
+}
+
+discover_runtimes() {
+    local root="$1" name item base cpl info version sha msi url cache_file found
+    RT_LINES=()
+    _dr_seen=""
+    _dr_roots=()
+    for name in "${WINE_DIRS[@]}"; do
+        _dr_add "$root$name"
+    done
+    if [ -d "$root/opt" ]; then
+        while IFS= read -r name; do
+            case "${name,,}" in
+                *wine*) _dr_add "$root/opt/$name" ;;
+            esac
+        done < <(find "$root/opt" -mindepth 1 -maxdepth 1 -xtype d -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    fi
+    for base in "$root/opt/sabyos-proton" "$root/opt/wine-versions"; do
+        [ -d "$base" ] || continue
+        while IFS= read -r name; do
+            item="$base/$name"
+            _dr_add "$item"
+            _dr_add "$item/files"
+        done < <(find "$base" -mindepth 1 -maxdepth 1 -xtype d -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    done
+    if [ -f "$root/usr/lib/wine/x86_64-windows/appwiz.cpl" ]; then
+        _dr_add "$root/usr"
+    fi
+    for item in "${_dr_roots[@]}"; do
+        if [ ! -f "$item/lib/wine/x86_64-windows/appwiz.cpl" ] && \
+           [ ! -f "$item/lib/wine/i386-windows/appwiz.cpl" ]; then
+            continue
+        fi
+        found=0
+        info=""
+        for cpl in "$item/lib/wine/x86_64-windows/appwiz.cpl" "$item/lib/wine/i386-windows/appwiz.cpl"; do
+            [ -f "$cpl" ] || continue
+            if info="$(parse_mono "$cpl")"; then
+                found=1
+                break
+            fi
+        done
+        if [ "$found" != "1" ] || [ -z "$info" ]; then
+            log "Wine at $item: no Wine Mono version in appwiz.cpl; skipped."
+            continue
+        fi
+        version="${info%% *}"
+        sha="${info##* }"
+        sha="${sha,,}"
+        msi="wine-mono-${version}-x86.msi"
+        url="https://dl.winehq.org/wine/wine-mono/${version}/${msi}"
+        cache_file="$CACHE_DIR/$msi"
+        RT_LINES+=("$item|$item/bin/wine|$version|$sha|$msi|$url|$cache_file")
+    done
+    return 0
+}
+
+selected_wine() {
+    local helper="$ROOT/usr/local/bin/sabyos-wine-version" line rt root wine mono sha msi url cache_file
+    if [ -f "$helper" ] && [ -x "$helper" ]; then
+        line="$(timeout 15 "$helper" path 2>/dev/null | awk 'NF{gsub(/^[ \t\r]+|[ \t\r]+$/,""); if(length($0)){print; exit}}')"
+        if [ -n "$line" ] && [ -x "$line" ]; then
+            printf '%s\n' "$line"
+            return 0
+        fi
+    fi
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        if [ -n "$wine" ] && [ -x "$wine" ]; then
+            printf '%s\n' "$wine"
+            return 0
+        fi
+    done
+    return 1
+}
+
+home_dirs() {
+    local base="$ROOT/home" name
+    HOMES=()
+    if [ -d "$base" ]; then
+        while IFS= read -r name; do
+            [ -d "$base/$name" ] || continue
+            HOMES+=("$base/$name")
+        done < <(find "$base" -mindepth 1 -maxdepth 1 -xtype d -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+    fi
+    if [ -d "$ROOT/etc/skel" ]; then
+        HOMES+=("$ROOT/etc/skel")
+    fi
+    return 0
+}
+
+find_prefixes() {
+    local home prefix
+    PREFIX_LINES=()
+    for home in "${HOMES[@]}"; do
+        case "$home" in
+            */etc/skel) continue ;;
+        esac
+        while IFS= read -r prefix; do
+            [ -d "$prefix" ] || continue
+            if [ -f "$prefix/system.reg" ] && [ -d "$prefix/drive_c" ]; then
+                PREFIX_LINES+=("$home|$prefix")
+            fi
+        done < <(find "$home" -mindepth 1 -maxdepth 1 -name '.wine*' -xtype d -printf '%p\n' 2>/dev/null | LC_ALL=C sort)
+    done
+    return 0
+}
+
+mono_installed() {
+    local prefix="$1" mono="$1/drive_c/windows/mono"
+    [ -d "$mono" ] && [ -n "$(ls -A "$mono" 2>/dev/null)" ]
+}
+
+prefix_arch() {
+    local reg="$1/system.reg"
+    [ -f "$reg" ] || return 0
+    head -c 4096 "$reg" 2>/dev/null | tr -d '\r' | \
+        grep -m1 -E '^#arch=(win32|win64)[[:space:]]*$' | cut -d= -f2 | tr -d '[:space:]'
+    return 0
+}
+
+wine_supports_win32() {
+    local wine="$1" root folder
+    [ -n "$wine" ] || return 1
+    root="$(dirname "$(dirname "$wine")")"
+    folder="$root/lib/wine/i386-unix"
+    [ -d "$folder" ] && [ -n "$(ls -A "$folder" 2>/dev/null)" ]
+}
+
+win32_wine_available() {
+    local default_wine="${1:-}" rt root wine mono sha msi url cache_file
+    local -a wines=()
+    [ -n "$default_wine" ] && wines+=("$default_wine")
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        wines+=("$wine")
+    done
+    for wine in "${wines[@]}"; do
+        if [ -n "$wine" ] && [ -x "$wine" ] && wine_supports_win32 "$wine"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+prefix_skipped() {
+    local prefix="$1" default_wine="${2:-}"
+    [ "$(prefix_arch "$prefix")" = "win32" ] || return 1
+    if win32_wine_available "$default_wine"; then
         return 1
-    message = "Wine Mono is ready for all Wine installs and prefixes."
-    if not auto:
-        for home, prefix in skipped:
-            print("Legacy 32-bit Wine prefix skipped: %s "
-                  "(32-bit apps use the shared 64-bit profile)." % prefix)
-        print(message)
-    log(message)
+    fi
     return 0
+}
 
-
-def main(argv):
-    root = ROOT
-    mode = "fix"
-    for arg in argv:
-        if arg in ("status", "--status"):
-            mode = "status"
-        elif arg in ("--auto", "auto"):
-            mode = "auto"
-        elif arg in ("fix", "--fix", "install"):
-            mode = "fix"
-        elif arg in ("-h", "--help"):
-            print("Usage: sabyos-wine-dotnet [status|fix|--auto]")
+network_ready() {
+    local host
+    for host in dl.winehq.org winehq.org; do
+        if timeout 5 bash -c "exec 3<>/dev/tcp/$host/443" >/dev/null 2>&1; then
             return 0
-        else:
-            print("Unknown option: " + arg, file=sys.stderr)
-            print("Usage: sabyos-wine-dotnet [status|fix|--auto]", file=sys.stderr)
-            return 2
-    if mode == "status":
-        return cmd_status(root)
-    return cmd_run(root, auto=(mode == "auto"))
+        fi
+    done
+    return 1
+}
 
+wait_for_network() {
+    local max_wait="${1:-90}" deadline now
+    if [ "${SABYOS_WINE_DOTNET_WAIT:-}" = "0" ]; then
+        network_ready
+        return $?
+    fi
+    deadline=$(( $(date +%s) + max_wait ))
+    while :; do
+        if network_ready; then
+            return 0
+        fi
+        now="$(date +%s)"
+        [ "$now" -ge "$deadline" ] && return 1
+        sleep 4
+    done
+}
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+download_file() {
+    local url="$1" out="$2"
+    if command -v curl >/dev/null 2>&1; then
+        rm -f "$out"
+        if timeout 960 curl -fsSL --retry 2 --connect-timeout 15 --max-time 900 \
+                -o "$out" "$url" >/dev/null 2>&1 </dev/null && \
+           [ -f "$out" ] && [ -s "$out" ]; then
+            return 0
+        fi
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        rm -f "$out"
+        if timeout 960 wget -q -T 30 -O "$out" "$url" >/dev/null 2>&1 </dev/null && \
+           [ -f "$out" ] && [ -s "$out" ]; then
+            return 0
+        fi
+    fi
+    rm -f "$out" 2>/dev/null || true
+    return 1
+}
+
+ensure_cached() {
+    local mono="$1" sha="$2" msi="$3" url="$4" dst="$5"
+    local tmp got
+    if file_ok "$dst" "$sha"; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$dst")" 2>/dev/null || true
+    tmp="$dst.part"
+    log "Downloading Wine Mono $mono from $url"
+    if ! download_file "$url" "$tmp"; then
+        log "Download failed for $msi"
+        return 1
+    fi
+    got="$(sha256_file "$tmp")"
+    if [ "$got" != "$sha" ]; then
+        log "SHA-256 mismatch for $msi: got $got, expected $sha"
+        rm -f "$tmp" 2>/dev/null || true
+        return 1
+    fi
+    chmod 644 "$tmp" 2>/dev/null || true
+    if ! mv -f "$tmp" "$dst" 2>/dev/null; then
+        log "Could not save $dst: cannot rename file"
+        return 1
+    fi
+    log "Wine Mono $mono saved to $dst"
+    return 0
+}
+
+install_home_msi() {
+    local home="$1" sha="$2" msi="$3" src="$4"
+    local dst_dir dst tmp st_uid st_gid
+    dst_dir="$home/.cache/wine"
+    dst="$dst_dir/$msi"
+    if file_ok "$dst" "$sha"; then
+        return 0
+    fi
+    if ! file_ok "$src" "$sha"; then
+        return 1
+    fi
+    if ! mkdir -p "$dst_dir" 2>/dev/null; then
+        log "Could not copy $msi to $home: cannot create directory"
+        return 1
+    fi
+    tmp="$dst.sabyos-tmp"
+    if ! cp -f "$src" "$tmp" 2>/dev/null; then
+        log "Could not copy $msi to $home: cannot copy file"
+        return 1
+    fi
+    chmod 644 "$tmp" 2>/dev/null || true
+    if [ "$(id -u)" = "0" ]; then
+        st_uid="$(stat -c %u "$home" 2>/dev/null || echo 0)"
+        st_gid="$(stat -c %g "$home" 2>/dev/null || echo 0)"
+        if [ "$st_uid" != "0" ]; then
+            chown "$st_uid:$st_gid" "$home/.cache" "$dst_dir" "$tmp" 2>/dev/null || true
+        fi
+    fi
+    if ! mv -f "$tmp" "$dst" 2>/dev/null; then
+        log "Could not copy $msi to $home: cannot rename file"
+        return 1
+    fi
+    return 0
+}
+
+wine_candidates() {
+    local prefix="$1" default_wine="${2:-}" need_win32=0
+    local rt root wine mono sha msi url cache_file
+    local -a cands=()
+    [ "$(prefix_arch "$prefix")" = "win32" ] && need_win32=1
+    _wc_add() {
+        local path="${1:-}"
+        [ -n "$path" ] || return 0
+        [ -x "$path" ] || return 0
+        if [ "$need_win32" = "1" ] && ! wine_supports_win32 "$path"; then
+            return 0
+        fi
+        local c
+        for c in "${cands[@]}"; do
+            [ "$c" = "$path" ] && return 0
+        done
+        cands+=("$path")
+    }
+    case "$(basename "$prefix")" in
+        *sabywine*) _wc_add "$ROOT/opt/sabyos-wine/bin/wine" ;;
+    esac
+    _wc_add "$default_wine"
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        if file_ok "$cache_file" "$sha"; then
+            _wc_add "$wine"
+        fi
+    done
+    for wine in "${cands[@]}"; do
+        printf '%s\n' "$wine"
+    done
+    return 0
+}
+
+update_prefix() {
+    local home="$1" prefix="$2" default_wine="${3:-}"
+    local euid st_uid wine wine_root wineboot user runuser rc
+    local -a cands=() cmd=()
+    mono_installed "$prefix" && return 0
+    if prefix_skipped "$prefix" "$default_wine"; then
+        log "Wine Mono: skipping legacy 32-bit prefix $prefix (current Wine runs 32-bit apps in the shared 64-bit profile)."
+        return 2
+    fi
+    [ -e "$prefix" ] || return 0
+    euid="$(id -u)"
+    st_uid="$(stat -c %u "$prefix" 2>/dev/null)" || return 0
+    if [ "$euid" != "0" ] && [ "$st_uid" != "$euid" ]; then
+        log "Skip prefix owned by another user: $prefix"
+        return 1
+    fi
+    mapfile -t cands < <(wine_candidates "$prefix" "$default_wine")
+    if [ "${#cands[@]}" -eq 0 ] || [ -z "${cands[0]:-}" ]; then
+        log "No Wine binary found for prefix $prefix"
+        return 1
+    fi
+    for wine in "${cands[@]}"; do
+        [ -n "$wine" ] || continue
+        wine_root="$(dirname "$(dirname "$wine")")"
+        wineboot="$wine_root/bin/wineboot"
+        if [ -x "$wineboot" ]; then
+            cmd=("$wineboot" -u)
+        else
+            cmd=("$wine" wineboot -u)
+        fi
+        log "Wine Mono: updating prefix $prefix with $wine"
+        if [ "$euid" = "0" ] && [ "$st_uid" != "0" ]; then
+            user="$(getent passwd "$st_uid" 2>/dev/null | cut -d: -f1)"
+            if [ -z "$user" ]; then
+                log "Skip prefix (no user for uid $st_uid): $prefix"
+                return 1
+            fi
+            runuser="$(command -v runuser 2>/dev/null || printf '%s' /usr/sbin/runuser)"
+            (
+                cd "$home" 2>/dev/null || cd /
+                timeout 300 "$runuser" -u "$user" -- env "HOME=$home" \
+                    "WINEPREFIX=$prefix" "WINEDLLOVERRIDES=mshtml=" "WINEDEBUG=-all" \
+                    "PATH=/usr/local/bin:/usr/bin:/bin" "LANG=C" "LC_ALL=C" \
+                    "${cmd[@]}" >/dev/null 2>&1 </dev/null
+            )
+            rc=$?
+        else
+            (
+                cd "$home" 2>/dev/null || cd /
+                env HOME="$home" WINEPREFIX="$prefix" WINEDLLOVERRIDES="mshtml=" \
+                    WINEDEBUG="-all" PATH=/usr/local/bin:/usr/bin:/bin LANG=C LC_ALL=C \
+                    timeout 300 "${cmd[@]}" >/dev/null 2>&1 </dev/null
+            )
+            rc=$?
+        fi
+        if [ "$rc" -eq 124 ]; then
+            log "Timeout updating prefix $prefix"
+            continue
+        fi
+        if mono_installed "$prefix"; then
+            log "Wine Mono installed in $prefix"
+            return 0
+        fi
+    done
+    log "Wine Mono was not installed in $prefix"
+    return 1
+}
+
+collect_state() {
+    discover_runtimes "$ROOT"
+    home_dirs
+    find_prefixes
+}
+
+cmd_status() {
+    local rt root wine mono sha msi url cache_file default_wine tmp home prefix arch path
+    local cached mono_ok skipped
+    local i n
+    local -a missing=()
+    collect_state
+    default_wine="$(selected_wine 2>/dev/null)" || default_wine=""
+    printf '{\n'
+    printf '  "cache": "%s",\n' "$(json_escape "$CACHE_DIR")"
+    printf '  "log": "%s",\n' "$(json_escape "$LOG")"
+    printf '  "runtimes": '
+    if [ "${#RT_LINES[@]}" -eq 0 ]; then
+        printf '[],\n'
+    else
+        printf '[\n'
+        i=0
+        n=${#RT_LINES[@]}
+        for rt in "${RT_LINES[@]}"; do
+            IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+            cached=false
+            file_ok "$cache_file" "$sha" && cached=true
+            printf '    {\n'
+            printf '      "root": "%s",\n' "$(json_escape "$root")"
+            printf '      "mono": "%s",\n' "$(json_escape "$mono")"
+            printf '      "sha256": "%s",\n' "$(json_escape "$sha")"
+            printf '      "msi": "%s",\n' "$(json_escape "$msi")"
+            printf '      "url": "%s",\n' "$(json_escape "$url")"
+            printf '      "cache_file": "%s",\n' "$(json_escape "$cache_file")"
+            printf '      "cached": %s\n' "$cached"
+            i=$((i + 1))
+            if [ "$i" -lt "$n" ]; then printf '    },\n'; else printf '    }\n'; fi
+        done
+        printf '  ],\n'
+    fi
+    printf '  "prefixes": '
+    if [ "${#PREFIX_LINES[@]}" -eq 0 ]; then
+        printf '[],\n'
+    else
+        printf '[\n'
+        i=0
+        n=${#PREFIX_LINES[@]}
+        for tmp in "${PREFIX_LINES[@]}"; do
+            IFS='|' read -r home prefix <<<"$tmp"
+            arch="$(prefix_arch "$prefix")"
+            [ -n "$arch" ] || arch="unknown"
+            mono_ok=false
+            mono_installed "$prefix" && mono_ok=true
+            skipped=false
+            prefix_skipped "$prefix" "$default_wine" && skipped=true
+            printf '    {\n'
+            printf '      "home": "%s",\n' "$(json_escape "$home")"
+            printf '      "path": "%s",\n' "$(json_escape "$prefix")"
+            printf '      "arch": "%s",\n' "$(json_escape "$arch")"
+            printf '      "mono": %s,\n' "$mono_ok"
+            printf '      "skipped": %s\n' "$skipped"
+            i=$((i + 1))
+            if [ "$i" -lt "$n" ]; then printf '    },\n'; else printf '    }\n'; fi
+        done
+        printf '  ],\n'
+    fi
+    for home in "${HOMES[@]}"; do
+        for rt in "${RT_LINES[@]}"; do
+            IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+            path="$home/.cache/wine/$msi"
+            if ! file_ok "$path" "$sha"; then
+                missing+=("$path")
+            fi
+        done
+    done
+    printf '  "homes_missing_msi": '
+    if [ "${#missing[@]}" -eq 0 ]; then
+        printf '[]\n'
+    else
+        printf '[\n'
+        i=0
+        n=${#missing[@]}
+        for path in "${missing[@]}"; do
+            i=$((i + 1))
+            if [ "$i" -lt "$n" ]; then
+                printf '    "%s",\n' "$(json_escape "$path")"
+            else
+                printf '    "%s"\n' "$(json_escape "$path")"
+            fi
+        done
+        printf '  ]\n'
+    fi
+    printf '}\n'
+    return 0
+}
+
+# Silent readiness check (same rules as cmd_status): at least one runtime
+# with a verified cached MSI, a valid MSI in every home cache, and every
+# prefix either has Wine Mono or is skipped as a legacy 32-bit prefix.
+cmd_ready() {
+    local rt root wine mono sha msi url cache_file home prefix tmp default_wine
+    collect_state
+    [ "${#RT_LINES[@]}" -gt 0 ] || return 1
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        file_ok "$cache_file" "$sha" || return 1
+    done
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        for home in "${HOMES[@]}"; do
+            file_ok "$home/.cache/wine/$msi" "$sha" || return 1
+        done
+    done
+    default_wine="$(selected_wine 2>/dev/null)" || default_wine=""
+    for tmp in "${PREFIX_LINES[@]}"; do
+        IFS='|' read -r home prefix <<<"$tmp"
+        if mono_installed "$prefix"; then
+            continue
+        fi
+        if prefix_skipped "$prefix" "$default_wine"; then
+            continue
+        fi
+        return 1
+    done
+    return 0
+}
+
+cmd_run() {
+    local auto="$1" default_wine="" failed=0 any_cached=0 home_missing=0 urc=0
+    local rt root wine mono sha msi url cache_file tmp home prefix message
+    local -a cache_missing=() pending=() skipped=()
+    collect_state
+    if [ "${#RT_LINES[@]}" -eq 0 ]; then
+        if [ "$auto" != "1" ]; then
+            printf 'No Wine install found. Nothing to do.\n'
+        fi
+        log "No Wine install found; nothing to do."
+        return 0
+    fi
+    default_wine="$(selected_wine 2>/dev/null)" || default_wine=""
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        if ! file_ok "$cache_file" "$sha"; then
+            cache_missing+=("$rt")
+        fi
+    done
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        for home in "${HOMES[@]}"; do
+            if ! file_ok "$home/.cache/wine/$msi" "$sha"; then
+                home_missing=1
+                break
+            fi
+        done
+        [ "$home_missing" = "1" ] && break
+    done
+    for tmp in "${PREFIX_LINES[@]}"; do
+        IFS='|' read -r home prefix <<<"$tmp"
+        if mono_installed "$prefix"; then
+            continue
+        fi
+        if prefix_skipped "$prefix" "$default_wine"; then
+            skipped+=("$tmp")
+        else
+            pending+=("$tmp")
+        fi
+    done
+    for tmp in "${skipped[@]}"; do
+        IFS='|' read -r home prefix <<<"$tmp"
+        log "Wine Mono: skipping legacy 32-bit prefix $prefix (current Wine runs 32-bit apps in the shared 64-bit profile)."
+    done
+    if [ "${#cache_missing[@]}" -eq 0 ] && [ "$home_missing" = "0" ] && [ "${#pending[@]}" -eq 0 ]; then
+        if [ "$auto" != "1" ]; then
+            for tmp in "${skipped[@]}"; do
+                IFS='|' read -r home prefix <<<"$tmp"
+                printf 'Legacy 32-bit Wine prefix skipped: %s (32-bit apps use the shared 64-bit profile).\n' "$prefix"
+            done
+            printf 'Wine Mono is ready for all Wine installs and prefixes.\n'
+        fi
+        return 0
+    fi
+    if [ "${#cache_missing[@]}" -gt 0 ]; then
+        if [ "$auto" = "1" ]; then
+            wait_for_network 90 || true
+        else
+            wait_for_network 60 || true
+        fi
+        for rt in "${cache_missing[@]}"; do
+            IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+            ensure_cached "$mono" "$sha" "$msi" "$url" "$cache_file" || failed=1
+        done
+    fi
+    for rt in "${RT_LINES[@]}"; do
+        IFS='|' read -r root wine mono sha msi url cache_file <<<"$rt"
+        if ! file_ok "$cache_file" "$sha"; then
+            failed=1
+            continue
+        fi
+        any_cached=1
+        for home in "${HOMES[@]}"; do
+            if ! install_home_msi "$home" "$sha" "$msi" "$cache_file"; then
+                failed=1
+                log "Could not copy $msi to $home"
+            fi
+        done
+    done
+    if [ "${#pending[@]}" -gt 0 ] && [ "$any_cached" != "1" ]; then
+        log "No cached Wine Mono MSI; prefixes wait for the next try."
+        failed=1
+    elif [ "${#pending[@]}" -gt 0 ]; then
+        for tmp in "${pending[@]}"; do
+            IFS='|' read -r home prefix <<<"$tmp"
+            update_prefix "$home" "$prefix" "$default_wine"
+            urc=$?
+            if [ "$urc" -eq 1 ]; then
+                failed=1
+            fi
+        done
+    fi
+    if [ "$failed" != "0" ]; then
+        if [ "$auto" = "1" ]; then
+            log "Wine Mono setup is not complete; it will try again at the next boot."
+            return 0
+        fi
+        printf 'Wine Mono setup is not complete. See %s\n' "$LOG" >&2
+        return 1
+    fi
+    message="Wine Mono is ready for all Wine installs and prefixes."
+    if [ "$auto" != "1" ]; then
+        for tmp in "${skipped[@]}"; do
+            IFS='|' read -r home prefix <<<"$tmp"
+            printf 'Legacy 32-bit Wine prefix skipped: %s (32-bit apps use the shared 64-bit profile).\n' "$prefix"
+        done
+        printf '%s\n' "$message"
+    fi
+    log "$message"
+    return 0
+}
+
+main() {
+    local mode="fix" arg
+    for arg in "$@"; do
+        case "$arg" in
+            status|--status) mode="status" ;;
+            ready|--ready) mode="ready" ;;
+            --auto|auto) mode="auto" ;;
+            fix|--fix|install) mode="fix" ;;
+            -h|--help)
+                printf 'Usage: sabyos-wine-dotnet [status|ready|fix|--auto]\n'
+                return 0
+                ;;
+            *)
+                printf 'Unknown option: %s\n' "$arg" >&2
+                printf 'Usage: sabyos-wine-dotnet [status|ready|fix|--auto]\n' >&2
+                return 2
+                ;;
+        esac
+    done
+    if [ "$mode" = "status" ]; then
+        cmd_status
+        return $?
+    fi
+    if [ "$mode" = "ready" ]; then
+        cmd_ready
+        return $?
+    fi
+    if [ "$mode" = "auto" ]; then
+        cmd_run 1
+    else
+        cmd_run 0
+    fi
+}
+
+main "$@"
