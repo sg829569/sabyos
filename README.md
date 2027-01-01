@@ -315,6 +315,43 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 65 (sabyOS 1.6.0.64):** **Sound volume persists, the lock screen
+accepts the keyboard, Bluetooth support installs, Steam Games passes the
+Steam environment, and Plug and Play has a Linux driver fallback.**
+
+- **Sound volume.** `sabyos-audio-user` saves the output volume and mute
+  state in `~/.local/state/sabyos/audio-volume.conf`, restores it at login
+  instead of forcing 80%, and saves changes with a small `pactl subscribe`
+  watcher. `sabyos-audio-user --save` saves at once. `sabyos-audio-init`
+  restores the saved ALSA mixer state when it exists and sets 85% only on
+  first boot.
+- **KDE lock screen typing.** The screensaver no longer calls
+  `grabKeyboard()`, and the screensaver daemon does not show or keep the
+  screensaver while a desktop lock screen is active. `sabyos-installed-fix`
+  removes the focus-blocking `visible: opacity > 0` / `enabled: visible`
+  lines from Breeze `LockScreenUi.qml` (backup `.sabyos-orig`), the KDE bug
+  439604 / 450753 fix, so the password field gets keyboard focus.
+- **Bluetooth helper install.** `sabyos-bluetooth` checks for
+  `bluedevil-wizard` or `kcm_bluetooth.so` instead of accepting any
+  `systemsettings`, installs missing `bluez` and `bluedevil` together, runs
+  `dpkg --configure -a` and apt with `APT::Sandbox::User=root`,
+  `DPkg::Lock::Timeout=180` and `Dpkg::Options` force-confdef/force-confold,
+  shows apt errors, and the Bluetooth app installs missing support on open.
+- **Steam Games (no Steam needed).** Proton and runtime starts now set
+  `STEAM_COMPAT_APP_ID`, `STEAM_COMPAT_PROTON`, `STEAM_COMPAT_TOOL_PATHS`,
+  `STEAM_COMPAT_MOUNTS` and `STEAM_COMPAT_SHADER_PATH`, so the Steam Linux
+  Runtime mounts Proton and the game library. The wrapper logs the exit code;
+  sabyOS Report adds `steam-free.log`, UE4SS state and LOCKDOWN Protocol
+  Saved/Logs and crash folder. Steam DRM/online games still need Steam.
+- **Plug and Play fallback.** Windows `.sys`/`.inf` drivers cannot load in
+  Linux, so sabyOS keeps Linux drivers. Plug and Play installs missing
+  drivers with `--no-upgrade`, saves the newly added Linux package names in
+  `/var/lib/sabyos/pnp-driver-backup.txt`, and the new `sabyos-pnp rollback`
+  command and **Remove added drivers** button remove only those packages to
+  fall back to the earlier Linux drivers (rebuilt `sabyos-pnp` 301,928 B).
+- Not verified on the laptop hardware. Checked with host tests and fake tools
+  only.
+
 **Hotfix 64 (sabyOS 1.6.0.63):** **New `winver` command and About dialog,
 like Windows 11.**
 

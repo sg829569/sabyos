@@ -23,7 +23,7 @@
 # SABYOS_ROOT and SABYOS_BLUETOOTH_SYSFS are used by host tests only.
 set -u
 
-VERSION="1.6.0.62"
+VERSION="1.6.0.64"
 PREFIX="${SABYOS_ROOT:-}"
 SYSFS="${SABYOS_BLUETOOTH_SYSFS:-/sys/class/bluetooth}"
 ADMIN_HELPER="/usr/local/bin/sabyos-admin-run"
@@ -161,6 +161,21 @@ rfkill_blocked() {
     printf '%s\n' "$OUT" | grep -q 'Soft blocked: yes'
 }
 
+kcm_bluetooth_available() {
+    # The System Settings Bluetooth module is part of the bluedevil package.
+    # systemsettings alone can open without it, so check the module file.
+    for _p in \
+        /usr/lib/x86_64-linux-gnu/qt5/plugins/plasma/kcms/systemsettings/kcm_bluetooth.so \
+        /usr/lib/qt5/plugins/plasma/kcms/systemsettings/kcm_bluetooth.so \
+        /usr/lib/x86_64-linux-gnu/qt5/plugins/kcm_bluetooth.so \
+        /usr/lib/qt5/plugins/kcm_bluetooth.so; do
+        if [ -f "${PREFIX}${_p}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 find_gui_tool() {
     GUI_BIN=""
     GUI_EXTRA=""
@@ -172,7 +187,7 @@ find_gui_tool() {
             return 0
         fi
     done
-    if _p=$(which_cmd systemsettings); then
+    if kcm_bluetooth_available && _p=$(which_cmd systemsettings); then
         GUI_BIN="$_p"
         GUI_EXTRA="kcm_bluetooth"
         GUI_NAME="systemsettings"
@@ -375,33 +390,46 @@ cmd_install_support() {
             printf 'apt-get was not found. Install these packages: %s\n' "$_pkgs"
             return 1
         fi
+        _dpkg=$(which_cmd dpkg || true)
+        if [ -n "$_dpkg" ] && command -v timeout >/dev/null 2>&1; then
+            timeout 60 "$_dpkg" --configure -a >/dev/null 2>&1 || true
+        fi
+        _apt_opts="-o APT::Sandbox::User=root -o DPkg::Lock::Timeout=180"
+        _dpkg_opts="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+        _upd_out=""
+        _upd_rc=0
         if command -v timeout >/dev/null 2>&1; then
-            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 90 "$_apt" update \
-                -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-                -o Acquire::Retries=1 2>&1 </dev/null)
-            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 300 "$_apt" -y --no-install-recommends \
-                -o APT::Sandbox::User=root install $_pkgs 2>&1 </dev/null)
+            _upd_out=$(DEBIAN_FRONTEND=noninteractive timeout 180 "$_apt" update \
+                $_apt_opts -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+                -o Acquire::Retries=2 2>&1 </dev/null)
+            _upd_rc=$?
+            OUT=$(DEBIAN_FRONTEND=noninteractive timeout 420 "$_apt" -y --no-install-recommends \
+                $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
             RC=$?
         else
-            OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" update \
-                -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-                -o Acquire::Retries=1 2>&1 </dev/null)
+            _upd_out=$(DEBIAN_FRONTEND=noninteractive "$_apt" update \
+                $_apt_opts -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+                -o Acquire::Retries=2 2>&1 </dev/null)
+            _upd_rc=$?
             OUT=$(DEBIAN_FRONTEND=noninteractive "$_apt" -y --no-install-recommends \
-                -o APT::Sandbox::User=root install $_pkgs 2>&1 </dev/null)
+                $_apt_opts $_dpkg_opts install $_pkgs 2>&1 </dev/null)
             RC=$?
         fi
         if [ "$RC" != "0" ]; then
+            if [ "$_upd_rc" != "0" ]; then
+                printf 'Could not update the package lists:\n'
+                printf '%s\n' "$_upd_out" | tail -n 8
+            fi
             printf '%s\n' "$OUT" | tail -n 20
             printf 'Could not install Bluetooth support. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
             return 1
         fi
         collect_missing
-        case " $MISSING " in
-            *" bluez "*)
-                printf 'BlueZ is still missing. Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
-                return 1
-                ;;
-        esac
+        if [ -n "$MISSING" ]; then
+            printf 'Bluetooth support is still incomplete (missing: %s).\n' "$(printf '%s' "$MISSING" | sed 's/ /, /g')"
+            printf 'Connect the computer to the Internet (Wi-Fi or Ethernet) and try again.\n'
+            return 1
+        fi
     else
         printf 'Bluetooth support is already installed.\n'
     fi
@@ -413,17 +441,15 @@ cmd_install_support() {
 cmd_gui() {
     collect_missing
     case " $MISSING " in
-        *" bluez "*)
+        *" bluez "*|*" bluedevil "*)
             admin_run install-support || true
             collect_missing
-            case " $MISSING " in
-                *" bluez "*)
-                    message_box "Bluetooth" "Bluetooth support is not installed.
+            if [ -n "$MISSING" ]; then
+                message_box "Bluetooth" "Bluetooth support is not installed.
 
 Open sabyOS Settings > Bluetooth and click Install Bluetooth support (needs Internet)."
-                    return 1
-                    ;;
-            esac
+                return 1
+            fi
             ;;
     esac
     collect_adapters

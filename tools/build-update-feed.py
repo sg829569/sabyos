@@ -1562,6 +1562,27 @@ HOTFIX64 = (
     "version 1.6.0.63."
 )
 
+HOTFIX65 = (
+    "Hotfix 65 (sabyOS 1.6.0.64): sound volume and mute state are saved in "
+    "~/.local/state/sabyos/audio-volume.conf and restored at login (no more "
+    "forced 80%); sabyos-audio-init keeps the saved ALSA mixer state; the "
+    "screensaver no longer grabs the keyboard or covers the lock screen and "
+    "sabyos-installed-fix patches Breeze LockScreenUi.qml (KDE bug 439604 / "
+    "450753) so the password box gets keyboard focus; Bluetooth helper "
+    "install checks bluedevil/kcm_bluetooth.so, installs bluez and bluedevil "
+    "with apt lock timeout and Dpkg options, shows errors and the Bluetooth "
+    "app installs missing support on open; Steam Games sets "
+    "STEAM_COMPAT_APP_ID, STEAM_COMPAT_PROTON, STEAM_COMPAT_TOOL_PATHS, "
+    "STEAM_COMPAT_MOUNTS and STEAM_COMPAT_SHADER_PATH for Proton runtime "
+    "starts, logs the game exit code, and sabyOS Report shows steam-free.log, "
+    "UE4SS state and LOCKDOWN Protocol logs/crashes; Plug and Play installs "
+    "Linux drivers with --no-upgrade, saves newly added packages in "
+    "/var/lib/sabyos/pnp-driver-backup.txt and adds sabyos-pnp rollback and "
+    "Remove added drivers (Windows .sys/.inf drivers cannot run on Linux). "
+    "Stable and beta update feeds and /etc/sabyos-release are version "
+    "1.6.0.64."
+)
+
 NOTES = (
     "sabyOS 1.6.0 Green Bloom: new Recovery boot menu (live ISO GRUB/ISOLINUX "
     "and installed GRUB entry) that starts with sabyos.recovery=1 and opens "
@@ -1592,7 +1613,7 @@ NOTES = (
     "login screen, pink Plymouth boot splash, pink neofetch art and pink sabyOS "
     "apps (Settings, Store, Update, Task Manager, Screensaver, Storage, error "
     "dialog and desktop version badge). Both themes work on KDE Plasma and LXDE "
-    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + HOTFIX63 + HOTFIX64 + " Includes "
+    "and apply to the login screen, boot splash and every user." + HOTFIX4 + HOTFIX5 + HOTFIX6 + HOTFIX7 + HOTFIX8 + HOTFIX9 + HOTFIX10 + HOTFIX11 + HOTFIX12 + HOTFIX13 + HOTFIX14 + HOTFIX15 + HOTFIX16 + HOTFIX17 + HOTFIX18 + HOTFIX19 + HOTFIX20 + HOTFIX21 + HOTFIX22 + HOTFIX23 + HOTFIX24 + HOTFIX25 + HOTFIX26 + HOTFIX27 + HOTFIX28 + HOTFIX29 + HOTFIX30 + HOTFIX31 + HOTFIX32 + HOTFIX33 + HOTFIX34 + HOTFIX35 + HOTFIX36 + HOTFIX37 + HOTFIX38 + HOTFIX39 + HOTFIX40 + HOTFIX41 + HOTFIX42 + HOTFIX43 + HOTFIX44 + HOTFIX45 + HOTFIX46 + HOTFIX47 + HOTFIX48 + HOTFIX49 + HOTFIX50 + HOTFIX51 + HOTFIX52 + HOTFIX53 + HOTFIX54 + HOTFIX55 + HOTFIX56 + HOTFIX57 + HOTFIX58 + HOTFIX59 + HOTFIX60 + HOTFIX61 + HOTFIX62 + HOTFIX63 + HOTFIX64 + HOTFIX65 + " Includes "
     "all 1.5.1 and earlier features."
 )
 
@@ -1636,7 +1657,7 @@ def build_channel(channel, notes):
     out_dir = os.path.join(UPDATES, channel)
     files_dir = os.path.join(out_dir, "files")
     manifest_path = os.path.join(out_dir, "manifest.json")
-    version = "1.6.0.63"
+    version = "1.6.0.64"
     codename = "Green Bloom"
     released = "2027-01-01"
     if os.path.isdir(files_dir):

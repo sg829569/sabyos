@@ -12,6 +12,8 @@
 //   sabyos-pnp boot      fast boot-time detection and module loading (no network)
 //   sabyos-pnp online    install missing packages after the network is up
 //   sabyos-pnp fix       install missing packages now (needs root)
+//   sabyos-pnp rollback  remove the Linux drivers added by Plug and Play
+//                        (fallback to the drivers that worked before)
 //   sabyos-pnp detect    print specs and driver status
 //   sabyos-pnp gui       open the Plug and Play screen (live boot autostart)
 //   sabyos-pnp --screenshot FILE   render the GUI to a PNG and exit (test)
@@ -377,6 +379,78 @@ static Info detect(bool loadModules, bool doLog) {
     return info;
 }
 
+static QString driverBackupPath(const QString &root) {
+    return root + "var/lib/sabyos/pnp-driver-backup.txt";
+}
+
+static QStringList readDriverBackup(const QString &root) {
+    QStringList pkgs;
+    QFile f(driverBackupPath(root));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return pkgs;
+    for (const QString &line : QString::fromUtf8(f.readAll()).split('\n')) {
+        const QString s = line.trimmed();
+        if (s.isEmpty() || s.startsWith('#')) continue;
+        if (!pkgs.contains(s)) pkgs << s;
+    }
+    pkgs.sort();
+    return pkgs;
+}
+
+static void writeDriverBackup(const QString &root, const QStringList &pkgs) {
+    const QString path = driverBackupPath(root);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return;
+    QString text = QStringLiteral("# sabyOS Plug and Play driver backup (Hotfix 65)\n"
+                                  "# These Linux drivers were added by Plug and Play.\n"
+                                  "# sabyos-pnp rollback removes them and keeps the old drivers.\n");
+    for (const QString &p : pkgs) text += p + '\n';
+    f.write(text.toUtf8());
+    f.close();
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup
+                                | QFile::ReadOther);
+}
+
+static int cmdRollback() {
+    const QString root = rootDir();
+    const QStringList pkgs = readDriverBackup(root);
+    QTextStream out(stdout);
+    if (pkgs.isEmpty()) {
+        out << "No Plug and Play driver backup was found. Nothing to remove.\n";
+        return 0;
+    }
+    out << "Removing Linux drivers added by Plug and Play: " << pkgs.join(" ") << "\n";
+    out.flush();
+    appendLog(root, "rollback requested: " + pkgs.join(" "));
+    if (qEnvironmentVariable("SABYOS_PNP_NOAPT") == "1") {
+        out << "SABYOS_PNP_NOAPT=1: package manager skipped.\n";
+        return 0;
+    }
+    QString ignored = runCmdStream({"apt-get", "-o", "DPkg::Lock::Timeout=120", "update"}, 300000);
+    Q_UNUSED(ignored);
+    QStringList aptArgs = {"-y", "--no-install-recommends", "--no-remove",
+                           "-o", "APT::Sandbox::User=root",
+                           "-o", "DPkg::Lock::Timeout=120", "remove"};
+    aptArgs += pkgs;
+    QStringList aptCmd = {"apt-get"};
+    aptCmd += aptArgs;
+    out << runCmdStream(aptCmd, 600000);
+    QStringList left;
+    for (const QString &pkg : pkgs) {
+        QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
+        if (st.contains("install ok installed")) left.append(pkg);
+    }
+    if (!left.isEmpty()) {
+        out << "Could not remove: " << left.join(", ") << "\n";
+        appendLog(root, "rollback failed: " + left.join(","));
+        return 1;
+    }
+    QFile::remove(driverBackupPath(root));
+    out << "Removed the added Linux drivers. Reboot to use the previous drivers.\n";
+    appendLog(root, "rollback finished: removed " + pkgs.join(" "));
+    return 0;
+}
+
 static QStringList installMissing(const Info &info, QString *output) {
     QStringList failed;
     if ((info.missing.isEmpty() && info.reinstall.isEmpty()) ||
@@ -395,6 +469,7 @@ static QStringList installMissing(const Info &info, QString *output) {
         QStringList args = {"-y", "--no-install-recommends", "-o", "APT::Sandbox::User=root",
                             "-o", "DPkg::Lock::Timeout=120"};
         if (reinstall) args << "--reinstall";
+        else args << "--no-upgrade";
         args << "install" << pkgs;
         QStringList aptCmd = {"apt-get"};
         aptCmd += args;
@@ -402,14 +477,23 @@ static QStringList installMissing(const Info &info, QString *output) {
     };
     runApt(info.missing, false);
     runApt(info.reinstall, true);
+    QStringList added;
     for (const QString &pkg : info.missing) {
         QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
         if (!st.contains("install ok installed")) failed.append(pkg);
+        else added.append(pkg);
     }
     for (const QString &pkg : info.reinstall) {
         QString st = runCmd({"dpkg-query", "-W", "-f=${Status}", pkg}, 10000);
         if (!st.contains("install ok installed") || !firmwareFilesComplete(root, pkg))
             failed.append(pkg);
+    }
+    if (!added.isEmpty()) {
+        QStringList backup = readDriverBackup(root);
+        for (const QString &pkg : added) if (!backup.contains(pkg)) backup << pkg;
+        backup.sort();
+        writeDriverBackup(root, backup);
+        appendLog(root, "driver backup saved: " + backup.join(" "));
     }
     if (output) *output = out;
     appendLog(root, QString("install finished: missing now %1").arg(failed.isEmpty() ? "none" : failed.join(",")));
@@ -437,6 +521,8 @@ static int cmdDetect() {
         out << "  - " << p << " (" << state << ")\n";
     }
     out << "Windows drivers: .sys/.inf files cannot load on Linux; hardware is matched by PCI vendor and class to Linux drivers.\n";
+    const QStringList backup = readDriverBackup(rootDir());
+    out << "Linux driver backup: " << (backup.isEmpty() ? QStringLiteral("none") : backup.join(", ")) << "\n";
     return 0;
 }
 
@@ -549,17 +635,23 @@ public:
         table->setFixedHeight(176);
         dl->addWidget(table);
         auto *winNote = new QLabel(
-            "Windows drivers (.sys / .inf) cannot run in the Linux kernel. sabyOS reads the PCI vendor and class "
-            "of each device and downloads the Linux driver instead, so no laptop or PC model list is needed. "
-            "For Windows games, the Linux graphics driver plus Wine/DXVK is used.");
+            "Windows drivers (.sys / .inf) cannot run in the Linux kernel, so Windows drivers cannot be installed "
+            "in sabyOS. sabyOS reads the PCI vendor and class of each device and downloads the Linux driver "
+            "instead, so no laptop or PC model list is needed. Existing Linux drivers are not upgraded, and if a "
+            "new Linux driver causes a problem, press Remove added drivers to go back. For Windows games, the "
+            "Linux graphics driver plus Wine/DXVK is used.");
         winNote->setObjectName("sub");
         winNote->setWordWrap(true);
         dl->addWidget(winNote);
         auto *btns = new QHBoxLayout();
         installBtn = new QPushButton("Install missing drivers (online)");
+        rollbackBtn = new QPushButton("Remove added drivers");
+        rollbackBtn->setObjectName("ghost");
+        rollbackBtn->setToolTip("Fallback: remove the Linux drivers that Plug and Play added and keep the drivers that worked before.");
         rescanBtn = new QPushButton("Rescan");
         rescanBtn->setObjectName("ghost");
         btns->addWidget(installBtn);
+        btns->addWidget(rollbackBtn);
         btns->addWidget(rescanBtn);
         btns->addStretch(1);
         dl->addLayout(btns);
@@ -577,6 +669,7 @@ public:
 
         QObject::connect(rescanBtn, &QPushButton::clicked, [this] { refresh(); });
         QObject::connect(installBtn, &QPushButton::clicked, [this] { installNow(); });
+        QObject::connect(rollbackBtn, &QPushButton::clicked, [this] { rollbackNow(); });
         refresh();
     }
 
@@ -589,6 +682,7 @@ public:
         scanning = true;
         rescanBtn->setEnabled(false);
         installBtn->setEnabled(false);
+        if (rollbackBtn) rollbackBtn->setEnabled(false);
         status->setText("Checking hardware and driver packages...");
         appendGuiLog(QString("scan started (display=%1 desktop=%2 platform=%3)")
                      .arg(qEnvironmentVariable("DISPLAY", "-"))
@@ -654,6 +748,7 @@ public:
             table->setItem(0, 2, new QTableWidgetItem("All detected hardware uses built-in kernel drivers"));
         }
         installBtn->setEnabled(missingCount > 0);
+        if (rollbackBtn) rollbackBtn->setEnabled(!readDriverBackup(rootDir()).isEmpty());
         if (missingCount == 0 && pkgs.isEmpty())
             status->setText(QString("%1 kernel module(s) are ready. No extra driver package is needed.").arg(i.modules.size()));
         else if (missingCount == 0)
@@ -709,7 +804,54 @@ public:
         }
     }
 
+    void rollbackNow() {
+        if (scanning) return;
+        installBtn->setEnabled(false);
+        rollbackBtn->setEnabled(false);
+        rescanBtn->setEnabled(false);
+        log->appendPlainText("Removing the Linux drivers added by Plug and Play...");
+        appendGuiLog("rollback requested");
+        status->setText("Removing the added Linux drivers and keeping the previous Linux drivers...");
+        QStringList cmd;
+        if (geteuid() == 0) cmd = QStringList{"/usr/local/bin/sabyos-pnp", "rollback"};
+        else if (QFileInfo("/usr/local/bin/sabyos-admin-run").isExecutable())
+            cmd = QStringList{"/usr/local/bin/sabyos-admin-run", "/usr/local/bin/sabyos-pnp", "rollback"};
+        else cmd = QStringList{"pkexec", "/usr/local/bin/sabyos-pnp", "rollback"};
+        appendGuiLog("rollback command: " + cmd.join(" "));
+        auto *proc = new QProcess(this);
+        proc->setProcessChannelMode(QProcess::MergedChannels);
+        QObject::connect(proc, &QProcess::readyRead, [this, proc] {
+            QString s = QString::fromLocal8Bit(proc->readAll());
+            for (const QString &ln : s.split('\n')) {
+                if (ln.trimmed().isEmpty()) continue;
+                log->appendPlainText(ln);
+                appendGuiLog("rollback: " + ln.trimmed().left(300));
+            }
+        });
+        QObject::connect(proc, &QProcess::errorOccurred, [this, proc](QProcess::ProcessError err) {
+            appendGuiLog(QString("rollback error %1: %2").arg(int(err)).arg(proc->errorString()));
+            log->appendPlainText("Rollback command error: " + proc->errorString());
+        });
+        QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                         [this, proc](int code, QProcess::ExitStatus) {
+            if (code != 0)
+                log->appendPlainText("Rollback command ended with code " + QString::number(code) + ".");
+            appendGuiLog(QString("rollback finished rc=%1").arg(code));
+            proc->deleteLater();
+            rescanBtn->setEnabled(true);
+            refresh();
+        });
+        proc->start(cmd.first(), cmd.mid(1));
+        if (!proc->waitForStarted(4000)) {
+            appendGuiLog("rollback command could not start: " + cmd.join(" "));
+            log->appendPlainText("Could not start the rollback command.");
+            rescanBtn->setEnabled(true);
+            refresh();
+        }
+    }
+
     QPushButton *installBtn = nullptr;
+    QPushButton *rollbackBtn = nullptr;
     QPushButton *rescanBtn = nullptr;
     bool scanning = false;
     QTableWidget *table = nullptr;
@@ -765,6 +907,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (cmd == "rollback") return cmdRollback();
     if (cmd == "fix") {
         Info i = detect(false, true);
         QString out;
@@ -776,7 +919,7 @@ int main(int argc, char **argv) {
         return failed.isEmpty() ? 0 : 1;
     }
     if (cmd == "detect") return cmdDetect();
-    QTextStream(stdout) << "Usage: sabyos-pnp boot|online|fix|detect|gui\n";
+    QTextStream(stdout) << "Usage: sabyos-pnp boot|online|fix|rollback|detect|gui\n";
     Q_UNUSED(root);
     return 0;
 }

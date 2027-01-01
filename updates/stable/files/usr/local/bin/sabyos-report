@@ -617,6 +617,14 @@ def audio_section():
     if alog:
         lines.append("  /var/lib/sabyos/audio-fix.log (last lines):")
         lines.extend("    " + ln[:220] for ln in tail(alog, 15).splitlines())
+    vol_state = os.path.join(os.path.expanduser("~"), ".local", "state",
+                             "sabyos", "audio-volume.conf")
+    vol_text = read_text(vol_state)
+    if vol_text:
+        lines.append("  saved volume state (Hotfix 65): %s"
+                     % vol_text.replace("\n", " | ")[:200])
+    else:
+        lines.append("  saved volume state: not created yet")
     if which_cmd("systemctl"):
         states = []
         for unit in ("pipewire.service", "pipewire.socket", "pipewire-pulse.service",
@@ -1266,11 +1274,17 @@ def swap_section():
 
 
 def steam_free_section():
-    """Steam Games (no Steam needed) state (Hotfix 60)."""
+    """Steam Games (no Steam needed) state (Hotfix 60, 65)."""
     helper = which_cmd("sabyos-steam-free")
     if not helper:
         return "sabyos-steam-free is not installed (update is old)."
-    return run([helper, "--status"], 20)
+    lines = [run([helper, "--status"], 20)]
+    log = read_text(os.path.join(os.path.expanduser("~"), ".cache", "sabyos",
+                                 "steam-free.log"))
+    if log:
+        lines.append("  steam-free.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(log, 12).splitlines())
+    return "\n".join(lines)
 
 
 def lockdown_section():
@@ -1317,6 +1331,68 @@ def lockdown_section():
     auto = "/etc/xdg/autostart/sabyos-lockdown-watch.desktop"
     lines.append("  watcher autostart: %s" % ("present" if os.path.isfile(auto) else "missing"))
     lines.append("  watcher: %s" % ("present" if os.path.isfile("/usr/local/bin/sabyos-lockdown-watch") else "missing"))
+    # Hotfix 65: show the UE4SS state and the game's own logs. These lines
+    # tell whether the game closed from a mod loader error, a game crash or
+    # the Linux out-of-memory killer.
+    ue4ss = which_cmd("sabyos-lockdown-ue4ss")
+    if ue4ss:
+        _rc, uout = run_full([ue4ss, "status"], 25)
+        try:
+            uinfo = json.loads(uout) if uout else {}
+        except ValueError:
+            uinfo = {}
+        if uinfo:
+            insts = uinfo.get("installs") or []
+            lines.append("  UE4SS: installed=%s installs=%d" % (
+                "yes" if uinfo.get("installed") else "no", len(insts)))
+            for inst in insts[:4]:
+                lines.append("    %s: ue4ss=%s pinned=%s lua_fix=%s off=%s" % (
+                    inst.get("win64", "?"),
+                    "yes" if inst.get("ue4ss") else "no",
+                    "yes" if inst.get("pinned") else "no",
+                    "yes" if inst.get("lua_fix") else "no",
+                    "yes" if inst.get("off") else "no"))
+    # LOCKDOWN Protocol game logs (Saved/Logs) and crash folders under the
+    # Steam compatdata prefix. Only the last few lines of the newest log.
+    home = os.path.expanduser("~")
+    game_logs = []
+    seen = set()
+    for base in (os.path.join(home, ".steam", "steam"),
+                 os.path.join(home, ".local", "share", "Steam"),
+                 os.path.join(home, ".steam", "root")):
+        prefix = os.path.join(base, "steamapps", "compatdata", "2780980", "pfx")
+        pat = os.path.join(prefix, "drive_c", "users", "*", "AppData",
+                           "Local", "LockdownProtocol", "Saved", "Logs", "*.log")
+        for path in glob.glob(pat):
+            real = os.path.realpath(path)
+            if real not in seen:
+                seen.add(real)
+                game_logs.append(path)
+        cpat = os.path.join(prefix, "drive_c", "users", "*", "AppData",
+                            "Local", "LockdownProtocol", "Saved", "Crashes", "*")
+        crash_dirs = [os.path.realpath(p) for p in glob.glob(cpat)]
+        crash_dirs = [p for p in sorted(set(crash_dirs))
+                      if os.path.isdir(p)]
+        if crash_dirs:
+            latest = max(crash_dirs, key=lambda p: os.path.getmtime(p))
+            lines.append("  game crash folder: %s" % latest)
+            try:
+                names = sorted(os.listdir(latest))[:8]
+            except OSError:
+                names = []
+            if names:
+                lines.append("    files: %s" % ", ".join(names))
+    if game_logs:
+        latest = max(game_logs, key=lambda p: os.path.getmtime(p))
+        lines.append("  game log (last lines): %s" % latest)
+        lines.extend("    " + ln[:220]
+                     for ln in tail(read_text(latest), 10).splitlines())
+    else:
+        lines.append("  game log: no LockdownProtocol Saved/Logs file found")
+    sflog = read_text(os.path.join(home, ".cache", "sabyos", "steam-free.log"))
+    if sflog:
+        lines.append("  steam-free.log (last lines):")
+        lines.extend("    " + ln[:220] for ln in tail(sflog, 10).splitlines())
     return "\n".join(lines)
 
 

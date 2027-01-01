@@ -316,7 +316,6 @@ class ScreensaverWindow(QtWidgets.QWidget):
         self.raise_()
         self.activateWindow()
         self.setFocus()
-        try:
-            self.grabKeyboard()
-        except Exception:
-            pass
+        # Hotfix 65: do not grab the keyboard. A keyboard grab kept keys
+        # away from the KDE lock screen, so the password box could not be
+        # typed in. The window closes on its own key and mouse events.

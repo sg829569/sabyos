@@ -6,18 +6,91 @@
 # and Plasma shows "No output or input devices found".
 # Stop and mask the PulseAudio user units, turn off PulseAudio autostart
 # (autospawn), start PipeWire, replace a PulseAudio daemon that won the
-# socket, then set the default sink to unmuted at 80 percent (including
-# when PulseAudio restored a muted state). Hotfix 57.
+# socket, then restore the user's saved output volume and mute state.
+# Hotfix 57. Hotfix 65: the volume is saved in
+# ~/.local/state/sabyos/audio-volume.conf and restored at the next login,
+# so the sound level stays the same after shutdown. Only a user with no
+# saved state gets the 80% startup default.
 set -u
 uid=$(id -u)
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/sabyos"
 mkdir -p "$state" 2>/dev/null || true
 alog="$state/audio-user.log"
+volume_file="$state/audio-volume.conf"
 log() {
     [ -n "${alog:-}" ] || return 0
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$alog" 2>/dev/null || true
 }
+
+save_volume() {
+    command -v pactl >/dev/null 2>&1 || return 0
+    local info sink vol mute_line muted tmp
+    info="$(pactl info 2>/dev/null || true)"
+    sink="$(printf '%s\n' "$info" | sed -n 's/^Default Sink:[[:space:]]*//p' | head -n 1)"
+    vol="$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null \
+        | sed -n 's/.*\/[[:space:]]*\([0-9][0-9]*\)%.*/\1/p' | head -n 1)"
+    [ -n "$vol" ] || return 0
+    mute_line="$(pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null || true)"
+    muted="no"
+    if printf '%s\n' "$mute_line" | grep -qi 'yes'; then
+        muted="yes"
+    fi
+    tmp="$volume_file.tmp.$$"
+    ( umask 077; printf '# sabyOS sound state (Hotfix 65)\nsink=%s\nvolume=%s%%\nmuted=%s\n' \
+        "$sink" "$vol" "$muted" >"$tmp" ) 2>/dev/null || return 0
+    mv -f "$tmp" "$volume_file" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+    log "saved volume ${vol}% muted=$muted"
+}
+
+restore_volume() {
+    local vol="" muted=""
+    if [ -f "$volume_file" ]; then
+        vol="$(sed -n 's/^volume=\([0-9][0-9]*%\)$/\1/p' "$volume_file" 2>/dev/null | head -n 1)"
+        muted="$(sed -n 's/^muted=\(yes\|no\)$/\1/p' "$volume_file" 2>/dev/null | head -n 1)"
+    fi
+    if [ -n "$vol" ]; then
+        log "restoring saved volume $vol (muted=${muted:-no})"
+        pactl set-sink-volume @DEFAULT_SINK@ "$vol" >/dev/null 2>&1 || true
+        if [ "$muted" = yes ]; then
+            pactl set-sink-mute @DEFAULT_SINK@ 1 >/dev/null 2>&1 || true
+        else
+            pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+        fi
+    else
+        # First login (no saved state yet): safe default, then remember it.
+        pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
+        pactl set-sink-volume @DEFAULT_SINK@ 80% >/dev/null 2>&1 || true
+        save_volume
+    fi
+}
+
+start_volume_watch() {
+    [ -z "${SABYOS_AUDIO_NO_WATCH:-}" ] || return 0
+    command -v pactl >/dev/null 2>&1 || return 0
+    if command -v flock >/dev/null 2>&1; then
+        (
+            flock -n 9 || exit 0
+            trap 'save_volume' EXIT
+            save_volume
+            pactl subscribe 2>/dev/null | while IFS= read -r line; do
+                case "$line" in
+                    *"change"*"sink"*|*"change"*"server"*|*"change"*"card"*)
+                        save_volume ;;
+                esac
+            done
+        ) 9>"$state/audio-watch.lock" >/dev/null 2>&1 &
+    fi
+}
+
+# Hotfix 65: save the current volume without changing anything. The logout
+# path and tests can call: sabyos-audio-user --save
+for arg in "$@"; do
+    if [ "$arg" = "--save" ]; then
+        save_volume
+        exit 0
+    fi
+done
 
 # Keep PulseAudio from starting itself (autospawn) when a sound client
 # (Plasma's volume applet) connects before PipeWire is ready.
@@ -129,8 +202,8 @@ if [ -z "$default_sink" ] || [ "$default_sink" = "n/a" ]; then
         pactl set-default-sink "$first_sink" >/dev/null 2>&1 || true
     fi
 fi
-pactl set-sink-mute @DEFAULT_SINK@ 0 >/dev/null 2>&1 || true
-pactl set-sink-volume @DEFAULT_SINK@ 80% >/dev/null 2>&1 || true
+restore_volume
+start_volume_watch
 for src in $(pactl list short sources 2>/dev/null | awk '{print $2}'); do
     pactl set-source-mute "$src" 0 >/dev/null 2>&1 || true
 done

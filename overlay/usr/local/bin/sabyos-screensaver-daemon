@@ -20,6 +20,34 @@ SAVERS = ("bubbles", "mystify", "matrix", "blank", "off")
 DEFAULT_SAVER = "bubbles"
 DEFAULT_MINUTES = 5
 SCREENSAVER_APP = "/usr/local/bin/sabyos-screensaver"
+LOCK_PROCESSES = ("kscreenlocker", "slock", "xsecurelock", "i3lock",
+                  "swaylock", "light-locker")
+
+
+def session_locked(proc_dir="/proc"):
+    """True while a desktop lock screen is on screen (Hotfix 65).
+
+    A screensaver on top of the KDE or LXDE lock screen must not keep
+    keyboard focus. The lock screen also runs its own idle timeout, so the
+    saver waits until the session is unlocked again.
+    """
+    try:
+        entries = os.listdir(proc_dir)
+    except OSError:
+        return False
+    for name in entries:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc_dir, name, "comm"),
+                      encoding="utf-8", errors="replace") as fh:
+                comm = fh.read().strip()
+        except OSError:
+            continue
+        for pat in LOCK_PROCESSES:
+            if comm.startswith(pat):
+                return True
+    return False
 
 
 def load_config():
@@ -94,6 +122,20 @@ class IdleMonitor:
                 pass
 
 
+def _stop_child(child):
+    if child is None or child.poll() is not None:
+        return None
+    try:
+        child.terminate()
+        child.wait(timeout=2)
+    except Exception:
+        try:
+            child.kill()
+        except Exception:
+            pass
+    return None
+
+
 def main():
     monitor = IdleMonitor()
     child = None
@@ -105,7 +147,14 @@ def main():
     signal.signal(signal.SIGINT, _stop)
     try:
         while True:
+            locked = session_locked()
             if child is not None:
+                if locked:
+                    # The desktop lock screen is up: close the saver so it
+                    # cannot cover the password box or hold the focus.
+                    child = _stop_child(child)
+                    time.sleep(0.5)
+                    continue
                 if child.poll() is None:
                     time.sleep(0.4)
                     continue
@@ -113,6 +162,9 @@ def main():
                 monitor.reset()
                 # Let the desktop settle and reset its idle counter.
                 time.sleep(2.5)
+                continue
+            if locked:
+                time.sleep(1.5)
                 continue
             cfg = load_config()
             if cfg["saver"] == "off":
@@ -135,15 +187,7 @@ def main():
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        if child is not None and child.poll() is None:
-            try:
-                child.terminate()
-                child.wait(timeout=2)
-            except Exception:
-                try:
-                    child.kill()
-                except Exception:
-                    pass
+        _stop_child(child)
     return 0
 
 

@@ -1,4 +1,4 @@
-// sabyOS Steam Games (no Steam needed) - Hotfix 60, 61, 62, 63.
+// sabyOS Steam Games (no Steam needed) - Hotfix 60, 61, 62, 63, 65.
 //
 // Play the games in your Steam library on sabyOS without starting the Steam
 // app. sabyOS reads the Steam library folders and starts each game directly:
@@ -37,7 +37,7 @@
 #include <unistd.h>
 
 static const QString APP_TITLE = QStringLiteral("Steam Games (no Steam needed)");
-static const QString VERSION = QStringLiteral("1.6.0.62");
+static const QString VERSION = QStringLiteral("1.6.0.64");
 static const QString LOCKDOWN_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-fix");
 
 // Steam runtime and compatibility tools are in steamapps like games, but
@@ -756,6 +756,10 @@ static Launch buildLaunch(const Game &game, const QStringList &args,
         l.env.insert("STEAM_COMPAT_CLIENT_INSTALL_PATH", root);
         l.env.insert("STEAM_COMPAT_DATA_PATH", compat);
         l.env.insert("STEAM_COMPAT_INSTALL_PATH", game.dir);
+        l.env.insert("STEAM_COMPAT_APP_ID", game.appid);
+        l.env.insert("STEAM_COMPAT_SHADER_PATH",
+                     root + "/steamapps/shadercache/" + game.appid);
+        l.env.insert("STEAM_COMPAT_MOUNTS", game.dir);
         QStringList libPaths;
         for (const QString &r : roots) libPaths.append(r + "/steamapps");
         l.env.insert("STEAM_COMPAT_LIBRARY_PATHS", libPaths.join(':'));
@@ -822,10 +826,24 @@ static Launch buildLaunch(const Game &game, const QStringList &args,
     }
     // Windows game.
     addCompatEnv();
+    l.env.insert("STEAM_COMPAT_PROTON", "1");
     QString toolDir, script;
     chooseProton(roots, game.appid, toolDir, script);
     if (!script.isEmpty()) {
         const Runtime rt = pickRuntime(runtimes, true);
+        // Hotfix 65: Steam always sets STEAM_COMPAT_TOOL_PATHS. The Steam
+        // Linux Runtime container needs it to mount Proton (and the game's
+        // library) inside the container. Without it a Windows game can show
+        // a window and then close when it cannot load Proton's files.
+        QStringList toolPaths;
+        if (!toolDir.isEmpty()) toolPaths << toolDir;
+        if (!rt.entry.isEmpty()) {
+            const QString rtDir = QFileInfo(rt.entry).absolutePath();
+            if (!rtDir.isEmpty() && !toolPaths.contains(rtDir))
+                toolPaths << rtDir;
+        }
+        if (!toolPaths.isEmpty())
+            l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolPaths.join(':'));
         if (!rt.entry.isEmpty()) {
             // Same command line as the Steam client with a compatibility tool:
             // runtime --verb=waitforexitandrun -- proton waitforexitandrun game.exe
@@ -855,6 +873,8 @@ static Launch buildLaunch(const Game &game, const QStringList &args,
         // Direct Proton (needs the filelock module; sabyOS adds the shim
         // with PYTHONPATH).
         addFilelockShim();
+        if (!toolPaths.isEmpty())
+            l.env.insert("STEAM_COMPAT_TOOL_PATHS", toolPaths.join(':'));
         l.argv << script << "run" << game.exe;
         l.argv += args;
         l.kind = "proton";
@@ -970,6 +990,7 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
         "\"$@\" >>\"$log\" 2>&1 </dev/null\n"
         "rc=$?\n"
         "printf '%s\\n' \"$rc\" > \"$st\"\n"
+        "printf '=== exit code %s at %s ===\\n' \"$rc\" \"$(date '+%Y-%m-%d %H:%M:%S')\" >>\"$log\"\n"
         "exit $rc\n");
     QProcess proc;
     proc.setProcessEnvironment(penv);

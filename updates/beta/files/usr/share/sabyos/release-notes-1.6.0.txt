@@ -2176,3 +2176,50 @@ Hotfix 64 (sabyOS 1.6.0.63).
   * Not verified on the laptop hardware. The winver command, text output and
     dialog were checked with host tests and offscreen screenshots only; the
     dialog was not opened on the laptop desktop in this session.
+
+Hotfix 65 (sabyOS 1.6.0.64).
+
+  * Sound volume stays the same after shutdown. sabyos-audio-user saves the
+    output volume and mute state in ~/.local/state/sabyos/audio-volume.conf
+    and restores them at the next login instead of forcing 80% every time.
+    A small background pactl watcher saves each volume change (one per user),
+    and sabyos-audio-user --save stores the state on demand. Only a user with
+    no saved state gets the 80% startup default. sabyos-audio-init restores
+    the saved ALSA mixer state (/var/lib/alsa/asound.state) when it exists and
+    sets 85% only on the first boot, so the level no longer jumps up at boot.
+  * The KDE lock screen accepts the password with the keyboard. The sabyOS
+    screensaver no longer grabs the keyboard (grabKeyboard), and its daemon
+    does not start or keep the screensaver while a lock screen
+    (kscreenlocker_greet, slock and others) is on screen. sabyos-installed-fix
+    also removes the StackView visible/enabled lines from the Breeze
+    LockScreenUi.qml file (backup .sabyos-orig), the KDE bug 439604 / 450753
+    fix, so the password box gets keyboard focus right away.
+  * Bluetooth support now installs cleanly. sabyos-bluetooth no longer treats
+    any systemsettings binary as the Bluetooth pairing window; it checks for
+    the bluedevil-wizard program or the kcm_bluetooth.so module. Missing
+    bluedevil or bluez is installed together. apt-get update and install now
+    use APT::Sandbox::User=root, DPkg::Lock::Timeout=180 and
+    Dpkg::Options=--force-confdef/--force-confold, run dpkg --configure -a
+    first and show update or install errors instead of failing silently.
+    The Bluetooth app also installs missing support when it opens, and the
+    helper version string is 1.6.0.64.
+  * Steam Games (no Steam needed) starts Proton games with the full Steam
+    compatibility environment (STEAM_COMPAT_APP_ID, STEAM_COMPAT_PROTON,
+    STEAM_COMPAT_TOOL_PATHS, STEAM_COMPAT_MOUNTS and
+    STEAM_COMPAT_SHADER_PATH). This lets the Steam Linux Runtime container
+    mount Proton and the game library, which fixes Windows games that opened
+    a window and closed. The launch wrapper now writes the exit code to the
+    log, and sabyOS Report shows steam-free.log, the UE4SS state and the
+    LOCKDOWN Protocol Saved/Logs and crash folder. Games with Steam DRM or
+    Steam networking (LOCKDOWN Protocol is online) still need Steam running.
+  * Plug and Play driver fallback. Windows .sys/.inf drivers cannot load in
+    the Linux kernel, so sabyOS keeps using Linux drivers. Plug and Play now
+    installs missing drivers with --no-upgrade (existing Linux drivers stay
+    untouched) and writes the newly added package names to
+    /var/lib/sabyos/pnp-driver-backup.txt. The new sabyos-pnp rollback command
+    and the Remove added drivers button remove only those added packages and
+    keep the earlier Linux drivers. Rebuilt sabyos-pnp is 301,928 B.
+  * Not verified on the laptop hardware. The volume save/restore, lock
+    screen fixes, Bluetooth installer, Steam Games environment and Plug and
+    Play rollback were checked with host tests and fake tools only; they
+    were not tried on the laptop in this session.

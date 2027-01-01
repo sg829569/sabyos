@@ -12,6 +12,7 @@ It is safe to run again: it only changes files when needed.
    have them yet.
 """
 import configparser
+import glob
 import json
 import os
 import re
@@ -1282,6 +1283,76 @@ def _fix_home_owner_tree(root, home, rel):
             except OSError:
                 pass
     return changed
+
+
+KDE_LOCK_QML_MARKER = "sabyOS Hotfix 65"
+
+
+def patch_kde_lock_screen_text(text):
+    """Remove the focus-blocking StackView lines from Breeze LockScreenUi.qml.
+
+    KDE bug 439604 / 450753: the StackView visible/enabled bindings can stop
+    the password field from having active keyboard focus, so the lock screen
+    ignores typing until the mouse moves. Hotfix 65 removes the two lines
+    (same fix as the KDE 5.25 backport).
+    """
+    if KDE_LOCK_QML_MARKER in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    out = []
+    changed = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "visible: opacity > 0":
+            if out and "this isn't implicit" in out[-1]:
+                prev = out.pop()
+                indent = prev[:len(prev) - len(prev.lstrip())]
+                out.append(indent + "// sabyOS Hotfix 65: keep the lock screen visible so the password box gets keyboard focus right away (KDE bug 439604 / 450753).\n")
+            changed = True
+            continue
+        if stripped == "enabled: visible":
+            if out and "changing enabled will toggle" in out[-1]:
+                out.pop()
+            changed = True
+            continue
+        out.append(line)
+    if not changed:
+        return text
+    return "".join(out)
+
+
+def ensure_kde_lock_screen_qml(base=""):
+    """Patch the installed KDE Breeze lock screen QML (Hotfix 65).
+
+    A backup with the suffix .sabyos-orig is kept next to the file. The
+    function is safe to call on every boot: a patched file is not changed.
+    """
+    root = base.rstrip("/")
+    pattern = root + "/usr/share/plasma/look-and-feel/*/contents/lockscreen/LockScreenUi.qml"
+    for path in sorted(glob.glob(pattern)):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        patched = patch_kde_lock_screen_text(text)
+        if patched == text:
+            continue
+        try:
+            backup = path + ".sabyos-orig"
+            if not os.path.exists(backup):
+                shutil.copy2(path, backup)
+        except OSError:
+            pass
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            tmp = path + ".sabyos-tmp"
+            with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                fh.write(patched)
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
 
 def ensure_plasma_session(base=""):
@@ -3749,7 +3820,7 @@ def main():
                  ensure_packagekit_available, ensure_locale,
                  ensure_wine_provider_package,
                  ensure_app_stores_service, ensure_vmware_display,
-                 ensure_kde_lock_pam, ensure_admin_helpers, ensure_sddm_dirs, ensure_autostart_modes,
+                 ensure_kde_lock_pam, ensure_kde_lock_screen_qml, ensure_admin_helpers, ensure_sddm_dirs, ensure_autostart_modes,
                  ensure_plasma_session, ensure_terminals, ensure_login_sessions,
                  ensure_plasma_default_session, ensure_chrome_remote_session,
                  ensure_user_folders,

@@ -572,6 +572,25 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 65 (1.6.0.64) files for a rebuild:** no new files and no new
+packages (722 total in the update feed). Changed files:
+`usr/local/bin/sabyos-audio-user` (volume save/restore and watcher),
+`usr/local/bin/sabyos-audio-init` (keeps saved ALSA state),
+`usr/share/sabyos/screensaver_common.py` and
+`usr/local/bin/sabyos-screensaver-daemon` (no keyboard grab; no saver over a
+lock screen), `usr/local/bin/sabyos-bluetooth` (0755, 1.6.0.64, fixed
+install-support and GUI auto-install), `usr/local/bin/sabyos-installed-fix`
+(`ensure_kde_lock_screen_qml`), `usr/local/bin/sabyos-report` (saved volume,
+steam-free log, UE4SS and LOCKDOWN logs), `usr/local/bin/sabyos-steam-free`
+(0755, 289,632 B, Steam compat env and exit code log; source
+`src/steam-free/steam-free.cpp`), `usr/local/bin/sabyos-pnp` (0755, 301,928
+B, `--no-upgrade`, driver backup and rollback button; source
+`src/pnp/sabyos-pnp.cpp`), `etc/sabyos-release`,
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/build-update-feed.py`
+(HOTFIX65, version 1.6.0.64), README.md and BUILD.md. Rebuild
+`sabyos-steam-free` and `sabyos-pnp` with their `src/*/build.sh`. Feeds
+rebuilt stable/beta 1.6.0.64 with 722 files.
+
 **Hotfix 64 (1.6.0.63) files for a rebuild:** three new files and no new
 packages (3 files in the update feed; 722 total). New files:
 `usr/local/bin/winver` (0755, shell wrapper), `usr/local/bin/sabyos-winver`
