@@ -315,6 +315,51 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 71 (sabyOS 1.6.0.70):** **File and upload buttons work, volume and System Settings changes stay saved, and Funkstrap works with Sober.**
+
+- **File and upload buttons in apps.** The Qt apps `sabyos-media`,
+  `sabyos-report`, `sabyos-screenshot`, `sabyos-store`, `sabyos-wifi-qr`,
+  `sabyos-recovery` and `sabyos-support` now use
+  `QFileDialog::DontUseNativeDialog`, so the Open, Choose a file and Save As
+  buttons open the Qt file dialog right away instead of locking the app;
+  drag and drop is no longer the only way to pick a file. The **Send report**
+  button in sabyOS Support no longer blocks the window while the bundle
+  uploads: curl runs in a `QProcess`, the app stays usable and shows the link
+  or the error when it finishes. The Firefox XDG portal file-picker prefs
+  are locked to 0 in `policies.json` and `sabyos.cfg`, and the boot helper
+  fixes the user prefs in every Firefox `prefs.js`.
+  `sabyos-plasma-fix` and sabyOS Store also install `xdg-desktop-portal`,
+  `bubblewrap` and `plasma-integration`.
+- **Volume settings stay saved.** The update feed does not carry the files in
+  `multi-user.target.wants`, so updated laptops had no
+  `sabyos-audio-save.service` or `sabyos-audio-init.service` link.
+  `sabyos-installed-fix` (`ensure_hostname_units`) and `sabyos-update`
+  (`ensureBootServiceEnabled`) now create both links, and the systemd preset
+  enables `sabyos-audio-save.service`.
+- **System Settings changes stay after reboot.** `sabyos-theme ensure` ran at
+  every boot and applied the theme to every `/home` user, which overwrote
+  `kdeglobals`, `plasmarc`, `ksplashrc`, `kscreenlockerrc`, the Plasma
+  applets config, GTK settings and LXDE configs each boot. `ensure` now
+  updates only the system theme files and `/etc/skel` and keeps the existing
+  user configs; changing the theme in Settings (`system-apply`) still applies
+  it to all users.
+- **Funkstrap works with Sober.** Froststrap ran `flatpak install` as the
+  user, but flatpak installs system-wide and needs root, so the automatic
+  Sober install failed. New `sabyos-funkstrap-setup install-sober` adds the
+  system Flathub remote and runs `flatpak install -y --noninteractive
+  --system flathub org.vinegarhq.Sober`, logs to
+  `/var/lib/sabyos/funkstrap-sober-install.log` and installs flatpak when it
+  is missing. `sabyos-store-helper` runs it in the background after the
+  Funkstrap for Linux install, `sabyos-installed-fix` runs it at boot when
+  Froststrap is installed and Sober is missing, and
+  `sabyos-funkstrap-launch` and `sabyos-roblox-sober launch` install Sober
+  with administrator rights before Froststrap starts. The Funkstrap bridge
+  also finds the Sober data in
+  `~/.local/share/Froststrap/Versions/Sober/data/sober`, and removing
+  Funkstrap clears the identity files there too.
+- **Not verified on the laptop hardware.** Checked with host tests and fake
+  tools only; the ISO is not rebuilt.
+
 **Hotfix 70 (sabyOS 1.6.0.69):** **DexPatch Load works with Proton 11, other LOCKDOWN Protocol mods (UE4SS) load, and sound volume is saved at shutdown.**
 
 - **DexPatch Load with Proton 11.** DexLauncher started DexHelper.exe with

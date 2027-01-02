@@ -515,13 +515,20 @@ static bool stagedUpdaterReady() {
 }
 
 static void ensureBootServiceEnabled() {
-    const QString unit = rootPath("etc/systemd/system/sabyos-update-boot.service");
+    static const char *const units[] = {
+        "sabyos-update-boot.service", "sabyos-audio-init.service",
+        "sabyos-audio-save.service", nullptr
+    };
     const QString wants = rootPath("etc/systemd/system/multi-user.target.wants");
-    const QString link = wants + "/sabyos-update-boot.service";
-    if (QFile::exists(unit) && QDir(wants).exists()) {
+    if (!QDir(wants).exists()) return;
+    for (int i = 0; units[i]; ++i) {
+        const QString name = QString::fromLatin1(units[i]);
+        const QString unit = rootPath(QStringLiteral("etc/systemd/system/") + name);
+        const QString link = wants + "/" + name;
+        if (!QFile::exists(unit)) continue;
         const QFileInfo li(link);
         if (!li.exists() && !li.isSymLink())
-            QFile::link(QStringLiteral("/etc/systemd/system/sabyos-update-boot.service"), link);
+            QFile::link(QStringLiteral("/etc/systemd/system/") + name, link);
     }
 }
 

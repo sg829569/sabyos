@@ -1,14 +1,44 @@
 #!/bin/sh
 # sabyOS Funkstrap launcher: start the bridge, write the Funkstrap identity
-# files, then start the official Froststrap program (Funkstrap for Linux).
+# files, install Sober when it is missing, then start the official Froststrap
+# program (Funkstrap for Linux).
 BRIDGE=/usr/local/bin/sabyos-funkstrap-bridge
+SETUP=/usr/local/bin/sabyos-funkstrap-setup
+ADMIN_RUN=/usr/local/bin/sabyos-admin-run
 FROSTSTRAP=/usr/bin/froststrap
+SOBER_ID=org.vinegarhq.Sober
 
 if [ -x "$BRIDGE" ]; then
     # Write enabled.png now: Froststrap can start Sober right after this.
     "$BRIDGE" --write-identity --quiet >/dev/null 2>&1 || true
     if ! pgrep -u "$(id -u)" -f "sabyos-funkstrap-bridge --daemon" >/dev/null 2>&1; then
         nohup "$BRIDGE" --daemon --background >/dev/null 2>&1 &
+    fi
+fi
+
+# Hotfix 71: Froststrap's own flatpak install needs root and fails. Install
+# Sober with administrator rights first when it is not installed yet.
+need_sober=0
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak info "$SOBER_ID" >/dev/null 2>&1 || need_sober=1
+else
+    need_sober=1
+fi
+if [ "$need_sober" = "1" ] && [ -x "$SETUP" ]; then
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "Funkstrap" --passivepopup "Installing Sober (the Roblox Linux runtime) from Flathub. This can take a few minutes..." 15 >/dev/null 2>&1 &
+    fi
+    if [ -x "$ADMIN_RUN" ]; then
+        "$ADMIN_RUN" "$SETUP" install-sober >/dev/null 2>&1 || true
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$SETUP" install-sober >/dev/null 2>&1 || true
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -n "$SETUP" install-sober >/dev/null 2>&1 || true
+    fi
+    if command -v flatpak >/dev/null 2>&1 && ! flatpak info "$SOBER_ID" >/dev/null 2>&1; then
+        if command -v kdialog >/dev/null 2>&1; then
+            kdialog --title "Funkstrap" --error "Sober could not be installed.\n\nOpen sabyOS Store > Community and install \"Roblox (Sober, Linux runtime)\", then start Funkstrap again." >/dev/null 2>&1 || true
+        fi
     fi
 fi
 

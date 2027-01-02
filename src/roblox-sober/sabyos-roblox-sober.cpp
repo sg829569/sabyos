@@ -421,12 +421,32 @@ static void showError(const QString &message) {
                    QStringLiteral("--error"), message});
 }
 
+static bool installSober() {
+    const QString helper = QStringLiteral("/usr/local/bin/sabyos-store-helper");
+    if (!QFileInfo(helper).isExecutable()) return false;
+    const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+    if (!pkexec.isEmpty()) {
+        logLine(QStringLiteral("launch: installing Sober (Flatpak %1) with the store helper").arg(SOBER_ID));
+        return runSync({pkexec, helper, QStringLiteral("flatpak"), SOBER_ID}, 900000) == 0;
+    }
+    const QString sudo = QStandardPaths::findExecutable(QStringLiteral("sudo"));
+    if (!sudo.isEmpty()) {
+        logLine(QStringLiteral("launch: installing Sober (Flatpak %1) without a password prompt").arg(SOBER_ID));
+        return runSync({sudo, QStringLiteral("-n"), helper, QStringLiteral("flatpak"), SOBER_ID}, 900000) == 0;
+    }
+    return false;
+}
+
 static int launchSober() {
     ensureShim(true);
     startBridge();
-    const QStringList cmd = soberCommand();
+    QStringList cmd = soberCommand();
     if (cmd.isEmpty()) {
         logLine(QStringLiteral("launch: Sober (Flatpak %1) is not installed").arg(SOBER_ID));
+        if (installSober()) cmd = soberCommand();
+    }
+    if (cmd.isEmpty()) {
+        logLine(QStringLiteral("launch: Sober (Flatpak %1) is still not installed").arg(SOBER_ID));
         showError(QStringLiteral("Roblox needs Sober (the Linux Roblox runtime).\n\n"
                                  "Open sabyOS Store > Community and install "
                                  "\"Roblox (Sober, Linux runtime)\", then try again."));

@@ -572,6 +572,58 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 71 (1.6.0.70) files for a rebuild:** no new files (726 files in the
+update feed). Changed files: `usr/local/bin/sabyos-theme` (rebuilt 559,976 B
+from `src/theme/sabyos-theme.cpp`: `applySystemFiles` and `systemApply` have
+`touchUsers`; `ensure` passes `false` and keeps existing `/home` user configs,
+`system-apply` still updates all users), `usr/local/bin/sabyos-update`
+(rebuilt 379,752 B from `src/update/sabyos-update.cpp`: `ensureBootServiceEnabled`
+links `sabyos-update-boot.service`, `sabyos-audio-init.service` and
+`sabyos-audio-save.service`), `usr/local/bin/sabyos-support` (rebuilt 433,032 B
+from `src/support/sabyos-support.cpp`: version 1.6.0.70, async upload with
+`QProcess` for Send report, `DontUseNativeDialog` save dialog),
+`usr/local/bin/sabyos-media` (rebuilt 244,576 B), `usr/local/bin/sabyos-report`
+(rebuilt 588,640 B), `usr/local/bin/sabyos-screenshot` (rebuilt 265,056 B),
+`usr/local/bin/sabyos-store` (rebuilt 748,424 B), `usr/local/bin/sabyos-wifi-qr`
+(rebuilt 416,632 B), `usr/local/bin/sabyos-recovery` (rebuilt 351,072 B) -
+these six apps use `QFileDialog::DontUseNativeDialog`;
+`usr/local/bin/sabyos-steam-free` (rebuilt 314,208 B, version 1.6.0.70),
+`usr/local/bin/sabyos-funkstrap-bridge` (rebuilt 285,544 B from
+`src/funkstrap/sabyos-funkstrap-bridge.cpp`: `soberData` falls back to
+`~/.local/share/Froststrap/Versions/Sober/data/sober`),
+`usr/local/bin/sabyos-funkstrap-ask` and `usr/local/bin/sabyos-funkstrap`
+(rebuilt 150,368 B and 195,424 B, no source change),
+`usr/local/bin/sabyos-roblox-sober` (rebuilt 207,712 B from
+`src/roblox-sober/sabyos-roblox-sober.cpp`: `launch` installs Sober with
+`pkexec` and `sabyos-store-helper flatpak org.vinegarhq.Sober` when missing),
+`usr/local/bin/sabyos-funkstrap-setup` (19,662 B: new `install-sober`
+subcommand, `clear_identity_files` also clears the Froststrap Sober data),
+`usr/local/bin/sabyos-funkstrap-launch` (2,144 B: install Sober with
+administrator rights when missing), `usr/local/bin/sabyos-installed-fix`
+(183,943 B, embedded helper rebuilt 51,416 B: locked portal prefs in
+`policy-extension`, `firefox-prefs` sets both portal prefs to 0,
+`ensure_hostname_units` links `sabyos-audio-init.service` and
+`sabyos-audio-save.service`, `ensure_funkstrap_bridge` starts `install-sober`,
+`ensure_plasma_session` uses the `plasma-extra-v3` marker,
+`ensure_firefox_speed_prefs` writes `lockPref` for the portal prefs),
+`src/installed-fix-helper/installed-fix-helper.cpp`,
+`usr/local/bin/sabyos-plasma-fix` (23,272 B: adds `xdg-desktop-portal`,
+`bubblewrap` and `plasma-integration`), `usr/local/bin/sabyos-store-helper`
+(45,430 B: runs `sabyos-funkstrap-setup install-sober` in the background after
+`funkstrap-linux`, adds the portal packages to `desktop-plasma`),
+`usr/local/bin/sabyos-dexlauncher`, `usr/local/bin/sabyos-bluetooth` and
+`usr/local/bin/sabyos-app-manager` (version 1.6.0.70),
+`etc/firefox/policies/policies.json` and
+`opt/firefox-developer-edition/distribution/policies.json` (portal prefs
+`locked`), `opt/firefox-developer-edition/sabyos.cfg` and `firefox/sabyos.cfg`
+(`lockPref` portal prefs), `usr/share/sabyos/community-index.json` (Funkstrap
+for Linux installs Sober automatically), `etc/systemd/system-preset/90-sabyos-vmware.preset`
+(`enable sabyos-audio-save.service`), `etc/sabyos-release` (1.6.0.70),
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/release-feed-notes.txt`,
+`tools/release-feed-released.txt` (2027-01-02), README.md and BUILD.md. Feeds
+rebuilt stable/beta 1.6.0.70 with 726 files; verify-update-feed passes. The ISO
+is not rebuilt.
+
 **Hotfix 70 (1.6.0.69) files for a rebuild:** 6 new files (726 files in the
 update feed). New files: `usr/local/lib/sabyos-dexlauncher-shim.so` (0755,
 26,984 B, C LD_PRELOAD shim built from `src/dexlauncher/sabyos-dexlauncher-shim.c`

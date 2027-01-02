@@ -1276,7 +1276,8 @@ private:
         QString start = "/media";
         if (!QDir(start).exists()) start = "/";
         const QString dest = QFileDialog::getExistingDirectory(
-            this, "Choose the USB disk or folder for the copied Windows files", start);
+            this, "Choose the USB disk or folder for the copied Windows files", start,
+            QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
         if (dest.isEmpty()) return;
         if (!confirm("Copy Windows files",
                      QStringLiteral("Copy Desktop, Documents, Downloads, Pictures, Music and Videos "

@@ -11,6 +11,7 @@
 # Usage (root):
 #   sabyos-funkstrap-setup install [--user NAME | --all-users] [--no-start]
 #   sabyos-funkstrap-setup remove  [--user NAME | --all-users]
+#   sabyos-funkstrap-setup install-sober
 #   sabyos-funkstrap-setup status
 set -u
 
@@ -22,6 +23,10 @@ DESKTOP_OVERRIDE=/usr/local/share/applications/froststrap.desktop
 SETTINGS_DESKTOP=/usr/share/applications/sabyos-funkstrap.desktop
 LOG_PATH=/var/lib/sabyos/funkstrap-setup.log
 LOCK_PATH=/run/sabyos-funkstrap-setup.lock
+SOBER_ID=org.vinegarhq.Sober
+SOBER_LOG=/var/lib/sabyos/funkstrap-sober-install.log
+SOBER_REPO=/usr/share/sabyos/flathub.flatpakrepo
+SOBER_REPO_URL=https://dl.flathub.org/repo/flathub.flatpakrepo
 
 DEFAULT_CONFIG='{
   "can_game_change_color": false,
@@ -64,12 +69,12 @@ EOF
 
 usage() {
     cat <<'EOF'
-usage: sabyos-funkstrap-setup [-h] {install,remove,status} ...
+usage: sabyos-funkstrap-setup [-h] {install,remove,install-sober,status} ...
 
 sabyOS Funkstrap extension setup
 
 positional arguments:
-  {install,remove,status}
+  {install,remove,install-sober,status}
 
 options:
   -h, --help            show this help message and exit
@@ -309,18 +314,23 @@ stop_bridge() {
 clear_identity_files() {
     local name="$1" sober dir f bn
     user_info "$name" || return 0
-    sober="$U_HOME/.var/app/org.vinegarhq.Sober/data/sober"
-    for dir in \
-        "$sober/asset_overlay/content/bloxstrap" \
-        "$sober/assets/content/bloxstrap" \
-        "$sober/assets/asset_overlay/content/bloxstrap"; do
-        [ -d "$dir" ] || continue
-        for f in "$dir"/*; do
-            [ -e "$f" ] || continue
-            bn="${f##*/}"
-            if [ "$bn" = "enabled.png" ] || [[ "$bn" =~ ^[0-9]+\.png$ ]]; then
-                rm -f "$f" 2>/dev/null || true
-            fi
+    local -a sobers=(
+        "$U_HOME/.var/app/org.vinegarhq.Sober/data/sober"
+        "$U_HOME/.local/share/Froststrap/Versions/Sober/data/sober")
+    local s
+    for s in "${sobers[@]}"; do
+        for dir in \
+            "$s/asset_overlay/content/bloxstrap" \
+            "$s/assets/content/bloxstrap" \
+            "$s/assets/asset_overlay/content/bloxstrap"; do
+            [ -d "$dir" ] || continue
+            for f in "$dir"/*; do
+                [ -e "$f" ] || continue
+                bn="${f##*/}"
+                if [ "$bn" = "enabled.png" ] || [[ "$bn" =~ ^[0-9]+\.png$ ]]; then
+                    rm -f "$f" 2>/dev/null || true
+                fi
+            done
         done
     done
 }
@@ -417,6 +427,83 @@ cmd_remove() {
     return 0
 }
 
+cmd_install_sober() {
+    # Hotfix 71: Froststrap runs "flatpak install --noninteractive flathub
+    # org.vinegarhq.Sober" as the user. Flatpak installs system-wide by
+    # default and then needs root, so it fails. Install Sober as root here.
+    # SABYOS_ROOT is used by host tests only.
+    local prefix="${SABYOS_ROOT:-}"; prefix="${prefix%/}"
+    local log_path="$prefix$SOBER_LOG" flatpak rc repo
+    mkdir -p "$(dirname "$log_path")" 2>/dev/null || true
+    flog() {
+        printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$log_path" 2>/dev/null || true
+    }
+    if [ -z "$prefix" ] && [ "$(id -u)" != "0" ]; then
+        echo "Installing Sober needs administrator rights." >&2
+        return 1
+    fi
+    if [ -z "$prefix" ] && command -v flock >/dev/null 2>&1; then
+        mkdir -p /run 2>/dev/null || true
+        exec 9>/run/sabyos-funkstrap-sober.lock 2>/dev/null || true
+        if ! flock -n 9 2>/dev/null; then
+            flog "another Sober install is already running"
+            echo "Sober install is already running."
+            return 0
+        fi
+    fi
+    flatpak="$(command -v flatpak 2>/dev/null || true)"
+    if [ -z "$flatpak" ]; then
+        if [ -n "$prefix" ]; then
+            flog "flatpak is not installed"
+            echo "Flatpak is not installed." >&2
+            return 1
+        fi
+        if command -v apt-get >/dev/null 2>&1; then
+            flog "flatpak is missing; installing the flatpak package"
+            echo "Installing Flatpak..."
+            env DEBIAN_FRONTEND=noninteractive LC_ALL=C APT_LISTCHANGES_FRONTEND=none \
+                timeout 900 apt-get -o APT::Sandbox::User=root -o Acquire::Check-Date=false \
+                -y --no-install-recommends install flatpak >>"$log_path" 2>&1 || true
+            flatpak="$(command -v flatpak 2>/dev/null || true)"
+        fi
+    fi
+    if [ -z "$flatpak" ]; then
+        flog "flatpak is not installed and could not be installed"
+        echo "Flatpak is not installed. Install it from sabyOS Store first." >&2
+        return 1
+    fi
+    if "$flatpak" info "$SOBER_ID" >/dev/null 2>&1; then
+        flog "Sober ($SOBER_ID) is already installed"
+        echo "Sober is already installed."
+        return 0
+    fi
+    local has_flathub=0
+    if "$flatpak" remotes --system 2>/dev/null | awk '{print $1}' | grep -Fxq flathub; then
+        has_flathub=1
+    fi
+    if [ "$has_flathub" = "0" ]; then
+        repo="$prefix$SOBER_REPO"
+        if [ -f "$repo" ]; then
+            "$flatpak" remote-add --if-not-exists --system flathub "$repo" >>"$log_path" 2>&1 || true
+        fi
+        if ! "$flatpak" remotes --system 2>/dev/null | awk '{print $1}' | grep -Fxq flathub; then
+            "$flatpak" remote-add --if-not-exists --system flathub "$SOBER_REPO_URL" >>"$log_path" 2>&1 || true
+        fi
+    fi
+    flog "installing $SOBER_ID from Flathub"
+    echo "Installing Sober (the Roblox Linux runtime) from Flathub..."
+    "$flatpak" install -y --noninteractive --system flathub "$SOBER_ID" >>"$log_path" 2>&1
+    rc=$?
+    if [ "$rc" != "0" ]; then
+        flog "flatpak install failed (rc=$rc): $(tail -n 5 "$log_path" 2>/dev/null | tr '\n' ' ')"
+        echo "Could not install Sober. See $log_path." >&2
+        return 1
+    fi
+    flog "Sober ($SOBER_ID) installed"
+    echo "Sober is installed."
+    return 0
+}
+
 bool_json() { [ "$1" = "1" ] && echo true || echo false; }
 
 cmd_status() {
@@ -470,7 +557,7 @@ NO_START=0
 if [ "$#" -lt 1 ]; then usage; exit 2; fi
 case "$1" in
     -h|--help|help) usage; exit 0 ;;
-    install|remove|status) CMD="$1"; shift ;;
+    install|remove|status|install-sober) CMD="$1"; shift ;;
     *) usage >&2; exit 2 ;;
 esac
 while [ "$#" -ge 1 ]; do
@@ -485,6 +572,7 @@ done
 case "$CMD" in
     install) cmd_install "$WANT_USER" "$ALL_USERS" "$NO_START" ;;
     remove) cmd_remove "$WANT_USER" "$ALL_USERS" ;;
+    install-sober) cmd_install_sober ;;
     status) cmd_status ;;
 esac
 exit $?

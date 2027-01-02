@@ -171,11 +171,11 @@
       },
       "widget.use-xdg-desktop-portal.file-picker": {
         "Value": 0,
-        "Status": "default"
+        "Status": "locked"
       },
       "widget.use-xdg-desktop-portal.open-uri": {
         "Value": 0,
-        "Status": "default"
+        "Status": "locked"
       }
     },
     "ExtensionSettings": {

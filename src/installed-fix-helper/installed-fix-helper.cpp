@@ -316,8 +316,8 @@ static int cmdPolicyExtension(const string &path, const string &extId, const str
     pr.set("browser.download.start_downloads_in_tmp_dir", prefObj(Json::makeBool(true), "default"));
     pr.set("browser.download.alwaysOpenPanel", prefObj(Json::makeBool(true), "default"));
     pr.set("browser.download.always_ask_before_handling_new_types", prefObj(Json::makeBool(false), "default"));
-    pr.set("widget.use-xdg-desktop-portal.file-picker", prefObj(Json::makeNum(0), "default"));
-    pr.set("widget.use-xdg-desktop-portal.open-uri", prefObj(Json::makeNum(0), "default"));
+    pr.set("widget.use-xdg-desktop-portal.file-picker", prefObj(Json::makeNum(0), "locked"));
+    pr.set("widget.use-xdg-desktop-portal.open-uri", prefObj(Json::makeNum(0), "locked"));
     string out;
     jsonDump(data, out, 0);
     out += "\n";
@@ -553,6 +553,31 @@ static int cmdFirefoxPrefs(const string &path, const string &home, const string 
                "user_pref(\"browser.download.useDownloadDir\", true);");
     replaceAll("user_pref(\"browser.download.always_ask_before_handling_new_types\", true);",
                "user_pref(\"browser.download.always_ask_before_handling_new_types\", false);");
+    // Hotfix 71: repair the XDG portal file picker prefs (file dialogs hung).
+    auto setPortalPref = [&](const string &key, const string &val) {
+        const string head = "user_pref(\"" + key + "\",";
+        bool found = false;
+        size_t pos = 0;
+        while ((pos = out.find(head, pos)) != string::npos) {
+            found = true;
+            size_t v = pos + head.size();
+            while (v < out.size() && (out[v] == ' ' || out[v] == '\t')) ++v;
+            size_t e = out.find(");", v);
+            if (e == string::npos) { pos += head.size(); continue; }
+            string cur = out.substr(v, e - v);
+            size_t a = cur.find_first_not_of(" \t");
+            size_t b = cur.find_last_not_of(" \t");
+            cur = (a == string::npos) ? string() : cur.substr(a, b - a + 1);
+            if (cur != val) out.replace(v, e - v, val);
+            pos = v + val.size() + 3;
+        }
+        if (!found) {
+            if (!out.empty() && out.back() != '\n') out += "\n";
+            out += "user_pref(\"" + key + "\", " + val + ");\n";
+        }
+    };
+    setPortalPref("widget.use-xdg-desktop-portal.file-picker", "0");
+    setPortalPref("widget.use-xdg-desktop-portal.open-uri", "0");
     if (out == text) return 1;
     return writePreserve(path, out, &st) ? 0 : 1;
 }

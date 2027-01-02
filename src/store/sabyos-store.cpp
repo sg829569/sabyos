@@ -1560,7 +1560,8 @@ void ThemeCreateDialog::pickColor(const QString &key) {
 }
 
 void ThemeCreateDialog::pickFile(const QString &key, const QString &filter) {
-    const QString path = QFileDialog::getOpenFileName(this, "Choose a file", QDir::homePath(), filter);
+    const QString path = QFileDialog::getOpenFileName(this, "Choose a file", QDir::homePath(), filter,
+                                                      nullptr, QFileDialog::DontUseNativeDialog);
     if (!path.isEmpty()) {
         m_files.insert(key, path);
         if (auto *e = m_fileEdits.value(key)) e->setText(path);

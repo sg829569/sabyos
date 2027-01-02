@@ -483,7 +483,8 @@ private:
         if (start.isEmpty() || !QDir(start).exists()) start = QDir::homePath();
         QString path = QFileDialog::getOpenFileName(
             this, "Choose a Wi-Fi QR code picture", start,
-            "Pictures (*.png *.jpg *.jpeg *.jfif *.webp *.bmp *.gif *.ppm *.pgm *.pnm);;All files (*)");
+            "Pictures (*.png *.jpg *.jpeg *.jfif *.webp *.bmp *.gif *.ppm *.pgm *.pnm);;All files (*)",
+            nullptr, QFileDialog::DontUseNativeDialog);
         if (!path.isEmpty()) scanPictureFile(path);
     }
 

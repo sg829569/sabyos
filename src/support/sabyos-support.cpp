@@ -21,7 +21,7 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 
-static const QString SUPPORT_VERSION = QStringLiteral("1.6.0.69");
+static const QString SUPPORT_VERSION = QStringLiteral("1.6.0.70");
 static const QString SUPPORT_GITHUB_ISSUE = QStringLiteral("https://github.com/sg829569/sabyos/issues/new");
 
 // ---------------------------------------------------------------------------
@@ -468,6 +468,16 @@ static QString saveBundle(const QString &text, const QString &pathIn = QString()
     return path;
 }
 
+static QString uploadLinkFromOutput(const QString &out) {
+    const QStringList lines = splitLines(out);
+    for (int i = lines.size() - 1; i >= 0; --i) {
+        const QString line = lines.at(i).trimmed();
+        if (line.startsWith(QStringLiteral("https://")) || line.startsWith(QStringLiteral("http://")))
+            return line;
+    }
+    return QString();
+}
+
 static QString uploadBundle(const QString &path, QString *error = nullptr) {
     auto setError = [error](const QString &msg) { if (error) *error = msg; };
     const QString curl = whichCmd(QStringLiteral("curl"));
@@ -484,12 +494,8 @@ static QString uploadBundle(const QString &path, QString *error = nullptr) {
         setError(cutText(r.out.trimmed(), 500));
         return QString();
     }
-    const QStringList lines = splitLines(r.out);
-    for (int i = lines.size() - 1; i >= 0; --i) {
-        const QString line = lines.at(i).trimmed();
-        if (line.startsWith(QStringLiteral("https://")) || line.startsWith(QStringLiteral("http://")))
-            return line;
-    }
+    const QString link = uploadLinkFromOutput(r.out);
+    if (!link.isEmpty()) return link;
     setError(QStringLiteral("The upload service did not return a link. %1").arg(cutText(r.out.trimmed(), 300)));
     return QString();
 }
@@ -620,12 +626,16 @@ private:
     QPushButton *saveBtn = nullptr;
     QPushButton *copyBtn = nullptr;
     QPushButton *sendBtn = nullptr;
+    QProcess *uploadProc = nullptr;
+    QString uploadTemp;
     void applyData(const BundleData &d);
     void setCollecting(bool on);
     void updateBanner();
     void saveAs();
     void copyBundle();
     void sendReport();
+    void uploadFinished(int exitCode, QProcess::ExitStatus status);
+    void uploadFailed(const QString &message);
     void recover();
 };
 
@@ -798,7 +808,8 @@ void SupportWindow::saveAs() {
     const QString def = homeDir() + QStringLiteral("/sabyOS-support-%1.txt")
                                       .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save sabyOS support bundle"), def,
-                                                       QStringLiteral("Text files (*.txt);;All files (*)"));
+                                                       QStringLiteral("Text files (*.txt);;All files (*)"),
+                                                       nullptr, QFileDialog::DontUseNativeDialog);
     if (path.isEmpty()) return;
     const QString written = saveBundle(data.text, path);
     if (written.isEmpty()) {
@@ -835,17 +846,79 @@ void SupportWindow::sendReport() {
         QMessageBox::warning(this, QStringLiteral("Send failed"), QStringLiteral("Could not make the upload file."));
         return;
     }
+    if (uploadProc) return;
+    const QString curl = whichCmd(QStringLiteral("curl"));
+    if (curl.isEmpty()) {
+        QFile::remove(saved);
+        QMessageBox::warning(this, QStringLiteral("Upload failed"),
+            QStringLiteral("Could not upload the support bundle.\n\ncurl is not installed.\n\n"
+                           "Check your Internet connection, then try Save bundle and send the file by hand."));
+        return;
+    }
+    QString url = QString::fromLocal8Bit(qgetenv("SABYOS_SUPPORT_UPLOAD_URL")).trimmed();
+    if (url.isEmpty()) url = QStringLiteral("https://envs.sh");
+    uploadTemp = saved;
+    uploadProc = new QProcess(this);
+    QProcess *proc = uploadProc;
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    QObject::connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart && uploadProc == proc)
+            uploadFailed(QStringLiteral("Could not start curl."));
+    });
+    QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                     [this](int code, QProcess::ExitStatus st) { uploadFinished(code, st); });
     status->setText(QStringLiteral("Uploading the support bundle..."));
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    QApplication::processEvents();
-    QString err;
-    const QString link = uploadBundle(saved, &err);
-    QApplication::restoreOverrideCursor();
+    setCollecting(true);
+    proc->start(curl, {QStringLiteral("-fsS"), QStringLiteral("--max-time"), QStringLiteral("90"),
+                       QStringLiteral("-F"), QStringLiteral("file=@") + saved, url});
+    QTimer::singleShot(95000, this, [this, proc]() {
+        if (uploadProc == proc && proc->state() != QProcess::NotRunning) proc->kill();
+    });
+}
+
+void SupportWindow::uploadFailed(const QString &message) {
+    QProcess *proc = uploadProc;
+    uploadProc = nullptr;
+    if (proc) {
+        proc->disconnect(this);
+        proc->deleteLater();
+    }
+    const QString temp = uploadTemp;
+    uploadTemp.clear();
+    if (!temp.isEmpty()) QFile::remove(temp);
+    setCollecting(false);
+    status->setText(QStringLiteral("Upload failed."));
+    QMessageBox::warning(this, QStringLiteral("Upload failed"),
+        QStringLiteral("Could not upload the support bundle.\n\n%1\n\nCheck your Internet connection, "
+                       "then try Save bundle and send the file by hand.").arg(message));
+}
+
+void SupportWindow::uploadFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (!uploadProc) return;
+    QProcess *proc = uploadProc;
+    uploadProc = nullptr;
+    const QString out = QString::fromUtf8(proc->readAll());
+    proc->deleteLater();
+    const QString temp = uploadTemp;
+    uploadTemp.clear();
+    if (!temp.isEmpty()) QFile::remove(temp);
+    setCollecting(false);
+    if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+        QString err = out.trimmed();
+        if (err.isEmpty()) err = QStringLiteral("The upload did not finish. curl exit code %1.").arg(exitCode);
+        status->setText(QStringLiteral("Upload failed."));
+        QMessageBox::warning(this, QStringLiteral("Upload failed"),
+            QStringLiteral("Could not upload the support bundle.\n\n%1\n\nCheck your Internet connection, "
+                           "then try Save bundle and send the file by hand.").arg(cutText(err, 500)));
+        return;
+    }
+    const QString link = uploadLinkFromOutput(out);
     if (link.isEmpty()) {
         status->setText(QStringLiteral("Upload failed."));
         QMessageBox::warning(this, QStringLiteral("Upload failed"),
             QStringLiteral("Could not upload the support bundle.\n\n%1\n\nCheck your Internet connection, "
-                           "then try Save bundle and send the file by hand.").arg(err));
+                           "then try Save bundle and send the file by hand.")
+                .arg(QStringLiteral("The upload service did not return a link. %1").arg(cutText(out.trimmed(), 300))));
         return;
     }
     QApplication::clipboard()->setText(link);

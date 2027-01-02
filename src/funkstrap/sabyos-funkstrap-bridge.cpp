@@ -51,7 +51,13 @@ static QString lockPath() { return stateDir() + QStringLiteral("/funkstrap-bridg
 static QString pidPath() { return stateDir() + QStringLiteral("/funkstrap-bridge.pid"); }
 static QString soberData() {
     const QString env = QString::fromLocal8Bit(qgetenv("SABYOS_SOBER_DATA")).trimmed();
-    return env.isEmpty() ? sabyHome() + QStringLiteral("/.var/app/org.vinegarhq.Sober/data/sober") : env;
+    if (!env.isEmpty()) return env;
+    const QString home = sabyHome();
+    const QString flat = home + QStringLiteral("/.var/app/org.vinegarhq.Sober/data/sober");
+    if (QDir(flat).exists()) return flat;
+    const QString frost = home + QStringLiteral("/.local/share/Froststrap/Versions/Sober/data/sober");
+    if (QDir(frost).exists()) return frost;
+    return flat;
 }
 static QString overlayBloxstrap() { return soberData() + QStringLiteral("/asset_overlay/content/bloxstrap"); }
 static QString liveBloxstrap() { return soberData() + QStringLiteral("/assets/content/bloxstrap"); }

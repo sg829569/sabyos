@@ -309,7 +309,7 @@ install_extension() {
     EXT="$1"
     PACKAGES=""
     case "$EXT" in
-        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa bluedevil polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils rtkit" ;;
+        desktop-plasma) PACKAGES="plasma-desktop kwin-x11 plasma-workspace systemsettings kscreen plasma-nm plasma-pa bluedevil polkit-kde-agent-1 breeze breeze-gtk-theme kde-style-breeze kwin-style-breeze powerdevil pipewire pipewire-pulse wireplumber pulseaudio-utils rtkit xdg-desktop-portal xdg-desktop-portal-kde bubblewrap plasma-integration" ;;
         desktop-lxde) PACKAGES="lxde-core lxterminal lxsession-logout lxrandr" ;;
         office) PACKAGES="libreoffice-writer libreoffice-calc libreoffice-impress" ;;
         dev) PACKAGES="build-essential git python3-pip python3-venv" ;;
@@ -745,10 +745,17 @@ install_community_file() {
         if [ "$rc" = 0 ] && [ "$C_ID" = "funkstrap-linux" ]; then
             # Hotfix 50: add the sabyOS Funkstrap layer (identity files for
             # Roblox games, permission dialog, X11 window control, settings).
+            # Hotfix 71: install Sober as root in the background (Froststrap's
+            # own flatpak install fails without administrator rights).
             if [ -x /usr/local/bin/sabyos-funkstrap-setup ]; then
                 /usr/local/bin/sabyos-funkstrap-setup install || true
+                if command -v setsid >/dev/null 2>&1; then
+                    setsid /usr/local/bin/sabyos-funkstrap-setup install-sober </dev/null >/dev/null 2>&1 &
+                else
+                    nohup /usr/local/bin/sabyos-funkstrap-setup install-sober </dev/null >/dev/null 2>&1 &
+                fi
             fi
-            echo "Funkstrap for Linux is Froststrap with the sabyOS Funkstrap layer: Roblox games (for example Project: Afternight) now find Funkstrap and can ask to move or change the Roblox window. On the first start it installs Sober (the Roblox Linux runtime) from Flathub; keep the Internet connected."
+            echo "Funkstrap for Linux is Froststrap with the sabyOS Funkstrap layer: Roblox games (for example Project: Afternight) now find Funkstrap and can ask to move or change the Roblox window. sabyOS installs Sober (the Roblox Linux runtime) from Flathub in the background; keep the Internet connected."
             echo "Open \"Funkstrap settings\" in the Start menu to change the Funkstrap window permissions."
         fi
     else

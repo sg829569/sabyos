@@ -1064,7 +1064,8 @@ private:
         const QString start = startDir + "/" + defaultFilename();
         const QString path = QFileDialog::getSaveFileName(
             this, QStringLiteral("Save screenshot"), start,
-            QStringLiteral("PNG image (*.png);;All files (*)"));
+            QStringLiteral("PNG image (*.png);;All files (*)"),
+            nullptr, QFileDialog::DontUseNativeDialog);
         if (!path.isEmpty() && saveTo(path)) m_saveBtn->setText(QStringLiteral("Saved"));
     }
 

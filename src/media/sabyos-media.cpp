@@ -455,13 +455,14 @@ private:
             "Video (*.mp4 *.mkv *.webm *.avi *.mov *.wmv *.flv *.ogv);;All files (*)");
         const QString path = QFileDialog::getOpenFileName(
             this, QStringLiteral("Open a picture, music file or video"),
-            QDir::homePath(), filter);
+            QDir::homePath(), filter, nullptr, QFileDialog::DontUseNativeDialog);
         if (!path.isEmpty()) setFolder(QFileInfo(path).absolutePath(), path);
     }
 
     void openFolderDialog() {
         const QString folder = QFileDialog::getExistingDirectory(
-            this, QStringLiteral("Open a folder"), QDir::homePath());
+            this, QStringLiteral("Open a folder"), QDir::homePath(),
+            QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
         if (!folder.isEmpty()) setFolder(folder);
     }
 

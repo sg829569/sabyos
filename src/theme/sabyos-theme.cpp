@@ -446,6 +446,8 @@ static RGB hexToRgb(const QString &hx0) {
 
 struct HLS { double h = 0, l = 0, s = 0; };
 
+static double wrapUnit(double v);
+
 static HLS rgbToHls(double r, double g, double b) {
     const double maxc = std::max({r, g, b});
     const double minc = std::min({r, g, b});
@@ -463,15 +465,21 @@ static HLS rgbToHls(double r, double g, double b) {
     if (r == maxc) h = bc - gc;
     else if (g == maxc) h = 2.0 + rc - bc;
     else h = 4.0 + gc - rc;
-    h = std::fmod(h / 6.0, 1.0);
-    if (h < 0) h += 1.0;
+    h = wrapUnit(h / 6.0);
     out.h = h;
     return out;
 }
 
+// Use only subtraction so the binary does not need libm fmod@GLIBC_2.38.
+static double wrapUnit(double v) {
+    if (v >= 1.0 || v <= -1.0) v -= (double)(long long)v;
+    if (v < 0) v += 1.0;
+    if (v >= 1.0) v -= 1.0;
+    return v;
+}
+
 static double hlsV(double m1, double m2, double hue) {
-    hue = std::fmod(hue, 1.0);
-    if (hue < 0) hue += 1.0;
+    hue = wrapUnit(hue);
     if (hue < 1.0 / 6.0) return m1 + (m2 - m1) * hue * 6.0;
     if (hue < 0.5) return m2;
     if (hue < 2.0 / 3.0) return m1 + (m2 - m1) * (2.0 / 3.0 - hue) * 6.0;
@@ -1767,7 +1775,7 @@ static void applyWineTheme(const QJsonObject &theme) {
 // ---------------------------------------------------------------------------
 // System apply / refresh
 // ---------------------------------------------------------------------------
-static void applySystemFiles(const QJsonObject &theme) {
+static void applySystemFiles(const QJsonObject &theme, bool touchUsers = true) {
     const QString tid = strOf(theme, "id");
     writeText(rootPath("usr/share/sabyos/theme-gtk.css"), gtkCss(theme));
     // LXDE system defaults
@@ -1856,11 +1864,11 @@ static void applySystemFiles(const QJsonObject &theme) {
             }
         }
     }
-    // skeleton and existing users
+    // skeleton and existing users; boot ensure keeps the user's own settings
     const QString skel = rootPath("etc/skel");
     if (isDir(skel)) applyUserFiles(skel, theme, tid);
     const QString homedir = rootPath("home");
-    if (isDir(homedir)) {
+    if (touchUsers && isDir(homedir)) {
         for (const QString &name : sortedEntries(homedir)) {
             const QString home = homedir + "/" + name;
             if (name == "lost+found" || !isDir(home) || isSymlink(home)) continue;
@@ -1895,7 +1903,7 @@ static void writeUserWineRegs(const QJsonObject &theme) {
     }
 }
 
-static void systemApply(const QString &themeId, bool quiet = false) {
+static void systemApply(const QString &themeId, bool quiet = false, bool touchUsers = true) {
     if (!isRoot())
         throw Fail("Changing the system theme needs administrator rights. Run it with sudo.");
     const QString tid = normalizeId(themeId);
@@ -1904,8 +1912,8 @@ static void systemApply(const QString &themeId, bool quiet = false) {
         throw Fail("Theme " + tid + " is only in your own account. Install it for the whole system first: sudo sabyos-theme install <folder>");
     writeText(rootPath("etc/sabyos/theme"), tid + "\n");
     ensureGenerated(tid);
-    applySystemFiles(theme);
-    writeUserWineRegs(theme);
+    applySystemFiles(theme, touchUsers);
+    if (touchUsers) writeUserWineRegs(theme);
     if (!quiet) logMsg("Theme set to " + strOf(theme, "name") + " (" + tid + ")");
 }
 
@@ -2988,7 +2996,7 @@ int main(int argc, char **argv) {
         } else if (cmd == "generate-all") {
             generateAll();
         } else if (cmd == "ensure") {
-            systemApply(currentId(), true);
+            systemApply(currentId(), true, false);
         } else if (cmd == "user-apply") {
             const QString tid = arg.isEmpty() ? currentId() : normalizeId(arg);
             const QJsonObject theme = themeInfo(tid);

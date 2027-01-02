@@ -2546,7 +2546,8 @@ static int runGui(const QString &screenshot) {
     QObject::connect(saveBtn, &QPushButton::clicked, &win, [&]() {
         const QString def = homeDir() + QStringLiteral("/sabyos-report.txt");
         const QString path = QFileDialog::getSaveFileName(&win, QStringLiteral("Save sabyOS report"), def,
-                                                          QStringLiteral("Text files (*.txt);;All files (*)"));
+                                                          QStringLiteral("Text files (*.txt);;All files (*)"),
+                                                          nullptr, QFileDialog::DontUseNativeDialog);
         if (path.isEmpty()) return;
         const QString written = saveReport(editor->toPlainText(), path);
         if (!written.isEmpty()) status->setText(QStringLiteral("Saved to %1").arg(written));
