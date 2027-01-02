@@ -902,8 +902,60 @@ static bool isOff(const std::string &win64) {
 }
 
 static bool otherBuild(const std::string &win64) {
+    if (!hasCore(win64)) return false;
     Marker m = readMarker(win64);
-    return m.exists && !m.get("zip_sha256").empty() && m.get("zip_sha256") != ZIP_SHA256;
+    if (m.exists && !m.get("zip_sha256").empty() && m.get("zip_sha256") != ZIP_SHA256) return true;
+    // Hotfix 70: UE4SS files from DexLauncher (the newer experimental build)
+    // or another installer do not match the pinned sabyOS files. Keep them;
+    // installing the old pinned build over them breaks other LOCKDOWN mods.
+    return !coreMatches(win64, CORE_SHA256);
+}
+
+static bool gameRunning() {
+    std::string proc = envStr("SABYOS_PROC");
+    if (proc.empty()) proc = "/proc";
+    if (!isDir(proc)) return false;
+    for (const auto &name : listDir(proc)) {
+        bool digits = !name.empty();
+        for (char c : name) if (!std::isdigit((unsigned char)c)) { digits = false; break; }
+        if (!digits) continue;
+        std::string raw;
+        if (!readFile(joinPath(joinPath(proc, name), "cmdline"), raw)) continue;
+        for (char &c : raw) if (c == '\0') c = ' ';
+        if (raw.find("LockdownProtocol-Win64-Shipping.exe") != std::string::npos) return true;
+    }
+    return false;
+}
+
+// Hotfix 70: set dwmapi=native,builtin in every Proton profile when any
+// active install has UE4SS files (from sabyOS, DexLauncher or the user).
+// Without it, Proton loads its own dwmapi.dll and UE4SS mods never start.
+static std::vector<std::string> ensureOverrides(const Collection &coll, bool &anyUe4ss) {
+    anyUe4ss = false;
+    for (const auto &inst : coll.installs)
+        if (!isOff(inst.win64) && hasCore(inst.win64)) anyUe4ss = true;
+    std::vector<std::string> changed;
+    if (!anyUe4ss) return changed;
+    if (gameRunning()) {
+        logLine("override: LOCKDOWN Protocol is running; user.reg not changed now");
+        return changed;
+    }
+    for (const auto &prefix : coll.prefixes) {
+        std::string action;
+        std::map<std::string, std::string> before, after;
+        applyPrefixOverride(prefix, action, before, after);
+        if (action == "updated") changed.push_back(prefix.user_reg);
+    }
+    return changed;
+}
+
+static std::string joinNames(const std::vector<std::string> &names) {
+    std::string out;
+    for (size_t k = 0; k < names.size(); ++k) {
+        if (k) out += ", ";
+        out += names[k];
+    }
+    return out;
 }
 
 static std::vector<std::pair<std::string, std::string>> applyLuaFix(
@@ -1051,6 +1103,7 @@ static Json statusJson() {
         j.set("library", Json::str(inst.library));
         j.set("ue4ss", Json::boolean(hasCore(win64)));
         j.set("pinned", Json::boolean(marker.exists && marker.get("zip_sha256") == ZIP_SHA256));
+        j.set("foreign", Json::boolean(otherBuild(win64)));
         j.set("version", marker.exists ? Json::str(marker.get("version")) : Json::null());
         j.set("zip_sha256", marker.exists ? Json::str(marker.get("zip_sha256")) : Json::null());
         j.set("lua_fix", Json::boolean(luaFixOk(win64, pinned)));
@@ -1239,13 +1292,15 @@ static int cmdAuto() {
         }
         logLine("auto: other UE4SS build installed; kept it (" + names + ")");
     }
-    if (todo.empty()) return 0;
+    if (todo.empty()) {
+        bool anyUe4ss = false;
+        auto changed = ensureOverrides(coll, anyUe4ss);
+        if (!changed.empty()) logLine("auto: added dwmapi=native,builtin to " + joinNames(changed));
+        return 0;
+    }
     std::vector<Install> pending;
-    bool installedAny = false;
     for (const auto &i : todo) {
-        bool ok = upToDatePinned(i.win64);
-        if (ok) installedAny = true;
-        else pending.push_back(i);
+        if (!upToDatePinned(i.win64)) pending.push_back(i);
     }
     if (!pending.empty()) {
         FixMap pinned = luaFixesPinned();
@@ -1267,7 +1322,6 @@ static int cmdAuto() {
                 logLine("auto: patched " + std::to_string(fixed) + " UE4SS built-in scripts in " +
                         inst.win64 + " (server-join fix)");
             }
-            installedAny = true;
         }
         if (!zipTodo.empty()) {
             std::string zipPath, source, err;
@@ -1287,7 +1341,6 @@ static int cmdAuto() {
                                 inst.win64 + " (" + std::to_string(created) + " new, " +
                                 std::to_string(updated) + " replaced, built-in scripts patched)");
                     }
-                    installedAny = true;
                 }
                 if (source == "download-tmp") dropTempZip(zipPath);
                 if (source == "download")
@@ -1295,23 +1348,18 @@ static int cmdAuto() {
             }
         }
     }
-    if (!installedAny) return 0;
-    std::vector<std::string> changed;
-    for (const auto &prefix : coll.prefixes) {
-        std::string action;
-        std::map<std::string, std::string> before, after;
-        applyPrefixOverride(prefix, action, before, after);
-        if (action == "updated") changed.push_back(prefix.user_reg);
-    }
-    if (!changed.empty()) {
-        std::string names;
-        for (size_t k = 0; k < changed.size(); ++k) {
-            if (k) names += ", ";
-            names += changed[k];
-        }
-        logLine("auto: added dwmapi=native,builtin to " + names);
-    }
-    if (pending.empty()) logLine("auto: every LOCKDOWN Protocol install already has UE4SS");
+    bool anyUe4ss = false;
+    auto changed = ensureOverrides(coll, anyUe4ss);
+    if (!changed.empty()) logLine("auto: added dwmapi=native,builtin to " + joinNames(changed));
+    if (pending.empty() && !todo.empty()) logLine("auto: every LOCKDOWN Protocol install already has UE4SS");
+    return 0;
+}
+
+static int cmdEnsureOverride() {
+    Collection coll = collect();
+    bool anyUe4ss = false;
+    auto changed = ensureOverrides(coll, anyUe4ss);
+    if (!changed.empty()) logLine("override: added dwmapi=native,builtin to " + joinNames(changed));
     return 0;
 }
 
@@ -1427,18 +1475,26 @@ static const char *HELP =
     "  sabyos-lockdown-ue4ss undo           Remove UE4SS and the dwmapi override\n"
     "  sabyos-lockdown-ue4ss --auto         Boot/update mode: install when\n"
     "                                       missing; quiet; writes a log\n"
+    "  sabyos-lockdown-ue4ss --ensure-override\n"
+    "                                       Set dwmapi=native,builtin when\n"
+    "                                       UE4SS files exist (fast, no download)\n"
     "  sabyos-lockdown-ue4ss help           Show this text\n"
-    "Close LOCKDOWN Protocol before you run it.\n";
+    "Close LOCKDOWN Protocol before you run it.\n"
+    "Hotfix 70: an existing UE4SS from DexLauncher or the user is kept, and\n"
+    "the Proton dwmapi override is applied for it too.\n";
 
 int main(int argc, char **argv) {
     PREFIX = rootStrip(envStr("SABYOS_ROOT"));
     std::string mode = "install";
     std::string explicitPath;
     bool autoMode = false;
+    bool overrideMode = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--auto" || arg == "auto") {
             autoMode = true;
+        } else if (arg == "--ensure-override" || arg == "ensure-override") {
+            overrideMode = true;
         } else if (arg == "status") {
             mode = "status";
         } else if (arg == "undo") {
@@ -1465,6 +1521,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (autoMode) return cmdAuto();
+    if (overrideMode) return cmdEnsureOverride();
     if (mode == "undo") return cmdUndo();
     return cmdInstall(explicitPath);
 }

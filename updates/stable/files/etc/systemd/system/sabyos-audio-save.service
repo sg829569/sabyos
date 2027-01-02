@@ -1,0 +1,15 @@
+[Unit]
+Description=sabyOS save sound volume and mixer state at shutdown
+After=local-fs.target sound.target
+Before=shutdown.target reboot.target halt.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/sabyos-audio-save
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

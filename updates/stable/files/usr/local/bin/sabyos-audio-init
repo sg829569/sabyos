@@ -2,7 +2,8 @@
 # sabyOS audio init. Runs as root at boot before the login screen.
 # Hotfix 65: if ALSA saved a mixer state, restore it and keep the user's
 # levels. Only a computer without saved state gets the 85% startup default,
-# so the volume no longer jumps back up at every boot.
+# so the volume no longer jumps back up at every boot. Hotfix 70: the first
+# boot stores its state too, and sabyos-audio-save stores it at shutdown.
 # SABYOS_ROOT is used by host tests only.
 set -u
 ROOT="${SABYOS_ROOT:-}"
@@ -43,4 +44,11 @@ for carddir in "$ROOT"/sys/class/sound/card[0-9]*; do
     done < <(amixer -c "$card" scontrols 2>/dev/null | sed -n "s/^Simple mixer control '\(.*\)',.*/\1/p")
     echo "[sabyos] audio card $card: unmuted and set to 85 percent (first boot)"
 done
+# Hotfix 70: store this first-boot state, so the next boot restores it and
+# does not run the 85 percent setup again. sabyos-audio-save also stores the
+# state at every shutdown.
+if command -v alsactl >/dev/null 2>&1; then
+    mkdir -p "$ROOT/var/lib/alsa" 2>/dev/null || true
+    alsactl -s -f "$ROOT/var/lib/alsa/asound.state" store >/dev/null 2>&1 || true
+fi
 exit 0

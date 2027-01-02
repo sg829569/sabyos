@@ -23,7 +23,7 @@
 # SABYOS_ROOT and SABYOS_BLUETOOTH_SYSFS are used by host tests only.
 set -u
 
-VERSION="1.6.0.68"
+VERSION="1.6.0.69"
 PREFIX="${SABYOS_ROOT:-}"
 SYSFS="${SABYOS_BLUETOOTH_SYSFS:-/sys/class/bluetooth}"
 ADMIN_HELPER="/usr/local/bin/sabyos-admin-run"

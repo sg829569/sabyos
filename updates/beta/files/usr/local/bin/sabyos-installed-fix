@@ -3230,6 +3230,74 @@ polkit.addRule(function(action, subject) {
     printf '%s' "$rule" | wp "$path" "" 0644
 }
 
+# Hotfix 70: DexLauncher starts DexHelper.exe with the running game's Proton
+# wine directly. Proton 11 wine needs the Steam Linux Runtime libraries (glibc
+# 2.38 or newer) and sabyOS is Debian 12 (glibc 2.36), so the DexPatch Load
+# button fails with "GLIBC_2.38 not found". Rename a downloaded DexLauncher
+# binary to DexLauncher.sabyos-real and put a small wrapper with the same name
+# in its place. The wrapper starts the real binary with
+# /usr/local/lib/sabyos-dexlauncher-shim.so (LD_PRELOAD), which runs DexHelper
+# inside the game's Steam Linux Runtime. DexLauncher self-updates
+# DexLauncher.sabyos-real (its own path), so the wrapper stays.
+ensure_dexlauncher_wrapper() {
+    local root="${SABYOS_ROOT:-}"; root="${root%/}"
+    local shim=/usr/local/lib/sabyos-dexlauncher-shim.so
+    [ -f "$root$shim" ] || return 0
+    local homes=() home dir f base real owner size wrapper msg=""
+    for dir in "$root"/home/*; do [ -d "$dir" ] && homes+=("$dir"); done
+    if [ -d "$root/root/Desktop" ] || [ -d "$root/root/Downloads" ]; then homes+=("$root/root"); fi
+    wrapper=$(cat <<'EOF'
+#!/bin/bash
+# sabyOS DexLauncher wrapper (Hotfix 70).
+# The real launcher is next to this wrapper as *.sabyos-real. It starts with
+# /usr/local/lib/sabyos-dexlauncher-shim.so so the DexPatch Load button runs
+# DexHelper inside the Steam Linux Runtime (Proton 11 on sabyOS).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+real=""
+for cand in "$here"/*.sabyos-real; do
+    [ -f "$cand" ] && [ -x "$cand" ] && { real="$cand"; break; }
+done
+if [ -z "$real" ]; then
+    echo "DexLauncher.sabyos-real was not found next to this wrapper." >&2
+    exit 1
+fi
+shim="/usr/local/lib/sabyos-dexlauncher-shim.so"
+if [ -f "$shim" ]; then
+    LD_PRELOAD="$shim${LD_PRELOAD:+:$LD_PRELOAD}" exec "$real" "$@"
+fi
+exec "$real" "$@"
+EOF
+)
+    for home in "${homes[@]}"; do
+        while IFS= read -r -d '' f; do
+            base="${f##*/}"
+            case "$base" in *.sabyos-real|*.part|*.tmp|*.new|*.old|*.desktop) continue ;; esac
+            [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] || continue
+            case "$f" in */.cache/*|*/.local/share/Steam/*|*/.steam/*|*/update/DexLauncher-*) continue ;; esac
+            size=$(stat -c '%s' -- "$f" 2>/dev/null || echo 0)
+            case "$size" in ''|*[!0-9]*) continue ;; esac
+            [ "$size" -ge 1048576 ] || continue
+            [ "$(head -c 4 -- "$f" 2>/dev/null)" = $'\x7fELF' ] || continue
+            real="${f}.sabyos-real"
+            [ -e "$real" ] && continue
+            owner=$(stat -c '%u:%g' -- "$f" 2>/dev/null || true)
+            if mv -- "$f" "$real" 2>/dev/null; then
+                if printf '%s\n' "$wrapper" | wp "$f" "$owner" 0755; then
+                    msg="${msg:+$msg; }wrapped $f for the Proton runtime fix"
+                else
+                    mv -- "$real" "$f" 2>/dev/null || true
+                fi
+            fi
+        done < <(find "$home" -maxdepth 3 \
+            \( -path '*/.cache' -o -path '*/.local/share/Steam' -o -path '*/.steam' \) -prune -o \
+            -type f \( -iname 'dexlauncher' -o -iname 'dexlauncher-*' -o -iname 'dexlauncher.*' \) -print0 2>/dev/null)
+    done
+    if [ -n "$msg" ]; then
+        printf '[sabyos] dexlauncher: %s\n' "$msg" 2>/dev/null || true
+    fi
+    return 0
+}
+
 ensure_bluetooth_support() {
     local root="${SABYOS_ROOT:-}"; root="${root%/}"
     local unit="" rel systemctl rfkill
@@ -3281,6 +3349,7 @@ main() {
         ensure_community_windows_runtimes ensure_wine_uxtheme
         ensure_lockdown_watch ensure_low_ram_swap ensure_roblox_sober
         ensure_expert_linux ensure_bluetooth_support ensure_wifi_scan_polkit
+        ensure_dexlauncher_wrapper
     )
     local fn
     for fn in "${funcs[@]}"; do

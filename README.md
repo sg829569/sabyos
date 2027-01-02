@@ -315,6 +315,47 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 70 (sabyOS 1.6.0.69):** **DexPatch Load works with Proton 11, other LOCKDOWN Protocol mods (UE4SS) load, and sound volume is saved at shutdown.**
+
+- **DexPatch Load with Proton 11.** DexLauncher started DexHelper.exe with
+  the running game's Proton wine directly. Proton 11 wine needs glibc 2.38
+  or newer, but sabyOS is Debian 12 (glibc 2.36), so the Load button failed
+  with `version 'GLIBC_2.38' not found`. The new
+  `/usr/local/lib/sabyos-dexlauncher-shim.so` (C, source
+  `src/dexlauncher/sabyos-dexlauncher-shim.c` and `build.sh`) is an
+  LD_PRELOAD shim that turns the wine start into the game's Steam Linux
+  Runtime command (`_v2-entry-point --verb=waitforexitandrun -- proton
+  runinprefix ...`), so DexHelper runs in the same container as the game.
+  `sabyos-installed-fix` renames a downloaded DexLauncher binary to
+  `DexLauncher.sabyos-real` and puts a small wrapper with the same name in
+  its place (the DexLauncher self-update updates `.sabyos-real`, the
+  wrapper stays). The Start menu has **DexLauncher**
+  (`/usr/local/bin/sabyos-dexlauncher`, `sabyos-dexlauncher.desktop`).
+  `sabyos-lockdown-dexpatch` starts DexHelper through Proton's
+  `runinprefix` verb inside the matching runtime (Steam Linux Runtime 4
+  for Proton 11+, sniper for Proton 8-10, soldier for Proton 5-7) and
+  falls back to direct wine when no runtime is installed.
+- **Other LOCKDOWN Protocol mods (UE4SS).** Proton loads its own
+  `dwmapi.dll` unless the dwmapi override is set. `sabyos-lockdown-ue4ss`
+  keeps a newer UE4SS installed by DexLauncher (or the user) instead of
+  replacing it with the pinned build, sets `dwmapi=native,builtin` in every
+  LOCKDOWN Proton `user.reg` for it, and has a fast `--ensure-override` mode
+  that does nothing while the game runs. `sabyos-steam-free` sets
+  `WINEDLLOVERRIDES=dwmapi=n,b` for LOCKDOWN Protocol and runs the override
+  check before the start; `sabyos-lockdown-watch` runs it at login and when
+  Steam starts without the game.
+- **Sound volume saves at shutdown.** New `sabyos-audio-save` (root) and
+  `sabyos-audio-save.service` (enabled, `ExecStop` at shutdown and reboot)
+  store the ALSA mixer state to `/var/lib/alsa/asound.state` and run
+  `sabyos-audio-user --save` for each logged-in user with a sound server.
+  `sabyos-audio-init` stores the first-boot state too. The PipeWire watcher
+  saves on SIGTERM/SIGHUP, restarts `pactl subscribe` when it stops and
+  saves at least every 20 seconds. `restore_volume` uses the saved sink
+  again (`set-default-sink`) when it still exists. New Plasma logout hook
+  `/etc/xdg/plasma-workspace/shutdown/sabyos-audio-save.sh`.
+- **Not verified on the laptop hardware.** Checked with host tests, fake
+  tools and fake Steam/Proton/runtime folders only; the ISO is not rebuilt.
+
 **Hotfix 69 (sabyOS 1.6.0.68):** **Crash fallback to Safe Mode, sabyOS Support, app updates in sabyOS Store, Bluetooth fixes, Portal launch fix and a Windows 11 style Apps page.**
 
 - **Crash fallback to the system.** New `sabyos-crash-guard` service

@@ -1,0 +1,76 @@
+#!/bin/bash
+# sabyOS DexLauncher starter (Hotfix 70).
+# Starts DexLauncher with /usr/local/lib/sabyos-dexlauncher-shim.so so the
+# DexPatch Load button runs DexHelper inside the Steam Linux Runtime (Proton
+# 11 wine needs newer libraries than Debian 12 has).
+#
+# Usage:
+#   sabyos-dexlauncher              find and start DexLauncher
+#   sabyos-dexlauncher /path/file   start DexLauncher at that path
+#   sabyos-dexlauncher --version
+set -u
+SHIM=/usr/local/lib/sabyos-dexlauncher-shim.so
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/sabyos"
+SAVED="$CFG/dexlauncher.path"
+
+find_real() {
+    local p
+    if [ -s "$SAVED" ]; then
+        p="$(head -n 1 "$SAVED" 2>/dev/null)"
+        if [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ]; then printf '%s\n' "$p"; return 0; fi
+    fi
+    for p in "$HOME/Downloads/DexLauncher" "$HOME/Desktop/DexLauncher" \
+             "$HOME/Applications/DexLauncher" "$HOME/.local/bin/DexLauncher" \
+             "$HOME/.local/share/DexLauncher/DexLauncher" \
+             "/opt/DexLauncher/DexLauncher"; do
+        if [ -f "$p" ] && [ -x "$p" ]; then printf '%s\n' "$p"; return 0; fi
+    done
+    p="$(find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Applications" "$HOME/bin" \
+               "$HOME/.local/bin" -maxdepth 2 -type f \
+               \( -iname 'dexlauncher' -o -iname 'dexlauncher-*' -o -iname 'dexlauncher.*' \) \
+               ! -name '*.sabyos-real' -perm -u+x 2>/dev/null | head -n 1)"
+    [ -n "$p" ] && printf '%s\n' "$p"
+}
+
+show_help() {
+    cat <<'EOF'
+sabyOS DexLauncher starter (Hotfix 70).
+
+Starts DexLauncher with the sabyOS Proton runtime fix. The DexPatch Load
+button then runs DexHelper inside the game's Steam Linux Runtime, so Proton
+11 works on sabyOS (Debian 12).
+
+Usage:
+  sabyos-dexlauncher              find and start DexLauncher
+  sabyos-dexlauncher /path/file   start DexLauncher at that path
+  sabyos-dexlauncher --version
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --version) echo "sabyOS DexLauncher starter 1.6.0.69"; exit 0 ;;
+        --help|-h) show_help; exit 0 ;;
+    esac
+done
+
+real=""
+if [ $# -gt 0 ] && [ -f "$1" ] && [ -x "$1" ]; then
+    case "${1##*/}" in
+        sabyos-dexlauncher) ;;
+        *) real="$1"; shift ;;
+    esac
+fi
+[ -n "$real" ] || real="$(find_real)"
+if [ -z "$real" ]; then
+    echo "DexLauncher was not found."
+    echo "Download DexLauncher from https://dexpatch.com, then run this command again."
+    exit 1
+fi
+if mkdir -p "$CFG" 2>/dev/null; then
+    printf '%s\n' "$real" > "$SAVED" 2>/dev/null || true
+fi
+if [ -f "$SHIM" ]; then
+    LD_PRELOAD="$SHIM${LD_PRELOAD:+:$LD_PRELOAD}" exec "$real" "$@"
+fi
+exec "$real" "$@"

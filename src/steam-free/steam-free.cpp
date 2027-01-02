@@ -45,8 +45,9 @@
 #include <unistd.h>
 
 static const QString APP_TITLE = QStringLiteral("Steam Games (no Steam needed)");
-static const QString VERSION = QStringLiteral("1.6.0.68");
+static const QString VERSION = QStringLiteral("1.6.0.69");
 static const QString LOCKDOWN_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-fix");
+static const QString UE4SS_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-ue4ss");
 
 // Steam runtime and compatibility tools are in steamapps like games, but
 // they are not games. Hide them from the list.
@@ -841,6 +842,13 @@ static QList<Launch> buildLaunches(const Game &game, const QStringList &args,
             l.env.insert("DXVK_LOG_LEVEL", "none");
             l.env.insert("VKD3D_DEBUG", "none");
             l.env.insert("MALLOC_ARENA_MAX", "2");
+            // Hotfix 70: load UE4SS dwmapi.dll (other LOCKDOWN mods) and
+            // keep any existing DLL overrides.
+            QString overrides = QString::fromLocal8Bit(qgetenv("WINEDLLOVERRIDES"));
+            if (!overrides.toLower().contains("dwmapi"))
+                overrides = overrides.isEmpty() ? QStringLiteral("dwmapi=n,b")
+                                                : overrides + ";dwmapi=n,b";
+            l.env.insert("WINEDLLOVERRIDES", overrides);
         }
     };
     if (game.kind == "linux") {
@@ -1084,6 +1092,23 @@ static LaunchResult launchGame(const Game &game, const QStringList &args, bool d
         fix.start(lockdown, {"--auto"});
         if (fix.waitForStarted(3000)) {
             if (!fix.waitForFinished(120000)) {
+                fix.kill();
+                fix.waitForFinished(1000);
+            }
+        }
+    }
+    // Hotfix 70: set the Proton dwmapi override when UE4SS files exist (for
+    // example after DexLauncher installed UE4SS) before the game starts.
+    QString ue4ss = qEnvironmentVariable("SABYOS_STEAM_FREE_UE4SS_FIX");
+    if (ue4ss.isEmpty()) ue4ss = UE4SS_FIX;
+    if (game.appid == "2780980" && isExecutable(ue4ss)) {
+        QProcess fix;
+        fix.setStandardInputFile(QProcess::nullDevice());
+        fix.setStandardOutputFile(QProcess::nullDevice());
+        fix.setStandardErrorFile(QProcess::nullDevice());
+        fix.start(ue4ss, {"--ensure-override"});
+        if (fix.waitForStarted(3000)) {
+            if (!fix.waitForFinished(20000)) {
                 fix.kill();
                 fix.waitForFinished(1000);
             }

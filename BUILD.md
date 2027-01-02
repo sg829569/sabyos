@@ -572,6 +572,40 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 70 (1.6.0.69) files for a rebuild:** 6 new files (726 files in the
+update feed). New files: `usr/local/lib/sabyos-dexlauncher-shim.so` (0755,
+26,984 B, C LD_PRELOAD shim built from `src/dexlauncher/sabyos-dexlauncher-shim.c`
+and `src/dexlauncher/build.sh`; max GLIBC symbol 2.34), `usr/local/bin/sabyos-dexlauncher`
+(0755, 2,623 B, starts DexLauncher with the shim), `usr/share/applications/sabyos-dexlauncher.desktop`,
+`usr/local/bin/sabyos-audio-save` (0755, 2,091 B, ALSA state and user volume
+save at shutdown), `etc/systemd/system/sabyos-audio-save.service` (enabled
+link in `multi-user.target.wants`), `etc/xdg/plasma-workspace/shutdown/sabyos-audio-save.sh`
+(0755, Plasma logout save). Changed files: `usr/local/bin/sabyos-lockdown-dexpatch`
+(rebuilt 1,227,952 B from `src/lockdown/sabyos-lockdown-dexpatch.cpp`: Steam
+Linux Runtime detection, Proton version pick, `runinprefix` through
+`_v2-entry-point`, status JSON `proton`/`runtime`/`container`),
+`usr/local/bin/sabyos-lockdown-ue4ss` (rebuilt 1,322,128 B from
+`src/lockdown/sabyos-lockdown-ue4ss.cpp`: keep foreign/newer UE4SS,
+`--ensure-override`, override for every prefix when UE4SS files exist,
+running-game guard, status `foreign`), `usr/local/bin/sabyos-lockdown-fix`
+(rebuilt 1,240,144 B, no source change), `usr/local/bin/sabyos-lockdown-watch`
+(calls `sabyos-lockdown-ue4ss --ensure-override` at login and when Steam
+starts; helper paths can be set with `SABYOS_LOCKDOWN_FIX` and
+`SABYOS_LOCKDOWN_UE4SS` for tests), `usr/local/bin/sabyos-steam-free`
+(rebuilt 314,208 B from `src/steam-free/steam-free.cpp`: version 1.6.0.69,
+LOCKDOWN `WINEDLLOVERRIDES=dwmapi=n,b`, runs `sabyos-lockdown-ue4ss
+--ensure-override` before launch), `usr/local/bin/sabyos-installed-fix`
+(172,094 B: `ensure_dexlauncher_wrapper`), `usr/local/bin/sabyos-audio-user`
+(11,693 B: saved-sink restore, self-healing watcher, save on TERM/HUP,
+unchanged-file skip), `usr/local/bin/sabyos-audio-init` (2,326 B: stores
+first-boot state), `usr/local/bin/sabyos-support` (rebuilt 420,744 B,
+version 1.6.0.69), `usr/local/bin/sabyos-bluetooth` and
+`usr/local/bin/sabyos-app-manager` (version 1.6.0.69), `etc/sabyos-release`
+(1.6.0.69), `usr/share/sabyos/release-notes-1.6.0.txt`,
+`tools/release-feed-notes.txt`, `tools/release-feed-released.txt`
+(2027-01-02), README.md and BUILD.md. Feeds rebuilt stable/beta 1.6.0.69
+with 726 files; verify-update-feed passes. The ISO is not rebuilt.
+
 **Hotfix 69 (1.6.0.68) files for a rebuild:** 8 new files (720 files in the
 update feed). New files: `usr/local/bin/sabyos-crash-guard` (0755, 9,376 B,
 POSIX shell: boot guard, crash records in

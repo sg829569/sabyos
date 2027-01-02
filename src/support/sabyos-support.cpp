@@ -21,7 +21,7 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 
-static const QString SUPPORT_VERSION = QStringLiteral("1.6.0.68");
+static const QString SUPPORT_VERSION = QStringLiteral("1.6.0.69");
 static const QString SUPPORT_GITHUB_ISSUE = QStringLiteral("https://github.com/sg829569/sabyos/issues/new");
 
 // ---------------------------------------------------------------------------

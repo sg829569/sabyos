@@ -178,7 +178,22 @@ static std::string prefixUser(const std::string &prefix) {
 }
 
 static void wineHostEnv(std::map<std::string, std::string> &env, const std::string &wine) {
-    std::string files = dirName(dirName(wine));
+    // Find the Proton "files" directory above the wine binary. The binary
+    // can be files/bin/wine or files/lib/wine/x86_64-unix/wine.
+    std::string files = dirName(wine);
+    bool found = false;
+    for (int i = 0; i < 5 && !files.empty() && files != "/"; ++i) {
+        if (isDir(joinPath(joinPath(files, "lib"), "wine")) ||
+            isDir(joinPath(joinPath(files, "lib64"), "wine")) ||
+            isDir(joinPath(files, "lib"))) {
+            found = true;
+            break;
+        }
+        std::string up = dirName(files);
+        if (up.empty() || up == files) break;
+        files = up;
+    }
+    if (!found) files.clear();
     std::vector<std::string> dllPaths;
     for (const auto &rel : {std::string("lib64/wine"), std::string("lib/wine")}) {
         std::string p = joinPath(files, rel);
@@ -208,6 +223,208 @@ static void wineHostEnv(std::map<std::string, std::string> &env, const std::stri
         if (!old.empty()) joined += ":" + old;
         env["LD_LIBRARY_PATH"] = joined;
     }
+}
+
+// --- Steam Linux Runtime support (Hotfix 70) -------------------------------
+// Proton 11 and newer need updating glibc libraries from their Steam Linux
+// Runtime (Steam Linux Runtime 4 has glibc 2.41). sabyOS is Debian 12 (glibc
+// 2.36), so Proton's wine cannot start directly on the host. DexHelper must
+// run inside the same Steam Linux Runtime container as the running game.
+
+struct RuntimeInfo {
+    std::string dir, entry, name;
+    int rank = 0; // 3 = Steam Linux Runtime 4, 2 = sniper, 1 = soldier, 0 = other
+};
+
+struct ProtonPlan {
+    std::string protonDir, protonScript;
+    int major = 0;
+    std::vector<std::string> roots;
+    RuntimeInfo runtime;
+};
+
+static std::string findProtonScript(const std::string &wine, std::string &protonDir) {
+    protonDir.clear();
+    std::string forced = rootStrip(envStr("SABYOS_DEX_PROTON"));
+    if (!forced.empty()) {
+        std::string script = isDir(forced) ? joinPath(forced, "proton") : forced;
+        if (isFile(script)) {
+            protonDir = dirName(script);
+            return script;
+        }
+    }
+    std::string dir = dirName(wine);
+    for (int i = 0; i < 8 && !dir.empty(); ++i) {
+        std::string script = joinPath(dir, "proton");
+        if (isFile(script) && ::access(script.c_str(), X_OK) == 0) {
+            protonDir = dir;
+            return script;
+        }
+        if (dir == "/") break;
+        std::string up = dirName(dir);
+        if (up.empty() || up == dir) break;
+        dir = up;
+    }
+    return "";
+}
+
+static void addSteamRoot(std::vector<std::string> &roots, const std::string &dir) {
+    if (dir.empty() || !isDir(joinPath(dir, "steamapps"))) return;
+    std::string real = realPathOf(dir);
+    if (real.empty()) real = dir;
+    if (std::find(roots.begin(), roots.end(), real) == roots.end()) roots.push_back(real);
+}
+
+static std::string rootBefore(const std::string &path, const std::string &marker) {
+    size_t pos = path.find(marker);
+    if (pos == std::string::npos) return "";
+    return path.substr(0, pos);
+}
+
+static std::vector<std::string> steamRoots(const ProcInfo &game, const std::string &protonDir) {
+    std::vector<std::string> roots;
+    auto it = game.env.find("STEAM_COMPAT_CLIENT_INSTALL_PATH");
+    if (it != game.env.end()) addSteamRoot(roots, it->second);
+    it = game.env.find("STEAM_COMPAT_LIBRARY_PATHS");
+    if (it != game.env.end()) {
+        const std::string &list = it->second;
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t sep = list.find(':', start);
+            std::string part = list.substr(start, sep == std::string::npos ? std::string::npos : sep - start);
+            if (endsWith(part, "/steamapps")) part = part.substr(0, part.size() - 10);
+            addSteamRoot(roots, part);
+            if (sep == std::string::npos) break;
+            start = sep + 1;
+        }
+    }
+    auto fromPath = [&](const std::string &path) {
+        std::string r = rootBefore(path, "/steamapps/");
+        if (!r.empty()) addSteamRoot(roots, r);
+    };
+    it = game.env.find("STEAM_COMPAT_INSTALL_PATH");
+    if (it != game.env.end()) fromPath(it->second);
+    it = game.env.find("STEAM_COMPAT_DATA_PATH");
+    if (it != game.env.end()) fromPath(it->second);
+    fromPath(game.prefix);
+    if (!protonDir.empty()) {
+        std::string common = dirName(protonDir);
+        if (baseName(common) == "common")
+            fromPath(joinPath(dirName(common), "game.exe"));
+    }
+    for (const auto &home : homeDirs(PREFIX)) {
+        for (const auto &rel : steamRels()) addSteamRoot(roots, joinPath(home, rel));
+    }
+    return roots;
+}
+
+static void addRuntime(std::vector<RuntimeInfo> &out, const std::string &dir) {
+    if (dir.empty() || !isDir(dir)) return;
+    std::string entry = joinPath(dir, "_v2-entry-point");
+    if (!isFile(entry) || ::access(entry.c_str(), X_OK) != 0) return;
+    std::string low = lower(baseName(dir));
+    RuntimeInfo r;
+    r.dir = dir;
+    r.entry = entry;
+    if (contains(low, "sniper")) { r.name = "sniper"; r.rank = 2; }
+    else if (contains(low, "soldier")) { r.name = "soldier"; r.rank = 1; }
+    else if (contains(low, "_4") || contains(low, "runtime4") || contains(low, "steamrt4")) {
+        r.name = "Steam Linux Runtime 4";
+        r.rank = 3;
+    } else {
+        r.name = baseName(dir);
+        r.rank = 0;
+    }
+    for (const auto &e : out) if (e.entry == r.entry) return;
+    out.push_back(r);
+}
+
+static std::vector<RuntimeInfo> findRuntimes(const ProcInfo &game, const std::vector<std::string> &roots,
+                                             const std::string &protonDir) {
+    std::vector<RuntimeInfo> out;
+    std::string forced = rootStrip(envStr("SABYOS_DEX_RUNTIME"));
+    if (!forced.empty()) addRuntime(out, forced);
+    auto it = game.env.find("STEAM_COMPAT_TOOL_PATHS");
+    if (it != game.env.end()) {
+        const std::string &list = it->second;
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t sep = list.find(':', start);
+            std::string part = list.substr(start, sep == std::string::npos ? std::string::npos : sep - start);
+            if (!part.empty() && isFile(joinPath(part, "_v2-entry-point"))) addRuntime(out, part);
+            if (sep == std::string::npos) break;
+            start = sep + 1;
+        }
+    }
+    auto scan = [&](const std::string &common) {
+        for (const auto &name : listDir(common)) {
+            if (!startsWith(lower(name), "steamlinuxruntime")) continue;
+            addRuntime(out, joinPath(common, name));
+        }
+    };
+    for (const auto &root : roots) scan(joinPath(joinPath(root, "steamapps"), "common"));
+    if (!protonDir.empty()) scan(dirName(protonDir));
+    return out;
+}
+
+static int protonMajorVersion(const std::string &protonDir) {
+    if (protonDir.empty()) return 0;
+    auto parse = [](const std::string &raw) -> int {
+        std::string s = lower(raw);
+        size_t p = s.find("proton");
+        if (p == std::string::npos) return 0;
+        size_t i = p + 6;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '-' || s[i] == '_' || s[i] == 'v')) ++i;
+        int v = 0;
+        bool any = false;
+        while (i < s.size() && std::isdigit((unsigned char)s[i])) {
+            v = v * 10 + (s[i] - '0');
+            any = true;
+            ++i;
+        }
+        if (any) return v;
+        if (contains(s, "experimental")) return 11;
+        return 0;
+    };
+    int v = parse(baseName(protonDir));
+    if (v == 0) {
+        std::string ver;
+        if (readFile(joinPath(protonDir, "version"), ver)) v = parse(ver);
+    }
+    return v;
+}
+
+static RuntimeInfo pickRuntime(const std::vector<RuntimeInfo> &runtimes, int major) {
+    RuntimeInfo best;
+    best.rank = -1;
+    for (const auto &r : runtimes) {
+        // Proton 11 and newer need Steam Linux Runtime 4. Proton 8-10 use
+        // sniper and Proton 5-7 use soldier. Other runtimes stay as fallback.
+        int score = 0;
+        if (major >= 11) {
+            score = r.rank == 3 ? 6 : (r.rank == 2 ? 5 : (r.rank == 1 ? 4 : 0));
+        } else if (major >= 8) {
+            score = r.rank == 2 ? 6 : (r.rank == 3 ? 5 : (r.rank == 1 ? 4 : 0));
+        } else if (major >= 5) {
+            score = r.rank == 1 ? 6 : (r.rank == 2 ? 5 : (r.rank == 3 ? 4 : 0));
+        } else {
+            score = r.rank == 3 ? 6 : (r.rank == 2 ? 5 : (r.rank == 1 ? 4 : 0));
+        }
+        if (score > best.rank) {
+            best = r;
+            best.rank = score;
+        }
+    }
+    return best;
+}
+
+static ProtonPlan planProton(const ProcInfo &game) {
+    ProtonPlan plan;
+    plan.protonScript = findProtonScript(game.wine, plan.protonDir);
+    plan.major = protonMajorVersion(plan.protonDir);
+    plan.roots = steamRoots(game, plan.protonDir);
+    plan.runtime = pickRuntime(findRuntimes(game, plan.roots, plan.protonDir), plan.major);
+    return plan;
 }
 
 static bool copyFileDex(const std::string &src, const std::string &dest, std::string &err) {
@@ -265,6 +482,14 @@ static Json statusJson() {
     root.set("game_running", Json::boolean(!found.empty()));
     root.set("processes", processJson(found));
     root.set("wine", game ? Json::str(game->wine) : Json::null());
+    ProtonPlan plan;
+    if (game) plan = planProton(*game);
+    root.set("proton", game && !plan.protonDir.empty() ? Json::str(plan.protonDir) : Json::null());
+    root.set("proton_major", game ? Json::integer(plan.major) : Json::null());
+    root.set("proton_script", game && !plan.protonScript.empty() ? Json::str(plan.protonScript) : Json::null());
+    root.set("runtime", game && !plan.runtime.entry.empty() ? Json::str(plan.runtime.name) : Json::null());
+    root.set("runtime_entry", game && !plan.runtime.entry.empty() ? Json::str(plan.runtime.entry) : Json::null());
+    root.set("container", Json::boolean(game && !plan.runtime.entry.empty() && !plan.protonScript.empty()));
     root.set("prefix", game ? Json::str(game->prefix) : Json::null());
     std::string user = game ? prefixUser(game->prefix) : "";
     root.set("prefix_user", game && !user.empty() ? Json::str(user) : Json::null());
@@ -354,29 +579,99 @@ static int cmdInject() {
         std::cout << "Could not copy the DexPatch files into the Proton prefix: " << err << "\n";
         return 1;
     }
-    std::map<std::string, std::string> env = game->env;
-    std::vector<std::string> removed;
-    for (const auto &key : CLEAR_ENV) {
-        if (env.count(key)) removed.push_back(key);
-        env.erase(key);
+    ProtonPlan plan = planProton(*game);
+    bool container = !plan.runtime.entry.empty() && !plan.protonScript.empty();
+    std::vector<std::string> cmd;
+    std::map<std::string, std::string> env;
+    std::vector<std::string> unset;
+    bool clearEnv = false;
+    const std::string cwd = joinPath(prefix, "drive_c");
+    if (container) {
+        // Hotfix 70: start DexHelper through Proton's runinprefix verb inside
+        // the Steam Linux Runtime container. The host (Debian 12, glibc
+        // 2.36) cannot load Proton 11 wine (needs glibc 2.38 or newer).
+        static const char *keep[] = {
+            "STEAM_COMPAT_CLIENT_INSTALL_PATH", "STEAM_COMPAT_DATA_PATH",
+            "STEAM_COMPAT_INSTALL_PATH", "STEAM_COMPAT_SHADER_PATH",
+            "STEAM_COMPAT_MOUNTS", "STEAM_COMPAT_LIBRARY_PATHS",
+            "STEAM_COMPAT_CONFIG", "SteamAppId", "SteamGameId", "SteamClientLaunch"};
+        for (const char *k : keep) {
+            auto it = game->env.find(k);
+            if (it != game->env.end() && !it->second.empty()) env[k] = it->second;
+        }
+        env["STEAM_COMPAT_PROTON"] = "1";
+        env["STEAM_COMPAT_APP_ID"] = APPID;
+        env["STEAM_COMPAT_TOOL_PATHS"] = plan.protonDir + ":" + plan.runtime.dir;
+        if (!env.count("SteamAppId")) env["SteamAppId"] = APPID;
+        if (!env.count("SteamGameId")) env["SteamGameId"] = APPID;
+        if (!env.count("SteamClientLaunch")) env["SteamClientLaunch"] = "1";
+        std::string root;
+        for (const auto &r : plan.roots) {
+            if (startsWith(plan.runtime.dir, r + "/")) { root = r; break; }
+        }
+        if (root.empty() && !plan.roots.empty()) root = plan.roots.front();
+        if (!root.empty()) {
+            std::string steamapps = joinPath(root, "steamapps");
+            if (!env.count("STEAM_COMPAT_CLIENT_INSTALL_PATH"))
+                env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = root;
+            if (!env.count("STEAM_COMPAT_DATA_PATH"))
+                env["STEAM_COMPAT_DATA_PATH"] = joinPath(steamapps, std::string("compatdata/") + APPID);
+            if (!env.count("STEAM_COMPAT_SHADER_PATH"))
+                env["STEAM_COMPAT_SHADER_PATH"] = joinPath(steamapps, std::string("shadercache/") + APPID);
+        }
+        if (!env.count("STEAM_COMPAT_DATA_PATH"))
+            env["STEAM_COMPAT_DATA_PATH"] = dirName(prefix);
+        if (!env.count("STEAM_COMPAT_LIBRARY_PATHS")) {
+            std::string libs;
+            for (const auto &r : plan.roots) {
+                if (!libs.empty()) libs += ":";
+                libs += joinPath(r, "steamapps");
+            }
+            if (!libs.empty()) env["STEAM_COMPAT_LIBRARY_PATHS"] = libs;
+        }
+        env["WINEPREFIX"] = prefix;
+        env["WINEDEBUG"] = "-all";
+        env["PROTON_LOG"] = "0";
+        unset = {"LD_PRELOAD", "LD_AUDIT", "WINESERVERSOCKET", "TEMP", "TMP", "TMPDIR",
+                 "PRESSURE_VESSEL_RUNTIME_BASE", "PRESSURE_VESSEL_RUNTIME",
+                 "PRESSURE_VESSEL_VARIABLE_DIR"};
+        cmd = {plan.runtime.entry, "--verb=waitforexitandrun", "--", plan.protonScript,
+               "runinprefix", "C:\\DexHelper.exe", "inject", winDll};
+    } else {
+        env = game->env;
+        std::vector<std::string> removed;
+        for (const auto &key : CLEAR_ENV) {
+            if (env.count(key)) removed.push_back(key);
+            env.erase(key);
+        }
+        env["WINEPREFIX"] = prefix;
+        env["WINEDEBUG"] = "-all";
+        wineHostEnv(env, game->wine);
+        clearEnv = true;
+        cmd = {game->wine, "C:\\DexHelper.exe", "inject", winDll};
+        if (std::find(removed.begin(), removed.end(), "LD_PRELOAD") != removed.end() ||
+            std::find(removed.begin(), removed.end(), "LD_AUDIT") != removed.end()) {
+            std::cout << "The helper starts without LD_PRELOAD (the game's preload\n";
+            std::cout << "libraries need a newer glibc than sabyOS has).\n";
+        }
     }
-    env["WINEPREFIX"] = prefix;
-    env["WINEDEBUG"] = "-all";
-    wineHostEnv(env, game->wine);
-    std::vector<std::string> cmd = {game->wine, "C:\\DexHelper.exe", "inject", winDll};
     std::cout << "Game: " << (!game->exe.empty() ? game->exe : game->cmdline) << "\n";
     std::cout << "Proton wine: " << game->wine << "\n";
+    if (!plan.protonDir.empty()) std::cout << "Proton: " << plan.protonDir << "\n";
+    if (container) {
+        std::cout << "Steam Linux Runtime: " << plan.runtime.name << " (" << plan.runtime.dir << ")\n";
+        std::cout << "DexHelper runs inside the Steam Linux Runtime container (Proton "
+                  << plan.major << " libraries).\n";
+    } else {
+        std::cout << "Steam Linux Runtime: not found; running Proton wine directly\n";
+    }
     std::cout << "Prefix: " << prefix << "\n";
     std::cout << "DexPatch: " << patch << "\n";
-    if (std::find(removed.begin(), removed.end(), "LD_PRELOAD") != removed.end() ||
-        std::find(removed.begin(), removed.end(), "LD_AUDIT") != removed.end()) {
-        std::cout << "The helper starts without LD_PRELOAD (the game's preload\n";
-        std::cout << "libraries need a newer glibc than sabyOS has).\n";
-    }
     std::cout << "Loading DexPatch into the game...\n";
-    RunResult r = runCapture(cmd, TIMEOUT, joinPath(prefix, "drive_c"), &env, {}, true);
+    RunResult r = runCapture(cmd, TIMEOUT, cwd, &env, unset, clearEnv);
+    const std::string &startedWith = container ? plan.runtime.entry : game->wine;
     if (!r.started) {
-        std::cout << "Could not start DexHelper with " << game->wine << ": fork failed\n";
+        std::cout << "Could not start DexHelper with " << startedWith << ": fork failed\n";
         return 1;
     }
     if (r.timedOut) {
@@ -384,7 +679,7 @@ static int cmdInject() {
         return 1;
     }
     if (r.rc == 127) {
-        std::cout << "Could not start DexHelper with " << game->wine << ": not found\n";
+        std::cout << "Could not start DexHelper with " << startedWith << ": not found\n";
         return 1;
     }
     std::vector<std::string> messages;
@@ -411,14 +706,17 @@ static int cmdInject() {
 }
 
 static const char *HELP =
-    "sabyOS LOCKDOWN Protocol DexPatch injection (Hotfix 36).\n"
+    "sabyOS LOCKDOWN Protocol DexPatch injection (Hotfix 36, Hotfix 70).\n"
     "\n"
     "Usage:\n"
     "  sabyos-lockdown-dexpatch            Inject DexPatch into the running game\n"
     "  sabyos-lockdown-dexpatch status     JSON report\n"
     "  sabyos-lockdown-dexpatch help       Show this text\n"
-    "SABYOS_ROOT, SABYOS_PROC, SABYOS_DEXHELPER_EXE and SABYOS_DEXPATCH_DLL are\n"
-    "used by host tests only.\n";
+    "Hotfix 70: DexHelper starts inside the game's Steam Linux Runtime\n"
+    "(Steam Linux Runtime 4 for Proton 11 and newer), so Proton 11 wine works\n"
+    "on sabyOS (Debian 12).\n"
+    "SABYOS_ROOT, SABYOS_PROC, SABYOS_DEXHELPER_EXE, SABYOS_DEXPATCH_DLL,\n"
+    "SABYOS_DEX_PROTON and SABYOS_DEX_RUNTIME are used by host tests only.\n";
 
 int main(int argc, char **argv) {
     PREFIX = rootStrip(envStr("SABYOS_ROOT"));

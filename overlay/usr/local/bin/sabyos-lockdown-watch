@@ -16,7 +16,8 @@
 #   sabyos-lockdown-watch --once   run the auto fix one time and exit
 set -u
 
-HELPER="/usr/local/bin/sabyos-lockdown-fix"
+HELPER="${SABYOS_LOCKDOWN_FIX:-/usr/local/bin/sabyos-lockdown-fix}"
+UE4SS_HELPER="${SABYOS_LOCKDOWN_UE4SS:-/usr/local/bin/sabyos-lockdown-ue4ss}"
 CACHE="${HOME:-~}/.cache"
 LOCK="$CACHE/sabyos-lockdown-watch.lock"
 LOG="$CACHE/sabyos/lockdown-watch.log"
@@ -50,6 +51,22 @@ run_auto() {
         "$tmo" 60 "$HELPER" --auto >> "$LOG" 2>&1 < /dev/null || true
     else
         "$HELPER" --auto >> "$LOG" 2>&1 < /dev/null || true
+    fi
+}
+
+# Hotfix 70: set the Proton dwmapi override for UE4SS when UE4SS files exist
+# (for example after DexLauncher installed UE4SS). Only runs while the game
+# is not running, so the wineserver cannot overwrite user.reg.
+run_override() {
+    [ -x "$UE4SS_HELPER" ] || return 0
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || return 0
+    local tmo
+    tmo="$(command -v timeout 2>/dev/null || true)"
+    [ -n "$tmo" ] || tmo=/usr/bin/timeout
+    if [ -x "$tmo" ]; then
+        "$tmo" 20 "$UE4SS_HELPER" --ensure-override >> "$LOG" 2>&1 < /dev/null || true
+    else
+        "$UE4SS_HELPER" --ensure-override >> "$LOG" 2>&1 < /dev/null || true
     fi
 }
 
@@ -107,7 +124,7 @@ for arg in "$@"; do
 done
 for arg in "$@"; do
     case "$arg" in
-        --once) run_auto; exit 0 ;;
+        --once) run_auto; run_override; exit 0 ;;
     esac
 done
 
@@ -115,7 +132,9 @@ mkdir -p "$CACHE" 2>/dev/null || exit 0
 exec 9> "$LOCK" 2>/dev/null || exit 0
 flock -n 9 || exit 0
 
+run_override
 last_run=0
+last_override=0
 prev_game=0
 while true; do
     interest
@@ -133,6 +152,14 @@ while true; do
     fi
     if [ "$active" -eq 0 ]; then
         last_run=0
+        last_override=0
+    elif [ "$game" -eq 0 ] && [ "$steam" -eq 1 ]; then
+        if [ "$last_override" -eq 0 ] || [ $((now - last_override)) -ge 30 ]; then
+            run_override
+            last_override="$now"
+        fi
+    else
+        last_override="$now"
     fi
     prev_game="$game"
     if [ "$active" -eq 1 ]; then

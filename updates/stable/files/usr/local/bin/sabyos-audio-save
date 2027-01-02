@@ -1,0 +1,52 @@
+#!/bin/bash
+# sabyOS sound save at shutdown (Hotfix 70).
+# 1. Store the ALSA mixer state to /var/lib/alsa/asound.state, so
+#    sabyos-audio-init restores the real mixer level at the next boot instead
+#    of resetting it to 85% again.
+# 2. Save each logged-in user's PipeWire output volume and mute state with
+#    `sabyos-audio-user --save`.
+# Runs from sabyos-audio-save.service (ExecStop) at shutdown and reboot, and
+# can be run by hand. SABYOS_ROOT and SABYOS_UID_RUNTIME_BASE are used by host
+# tests only.
+set -u
+ROOT="${SABYOS_ROOT:-}"
+root="${ROOT%/}"
+LOG="${SABYOS_AUDIO_SAVE_LOG:-/var/log/sabyos-audio-save.log}"
+log() {
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true
+}
+
+mkdir -p "$root/var/lib/alsa" 2>/dev/null || true
+if command -v alsactl >/dev/null 2>&1; then
+    if alsactl -s -f "$root/var/lib/alsa/asound.state" store >/dev/null 2>&1; then
+        log "saved ALSA mixer state to $root/var/lib/alsa/asound.state"
+    fi
+fi
+
+helper="$(command -v sabyos-audio-user 2>/dev/null || true)"
+[ -n "$helper" ] || helper=/usr/local/bin/sabyos-audio-user
+runtime_base="${SABYOS_UID_RUNTIME_BASE:-/run/user}"
+for home in "$root"/home/*; do
+    [ -d "$home" ] || continue
+    uid="$(stat -c '%u' -- "$home" 2>/dev/null || true)"
+    case "$uid" in ''|*[!0-9]*) continue ;; esac
+    user="$(getent passwd "$uid" 2>/dev/null | cut -d: -f1)"
+    [ -n "$user" ] || continue
+    [ "$user" = "root" ] && continue
+    rt="$runtime_base/$uid"
+    [ -d "$rt" ] || continue
+    [ -S "$rt/pulse/native" ] || [ -S "$rt/pipewire-0" ] || continue
+    [ -x "$helper" ] || continue
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="$rt" \
+            "$helper" --save >/dev/null 2>&1 || true
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/sh "$user" -c "HOME='$home' XDG_RUNTIME_DIR='$rt' '$helper' --save" \
+            >/dev/null 2>&1 || true
+    else
+        continue
+    fi
+    log "saved sound state for $user"
+done
+exit 0

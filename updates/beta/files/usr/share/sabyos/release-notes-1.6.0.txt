@@ -2386,3 +2386,44 @@ Hotfix 69 (sabyOS 1.6.0.68).
     marked System app and protected.
   * Not verified on the laptop hardware. Checked with host tests, fake
     tools and offscreen screenshots only; the ISO is not rebuilt.
+
+Hotfix 70 (sabyOS 1.6.0.69).
+
+  * DexPatch Load works with Proton 11. DexLauncher starts DexHelper.exe
+    with the running game's Proton wine directly. Proton 11 and newer wine
+    needs glibc 2.38 or newer, but sabyOS is Debian 12 (glibc 2.36), so the
+    load stopped with "version 'GLIBC_2.38' not found". The new
+    /usr/local/lib/sabyos-dexlauncher-shim.so (C, source
+    src/dexlauncher/sabyos-dexlauncher-shim.c) is an LD_PRELOAD shim that
+    changes that wine start into the game's Steam Linux Runtime command
+    (_v2-entry-point --verb=waitforexitandrun -- proton runinprefix ...), so
+    DexHelper runs in the same container as the game. sabyos-installed-fix
+    wraps a downloaded DexLauncher binary (renames it to
+    DexLauncher.sabyos-real and puts a small wrapper with the same name in
+    its place; the DexLauncher self-update still works), the Start menu has
+    DexLauncher (sabyos-dexlauncher), and sabyos-lockdown-dexpatch runs
+    through the same runtime (Steam Linux Runtime 4 for Proton 11 and newer,
+    sniper for Proton 8-10, soldier for Proton 5-7). Direct wine stays as
+    the fallback when no runtime is installed.
+  * Other LOCKDOWN Protocol mods (UE4SS) load. Proton loads its own
+    dwmapi.dll unless the dwmapi override is set. The sabyOS UE4SS helper
+    now keeps a newer UE4SS installed by DexLauncher (or the user) instead
+    of replacing it with the pinned build, sets dwmapi=native,builtin in
+    every LOCKDOWN Proton user.reg for it, and has a fast --ensure-override
+    mode. sabyos-steam-free sets WINEDLLOVERRIDES=dwmapi=n,b and runs the
+    override check before it starts the game, and sabyos-lockdown-watch sets
+    the override when Steam starts (before the game runs) and after UE4SS is
+    installed. The override is never written while the game runs, so the
+    wineserver cannot overwrite user.reg.
+  * Output volume stays the same after shutdown. sabyos-audio-init now
+    stores the first-boot ALSA mixer state, and the new
+    sabyos-audio-save.service (sabyos-audio-save, ExecStop at shutdown and
+    reboot) stores the ALSA mixer state to /var/lib/alsa/asound.state and
+    saves every logged-in user's PipeWire volume. The volume watcher saves
+    on SIGTERM/SIGHUP, restarts pactl subscribe when it stops and saves at
+    least every 20 seconds, and the restore uses the saved output device
+    again (set-default-sink) when it still exists. The Plasma logout script
+    /etc/xdg/plasma-workspace/shutdown/sabyos-audio-save.sh saves the
+    volume too. The saved file keeps the sink, volume and mute lines.
+  * Not verified on the laptop hardware. Checked with host tests and fake
+    tools only; the ISO is not rebuilt.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DexLauncher
+Comment=Start DexLauncher with the sabyOS Proton runtime fix for DexPatch
+Exec=/usr/local/bin/sabyos-dexlauncher
+Terminal=false
+Categories=Game;Utility;
+Keywords=dexlauncher;dexpatch;lockdown;protocol;mod;proton;
