@@ -23,24 +23,24 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libqt5widgets5 libqt5gui5 libqt5network5 libgl1 libegl1 jq
           urls=(
-            "https://envs.sh/ehCbxVT6.bin"
-            "https://envs.sh/PLJeBWsA.bin"
-            "https://envs.sh/qYDcCOq9.bin"
-            "https://envs.sh/adwNhBwf.bin"
-            "https://envs.sh/Y5PljNe3.bin"
-            "https://envs.sh/jdJHulyT.bin"
+            "https://envs.sh/UBNdBNcL.bin"
+            "https://envs.sh/w1chCTd8.bin"
+            "https://envs.sh/ok9KRAm8.bin"
+            "https://envs.sh/nPfJFEcy.bin"
+            "https://envs.sh/NA25NjV2.bin"
+            "https://envs.sh/s08wS1xO.bin"
           )
           : > /tmp/sync.tgz
           for u in "${urls[@]}"; do
             curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/part.bin "$u"
             cat /tmp/part.bin >> /tmp/sync.tgz
           done
-          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "638942bbac6f3f6468da97f90c4053ce1390c52069b45e8187f938ba3bbc8731"
+          test "$(sha256sum /tmp/sync.tgz | cut -d' ' -f1)" = "f884104752f6a99a2ff4247b05429dcf53d9f9a097a597d75f673d88e786d80e"
           mkdir -p ../.debug
           curl -fsSL --retry 3 -o ../.debug/check70.py "https://envs.sh/7nAXs3PP.py"
           test "$(sha256sum ../.debug/check70.py | cut -d' ' -f1)" = "1c91a74c016b1ba5b33e3f429a864b4be847da4252cb9435871744ebe117c8b6"
-          curl -fsSL --retry 3 -o ../.debug/check71.py "https://envs.sh/1kL0dDZk.py"
-          test "$(sha256sum ../.debug/check71.py | cut -d' ' -f1)" = "dbd892e9f05ba21ae5fec0d640b82db433e5c82b6993e612fae8e73d708bc0c4"
+          curl -fsSL --retry 3 -o ../.debug/check71.py "https://envs.sh/mFIb6aJ6.py"
+          test "$(sha256sum ../.debug/check71.py | cut -d' ' -f1)" = "c3a537a8aaeea66fb6b85aa3c523a5fc846fa4fdb88eee6e8fa1754b0b4ba9d1"
           tar -xzf /tmp/sync.tgz -C .
           chmod +x tools/build-update-feed tools/verify-update-feed scripts/make-update
           ./tools/build-update-feed
