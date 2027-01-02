@@ -582,6 +582,217 @@ static int cmdFirefoxPrefs(const string &path, const string &home, const string 
     return writePreserve(path, out, &st) ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// Minimal Valve KeyValues (VDF) text editor (Hotfix 72)
+// ---------------------------------------------------------------------------
+
+struct VdfTok {
+    enum Kind { Str, Open, Close } kind = Str;
+    string s;
+    size_t start = 0;
+    size_t end = 0;
+};
+
+static void vdfTokenize(const string &text, vector<VdfTok> &out) {
+    size_t i = 0, n = text.size();
+    if (n >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB &&
+        (unsigned char)text[2] == 0xBF)
+        i = 3;
+    while (i < n) {
+        unsigned char c = (unsigned char)text[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { ++i; continue; }
+        if (c == '/' && i + 1 < n && text[i + 1] == '/') {
+            while (i < n && text[i] != '\n') ++i;
+            continue;
+        }
+        if (c == '{' || c == '}') {
+            VdfTok t;
+            t.kind = c == '{' ? VdfTok::Open : VdfTok::Close;
+            t.start = i;
+            t.end = i + 1;
+            out.push_back(t);
+            ++i;
+            continue;
+        }
+        if (c == '"') {
+            size_t s = i++;
+            string buf;
+            while (i < n && text[i] != '"') {
+                if (text[i] == '\\' && i + 1 < n) {
+                    char e = text[i + 1];
+                    if (e == 'n') buf += '\n';
+                    else if (e == 't') buf += '\t';
+                    else if (e == 'r') buf += '\r';
+                    else buf += e;
+                    i += 2;
+                } else {
+                    buf += text[i++];
+                }
+            }
+            if (i < n) ++i;
+            VdfTok t;
+            t.kind = VdfTok::Str;
+            t.s = buf;
+            t.start = s;
+            t.end = i;
+            out.push_back(t);
+            continue;
+        }
+        size_t s = i;
+        while (i < n) {
+            char d = text[i];
+            if (d == ' ' || d == '\t' || d == '\r' || d == '\n' || d == '{' ||
+                d == '}' || d == '"')
+                break;
+            ++i;
+        }
+        if (i == s) { ++i; continue; }
+        VdfTok t;
+        t.kind = VdfTok::Str;
+        t.s = text.substr(s, i - s);
+        t.start = s;
+        t.end = i;
+        out.push_back(t);
+    }
+}
+
+static bool vdfMatchClose(const vector<VdfTok> &t, size_t open, size_t &close) {
+    int depth = 0;
+    for (size_t i = open; i < t.size(); ++i) {
+        if (t[i].kind == VdfTok::Open) {
+            ++depth;
+        } else if (t[i].kind == VdfTok::Close) {
+            if (--depth == 0) { close = i; return true; }
+        }
+    }
+    return false;
+}
+
+// Find a direct child block named `name` in the token range [begin, end).
+static bool vdfFindChildBlock(const vector<VdfTok> &t, size_t begin, size_t end,
+                              const string &name, size_t &open, size_t &close) {
+    size_t i = begin;
+    while (i < end) {
+        if (t[i].kind != VdfTok::Str) return false;
+        const size_t k = i++;
+        if (i >= end) return false;
+        if (t[i].kind == VdfTok::Open) {
+            size_t c = 0;
+            if (!vdfMatchClose(t, i, c) || c >= end) return false;
+            if (t[k].s == name) { open = i; close = c; return true; }
+            i = c + 1;
+        } else if (t[i].kind == VdfTok::Str) {
+            ++i;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Find a direct child string value named `name` in the token range.
+static bool vdfFindStringChild(const vector<VdfTok> &t, size_t begin, size_t end,
+                               const string &name, size_t &keyIdx, size_t &valIdx) {
+    size_t i = begin;
+    while (i < end) {
+        if (t[i].kind != VdfTok::Str) return false;
+        const size_t k = i++;
+        if (i >= end) return false;
+        if (t[i].kind == VdfTok::Open) {
+            size_t c = 0;
+            if (!vdfMatchClose(t, i, c) || c >= end) return false;
+            i = c + 1;
+        } else if (t[i].kind == VdfTok::Str) {
+            if (t[k].s == name) { keyIdx = k; valIdx = i; return true; }
+            ++i;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+static string vdfQuote(const string &s) {
+    string out = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+static string vdfInsertLine(const string &text, const VdfTok &closeTok,
+                            const string &lineText) {
+    size_t ls = closeTok.start;
+    while (ls > 0 && text[ls - 1] != '\n') --ls;
+    bool onlyWs = true;
+    for (size_t i = ls; i < closeTok.start; ++i) {
+        if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r') {
+            onlyWs = false;
+            break;
+        }
+    }
+    if (onlyWs) {
+        const string indent = text.substr(ls, closeTok.start - ls);
+        return text.substr(0, ls) + indent + "\t" + lineText + "\n" + text.substr(ls);
+    }
+    return text.substr(0, closeTok.start) + "\n" + lineText + "\n" +
+           text.substr(closeTok.start);
+}
+
+static void vdfBackup(const string &path, const string &text, const struct stat &st) {
+    const string bak = path + ".sabyos-backup";
+    struct stat bst;
+    if (::stat(bak.c_str(), &bst) == 0) return;
+    std::ofstream out(bak, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out.write(text.data(), (std::streamsize)text.size());
+    out.close();
+    if (!out) { ::unlink(bak.c_str()); return; }
+    if (::chown(bak.c_str(), st.st_uid, st.st_gid) != 0) { /* ignore */ }
+    ::chmod(bak.c_str(), st.st_mode & 07777);
+}
+
+// vdf-set FILE VALUE BLOCKKEY... VALUEKEY
+// Return 0 when the file changed, 1 when it was already set, 2 on error.
+static int cmdVdfSet(const string &path, const string &value,
+                     const vector<string> &keys) {
+    if (keys.size() < 2) return 2;
+    string text;
+    if (!readFile(path, text)) return 2;
+    struct stat st;
+    if (::stat(path.c_str(), &st) != 0) return 2;
+    vector<VdfTok> tokens;
+    vdfTokenize(text, tokens);
+    size_t open = 0, close = 0;
+    if (!vdfFindChildBlock(tokens, 0, tokens.size(), keys[0], open, close)) return 2;
+    size_t begin = open + 1, end = close, blockClose = close;
+    for (size_t k = 1; k + 1 < keys.size(); ++k) {
+        size_t o = 0, c = 0;
+        if (!vdfFindChildBlock(tokens, begin, end, keys[k], o, c)) return 2;
+        begin = o + 1;
+        end = c;
+        blockClose = c;
+    }
+    const string &valKey = keys.back();
+    size_t ki = 0, vi = 0;
+    if (vdfFindStringChild(tokens, begin, end, valKey, ki, vi)) {
+        if (tokens[vi].s == value) return 1;
+        const string out = text.substr(0, tokens[vi].start) + vdfQuote(value) +
+                           text.substr(tokens[vi].end);
+        vdfBackup(path, text, st);
+        return writePreserve(path, out, &st) ? 0 : 2;
+    }
+    // Refuse to add a duplicate key when the name is used by a block.
+    size_t o = 0, c = 0;
+    if (vdfFindChildBlock(tokens, begin, end, valKey, o, c)) return 2;
+    const string line = vdfQuote(valKey) + "\t\t" + vdfQuote(value);
+    const string out = vdfInsertLine(text, tokens[blockClose], line);
+    vdfBackup(path, text, st);
+    return writePreserve(path, out, &st) ? 0 : 2;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     string cmd = argv[1];
@@ -593,5 +804,10 @@ int main(int argc, char **argv) {
         return cmdDpkgStatus(argv[2], argv[3]);
     if (cmd == "firefox-prefs" && argc == 5)
         return cmdFirefoxPrefs(argv[2], argv[3], argv[4]);
+    if (cmd == "vdf-set" && argc >= 6) {
+        vector<string> keys;
+        for (int i = 4; i < argc; ++i) keys.push_back(argv[i]);
+        return cmdVdfSet(argv[2], argv[3], keys);
+    }
     return 2;
 }

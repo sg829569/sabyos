@@ -49,7 +49,7 @@ EOF
 
 for arg in "$@"; do
     case "$arg" in
-        --version) echo "sabyOS DexLauncher starter 1.6.0.70"; exit 0 ;;
+        --version) echo "sabyOS DexLauncher starter 1.6.0.71"; exit 0 ;;
         --help|-h) show_help; exit 0 ;;
     esac
 done

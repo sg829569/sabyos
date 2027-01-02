@@ -572,6 +572,33 @@ update feed gains 5 files (637: the service symlink is not in the feed).
 The ISO carries the two new helpers, the autostart entry, the service and
 the journald drop-in.
 
+**Hotfix 72 (1.6.0.71) files for a rebuild:** no new files (726 files in the
+update feed). Changed files: `usr/local/bin/sabyos-installed-fix` (195,302 B:
+embedded helper rebuilt 55,512 B, max GLIBC 2.34, from
+`src/installed-fix-helper/installed-fix-helper.cpp`: new `vdf-set FILE VALUE
+BLOCKKEY... VALUEKEY` command edits VDF files and keeps one backup as
+`FILE.sabyos-backup`; `ensure_dexlauncher_wrapper` also wraps RiceLauncher
+(`ricelauncher`, `ricelauncher-*`, `ricelauncher.*`, `rice-launcher*`,
+`ricemod-launcher*`, 4 folders deep) and replaces the wrapper when a new ELF
+is downloaded over it; new `ensure_steam_desktop_optimize` adds
+`-cef-disable-gpu` to `Exec=` in `usr/share/applications/steam.desktop`; new
+`ensure_steam_optimize` sets `GPUAccelWebViewsV3=0` in every Steam
+`registry.vdf` and `LibraryLowPerfMode`, `LibraryLowBandwidthMode`,
+`LibraryDisableCommunityContent` to 1 in every
+`userdata/*/config/localconfig.vdf`, only when Steam is not running, once per
+user via `~/.config/sabyos/steam-optimize-v1`),
+`usr/local/bin/sabyos-support` (rebuilt 433,032 B, version 1.6.0.71),
+`usr/local/bin/sabyos-steam-free` (rebuilt 314,208 B, version 1.6.0.71),
+`usr/local/bin/sabyos-dexlauncher` (2,623 B, version 1.6.0.71),
+`usr/local/bin/sabyos-bluetooth` and `usr/local/bin/sabyos-app-manager`
+(version 1.6.0.71), `usr/local/bin/sabyos-steam-install` (4,616 B, Steam
+optimization note), `usr/local/bin/sabyos-gaming-optimize` (5,885 B, Steam
+optimization note), `etc/sabyos-release` (1.6.0.71),
+`usr/share/sabyos/release-notes-1.6.0.txt`, `tools/release-feed-notes.txt`,
+`tools/release-feed-released.txt` (2027-01-02), README.md and BUILD.md. Feeds
+rebuilt stable/beta 1.6.0.71 with 726 files; verify-update-feed passes. The ISO
+is not rebuilt.
+
 **Hotfix 71 (1.6.0.70) files for a rebuild:** no new files (726 files in the
 update feed). Changed files: `usr/local/bin/sabyos-theme` (rebuilt 559,976 B
 from `src/theme/sabyos-theme.cpp`: `applySystemFiles` and `systemApply` have

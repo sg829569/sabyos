@@ -315,6 +315,35 @@ cache and DexPatch injection.**
   (JSON) or `sabyos-lockdown-dexpatch help`. `sabyos-check-deps` checks
   the new helper.
 
+**Hotfix 72 (sabyOS 1.6.0.71):** **RiceMod starts with Proton 11, and Steam uses fewer GPU resources.**
+
+- **RiceMod works with Proton 11 and newer.** RiceLauncher starts
+  `RiceHelper.exe` with the running game's Proton `wine` directly, so
+  Proton 11 wine fails on Debian 12 with
+  `libc.so.6: version 'GLIBC_2.38' not found` and
+  `the loader stopped before it finished (exit code 1)`.
+  `sabyos-installed-fix` now wraps a downloaded `RiceLauncher` binary
+  (same as `DexLauncher`) as `RiceLauncher.sabyos-real` plus a small
+  wrapper that starts it with `/usr/local/lib/sabyos-dexlauncher-shim.so`.
+  The shim runs Proton's wine inside the game's Steam Linux Runtime 4
+  (`proton runinprefix`), which has the newer libraries. The wrapper stays
+  when RiceLauncher updates itself or is downloaded again. It matches
+  `RiceLauncher` (also with suffix, dash or `.`), `rice-launcher*` and
+  `ricemod-launcher*` up to 4 folders deep in each home folder.
+- **Steam optimization.** `sabyos-installed-fix` sets Steam's Low
+  Performance Mode, Low Bandwidth Mode and Disable Community Content in
+  every `userdata/*/config/localconfig.vdf`, sets `GPUAccelWebViewsV3=0`
+  in `~/.steam/registry.vdf`, and starts Steam from the desktop entry with
+  `-cef-disable-gpu`. The Library loads less content and its web views use
+  software rendering, which keeps the GPU and CPU free for the game. This
+  runs once for each user (marker `~/.config/sabyos/steam-optimize-v1`),
+  only when Steam is not running, and keeps a backup of each changed file
+  as `<file>.sabyos-backup`. `sabyos-gaming-optimize` and
+  `sabyos-steam-install` show a short note about it.
+- **Not verified on the laptop hardware.** Checked with host tests and fake
+  files only; the real RiceMod launch, the Steam UI and the Proton runtime
+  were not run. The ISO is not rebuilt.
+
 **Hotfix 71 (sabyOS 1.6.0.70):** **File and upload buttons work, volume and System Settings changes stay saved, and Funkstrap works with Sober.**
 
 - **File and upload buttons in apps.** The Qt apps `sabyos-media`,

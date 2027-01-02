@@ -102,6 +102,10 @@ if command -v steam >/dev/null 2>&1 || [ -x /usr/bin/steam ] || [ -x /usr/games/
     echo "Open Steam from the Start menu and sign in."
     echo "For Windows games: Steam > Settings > Compatibility > Enable Steam Play for all titles."
     echo
+    echo "Steam starts with software-rendered web views and a light Library"
+    echo "(Low Performance Mode, Low Bandwidth Mode) so the GPU stays free"
+    echo "for games. The setup runs at the next login."
+    echo
     echo "For GameMode, add this Steam launch option to a game: gamemoderun %command%"
     echo "For Portal: First Slice, if it closes at launch, use:"
     echo "  LD_PRELOAD=/usr/lib/i386-linux-gnu/libtcmalloc_minimal.so.4 gamemoderun %command%"

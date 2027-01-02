@@ -129,6 +129,7 @@ finish_ok
 echo
 echo "sabyOS is ready for games."
 echo "Steam, 32-bit OpenGL, Vulkan, sound and GameMode are installed."
+echo "Steam uses a light Library and software web views to keep the GPU free."
 echo
 echo "Steam launch options (right-click a game > Properties):"
 echo "  gamemoderun %command%"

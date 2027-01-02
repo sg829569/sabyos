@@ -45,7 +45,7 @@
 #include <unistd.h>
 
 static const QString APP_TITLE = QStringLiteral("Steam Games (no Steam needed)");
-static const QString VERSION = QStringLiteral("1.6.0.70");
+static const QString VERSION = QStringLiteral("1.6.0.71");
 static const QString LOCKDOWN_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-fix");
 static const QString UE4SS_FIX = QStringLiteral("/usr/local/bin/sabyos-lockdown-ue4ss");
 

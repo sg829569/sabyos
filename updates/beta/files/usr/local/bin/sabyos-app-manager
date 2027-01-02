@@ -439,7 +439,7 @@ cmd="${1:-}"
 case "$cmd" in
     list) cmd_list ;;
     uninstall) shift; cmd_uninstall "$@" ;;
-    --version|-V) printf 'sabyOS Installed Apps 1.6.0.70\n' ;;
+    --version|-V) printf 'sabyOS Installed Apps 1.6.0.71\n' ;;
     -h|--help|help)
         printf 'Usage: sabyos-app-manager list\n'
         printf '       sabyos-app-manager uninstall KIND ID\n'
